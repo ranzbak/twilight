@@ -196,10 +196,10 @@ module pal_to_ddr_ref(
   // (2026-10-27: both read 60 HD pixels later and both generators start
   // their window 15 lines into the frame, as pal_to_ddr.sv does since its
   // DE is the generator's window: the picture in the window is then the
-  // same as the new path's)
+  // same as the new path's; 61 since 2026-12-17, pal_to_ddr.sv's DE_X)
   pal_to_hd_upsample_ref #(
   .PAL_HD_H_RES(1685),
-  .PAL_OFFSET_HZ('hd0 - 60)
+  .PAL_OFFSET_HZ('hd0 - 61)
   ) my50hzupsample(
     .clk_in(clk_114),
     .clk_out(clk_148),
@@ -261,7 +261,7 @@ module pal_to_ddr_ref(
   // Upscale the video signal using a line buffer
   pal_to_hd_upsample_ref #(
   .PAL_HD_H_RES(1980), // Total pixels in a line
-  .PAL_OFFSET_HZ('h80 - 60)
+  .PAL_OFFSET_HZ('h80 - 61)
   ) my60hzupsample (
     .clk_out(clk_148),
     .clk_in(clk_114),

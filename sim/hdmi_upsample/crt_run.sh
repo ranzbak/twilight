@@ -223,11 +223,15 @@ fail=0
 pass() { echo "  pass  $1"; }
 bad()  { echo "  FAIL  $1"; fail=1; }
 diffs() { grep -E '^frame [0-9]+: [0-9]+ pixels differ' $I/$1.log; }
-# HD frames $2..$3 of leg $1: each >= 730 HD lines (past the HD vsync) with
-# exactly one vsync; prints the lengths, fails otherwise
+# HD frames $2..$3 of leg $1: each >= 730 HD lines, and exactly one vsync per
+# frame as the bench attributes it ("vsync FAIL", tb_crt_frame.v): a frame cut
+# before its vsync line (VPOS moves; the CEA front porch of 5 since 2026-12-17)
+# gets it on the next frame's first lines, so the raw count per frame ("hd
+# frame N: L lines, V vsync") reads 0 then 2 there; prints the lengths
 hdframes() {
 	awk -v a=$2 -v b=$3 '/^hd frame / { n = $3 + 0; if (n >= a && n <= b) {
-		l = $4 + 0; v = $6 + 0; s = s " " l; if (l < 730 || v != 1) bad = 1 } }
+		l = $4 + 0; s = s " " l; if (l < 730) bad = 1 } }
+		/^vsync FAIL/ { bad = 1 }
 		END { printf "HD lines per frame %d..%d:%s\n", a, b, s; exit bad }' $I/$1.log
 }
 # how many of HD frames $2..$3 of leg $1 differ in length (by more than one

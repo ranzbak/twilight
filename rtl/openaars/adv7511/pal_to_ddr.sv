@@ -284,8 +284,9 @@ module pal_to_ddr #(
   logic r_ring16 = 1'b0;
   // Line buffer upsampler, clk_114 in, clk_148 out (offsets: 'hd0 50 Hz, 'h80 60 Hz,
   // less DE_X: the pin DE is the generator's window since 2026-10-27, DE_X pixels
-  // left of the old regenerated one, and the picture stays where it was on screen)
-  localparam DE_X = 60;
+  // left of the old regenerated one, and the picture stays where it was on screen;
+  // 61 since the CEA lines of 2026-12-17 start the window one pixel earlier after hsync)
+  localparam DE_X = 61;
   // RTG 1:1 (pal_to_hd_upsample.sv "RTG 1:1"; calibrated by scaler_run.sh's
   // rtg* legs): the read offset that puts an RTG line's first pixel at HD
   // x 0 of the window, per path (less CRT_LAT and DE_X like the chipset
