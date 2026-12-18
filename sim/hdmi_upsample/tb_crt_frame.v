@@ -304,8 +304,20 @@ initial begin
 	                     rt_ht, rt_vt, rt_cpp, rt_w, rt_va, rt_vbp, (rt_cpp == 1) ? "CLUT" : "16-bit");
 end
 integer rt_c = 0, rt_v = 0;   // clk_114 in the line, line in the frame
+// +swrtg=N: the PAL picture until field N, then the RTG source with
+// i_rtg_enable (the board's Workbench -> RTG mode switch)
+integer swrtg = -1;
+initial if (!$value$plusargs("swrtg=%d", swrtg)) swrtg = -1;
+// +rtg is a prefix match, so +rtghs=... sets it too: off until the switch
+initial #1 if (swrtg >= 0) rtg = 0;
 always @(posedge clk_114) begin
-	if (rt_c == rt_ht * rt_cpp - 1) begin
+	if (swrtg >= 0 && !rtgsrc && field_no == swrtg) begin
+		rtgsrc <= 1'b1;
+		rtg    <= 1'b1;
+		rt_c   <= 0;
+		rt_v   <= 0;
+		$display("swrtg: RTG source and enable on at field %0d, %0t", field_no, $time);
+	end else if (rt_c == rt_ht * rt_cpp - 1) begin
 		rt_c <= 0;
 		rt_v <= (rt_v == rt_vt - 1) ? 0 : rt_v + 1;
 	end else rt_c <= rt_c + 1;

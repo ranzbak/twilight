@@ -330,6 +330,18 @@ assign w_vp_x     = w_vp_zero ? r_pal_vneg_in : (w_vp_lvl && !r_vp_lvl);
 assign w_vp_realf = r_pal_vneg_in && r_vp_real;
 assign w_vp_wr_reset = w_vp_realf || r_vp_fire;
 
+// A mode change (RTG on / off, 15 <-> 31 kHz) jumps (Paul 2026-12-18, Q6):
+// the window rules would still use the old field length (PAL -> RTG 720p:
+// 314-line HD frames, then a 9-line-a-frame glide, ~15 frames the monitor
+// drops), so the next fields restart at the real negedge, no rules, as at
+// power-up (r_vp_seen 0, r_vp_vlast 0), and VPOS / RTG_VB move from there.
+logic r_vp_rtgd = 1'b0, r_vp_dbld = 1'b0;
+wire  w_vp_mchg = (i_rtg != r_vp_rtgd) || (r_vp_dbl != r_vp_dbld);
+always_ff @(posedge clk_in) begin
+  r_vp_rtgd <= i_rtg;
+  r_vp_dbld <= r_vp_dbl;
+end
+
 // Measure: where the input is (hsyncs since the real negedge, clk_in since
 // the hsync), and at each real negedge the last two fields
 always_ff @(posedge clk_in) begin
@@ -346,6 +358,7 @@ always_ff @(posedge clk_in) begin
     r_vp_p1   <= r_vp_p0;
     if (r_vp_seen != 2'd3) r_vp_seen <= r_vp_seen + 2'd1;
   end
+  if (w_vp_mchg) r_vp_seen <= 2'd0;
 end
 
 // Decide: the decision inputs, taken at each input hsync; the window, the
@@ -398,6 +411,10 @@ always_ff @(posedge clk_in) begin
   if (w_vp_realf || r_vp_fire) begin
     r_vp_pend  <= 1'b0;
     r_vp_vlast <= r_vp_fire;
+  end
+  if (w_vp_mchg) begin
+    r_vp_pend  <= 1'b0;
+    r_vp_vlast <= 1'b0;
   end
   if (r_vp_fire) r_vp_tgl <= ~r_vp_tgl;
 end
