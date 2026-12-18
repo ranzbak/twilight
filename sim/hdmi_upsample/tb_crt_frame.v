@@ -47,6 +47,16 @@
 //   +rtgvbp=N    lines from the end of vsync to the first active line
 //                (default: the frame's rest after the active lines, 12
 //                front porch, 5 vsync -- Picasso96 vertical sync position 12)
+//   +rtgcpp=N    clk_114 per RTG pixel (default 2, +rtg720c 1; 1 is the
+//                CLUT timing, any other N the 16-bit one: the pixel on RGB
+//                in clocks S .. S + N - 1)
+//   +rtghs=N +rtgha0=N   hsync pixels 0..N-1 (default 64), the first active
+//                pixel (default 128)
+//   +rtgvs=N +rtgfp=N    vsync lines (default 5), front porch lines from the
+//                picture to vsync (default 12; sets the +rtgvbp default)
+//   +rtgimg=F    the RTG picture from F (hex RRGGBB, +rtgw x +rtgh words,
+//                line-major; nat_model.py pattern writes them) in place of
+//                the coded pixel below
 //   +hoffrtg=N +voffrtg=N   the RTG picture's Video Pos pair (default 0)
 //   +hoff=N +voff=N   the OSD Video Pos offsets of the new path (8 bit,
 //                signed, -128..127; default 0, the reference path keeps 0)
@@ -270,11 +280,21 @@ wire [26:0] src_pal = (srcdelay > 0) ? sd_line[sd_rp] : src_now;
 // ---- RTG source (+rtg720, +rtg720c; see the header) ----
 reg     rtgsrc = 0;
 integer rt_cpp = 2, rt_ht = 1504, rt_vt = 754, rt_w = 1280, rt_va = 720, rt_vbp = 24;
-localparam RT_VS = 5, RT_HS = 64, RT_HA0 = 128;
-localparam RT_FP = 12;   // lines from the picture to vsync: Picasso96 vert. sync position
+integer RT_VS = 5, RT_HS = 64, RT_HA0 = 128;
+integer RT_FP = 12;   // lines from the picture to vsync: Picasso96 vert. sync position
+reg [23:0] rt_img [0:(1 << 21) - 1];   // +rtgimg: up to 2M pixels
+reg [8*300-1:0] rt_imgfn;
+reg        rt_useimg = 0;
 initial begin
 	rtgsrc = $test$plusargs("rtg720");
 	if ($test$plusargs("rtg720c")) rt_cpp = 1;
+	if ($value$plusargs("rtgcpp=%d", rt_cpp)) ;
+	if ($value$plusargs("rtghs=%d", RT_HS)) ;
+	if ($value$plusargs("rtgha0=%d", RT_HA0)) ;
+	if ($value$plusargs("rtgvs=%d", RT_VS)) ;
+	if ($value$plusargs("rtgfp=%d", RT_FP)) ;
+	rt_useimg = $value$plusargs("rtgimg=%s", rt_imgfn);
+	if (rt_useimg) $readmemh(rt_imgfn, rt_img);
 	if (!$value$plusargs("rtght=%d", rt_ht)) rt_ht = (rt_cpp == 1) ? 2496 : 1504;
 	if (!$value$plusargs("rtgvt=%d", rt_vt)) rt_vt = (rt_cpp == 1) ? 757 : 754;
 	if (!$value$plusargs("rtgw=%d", rt_w)) rt_w = 1280;
@@ -298,12 +318,12 @@ always @* begin
 	rt_q   = rt_c - RT_HA0 * rt_cpp;    // clk_114 since the line's first strobe
 	// the pixel on RGB this clock (see the header), -1 none
 	if (rt_cpp == 1) rt_p = rt_q - 2;                                     // CLUT: S + 2
-	else             rt_p = (rt_q >= 1 && rt_q < rt_w * 2) ? rt_q / 2 : -1;   // 16-bit: S, S + 1
+	else             rt_p = (rt_q >= 1 && rt_q < rt_w * rt_cpp) ? rt_q / rt_cpp : -1;   // 16-bit: S .. S + cpp - 1
 	rt_hs  = (rt_c < RT_HS * rt_cpp);
 	rt_vs  = (rt_v < RT_VS);
 	rt_stb = (rt_y >= 0 && rt_y < rt_va && rt_q >= 0 && rt_q < rt_w * rt_cpp && rt_q % rt_cpp == 0);
-	rt_rgb = (rt_y >= 0 && rt_y < rt_va && rt_p >= 0 && rt_p < rt_w) ?
-	         24'h800000 | (rt_y[9:0] << 11) | rt_p[10:0] : 24'h0;
+	rt_rgb = !(rt_y >= 0 && rt_y < rt_va && rt_p >= 0 && rt_p < rt_w) ? 24'h0 :
+	         rt_useimg ? rt_img[rt_y * rt_w + rt_p] : 24'h800000 | (rt_y[9:0] << 11) | rt_p[10:0];
 end
 wire [26:0] src = rtgsrc ? {rt_hs, rt_vs, 1'b0, rt_rgb} : src_pal;
 // the pixel strobe: VGA_PIXEL as minimig_virtual_top.v makes it.  RTG

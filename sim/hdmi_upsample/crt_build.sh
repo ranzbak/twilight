@@ -4,7 +4,7 @@
 # study's renders came out byte-identical either way), build/tb_crt_post_unit.vvp
 # (iverilog), build/tb_osd_video.vvp (iverilog) and build/amiga_frame.hex
 # (crt_mkframe.py), build/dither.hex (crt_mkdither.py), build/scaler_*.hex
-# (scaler/mkframes.py).
+# (scaler/mkframes.py), build/nat_*.hex (nat_model.py pattern).
 set -e
 cd "$(dirname "$0")"
 A=../../rtl/openaars/adv7511
@@ -14,6 +14,8 @@ mkdir -p build
 [ -f build/dither.hex ] || python3 crt_mkdither.py build > /dev/null
 # the scaler's test frames (scaler_run.sh: the study's native frame, PAL and NTSC)
 [ -f build/scaler_pal.hex ] || python3 scaler/mkframes.py build > /dev/null
+# the native scaler's cols pattern (scaler_run.sh natold*)
+for m in chip50 rtg640; do [ -f build/nat_$m.hex ] || python3 nat_model.py pattern $m build/nat_$m.hex; done
 iverilog -g2012 -o build/tb_crt_post_unit.vvp tb_crt_post_unit.v $A/crt_post.v
 # the same with all tables zero: what a board build that failed to load
 # the .mem files would have -- everything off must still be the picture

@@ -68,6 +68,18 @@
 #              the dim one at 2.5x, the study's pal_2p5_crt_lin2_L.png);
 #              50: PAL 2.5x, 60: NTSC 3x.  Writes the PNGs (scl_png.py) to
 #              build/scaler/png: RTL, model, the study's renders, sheets
+#   natmodel   the native-pixel scaler's model (findings/hdmi/
+#              native-scaler-plan.md S0; nat_model.py): its selftest (the
+#              vertical weights = crt_swrom.mem, the fixed point = the float
+#              study model), and nat_check.py on its own HD frames of the
+#              cols pattern -- chip50, chip60, rtg640 (960x720), rtg800
+#              (960x720), Sharp and Area: (a) energy per source column /
+#              line, (b) every one there, (c) monotonic at the right
+#              positions, (d) centred.  Pictures in $B/nat_*.png
+#   natold*    today's RTL on the same pattern must FAIL nat_check (the
+#              plan's S0 gate; S2 turns these into nat50s/nat50a/... that
+#              must pass): natold50 chipset PAL, Scaling sharp; natold640
+#              RTG 640x480 at 1097 x 517 pixels of 4 clk_114 (50 Hz)
 #
 # The golden frames (golden.sh check) are the other gate of every step.
 # Usage: scaler_run.sh [leg ...] (default: all).  Logs: build/scaler/.
@@ -113,10 +125,12 @@ for k in sharp:1000 area:2000 dim:1001 black:1002; do
 	ARGS[lin_${k%%:*}50]="$FP +cfg=${k##*:} +first=8 +frames=1 +out=$B/lin_${k%%:*}50"
 	ARGS[lin_${k%%:*}60]="$FN +cfg=${k##*:} +first=8 +frames=1 +out=$B/lin_${k%%:*}60"
 done
+ARGS[natold50]="+frame=build/nat_chip50.hex +cfg=1000 +first=8 +frames=1 +out=$B/natold50"
+ARGS[natold640]="+rtg720 +rtgw=640 +rtgh=480 +rtght=1097 +rtgvt=517 +rtgcpp=4 +rtgimg=build/nat_rtg640.hex +first=8 +frames=1 +out=$B/natold640"
 LIN="lin_sharp50 lin_area50 lin_dim50 lin_black50 lin_sharp60 lin_area60 lin_dim60"
 ALL="ring50 ring60 ringf60 ringlace ringdbl ringvm ringvp ring50_16 ring60_16 ringf60_16 ringlace_16 ringdbl_16 ringvm_16 ringvp_16"
 ALL="$ALL rat50 rat60 ratarea50 ratlace50 ratlace60 ratf60 ratvp50 ratvm50 ratvp60 ratvm60 ratrows tables unitlin $LIN"
-ALL="$ALL rtg720 rtg1024 rtg720c rtg768"
+ALL="$ALL rtg720 rtg1024 rtg720c rtg768 natmodel natold50 natold640"
 legs=("$@"); [ ${#legs[@]} -eq 0 ] && legs=($ALL)
 want() { local x; for x in "${legs[@]}"; do [ "$x" = "$1" ] && return 0; done; return 1; }
 want ratrows && { want rat50 || legs+=(rat50); want lr50 || legs+=(lr50); }
@@ -149,6 +163,21 @@ for l in "${legs[@]}"; do
 			|| bad "$l: not on the $path path: $(grep -E '^rtg path (8|9):' $B/$l.log | tr '\n' ' ')"
 		# the vsync check at the pins (tb_crt_frame.v): one 5-line pulse per HD frame
 		grep -q '^vsync FAIL' $B/$l.log && bad "$l: $(grep -c '^vsync FAIL' $B/$l.log) vsync faults, first: $(grep -m1 '^vsync FAIL' $B/$l.log)"
+		;;
+	natmodel)
+		m=$(python3 nat_model.py selftest | tail -1) && pass "$l: $m" || bad "$l: $m"
+		for md in chip50 chip60 rtg640 rtg800; do
+			for k in sharp area; do
+				python3 nat_model.py render $md $k cols $B/nat_${md}_$k.png
+				m=$(python3 nat_check.py $md $k $B/nat_${md}_$k.png) && pass "$l: $md $k: $(echo "$m" | tail -1 | sed "s/^ *//")" \
+					|| bad "$l: $md $k: $m"
+			done
+		done
+		;;
+	natold*)
+		md=chip50; [ $l = natold640 ] && md=rtg640
+		m=$(python3 nat_check.py $md sharp $B/${l}_8.hex) && bad "$l: today's RTL passes nat_check (S0 expects a failure): $m" \
+			|| pass "$l: today's RTL fails nat_check, as S0 expects: $(echo "$m" | tail -1 | cut -c1-160)"
 		;;
 	tables)
 		m=$(python3 scl_mkroms.py check) && pass "$l: $m" || bad "$l: $m"
