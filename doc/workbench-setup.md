@@ -66,6 +66,10 @@ repository (by Alastair M. Robinson, LGPL 2.1).
 1. Rename that monitor file (`PicassoIV`) to `Minimig`.
 1. Edit the icon's tool types: set `BOARDTYPE` to `minimig`.
 1. Copy `minimig.card` to `LIBS:Picasso96/`.
+1. Optionally, copy [amiga_sw/rtg/Picasso96Settings](../amiga_sw/rtg/Picasso96Settings)
+   to `DEVS:` (it replaces your own Picasso96 screen modes): Paul's screen
+   modes, tuned for the HDMI output of the current core (2026-12-18). The
+   modes marked "active" in Picasso96Mode are the tuned ones.
 1. Reboot, then run Picasso96Mode (Workbench → Prefs) to set up screen modes.
 
 **Add the MMU line.** With `68040.library` and `mmu.library` loaded, the MMU
@@ -99,7 +103,11 @@ this costs little. (The line's syntax follows MMULib's `MMU-Configuration`;
 not yet tried on the board.)
 
 **Screen modes.** The HDMI output limits which modes give a stable picture.
-These worked on Paul's display (enter them in Picasso96Mode):
+The quickest start is the settings file
+[amiga_sw/rtg/Picasso96Settings](../amiga_sw/rtg/Picasso96Settings) (see the
+install steps above): it holds the modes that work best with the current
+code. The tables below are older notes. These worked on Paul's display
+(enter them in Picasso96Mode):
 
 | Resolution | Depth   | Width | Height | Clock | il  | ds  | or   | Framesize | BorderSize | pos | syncsize | syncpol | freq  |
 | ---------- | ------- | ----- | ------ | ----- | --- | --- | ---- | --------- | ---------- | --- | -------- | ------- | ----- |
