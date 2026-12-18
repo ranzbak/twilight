@@ -304,7 +304,7 @@ Machine-load rules for every stage:
   same in gamma; today_chip50_sharp.png (rat50) and today_rtg640_sharp.png
   (today's RTL on the same desktop).
 
-### S1: writer, packing, measurement (pal_to_hd_upsample.sv)
+### S1: writer, packing, measurement (pal_to_hd_upsample.sv) -- done 2026-12-18 (with S2, one commit)
 - **Replace:**
   - the time-path step (:235-286, r_line_count, the divider, DIV50/60,
     PAL_HD_H_RES*) with the chipset 1-in-4 strobe;
@@ -322,7 +322,7 @@ Machine-load rules for every stage:
     gives 4 equal samples).
   - W/H/top/N/T are right, W never saturates, and the stride is right.
 
-### S2: reader + 2-D linear blend, constant geometry
+### S2: reader + 2-D linear blend, constant geometry -- done 2026-12-18 (with S1)
 - Reader 2.4, crt_post 2.5. Geometry registers come from constants:
   - chipset 15k: dx = 1.5, CX, and today's dy/YB/VB/TPH;
   - RTG: dx = dy = 1, centred by the measured W/top, VB still RTG_VB*.
@@ -349,6 +349,72 @@ Machine-load rules for every stage:
   - tables is extended: the run-time kernel 0/1 weights equal SWROM's for
     2.5x/3x, bit for bit.
 - rtg768 and other non-720 RTG modes are knowingly wrong until S3.
+- **Added gate (Paul 2026-12-18): the chipset fills the height.** The whole
+  window, overscan included, covers HD rows 0..719, no letterbox: PAL lines
+  24..311 at 2.5 rows a line, NTSC 22..261 at 3, every line its full share
+  (the last one no longer cut by a row). Black rows only where the Amiga
+  blanks. Bench: scaler_run.sh rat50 / rat60 window check (scl_check.py
+  window: row 0's centre in line 24 / 22, row 719's in 311 / 261, the frame
+  lit from its first lit line to row 719).
+
+#### S1 + S2 as done (2026-12-18)
+- **Writer** (pal_to_hd_upsample.sv "The writer"): chipset sample when
+  r_ph == CHIP_PH (phase reset at the hsync), RTG sample per i_pix_stb
+  (RTG_STB_LAT 1); pairs into bram_tdp 48 x 16k; stride code r_ws from
+  the last frame's W (> 1024: 1024 words, > 512: 512, else 256); per frame
+  W, top (from the restart's line 0, see deviations), H; the count cleared
+  at every line end (A2). RTG rows come from the measured top (A3): rtg720
+  measures top 11 against the restart in steady state.
+- **Reader** (pal_to_hd_upsample.sv E0..E5): lo in Q14.24, hweights as
+  nat_model (two 25x20 products, G per path and kernel as constants), two
+  port-B reads per HD px, a 2-word window per line, self-healing prefetch;
+  HPOS holds or double-steps the accumulator for |HPOS| pixels. Vertical
+  as before (SWROM phase buckets). RTG: dx = dy = 1, x0 = (1280 - W) / 2,
+  rows from the measured top, black outside W x H.
+- **Geometry constants.** PAL dx 20/13, NTSC 14/9; row 0's centre at line
+  24.2 / 22.1667 (full height, RATIO_YB50 -1.7279, RATIO_YB60 -2.7608 lines;
+  RATIO_VB50/60 -14: ring lag 2..14 / 3..13 lines). X: XP50 198, XP60 196
+  (pal_to_ddr), calibrated so rtg720 is 1:1 at x 0; C050/C060 put the
+  chipset's DIW centre at HD x 639.5.
+- **crt_post** (2.5): three SDEC copies per channel, H1..H4 horizontal
+  (4 multiplies per channel), then the vertical L2..L5 as before; latency 15
+  pixels. Bloom gated by the beam kernel. WROM, the gamma blend (B/C),
+  i_phase / i_lin / i_scan / i_vblend / i_wwe removed.
+- **Deleted:** the time path (line counter, divider, DIV/H_RES/OFFSET),
+  the line-rate reader and ring of 8, i_ring16, r_wend/r_wres and r_rend*,
+  r_rd_off/r_win_end, o_line_phase / o_line_hires, the RTG 1:1 special
+  path (RTG_1TO1*, RTG_BASE, DE_X), the reset port; in pal_to_ddr
+  r_ratio/r_ring16/CRT_LAT/LIN_LAT, CRT_WROM_FILE.
+- **Deviations.**
+  - No run-time vertical weights and no "tables extended" (SWROM stays,
+    2048 x 36): with constant geometry the weights are SWROM's; S3 brings
+    the run-time Gy.
+  - Chipset 31 kHz has no geometry yet (it is shown with the 15 kHz
+    constants, knowingly wrong until S4, like rtg768 until S3); crt_run.sh's
+    vposdbl retired until then.
+  - The measured top counts from the restart's line 0, not the real vsync
+    (the restart is VB lines before vsync and fixed per path, so the same
+    thing for S2's constant geometry; S3's sequencer takes top_rel as is).
+    T is not measured yet (S3, with TPH = K/T).
+  - The separate wr50/wr60/wrlace/wr31 write-log legs became: chipset
+    writes proven end to end by nat50s/nat60s/nat50a/nat60a (RTL = model,
+    max difference 0 codes), RTG writes by tb_crt_frame's coded-pixel write
+    check (every pixel once, in order, at its word: rtg720, rtg1024,
+    rtg720c, wrrtgvs, 0 bad) and the per-frame "wr frame" W x H.
+  - crt_run.sh and run.sh were re-baselined here, not in S5 (all three
+    suites pass at S2): see the commit and the scripts' "Retired in S2".
+  - The bench's reference path (ref/, 662cd10) stays in tb_crt_frame for
+    its pic/sig records but no leg compares pictures with it any more.
+  - The chipset is always on the exact-ratio path now, so OSD config 0
+    also glides from the real vsync to RATIO_VB at start-up (5 input lines
+    a frame: HD frames 3..5 of 762/762/7xx lines, as Scaling Sharp did
+    before). crt_run.sh measures still pictures in frame 6 and the VPOS
+    legs from frame 9.
+  - Re-baselined numbers (crt_run.sh): beammetric lowres cv at 2.6 HD px
+    per lores pixel with the linear-light box: sharp 23.4 (was 26.8),
+    medium 13.8 (15.8), soft 3.4 (4.0), sharp + bloom low 13.0 (14.9), the
+    same tolerances; bloom high's border light x1.061 (was x1.043; bound
+    +-6 % -> +-7 %).
 
 ### S3: sequencer (run-time geometry)
 - 2.3 in full: band clamp, square fit, centring, VB/L, TPH = K/T, G/Gy. RTG
@@ -389,17 +455,15 @@ Machine-load rules for every stage:
   vertical of the former line-rate legs. Then check that hd records are
   unchanged where the leg was already exact-ratio (none in golden today; all
   use Scaling 0).
-- **crt_run.sh.**
-  - Delete bypass15/31/60, gate31, ripple, dim, lace (the line-phase legs of
-    the gamma path; the linear beam is lin_dim/lin_black).
-  - Re-baseline vposp/m (the 2.40 line-rate metric becomes 2.5/3), beammetric
-    numbers, osd2off (golden p50) and mask* light.
-  - Keep as is: unit (minus the WROM parts), osd*, hpos* (the move is still
-    pixel for pixel), rtg, beam_*, beamalign, vposchg/glide, nosync, osd2*.
-- **run.sh.** tb_upsample_stale.v drives the old ports. Delete its upsampler
-  legs (stale content is now covered by the nat legs' black-outside checks
-  and rtgsw); keep the genlock leg.
+- **crt_run.sh, run.sh.** Done in S2 (see S1 + S2 as done). Left for here:
+  osd2off's golden p50 check (back on once the golden set is re-recorded),
+  vposdbl (S4).
 - **Firmware.** ui_tabs.c:415 v_scaling (Q4) and config.c:628 mapping.
+- **Edges: CRT / Full** (section 8, side blackout): two sample constants
+  (CRT: 1408 samples centred on DIW lowres 129..448's centre; Full: the
+  whole line) compared in the reader where it blacks taps outside [0, W)
+  (pal_to_hd_upsample.sv, r_tv1, marked), chipset only; the OSD item and
+  its config bit.
 - **Docs.** Module headers. findings/scaler/plan.md and
   borders-aspect-plan.md marked superseded where this plan replaces them.
   README: RTG modes must be ~50/60 Hz frames; any resolution then fills the
@@ -490,4 +554,6 @@ Timing:
 - Q3: (a), document "use Area for superhires".
 - Q5: keep RTG Video Pos as a small nudge on top of the centring, default 0/0 (for odd monitors).
 - Q4: drop "line rate"; an old saved value reads as Sharp.
+- Full height (2026-12-18, a gate of S1 + S2): the chipset picture fills the HD height with picture + overscan, no letterbox. PAL: the whole 288-line window (lines 24..311) covers rows 0..719 at 2.5 rows a line; NTSC lines 22..261 at 3. No black rows top or bottom except what the Amiga blanks; the last line (PAL 311 / NTSC 261) not cut by a row. Horizontal stays as planned (true PAR, pillarbox; Fill in S5).
+- Side blackout (2026-12-18, for S5): a CRT never showed the far left and right of the line, and some demos have garbage bars there. Black out source samples outside a centred horizontal window, chipset only (RTG has a real DE). Default "CRT": 352 lores pixels (1408 samples) wide, centred on the standard window's centre (DIW lowres 129..448); OSD item "Edges: CRT / Full" (Full = the whole line). Two run-time sample constants compared in the reader, black outside; vertical is not cropped.
 - Q8: yes, scandoubler always off for HDMI on openaars (S4). Paul asked what the boot-time scandoubler choice (F1/F2 = on, fw/ctrl/main.c:271-282) would do: on openaars nothing for HDMI; the bit stays saved for the other boards.

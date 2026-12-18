@@ -8,6 +8,9 @@
                      superhires samples), rtg*: +rtgimg= (W x H pixels)
   nat_model.py render MODE KERNEL SRC OUT.png   the model's HD frame of SRC
                      (cols: the pattern; a .hex in the bench's format)
+  nat_model.py compare MODE KERNEL SRC RTL.hex [TOL]   a tb_crt_frame
+                     dump of SRC (the RTL's HD frame) against the model's:
+                     every pixel and channel within +-TOL codes (default 1)
   nat_model.py selftest               the vertical weights = crt_swrom.mem's
                      (scl_mkroms.qweights) at 2.5x / 3x, the fixed-point
                      model = the float study model (scaler/scale.py, linear
@@ -31,13 +34,14 @@ HD pixel 0's centre, dy lines per HD row, yc0 = the line position of HD row
 0's centre.  Chipset: Paul's true PAR (2.6 HD px per lowres pixel PAL, dx
 20/13; 2.571 NTSC, dx 14/9), the standard window DIW lowres 129..448
 (samples 516..1795) centred at HD x 640; vertically today's steps and line
-phases (2/5, 1/3; crt_swrom.mem) with picture row 0's centre at line 23.8 /
-21.8333, the study's geometry: lines 24..311 / 22..261 fill the rows, one
-HD row low.  Today's RTL has that centre at frame line 0, but the picture
-starts at frame line 15 (PAL_VT_TOP): it shows lines 29.6.. / 26.67.., 15
-rows high, the last 16 rows black.  The model moves it up by whole lines
-(6 / 5), so the line phases stay today's.  RTG: square pixels, the
-fit max(W/1280, H/720), centred.
+phases (2/5, 1/3; crt_swrom.mem) with the whole window, lines 24..311 /
+22..261 (overscan included), on HD rows 0..719: row 0's centre at line
+24.2 / 22.1667, every window line its full 2.5 / 3 rows, no black rows
+(Paul 2026-12-18).  The study's geometry sat one HD row lower (23.8 /
+21.8333, the last line cut by a row) -- the same line phases, one row on.
+The S0 RTL had the study's centre at frame line 0, but the picture starts
+at frame line 15 (PAL_VT_TOP): it showed lines 29.6.. / 26.67.., the last
+16 rows black.  RTG: square pixels, the fit max(W/1280, H/720), centred.
 
 Arithmetic (2.4-2.5), the definition the RTL is to match:
   horizontal  positions Q24 samples (Q16 leaves faint seams: see below):
@@ -90,12 +94,11 @@ def mode(name):
     if name in ('chip50', 'chip60'):
         ntsc = name == 'chip60'
         m = dict(chip=True, W=1816, H=312, dx=F(14, 9) if ntsc else F(20, 13),
-                 dy=F(1, 3) if ntsc else F(2, 5), yc0=F(131, 6) if ntsc else F(119, 5),
+                 dy=F(1, 3) if ntsc else F(2, 5), yc0=F(133, 6) if ntsc else F(121, 5),
                  px=4, x0=516, npx=320, res=(1, 2, 4), top=22 if ntsc else 24,
                  pich=240 if ntsc else 288, lines=(22, 261) if ntsc else (26, 311),
-                 # lines: the pattern's; the window's first lines are Agnus' blank
-                 # (PAL), its last loses an HD row (row 0's centre one row low)
-                 centre=(640, 361),          # the study's vertical: one row low
+                 # lines: the pattern's; the window's first lines are Agnus' blank (PAL)
+                 centre=(640, 360),
                  yb=20, pb=8)                # today's y and crt_swrom.mem phase
         m['c0'] = m['x0'] + F(m['npx'] * m['px'], 2) - F(1279, 2) * m['dx']
         return m
@@ -311,6 +314,17 @@ if __name__ == '__main__':
         from PIL import Image
         m = mode(sys.argv[2])
         Image.fromarray(render(source(m, sys.argv[4]), m, sys.argv[3])).save(sys.argv[5])
+    elif cmd == 'compare':
+        m = mode(sys.argv[2])
+        want = render(source(m, sys.argv[4]), m, sys.argv[3]).astype(int)
+        got = load_hex(sys.argv[5], OH, OW).astype(int)
+        tol = int(sys.argv[6]) if len(sys.argv) > 6 else 1
+        d = np.abs(got - want)
+        bad = np.argwhere(d.max(2) > tol)
+        print('%s %s: max difference %d code(s), %d pixel(s) over %d%s' % (sys.argv[2], sys.argv[3], d.max(), len(bad), tol,
+              '' if not len(bad) else ', first at row %d col %d: RTL %s model %s'
+              % (bad[0][0], bad[0][1], got[tuple(bad[0])].tolist(), want[tuple(bad[0])].tolist())))
+        sys.exit(0 if not len(bad) else 1)
     elif cmd == 'selftest':
         sys.exit(0 if selftest() else 1)
     elif cmd == 'pngs':

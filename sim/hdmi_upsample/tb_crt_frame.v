@@ -347,8 +347,7 @@ wire [23:0] src_rgb = src[23:0];
 // ---- the two HDMI paths ----
 wire n_clk, n_de, n_vs, n_hs, r_clk, r_de, r_vs, r_hs;
 wire [11:0] n_d, r_d;
-pal_to_ddr #(.CRT_WROM_FILE("../../rtl/openaars/adv7511/crt_wrom.mem"),
-             .CRT_LUT_FILE("../../rtl/openaars/adv7511/crt_lut.mem"),
+pal_to_ddr #(.CRT_LUT_FILE("../../rtl/openaars/adv7511/crt_lut.mem"),
              .CRT_BLOOM_FILE("../../rtl/openaars/adv7511/crt_bloom.mem"),
              .CRT_HDEC_FILE("../../rtl/openaars/adv7511/crt_hdec.mem"),
              .CRT_HENC_FILE("../../rtl/openaars/adv7511/crt_henc.mem"),
@@ -389,7 +388,7 @@ initial begin
 end
 
 // the line buffers start black (a real BRAM powers up 0 too)
-initial for (i = 0; i < 32768; i = i + 1) dut.myupsample.upsample_blk_ram.mem[i] = 0;
+initial for (i = 0; i < 16384; i = i + 1) dut.myupsample.upsample_blk_ram.mem[i] = 0;
 initial for (i = 0; i < 16384; i = i + 1) begin
 	ref0.my50hzupsample.upsample_blk_ram.mem[i] = 0;
 	ref0.my60hzupsample.upsample_blk_ram.mem[i] = 0;
@@ -589,13 +588,13 @@ always @(posedge clk_148) begin
 	if (dut.w_m_lstart) begin
 		if (dump) begin
 			if (fdp == 0) begin $sformat(fname, "%0s_phase.txt", out); fdp = $fopen(fname, "w"); end
-			$fwrite(fdp, "%0d %0d %0d %0d %0d %0d %0d %0d %0d\n", fno_n, hdl, dut.w_m_phase, dut.w_m_lhires,
-			        dut.w_m_vphase, dut.r_ratio, $signed(dut.myupsample.r_yl), rg_vc[dut.myupsample.r_rslot],
-			        rg_vc[dut.myupsample.w_r16_o ? dut.myupsample.r_rslot + 4'd1 : {1'b0, dut.myupsample.r_rslot[2:0] + 3'd1}]);
+			$fwrite(fdp, "%0d %0d %0d %0d %0d %0d %0d %0d %0d\n", fno_n, hdl, 0, 0,
+			        dut.w_m_vphase, 1, $signed(dut.myupsample.r_yl), rg_vc[dut.myupsample.r_bcur[13:8]],
+			        rg_vc[dut.myupsample.r_bnxt[13:8]]);
 		end
 		// the RTG source: the path this HD frame shows it on (mid-frame)
 		if (rtgsrc && hdl == 360)
-			$display("rtg path %0d: %0s", hdfno, dut.myupsample.r_rtg_o ? "1:1" : "time");
+			$display("rtg path %0d: %0s", hdfno, dut.myupsample.r_rtg_o ? "rtg" : "chip");
 		hdl = hdl + 1;
 	end
 	if (nosync >= 0 && fno_n >= nosync) ns_on <= 1'b1;
@@ -640,14 +639,6 @@ always @(posedge clk_148) begin
 end
 always @(posedge clk_148) ck_fend <= dut.w_crt_fend;   // the latch takes effect the clock after w_crt_fend
 
-// where the upsampler takes the line's resolution sample (hpos), once
-integer shown = 0;
-always @(posedge clk_114)
-	if (shown == 0 && dut.myupsample.r_wcnt == 11'd512 && vcnt == 9'd100 && !dbl) begin
-		$display("resolution sample at hpos %0d (line %0d)", hpos, vcnt);
-		shown = 1;
-	end
-
 // ---- the horizontal beam filter (crt_beamh.v, clk_114) ----
 // its frame latch: {on, bloom, width}, logged (once per latch, when it
 // changed) with the input line it moved in
@@ -683,69 +674,65 @@ always @(posedge clk_114) if (sdf != 0) begin
 		$fwrite(sdf, "%0d %0d %06x\n", vcnt, hcnt[12:2], dut.my_beamh.f_rgb);
 end
 
-// ---- the line-buffer ring (findings/scaler/plan.md step 3) ----
+// ---- the line ring (findings/hdmi/native-scaler-plan.md 2.1) ----
 // Bench-side bookkeeping of what the upsampler's write side puts where:
-// every time it starts a new input line (its buffer toggle), the slot the
-// line goes to gets the line's number (lines started since power-up) and
-// its source line.  Per HD line the read side's two slots (o_hd_*:
-// r_rslot; o_hd_next: the one after it) are looked up, and while the HD
-// line is active (DE) every clk_148 checks
-//   rd-wr        neither slot is the one the write side is writing
-//                (r_addra's slot, while it writes): the reader never reads
-//                a line slot the writer is writing
-//   overwritten  neither slot got a new line since the HD line started
-// and, in the exact-ratio mode (step 4), per HD line
-//   wrongline    the cur slot holds the line the stepping asks for: the
-//                restart's first line + floor(y)
-// All three over the active HD lines whose cur line is of this frame --
-// line-rate mode: from the frame's first line on (the top HD lines show
-// buffers written before the restart, by design; at NTSC and 31 kHz the
-// write side's vsync lines are still running on through those buffers
-// then -- today's behaviour, in the golden frames -- "top" counts those
-// reads); exact-ratio mode: a >= 0.  Printed per HD frame: "ring N: L
-// lines, lag A..B, rd-wr R, overwritten O, wrongline W, ratio X (top T),
-// time lag C..D", lag = the line being written minus the cur line at the
-// line's first read, time lag the same in lines of time (the write side's
-// position inside its line counted) at the first read (C, >= 2: the next
-// line is complete) and at the last (D, < 16: cur not yet overwritten).
-integer rg_line [0:15];            // number of the line in each slot
-integer rg_vc [0:15];              // and its source line (vcnt)
+// every time it starts a new input line (its line-end toggle), the line's
+// stride (keyed by its address / 256) gets the line's number (lines started
+// since power-up) and its source line.  Per HD line the read side's two
+// lines (o_cur: r_bcur, o_nxt: r_bnxt) are looked up, and while the HD line
+// is active (DE) every clk_148 checks
+//   rd-wr        neither stride is the one the write side is writing
+//                (r_addra's, while it writes): the reader never reads a
+//                line the writer is writing
+//   overwritten  neither stride got a new line since the HD line started
+// and per HD line
+//   wrongline    the cur stride holds the line the stepping asks for: the
+//                restart's first line + floor(y) (+ RTG's first line)
+// All three over the active HD lines whose cur line the picture shows (a >=
+// 0; RTG a < H).  Printed per HD frame: "ring N: L lines, lag A..B, rd-wr R,
+// overwritten O, wrongline W, ratio 1 (top 0), time lag C..D", lag = the
+// line being written minus the cur line at the line's first read, time lag
+// the same in lines of time (the write side's position inside its line
+// counted) at the first read (C, >= 2: the next line is complete) and at
+// the last (D, < D_ring: cur not yet overwritten).
+integer rg_line [0:63];            // number of the line in each stride
+integer rg_vc [0:63];              // and its source line (vcnt)
 integer rg_gl = 0;                 // lines started so far
 integer rg_first = 0;              // the first line after the last write-side restart
 reg     rg_tq = 1'b0;
 realtime rg_tt = 0, rg_tl = 64000;   // the last toggle's time, the line time (ns)
 reg     rg_wpend = 1'b0;
-initial for (i = 0; i < 16; i = i + 1) begin rg_line[i] = -1000; rg_vc[i] = -1; end
+initial for (i = 0; i < 64; i = i + 1) begin rg_line[i] = -1000; rg_vc[i] = -1; end
 always @(posedge clk_114) begin
 	if (dut.myupsample.w_vp_wr_reset) rg_wpend = 1'b1;
-	// the toggle flipped at the last edge: r_wslot names the new line's slot
-	if (dut.myupsample.s_next_buf[0] != rg_tq) begin
-		if ($realtime - rg_tt > 60000 && $realtime - rg_tt < 68000) rg_tl = $realtime - rg_tt;
+	// the toggle flipped at the last edge: r_wbase names the new line's stride
+	if (dut.myupsample.r_nb_tgl != rg_tq) begin
+		if ($realtime - rg_tt > 10000 && $realtime - rg_tt < 100000) rg_tl = $realtime - rg_tt;
 		rg_tt = $realtime;
-		rg_line[dut.myupsample.r_wslot] = rg_gl;
-		rg_vc[dut.myupsample.r_wslot] = vcnt;
+		rg_line[dut.myupsample.r_wbase[13:8]] = rg_gl;
+		rg_vc[dut.myupsample.r_wbase[13:8]] = vcnt;
 		if (rg_wpend) begin rg_first = rg_gl; rg_wpend = 1'b0; end
 		rg_gl = rg_gl + 1;
 	end
-	rg_tq <= dut.myupsample.s_next_buf[0];
+	rg_tq <= dut.myupsample.r_nb_tgl;
 end
-wire       rg_ratio = dut.myupsample.w_rat_o;
-wire       rg_r16   = dut.myupsample.w_r16_o;
-reg  [3:0] rg_cs = 0, rg_ns = 0;
-integer    rg_cl = 0, rg_nl = 0, rg_a = 0;
+wire [13:0] rg_wmask = ~((14'd256 << dut.myupsample.r_ws) - 14'd1);   // the write address's stride bits
+reg  [5:0] rg_cs = 0, rg_ns = 0;
+integer    rg_cl = 0, rg_nl = 0, rg_a = 0, rg_lc = 0;
 reg        rg_act = 1'b0, rg_cnt = 1'b0;
 real       rg_f, rg_fmin = 99, rg_fmax = -99, rg_flast = 0;   // the lag in time, at the line's first and last read
 integer    rg_rw = 0, rg_rwt = 0, rg_ow = 0, rg_wl = 0, rg_lmin = 99, rg_lmax = -99, rg_lines = 0, rg_lag;
 always @(posedge clk_148) begin
 	if (dut.myupsample.r_line_start) begin
-		// r_rslot moved at the last edge
-		rg_cs = dut.myupsample.r_rslot;
-		rg_ns = (rg_r16 || rg_ratio) ? rg_cs + 4'd1 : {1'b0, rg_cs[2:0] + 3'd1};
+		// r_bcur / r_bnxt moved at the last edge
+		rg_cs = dut.myupsample.r_bcur[13:8];
+		rg_ns = dut.myupsample.r_bnxt[13:8];
 		rg_cl = rg_line[rg_cs]; rg_nl = rg_line[rg_ns];
-		rg_a  = $signed(dut.myupsample.r_yl[29:20]);
+		rg_a  = $signed(dut.myupsample.r_yl[31:20]);
+		rg_lc = rg_a + (dut.myupsample.r_rtg_o ? dut.myupsample.r_top_o : 0);
 		rg_act = 1'b0;
-		rg_cnt = rg_ratio ? (rg_a >= 0) : (!rg_wpend && rg_cl >= rg_first);
-		if (rg_ratio && rg_a >= 0 && hdl < 720 && rg_cl != rg_first + rg_a) begin
+		rg_cnt = dut.myupsample.r_rowc;
+		if (rg_cnt && hdl < 750 && rg_cl != rg_first + rg_lc) begin
 			rg_wl = rg_wl + 1;
 			if (rg_wl <= 5) $display("ring wrongline: frame %0d line %0d a %0d holds line %0d (first %0d)", fno_n, hdl, rg_a, rg_cl, rg_first);
 		end
@@ -763,33 +750,65 @@ always @(posedge clk_148) begin
 				if ($test$plusargs("ringdbg") && rg_lag > 4) $display("ringdbg frame %0d line %0d lag %0d cl %0d first %0d gl %0d vcnt %0d", fno_n, hdl, rg_lag, rg_cl, rg_first, rg_gl, vcnt);
 			end
 		end
-		if (dut.myupsample.r_wea && (dut.myupsample.r_addra[14:11] == rg_cs || dut.myupsample.r_addra[14:11] == rg_ns)) begin
+		if (dut.myupsample.r_wea && ((dut.myupsample.r_addra & rg_wmask) == {rg_cs, 8'd0} ||
+		                             (dut.myupsample.r_addra & rg_wmask) == {rg_ns, 8'd0})) begin
 			if (rg_cnt) begin
 				rg_rw = rg_rw + 1;
-				if (rg_rw <= 5) $display("ring rd-wr: frame %0d line %0d slots %0d/%0d written", fno_n, hdl, rg_cs, rg_ns);
+				if (rg_rw <= 5) $display("ring rd-wr: frame %0d line %0d strides %0d/%0d written", fno_n, hdl, rg_cs, rg_ns);
 			end else rg_rwt = rg_rwt + 1;
 		end
 		if (rg_cnt) begin
 			rg_f = (rg_gl - 1) + ($realtime - rg_tt) / rg_tl - rg_cl;
 			if (rg_f > rg_fmax) rg_fmax = rg_f;
 		end
-		if (rg_cnt && (rg_line[rg_cs] != rg_cl || rg_line[rg_ns] != rg_nl)) begin
+		if (rg_cnt && (rg_line[rg_cs] != rg_cl || (dut.myupsample.r_rown && rg_line[rg_ns] != rg_nl))) begin
 			rg_ow = rg_ow + 1;
 			if (rg_ow <= 5) $display("ring overwritten: frame %0d line %0d", fno_n, hdl);
 		end
 	end
 	if (n_frame) begin
 		$display("ring %0d: %0d lines, lag %0d..%0d, rd-wr %0d, overwritten %0d, wrongline %0d, ratio %0d (top %0d), time lag %0.3f..%0.3f",
-		         fno_n, rg_lines, rg_lmin, rg_lmax, rg_rw, rg_ow, rg_wl, rg_ratio, rg_rwt, rg_fmin, rg_fmax);
+		         fno_n, rg_lines, rg_lmin, rg_lmax, rg_rw, rg_ow, rg_wl, 1, rg_rwt, rg_fmin, rg_fmax);
 		rg_lines = 0; rg_lmin = 99; rg_lmax = -99; rg_rw = 0; rg_rwt = 0; rg_ow = 0; rg_wl = 0; rg_fmin = 99; rg_fmax = -99;
 	end
 end
-// +ring16: the line-rate mode on all 16 buffers (the ring's pointer
-// arithmetic; pal_to_ddr uses 16 only in the exact-ratio modes)
-initial begin
-	#1;
-	if ($test$plusargs("ring16")) force dut.r_ring16 = 1'b1;
+
+// ---- the writer (native-scaler-plan.md S1) ----
+// Per write-side restart its frame measurements: "wr frame: W w top t H h
+// stride s" (the frame that ended).  With the coded RTG pixel (+rtg720*
+// without +rtgimg) every ring write is checked: word n / 2 of the line's
+// stride (n = 0, 2, 4, ...: the line's writes in order) holds samples n and
+// n + 1, sample k = pixel (k - dx, y) -- dx 1 for the CLUT mode (rtg720c,
+// one pixel right, see rtg_check.py), pixel -1 black -- the high one 0 for a
+// lone last sample: every pixel stored once, in order.  "wr check: N
+// writes, B bad" at the end.
+integer wr_n = 0, wr_bad = 0, wr_x = 0, wr_dx;
+reg [23:0] wr_lo, wr_hi;
+reg        wr_rst_q = 1'b0, wr_le_q = 1'b0;
+always @(posedge clk_114) begin
+	// the clock after the restart / line end: its registers have moved
+	wr_rst_q <= dut.myupsample.w_vp_wr_reset;
+	wr_le_q  <= dut.myupsample.w_line_end;
+	if (wr_rst_q)
+		$display("wr frame: W %0d top %0d H %0d stride %0d", dut.myupsample.r_wm, dut.myupsample.r_topm,
+		         dut.myupsample.r_hm, 256 << dut.myupsample.r_ws);
+	if (rtgsrc && !rt_useimg && dut.myupsample.r_rtg_on && dut.myupsample.r_wea) begin
+		// the ring holds {b, g, r}, the coded pixel is {r, g, b}
+		wr_lo = {dut.myupsample.r_dina[7:0], dut.myupsample.r_dina[15:8], dut.myupsample.r_dina[23:16]};
+		wr_hi = {dut.myupsample.r_dina[31:24], dut.myupsample.r_dina[39:32], dut.myupsample.r_dina[47:40]};
+		wr_n = wr_n + 1;
+		wr_dx = (rt_cpp == 1) ? 1 : 0;
+		if (dut.myupsample.r_addra[7:0] != 8'(wr_x / 2) ||
+		    (wr_x - wr_dx < 0 ? wr_lo != 24'd0 : (!wr_lo[23] || wr_lo[10:0] != 11'(wr_x - wr_dx))) ||
+		    !(wr_hi == 24'd0 || (wr_hi[23] && wr_hi[10:0] == 11'(wr_x + 1 - wr_dx) && (wr_lo == 24'd0 || wr_hi == wr_lo + 24'd1)))) begin
+			wr_bad = wr_bad + 1;
+			if (wr_bad <= 5) $display("wr bad: addr %04x data %06x %06x, want sample %0d", dut.myupsample.r_addra, wr_hi, wr_lo, wr_x);
+		end
+		wr_x = wr_x + 2;
+	end
+	if (wr_le_q) wr_x = 0;   // after the line's last (lone) sample
 end
+final if (rtgsrc && !rt_useimg) $display("wr check: %0d writes, %0d bad", wr_n, wr_bad);
 
 initial begin
 	wait (done_n >= frames && done_r >= frames);

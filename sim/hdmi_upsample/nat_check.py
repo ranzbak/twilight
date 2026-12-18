@@ -22,7 +22,7 @@ s = the intended HD px per source px (MODE's dx, dy).
       Area max(1/(8 s), (1 - s)/2)); not for Sharp below 1 px per source
       px (superhires: it aliases, Paul's Q3 answer is "use Area")
   (d) the picture's centre (X0 + width s / 2) at MODE's centre, HD x 640,
-      y 360 (chipset: 361, the study's vertical, one row low) within 0.5 px
+      y 360 within 0.5 px
 Per axis and resolution prints the extremes; exit 1 on any failure.
 
 Tolerances: one Area run has up to two partly lit pixels, each within half

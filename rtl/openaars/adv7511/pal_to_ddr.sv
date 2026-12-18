@@ -13,12 +13,11 @@
 //            osd_text, adv_ddr
 //   i_osd_clk (CLK_28) osd_text's write side: cell / font RAM, staging
 //            palette and window, from userio_osd.v
-// Design notes: findings/scaler/plan.md (one chain, exact-ratio scaling),
-// findings/adv7511/.  Benches: sim/hdmi_upsample (crt_build.sh, golden.sh,
+// Design notes: findings/hdmi/native-scaler-plan.md (the native-pixel
+// scaler), findings/scaler/plan.md (one chain, linear light), findings/adv7511/.  Benches: sim/hdmi_upsample (crt_build.sh, golden.sh,
 // crt_run.sh, scaler_run.sh, run.sh).
 module pal_to_ddr #(
   // crt_post tables (design sources next to this file)
-  parameter CRT_WROM_FILE  = "crt_wrom.mem",
   parameter CRT_LUT_FILE   = "crt_lut.mem",
   parameter CRT_BLOOM_FILE = "crt_bloom.mem",
   // crt_beamh's horizontal beam spot tables
@@ -34,7 +33,7 @@ module pal_to_ddr #(
 ) (
   // clk_114: the Amiga video stream
   input  logic        clk_114,
-  input  logic        vga_clk_pixel,  // RTG pixel strobe (VGA_PIXEL): the RTG 1:1 write
+  input  logic        vga_clk_pixel,  // RTG pixel strobe (VGA_PIXEL): the RTG sample
   input  logic        i_pal_hsync,
   input  logic        i_pal_vsync,
   input  logic [7:0]  i_pal_r,
@@ -46,7 +45,7 @@ module pal_to_ddr #(
   input  logic [7:0]  i_hoffset,      // OSD Video Pos HPOS: signed HD pixels
   input  logic [7:0]  i_voffset,      // OSD Video Pos VPOS: signed 64 us steps, positive down
   input  logic [7:0]  i_hoffset_rtg,  // the same pair for the RTG picture (applied instead
-  input  logic [7:0]  i_voffset_rtg,  //   while RTG is on; 0: centred 1:1), same encodings
+  input  logic [7:0]  i_voffset_rtg,  //   while RTG is on; 0: centred), same encodings
   input  logic        i_rtg_enable,
   input  logic [13:0] i_crt_cfg,      // OSD Video page, as osd_cfg_t below
   // CLK_28: the OSD text layer's write side (userio_osd.v "OSD text layer")
@@ -63,7 +62,7 @@ module pal_to_ddr #(
 );
   // The OSD Video page as userio_osd latches it, msb first (bit 13 down)
   typedef struct packed {
-    logic [1:0] scaling;  // 0 line rate, 1 sharp, 2 area (3 as 1)
+    logic [1:0] scaling;  // 2 area, else sharp (0, the old line rate, too)
     logic [1:0] beam;     // beam width off / sharp / medium / soft
     logic [1:0] bloom;    // off / low / high
     logic [1:0] mask;     // off / grille / grille strong / shadow
@@ -113,18 +112,16 @@ module pal_to_ddr #(
     .o_hz60(w_freq_hz60)
   );
 
-  // CRT emulation, OSD Video page -> hardware (frame-latched; applied only
-  // while the last input frame had < 400 lines and RTG is off):
-  //   Scanlines    off / dim / black -> crt_post beam profile and LUT page 0 / 2 / 3
-  //   Lores/Hires Filter, by the line's resolution: H blur / V two-line beam
+  // OSD Video page -> hardware (frame-latched).  Scaling applies always;
+  // the CRT effects only while the last input frame had < 400 lines and RTG
+  // is off:
+  //   Scaling      sharp / area -> the box half / one HD pixel wide, both axes
+  //                (pal_to_hd_upsample i_area, crt_post kernel 0 / 1)
+  //   Scanlines    off / dim / black -> crt_post kernel (the two-line beam) and LUT page 0 / 2 / 3
+  //   Lores/Hires Filter: reserved (below)
   //   CRT mask     off / grille / grille strong / shadow -> crt_post i_mask
   //   Bloom        off / low / high -> crt_post i_bloom (+ crt_beamh's, beam on)
   //   Beam width   off / sharp / medium / soft -> crt_beamh (clk_114, before the upsampler)
-  //   Scaling      line rate / sharp / area -> exact 2.5x / 3x (ring16, crt_post i_lin)
-  // crt_post delays the stream CRT_LAT pixels and the upsampler reads CRT_LAT
-  // earlier: everything off is the picture without it (crt_run.sh bypass legs).
-  localparam CRT_LAT = 9;   // crt_post pipeline, HD pixels
-  localparam LIN_LAT = 3;   // ... its linear-light path's extra (the exact-ratio modes)
 
   // Static settings into their clock, 2-FF synchronisers (wizard.xdc bounds
   // the crossings with set_max_delay -datapath_only): HPOS into clk_148;
@@ -150,19 +147,17 @@ module pal_to_ddr #(
     s_voffr0 <= i_voffset_rtg;
     s_voffr1 <= s_voffr0;
   end
-  // RTG into clk_114: the upsampler's write side takes one word per RTG
-  // pixel (vga_clk_pixel) while it is on in a 720-line mode (RTG 1:1)
+  // RTG into clk_114: the upsampler's write side takes one sample per RTG
+  // pixel (vga_clk_pixel) while it is on
   (* ASYNC_REG = "TRUE" *) logic [1:0] s_rtg_114 = 2'b00;
   always_ff @(posedge clk_114)
     s_rtg_114 <= {s_rtg_114[0], i_rtg_enable};
 
   // the upsampler's stream and line / frame marks (clk_148)
-  logic [7:0]  w_up_r, w_up_g, w_up_b;
-  logic [23:0] w_m_nxt;
+  logic [71:0] w_m_cur, w_m_nxt;
+  logic [15:0] w_m_w0, w_m_w2;
   logic        w_m_stb;
   logic        w_m_lstart;
-  logic [6:0]  w_m_phase;
-  logic        w_m_lhires;
   logic [7:0]  w_m_vphase;
   logic        w_vsync;
   logic        w_frame_end;
@@ -170,7 +165,7 @@ module pal_to_ddr #(
 
   // OSD bits and RTG into clk_148, latched at the frame end (a change applies
   // from the next frame); r_crt_ok: the last frame had < 400 input lines and
-  // RTG off, the condition of the CRT effects and the exact-ratio scaling.
+  // RTG off, the condition of the CRT effects.
   (* ASYNC_REG = "TRUE" *) crt_cfg_t   s_crt_cfg0 = '0;
   (* ASYNC_REG = "TRUE" *) crt_cfg_t   s_crt_cfg1 = '0;
   (* ASYNC_REG = "TRUE" *) logic [1:0] s_crt_rtg  = 2'b00;
@@ -195,17 +190,6 @@ module pal_to_ddr #(
     end
   end
 
-  // the upsampler's stream
-  logic [23:0] w_m_cur;
-  assign w_m_cur = {w_up_b, w_up_g, w_up_r};
-
-  // Exact-ratio scaling (findings/scaler/plan.md steps 4, 5) under r_crt_ok:
-  // the upsampler's 16-line ring and exact 2.5x / 3x steps, crt_post's
-  // linear-light two-line blend; otherwise the line-rate picture.
-  logic r_ratio = 1'b0;
-  always_ff @(posedge clk_148)
-    r_ratio <= r_crt_ok && (r_crt_cfg.scaling != 2'd0);
-
   // controls: static per frame (OSD) and per HD line (resolution, latched
   // by the upsampler at the HD hsync); registered, they change in hblank
   // r_crt_cfg[5:2] (the Lores/Hires Filter: H blur, V blend) are reserved
@@ -216,10 +200,12 @@ module pal_to_ddr #(
   reg  [1:0] r_ctl_mask  = 2'd0;
   reg  [1:0] r_ctl_bloom = 2'd0;
   reg        r_ctl_hz60  = 1'b0;
-  reg  [1:0] r_ctl_kern  = 2'd0;   // the exact-ratio modes' kernel: sharp, area, beam dim, beam black
+  reg  [1:0] r_ctl_kern  = 2'd0;   // the vertical kernel: sharp, area, beam dim, beam black
+  reg        r_ctl_area  = 1'b0;   // Scaling area (else sharp)
   always @(posedge clk_148) begin
     r_ctl_scan  <= r_crt_ok ? w_crt_scan : 2'd0;
-    r_ctl_kern  <= (w_crt_scan == 2'd0) ? {1'b0, r_crt_cfg[11:10] == 2'd2} :
+    r_ctl_area  <= (r_crt_cfg.scaling == 2'd2);
+    r_ctl_kern  <= (!r_crt_ok || w_crt_scan == 2'd0) ? {1'b0, r_crt_cfg.scaling == 2'd2} :
                    (w_crt_scan == 2'd3) ? 2'd3 : 2'd2;
     r_ctl_mask  <= r_crt_ok ? r_crt_cfg[7:6] : 2'd0;
     r_ctl_bloom <= r_crt_ok ? r_crt_cfg[9:8] : 2'd0;
@@ -227,34 +213,26 @@ module pal_to_ddr #(
   end
 
   wire [23:0] w_crt_rgb;
-  // HAS_VBLEND 0: without the V filter nothing selects the two-line gamma
-  // blend; the weight table's single-line scanline profiles have w1 = 0
-  // (crt_mkroms.py), so the picture is bit-identical without the next-line
-  // multiply (3 DSP48).  HAS_HBLUR 0: the H filter's blur.
+  // HAS_HBLUR 0: the H filter's blur (reserved, above)
   crt_post #(
-    .HAS_VBLEND(0), .HAS_HBLUR(0), .HAS_MASK(1), .HAS_BLOOM(1), .HAS_LUT(1),
-    .WROM_FILE(CRT_WROM_FILE), .LUT_FILE(CRT_LUT_FILE), .BLOOM_FILE(CRT_BLOOM_FILE),
-    .HAS_LIN(1), .SDEC_FILE(CRT_SDEC_FILE), .SENC_FILE(CRT_SENC_FILE), .SWROM_FILE(CRT_SWROM_FILE)
+    .HAS_HBLUR(0), .HAS_MASK(1), .HAS_BLOOM(1), .HAS_LUT(1),
+    .LUT_FILE(CRT_LUT_FILE), .BLOOM_FILE(CRT_BLOOM_FILE),
+    .SDEC_FILE(CRT_SDEC_FILE), .SENC_FILE(CRT_SENC_FILE), .SWROM_FILE(CRT_SWROM_FILE)
   ) my_crt_post (
     .clk(clk_148),
     .i_stb(w_m_stb),
     .i_line_start(w_m_lstart),
-    .i_phase(w_m_phase),
     .i_cur(w_m_cur),
     .i_nxt(w_m_nxt),
+    .i_w0(w_m_w0),
+    .i_w2(w_m_w2),
     .i_hz60(r_ctl_hz60),
-    .i_scan(r_ctl_scan),
-    .i_vblend(1'b0),
     .i_hblur(2'd0),
     .i_mask(r_ctl_mask),
     .i_bloom(r_ctl_bloom),
     .i_lut(r_ctl_scan),       // the LUT page that goes with the beam profile
-    .i_lin(r_ratio),
     .i_kern(r_ctl_kern),
-    .i_vphase(w_m_vphase),    // static per HD line, like w_m_phase
-    .i_wwe(1'b0),
-    .i_wwa(11'd0),
-    .i_wwd(18'd0),
+    .i_vphase(w_m_vphase),    // static per HD line
     .o_rgb(w_crt_rgb)
   );
   assign {w_crt_b, w_crt_g, w_crt_r} = w_crt_rgb;
@@ -280,38 +258,23 @@ module pal_to_ddr #(
 
   // HD hsync the upsampler samples: 50 Hz the generator's, 60 Hz adv_ddr's hsync_out
   logic w_hd_gen_hsync, w_hd_vsync, w_adv_clk, w_adv_hsync;
-  // line-buffer ring: 8 at line rate, 16 in the exact-ratio modes (tb +ring16 forces 16)
-  logic r_ring16 = 1'b0;
-  // Line buffer upsampler, clk_114 in, clk_148 out (offsets: 'hd0 50 Hz, 'h80 60 Hz,
-  // less DE_X: the pin DE is the generator's window since 2026-10-27, DE_X pixels
-  // left of the old regenerated one, and the picture stays where it was on screen;
-  // 61 since the CEA lines of 2026-12-17 start the window one pixel earlier after hsync)
-  localparam DE_X = 61;
-  // RTG 1:1 (pal_to_hd_upsample.sv "RTG 1:1"; calibrated by scaler_run.sh's
-  // rtg* legs): the read offset that puts an RTG line's first pixel at HD
-  // x 0 of the window, per path (less CRT_LAT and DE_X like the chipset
-  // offsets), and the restart's move (input lines) that puts line 0 of the
-  // 720-line modes (1504 x 754 at 50 Hz, 2496 x 757 at 60 Hz, vsync 12
-  // lines after the picture: Picasso96 vertical sync position 12) on HD row 0
-  localparam RTG_BASE50 = 226 - CRT_LAT - DE_X;
-  localparam RTG_BASE60 = 224 - CRT_LAT - DE_X;
+  // The upsampler (pal_to_hd_upsample.sv).  XP: its X origin per path,
+  // calibrated by scaler_run.sh's rtg720 (50 Hz) and rtg720c (60 Hz), RTG
+  // 1:1 pixel-exact; it holds crt_post's latency and the generator's window.
+  // RTG_VB: the restart's move (input lines) that keeps the ring's lag >= 2
+  // at the picture's first row in the 720-line modes (1504 x 754 at 50 Hz,
+  // 2496 x 757 at 60 Hz, vsync 12 lines after the picture: Picasso96
+  // vertical sync position 12); the sequencer (S3) replaces it.
   localparam signed [7:0] RTG_VB50 = -8'sd6;
   localparam signed [7:0] RTG_VB60 = -8'sd9;
   pal_to_hd_upsample #(
-    .PAL_HD_H_RES(1685),
-    .PAL_HD_H_RES60(1980),
-    .PAL_OFFSET_HZ('hd0 - CRT_LAT - DE_X),
-    .PAL_OFFSET_HZ60('h80 - CRT_LAT - DE_X),
-    .RATIO_RDX(LIN_LAT),
-    .RTG_1TO1(1),
-    .RTG_BASE50(RTG_BASE50),
-    .RTG_BASE60(RTG_BASE60),
+    .XP50(198),
+    .XP60(196),
     .RTG_VB50(RTG_VB50),
     .RTG_VB60(RTG_VB60)
   ) myupsample (
     .clk_in(clk_114),
     .clk_out(clk_148),
-    .reset(reset),
     .i_pal_hsync(w_bh_hs),
     .i_pal_vsync(w_bh_vs),
     .i_pal_r(w_bh_r),
@@ -320,11 +283,7 @@ module pal_to_ddr #(
     .i_pix_stb(vga_clk_pixel),
     .i_rtg(s_rtg_114[1]),
     .i_hz60(w_hz60),
-    .i_ring16(r_ring16 | r_ratio),
-    .i_ratio(r_ratio),
-    .o_hd_r(w_up_r),
-    .o_hd_g(w_up_g),
-    .o_hd_b(w_up_b),
+    .i_area(r_ctl_area),
     .o_hd_vsync(w_vsync),
     .o_frame_end(w_frame_end),
     .i_hd_hsync(r_50hz ? w_hd_gen_hsync : w_adv_hsync),
@@ -334,13 +293,12 @@ module pal_to_ddr #(
     .i_hd_voffset(s_voff1),
     .i_hd_hoffset_rtg(s_hoffr1),
     .i_hd_voffset_rtg(s_voffr1),
-    .i_pal_hires(w_bh_hires),
-    .i_pal_shres(w_bh_shres),
-    .o_hd_next(w_m_nxt),
+    .o_cur(w_m_cur),
+    .o_nxt(w_m_nxt),
+    .o_w0(w_m_w0),
+    .o_w2(w_m_w2),
     .o_pix_stb(w_m_stb),
     .o_line_start(w_m_lstart),
-    .o_line_phase(w_m_phase),
-    .o_line_hires(w_m_lhires),
     .o_vphase(w_m_vphase)
   );
 

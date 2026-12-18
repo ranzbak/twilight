@@ -1,26 +1,14 @@
 #!/bin/bash
-# sim/hdmi_upsample: the 60 Hz upsampler never puts stale line-buffer content
-# on the screen (tb_upsample_stale.v).  Legs: PAL (64 us) and 31 kHz (32 us)
-# input lines, OSD offset 0, 40 and -40 (signed), with one colour for all lines (stale
-# marker check) and one colour per line (each output line shows exactly one
-# input line, unbroken).  Before the fix, 32 us lines put stale content on
-# the right edge from hd x 1096, and offset 40 at the left edge.  Then
-# tb_frame_freq.v (below).  Needs iverilog and Verilator.
+# sim/hdmi_upsample: the signal generator's genlock and frame_freq.sv
+# (below).  Needs iverilog and Verilator.  (tb_upsample_stale.v, the time
+# path's stale line-buffer legs, went with that path in S2 of
+# findings/hdmi/native-scaler-plan.md: scaler_run.sh's ring check covers the
+# reader's lines now.)
 set -e
 cd "$(dirname "$0")"
 A=../../rtl/openaars/adv7511
 mkdir -p build
-iverilog -g2012 -o build/tb_upsample_stale.vvp tb_upsample_stale.v $A/pal_to_hd_upsample.sv $A/bram_tdp.v $A/signal_generator.sv
 fail=0
-for L in 64000 32000; do
-	for h in 0 40 -40; do
-		for m in "" "+perline"; do
-			out=$(vvp build/tb_upsample_stale.vvp +linens=$L +hoffset=$h $m)
-			if echo "$out" | grep -q "ALL TESTS PASSED"; then echo "  pass  line ${L}ns offset $h $m"
-			else echo "  FAIL  line ${L}ns offset $h $m"; echo "$out" | grep -E "FAIL|perline|^lines"; fail=1; fi
-		done
-	done
-done
 
 # signal_generator genlocked at clk_hdmi's 148.6486 MHz: the 312-line PAL
 # frame end trims the last of 750 CEA lines by ~148 clocks, never leaves a

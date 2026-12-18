@@ -14,17 +14,9 @@ mkdir -p build
 [ -f build/dither.hex ] || python3 crt_mkdither.py build > /dev/null
 # the scaler's test frames (scaler_run.sh: the study's native frame, PAL and NTSC)
 [ -f build/scaler_pal.hex ] || python3 scaler/mkframes.py build > /dev/null
-# the native scaler's cols pattern (scaler_run.sh natold*)
-for m in chip50 rtg640; do [ -f build/nat_$m.hex ] || python3 nat_model.py pattern $m build/nat_$m.hex; done
+# the native scaler's cols pattern (scaler_run.sh nat*)
+for m in chip50 chip60; do [ -f build/nat_$m.hex ] || python3 nat_model.py pattern $m build/nat_$m.hex; done
 iverilog -g2012 -o build/tb_crt_post_unit.vvp tb_crt_post_unit.v $A/crt_post.v
-# the same with all tables zero: what a board build that failed to load
-# the .mem files would have -- everything off must still be the picture
-python3 -c "open('build/zero_wrom.mem','w').write('00000\\n'*2048); open('build/zero_lut.mem','w').write('00\\n'*8192); open('build/zero_bloom.mem','w').write('00\\n'*8192); open('build/zero_sdec.mem','w').write('00000\\n'*256); open('build/zero_senc.mem','w').write('00\\n'*4096); open('build/zero_swrom.mem','w').write('000000000\\n'*2048)"
-iverilog -g2012 -o build/tb_crt_post_unit_zero.vvp -Ptb_crt_post_unit.WROM=\"build/zero_wrom.mem\" \
-	-Ptb_crt_post_unit.LUT=\"build/zero_lut.mem\" -Ptb_crt_post_unit.BLM=\"build/zero_bloom.mem\" \
-	-Ptb_crt_post_unit.SDEC=\"build/zero_sdec.mem\" -Ptb_crt_post_unit.SENC=\"build/zero_senc.mem\" \
-	-Ptb_crt_post_unit.SWROM=\"build/zero_swrom.mem\" \
-	tb_crt_post_unit.v $A/crt_post.v
 # the OSD video command over SPI (userio_osd.v: the second byte, mask and bloom)
 iverilog -g2005 -I ../../fpga/openaars -I ../../rtl/minimig -DMINIMIG_XILINX -o build/tb_osd_video.vvp \
 	tb_osd_video.v ../../rtl/minimig/userio_osd.v ../../rtl/minimig/userio_osd_spi.v ../../rtl/fifo/sync_fifo.v
@@ -35,7 +27,7 @@ for m in "" OSD_TXT_MUTANT_COMMIT OSD_TXT_MUTANT_LANE; do
 		-o build/tb_osd_text_spi${m:+_$m}.vvp tb_osd_text_spi.v \
 		../../rtl/minimig/userio_osd.v ../../rtl/minimig/userio_osd_spi.v ../../rtl/fifo/sync_fifo.v
 done
-verilator --binary --timing -j 4 -Wno-fatal -Wno-lint -Wno-style -Wno-MULTIDRIVEN \
+verilator --binary --timing -j 3 -Wno-fatal -Wno-lint -Wno-style -Wno-MULTIDRIVEN \
 	--Mdir build/tb_crt_frame --top-module tb_crt_frame -o Vtb -I. \
 	tb_crt_frame.v $A/pal_to_ddr.sv $A/pal_to_hd_upsample.sv $A/crt_post.v $A/crt_beamh.v $A/bram_tdp.v \
 	$A/signal_generator.sv $A/adv_ddr.sv $A/frame_freq.sv $A/osd_text.v ref/pal_to_ddr_ref.sv ref/pal_to_hd_upsample_ref.v ref/frame_freq_ref.v \

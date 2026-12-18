@@ -7,14 +7,10 @@ crt_check.py flat X.hex
     in linear light (gamma 2.4): light relative to the source colour, and the
     low-frequency beat (spectral content below 0.3 cycles per HD row, RMS /
     mean): the scanline structure the eye does not blur away.
-crt_check.py ripple crt_wrom.mem
-    From the weight table the design uses: a flat field through the RTL's
-    line-phase measurement (2.4 HD lines per input line, arbitrary toggle
-    phase), per two-line-beam profile: the light each input line gets
-    (linear, sum of its share over the HD lines) max/min, and the beat.
 crt_check.py lace PHASEFILE FIELD_A FIELD_B
-    Line phase shift between two fields of an interlaced run (tb +lace),
-    in input lines: mean |shift| over HD lines 100..700.
+    Source position shift (cur line + fraction of y) between two fields of
+    an interlaced run (tb +lace), in input lines modulo 1: mean |shift|
+    over HD lines 100..700.
 crt_check.py split X.hex
     tb +split picture with the H filters on (scanlines off): every HD row
     with stripes must show exactly one horizontal kernel -- edge values
@@ -40,14 +36,16 @@ crt_check.py bloom X.hex REF.hex [MAXRATIO [BORDER]]
 import sys, math, collections, statistics
 import numpy as np
 
-# The regions below are in the frame dump's coordinates.  Since 2026-10-27
-# the dump is the display window (adv_ddr's DE = the generator's window):
-# the picture sits 60 HD pixels left of and 15 HD lines above where the
-# regions were chosen, so every region is moved by that much.
-DX, DY = 60, 15
-BORDER = np.s_[70 - DY:710 - DY, 120 - DX:200 - DX]      # the left border, COLOR00 $05A
-WHITE  = np.s_[104 - DY:172 - DY, 240 - DX:345 - DX]     # the white colour bar
-RAMP   = np.s_[182 - DY:206 - DY, 300 - DX:420 - DX]     # the dark grey ramp steps
+# The regions, in the source (crt_mkframe.py: lowres hpos, lines), mapped
+# onto the HD picture by the chipset geometry (nat_model.py chip50, PAL),
+# rounded inwards: the same picture content whatever the scale.
+def _region(h0, h1, v0, v1):
+    import nat_model as N
+    m = N.mode('chip50')
+    return np.s_[math.ceil(N.hd_y(m, v0)):int(N.hd_y(m, v1)), math.ceil(N.hd_x(m, 4 * h0)):int(N.hd_x(m, 4 * h1))]
+BORDER = _region(95, 120, 31, 298)          # the left border, COLOR00 $05A
+WHITE  = _region(132.5, 165, 45.5, 73.5)    # the white colour bar
+RAMP   = _region(151, 188.5, 78, 88)        # the dark grey ramp steps
 
 def load(fn):
     a = np.array([int(l, 16) for l in open(fn)], dtype=np.uint32).reshape(720, 1280)
@@ -63,44 +61,14 @@ def flat(fn):
     print('%s: light %.4f  beat %.3f%%' % (fn, light, 100 * low / m))
     return light, 100 * low / m
 
-T_A = 7264 * 148.5 / 113.4375       # one input line (227 CCK) in clk_148
-T_HD = {0: 3960, 1: 3300}           # 720p50 / 720p60 line, clk_148
-
-def ripple(memfn):
-    rom = [int(l, 16) for l in open(memfn)]
-    out = []
-    for hz60 in (0, 1):
-        for scan in (1, 2, 3):
-            thd = T_HD[hz60]; t0 = 1234.5
-            rows = []; energy = collections.defaultdict(float)
-            for j in range(6000):
-                L = j * thd
-                k = math.floor((L - thd - t0) / T_A)       # buffer this HD line shows
-                cnt = L - (t0 + k * T_A)                    # clk_148 since its toggle
-                idx = min(127, int(cnt // 128))
-                e = rom[(hz60 << 10) | (1 << 9) | (scan << 7) | idx]
-                w0, w1 = (e & 511) / 256, (e >> 9) / 256
-                tot = (w0 + w1) ** 2.4
-                rows.append(tot)
-                if w0 + w1 > 0:
-                    energy[k] += tot * w0 / (w0 + w1)
-                    energy[k + 1] += tot * w1 / (w0 + w1)
-            r = np.array(rows[100:-100]); m = r.mean()
-            F = np.fft.rfft(r - m); f = np.fft.rfftfreq(len(r))
-            low = np.sqrt((np.abs(F[(f > 0) & (f < 0.3)]) ** 2).sum() * 2) / len(r)
-            e = np.array([energy[k] for k in sorted(energy)][20:-20])
-            rip = e.max() / e.min()
-            print('two-line beam %s Hz scan %d: ripple %.4f  beat %.3f%%' % ('60' if hz60 else '50', scan, rip, 100 * low / m))
-            out.append((hz60, scan, rip))
-    return out
-
 def lace(fn, a, b):
     ph = collections.defaultdict(dict)
     for l in open(fn):
-        f, h, p = map(int, l.split()[:3]); ph[f][h] = p
-    d = [((ph[b][h] - ph[a][h]) * 128 / T_A + 0.5) % 1 - 0.5 for h in range(100, 700)]
+        f = [int(x) for x in l.split()]
+        ph[f[0]][f[1]] = f[7] + (f[6] & 0xFFFFF) / 2 ** 20   # "frame line ... y cur": the row's source position
+    d = [(ph[b][h] - ph[a][h] + 0.5) % 1 - 0.5 for h in range(100, 700)]
     v = statistics.mean(abs(x) for x in d)
-    print('line phase, field %d -> %d: mean |shift| %.4f input line (min %.3f, max %.3f)' % (a, b, v, min(d), max(d)))
+    print('source position, field %d -> %d: mean |shift| %.4f input line (min %.3f, max %.3f)' % (a, b, v, min(d), max(d)))
     return v
 
 def split(fn):
@@ -166,8 +134,6 @@ if __name__ == '__main__':
     cmd = sys.argv[1]
     if cmd == 'flat':
         flat(sys.argv[2])
-    elif cmd == 'ripple':
-        ripple(sys.argv[2])
     elif cmd == 'lace':
         lace(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]))
     elif cmd == 'split':

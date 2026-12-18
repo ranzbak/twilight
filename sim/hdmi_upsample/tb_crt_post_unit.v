@@ -1,47 +1,55 @@
-// tb_post_unit.v -- crt_post alone: flat field (cur = next = constant) through
-// every line phase, prints w0/w1 and the output; and the bypass identity
-// (all controls 0: out == in, delayed) for all 256 values; the phosphor mask
-// (column pattern per mode) and bloom (scanline gap filled on bright pixels
-// only; no effect without a vertical effect); the linear-light blend
-// (2026-10-13): "lin K P C N O" lines for scl_check.py lin -- per kernel K
-// and phase P a block of pixels with cur C and next N in every channel,
-// the output O once the pipeline holds the block (bit-exact model:
-// scl_mkroms.py rtl_blend).
+// tb_crt_post_unit.v -- crt_post alone: the identity (all controls 0,
+// kernel sharp at phase 0, one tap at weight 1.0: out == that tap, delayed)
+// for all 256 values and each tap; bloom alone (no beam) the identity too;
+// the phosphor mask (column pattern per mode) and bloom (scanline gap
+// filled on bright pixels only); the linear-light blend: "lin K P C N O S"
+// lines for scl_check.py lin -- per {hz60, kernel} K and phase P a block of
+// pixels with all taps C on the cur line and N on the next in every
+// channel, the output O once the pipeline holds the block, S: the three
+// channels equal (bit-exact model: scl_mkroms.py rtl_blend) -- and the
+// horizontal blend: "hlin W0 W2 C0 C1 C2 O" (taps C0..C2, weights W0 / W2,
+// the vertical at weight 1.0; model: nat_model.py's horizontal step).
 `timescale 1ns/1ps
 module tb_crt_post_unit #(
-	parameter WROM = "../../rtl/openaars/adv7511/crt_wrom.mem",
 	parameter LUT  = "../../rtl/openaars/adv7511/crt_lut.mem",
 	parameter BLM  = "../../rtl/openaars/adv7511/crt_bloom.mem",
 	parameter SDEC = "../../rtl/openaars/adv7511/crt_sdec.mem",
 	parameter SENC = "../../rtl/openaars/adv7511/crt_senc.mem",
 	parameter SWROM = "../../rtl/openaars/adv7511/crt_swrom.mem"
 );
-localparam LAT = 9;   // crt_post latency, pixels (the linear path: 12)
+localparam LAT = 15;   // crt_post latency, pixels
 reg clk = 0; always #3.367 clk = ~clk;
-reg stb = 0, ls = 0; reg [6:0] ph = 0; reg [23:0] cur = 0, nxt = 0;
-reg [1:0] scan = 0, hblur = 0, mask = 0, lutp = 0, bloom = 0; reg vb = 0;
-reg lin = 0; reg [1:0] kern = 0; reg [7:0] vph = 0; reg hz60 = 0;
+reg stb = 0, ls = 0; reg [71:0] cur = 0, nxt = 0; reg [15:0] w0 = 16'd32768, w2 = 0;
+reg [1:0] hblur = 0, mask = 0, lutp = 0, bloom = 0;
+reg [1:0] kern = 0; reg [7:0] vph = 0; reg hz60 = 0;
 wire [23:0] o;
-crt_post #(.HAS_MASK(1), .WROM_FILE(WROM), .LUT_FILE(LUT), .BLOOM_FILE(BLM),
+crt_post #(.HAS_MASK(1), .LUT_FILE(LUT), .BLOOM_FILE(BLM),
            .SDEC_FILE(SDEC), .SENC_FILE(SENC), .SWROM_FILE(SWROM)) dut (
-	.clk(clk), .i_stb(stb), .i_line_start(ls), .i_phase(ph), .i_cur(cur), .i_nxt(nxt),
-	.i_hz60(hz60), .i_scan(scan), .i_vblend(vb), .i_hblur(hblur), .i_mask(mask), .i_bloom(bloom), .i_lut(lutp),
-	.i_lin(lin), .i_kern(kern), .i_vphase(vph),
-	.i_wwe(1'b0), .i_wwa(11'd0), .i_wwd(18'd0), .o_rgb(o));
+	.clk(clk), .i_stb(stb), .i_line_start(ls), .i_cur(cur), .i_nxt(nxt), .i_w0(w0), .i_w2(w2),
+	.i_hz60(hz60), .i_hblur(hblur), .i_mask(mask), .i_bloom(bloom), .i_lut(lutp),
+	.i_kern(kern), .i_vphase(vph), .o_rgb(o));
 always @(posedge clk) stb <= ~stb;
-integer i, n, err = 0, wait_px, k, gi, gw;
+integer i, n, t, err = 0, k, gi, gw, c0, c1, c2;
 reg [23:0] cap [0:5];
 reg [7:0] g0, g1, g2, d0, d1, d2;
 reg ok;
-task px(input [23:0] c, input [23:0] x); begin cur = c; nxt = x; @(posedge clk); while (!stb) @(posedge clk); end endtask
+// one pixel: all three taps x on the cur line, y on the next
+task px(input [23:0] x, input [23:0] y); begin cur = {3{x}}; nxt = {3{y}}; @(posedge clk); while (!stb) @(posedge clk); end endtask
+// one pixel: tap tt holds x, the others its complement
+task pxt(input integer tt, input [23:0] x); begin
+	cur = {3{~x}}; cur[24*tt +: 24] = x; nxt = 72'd0; @(posedge clk); while (!stb) @(posedge clk); end endtask
 initial begin
-	// bypass identity: value v in, after LATENCY pixels the same value out
-	for (i = 0; i < 256 + LAT; i = i + 1) begin
-		px({i[7:0], ~i[7:0], i[7:0] ^ 8'h5A}, 24'h0);
-		if (i >= LAT && o !== {i[7:0] - LAT[7:0], ~(i[7:0] - LAT[7:0]), (i[7:0] - LAT[7:0]) ^ 8'h5A}) err = err + 1;
+	// identity: value v on tap t at weight 1.0, after LAT pixels the same value out
+	for (t = 0; t < 3; t = t + 1) begin
+		w0 = (t == 0) ? 16'd32768 : 16'd0; w2 = (t == 2) ? 16'd32768 : 16'd0;
+		for (i = 0; i < 256 + LAT; i = i + 1) begin
+			pxt(t, {i[7:0], ~i[7:0], i[7:0] ^ 8'h5A});
+			if (i >= LAT && o !== {i[7:0] - LAT[7:0], ~(i[7:0] - LAT[7:0]), (i[7:0] - LAT[7:0]) ^ 8'h5A}) err = err + 1;
+		end
 	end
-	$display("bypass identity: %0d mismatches (latency %0d pixels)", err, LAT);
-	// bloom alone (no scanlines, no two-line beam): nothing to fill, identity
+	$display("bypass identity: %0d mismatches (latency %0d pixels, each tap)", err, LAT);
+	w0 = 16'd32768; w2 = 0;
+	// bloom alone (no scanlines: no beam kernel): nothing to fill, identity
 	err = 0; bloom = 2;
 	for (i = 0; i < 256 + LAT; i = i + 1) begin
 		px({i[7:0], ~i[7:0], i[7:0] ^ 8'h5A}, 24'h0);
@@ -49,22 +57,11 @@ initial begin
 	end
 	$display("bloom alone identity: %0d mismatches", err);
 	bloom = 0;
-	// horizontal 3-tap on a step 0 -> 255 (scan off, LUT identity)
-	for (n = 1; n < 3; n = n + 1) begin
-		hblur = n; $write("hblur=%0d step:", n);
-		for (i = 0; i < 20; i = i + 1) begin
-			px((i < 10) ? 24'h000000 : 24'hFFFFFF, 24'h0);
-			if (i >= LAT + 6) $write(" %0d", o[7:0]);
-		end
-		repeat (4) begin px(24'hFFFFFF, 24'h0); $write(" %0d", o[7:0]); end
-		$write("   (expect 0 .. %0s .. 255)\n", n == 1 ? "31 223" : "63 191");
-	end
-	hblur = 0;
 	// phosphor mask on a flat grey: per mode the column pattern of the
 	// channels (1, 2: R G B stripes, 3: R+B / G alternating)
 	for (n = 1; n < 4; n = n + 1) begin
 		mask = n;
-		repeat (20) px(24'h808080, 24'h808080);
+		repeat (24) px(24'h808080, 24'h808080);
 		for (k = 0; k < 6; k = k + 1) begin cap[k] = o; px(24'h808080, 24'h808080); end
 		ok = 1;
 		for (k = 0; k < 6; k = k + 1) begin
@@ -84,35 +81,26 @@ initial begin
 		$display("mask=%0d: %06x %06x %06x %06x  %0s", n, cap[0], cap[1], cap[2], cap[3], ok ? "OK" : "FAIL");
 	end
 	mask = 0;
-	// bloom: scanlines dim (profile 2, LUT page 2), single-line beam, at the
-	// line phase with the deepest gap: white is filled more with more bloom,
-	// a dark grey is not touched
-	scan = 2; lutp = 2; vb = 0; gw = 999; gi = 31;
-	for (i = 31; i < 106; i = i + 1) begin ph = i; @(posedge clk); @(posedge clk); @(posedge clk); if (dut.w0 < gw) begin gw = dut.w0; gi = i; end end
-	ph = gi;
+	// bloom: scanlines dim (beam kernel 2, LUT page 2), at the phase with the
+	// deepest gap (the least total beam weight): white is filled more with
+	// more bloom, a dark grey is not touched
+	kern = 2; lutp = 2; gw = 1 << 20; gi = 0;
+	for (i = 0; i < 256; i = i + 1) begin
+		vph = i; repeat (3) @(posedge clk);
+		if (dut.lw0 + dut.lw1 < gw) begin gw = dut.lw0 + dut.lw1; gi = i; end
+	end
+	vph = gi;
 	for (n = 0; n < 3; n = n + 1) begin
 		bloom = n;
-		repeat (14) px(24'hFFFFFF, 24'hFFFFFF);
+		repeat (LAT + 4) px(24'hFFFFFF, 24'hFFFFFF);
 		if (n == 0) g0 = o[7:0]; else if (n == 1) g1 = o[7:0]; else g2 = o[7:0];
-		repeat (14) px(24'h202020, 24'h202020);
+		repeat (LAT + 4) px(24'h202020, 24'h202020);
 		if (n == 0) d0 = o[7:0]; else if (n == 1) d1 = o[7:0]; else d2 = o[7:0];
 	end
-	bloom = 0; scan = 0; lutp = 0;
-	$display("bloom gap (phase %0d, w0 %0d): white off %0d low %0d high %0d, grey 20 off %0d low %0d high %0d  %0s",
+	bloom = 0; kern = 0; lutp = 0; vph = 0;
+	$display("bloom gap (phase %0d, lw0 + lw1 %0d): white off %0d low %0d high %0d, grey 20 off %0d low %0d high %0d  %0s",
 		gi, gw, g0, g1, g2, d0, d1, d2, (g2 > g1 && g1 > g0 && d0 == d1 && d1 == d2) ? "OK" : "FAIL");
-	for (n = 0; n < 4; n = n + 1) begin
-		vb = n[1]; scan = 2; lutp = n[0] ? 2 : 0;
-		$display("vblend=%0d scan=2 lut=%0d: phase idx -> w0 w1 out(flat 255 / flat 0x80)", vb, lutp);
-		for (i = 31; i < 106; i = i + 8) begin
-			ph = i;
-			repeat (10) px(24'hFFFFFF, 24'hFFFFFF);
-			$write("  %0d: %0d %0d %0d", i, dut.w0, dut.w1, o[7:0]);
-			repeat (10) px(24'h808080, 24'h808080);
-			$write(" / %0d\n", o[7:0]);
-		end
-	end
-	// the linear-light blend: kernel x phase x value pairs, LUT page 0
-	vb = 0; scan = 0; lutp = 0; bloom = 0; hblur = 0; mask = 0; lin = 1;
+	// the vertical linear-light blend: kernel x phase x value pairs, LUT page 0
 	for (n = 0; n < 8; n = n + 1) begin
 		kern = n[1:0]; hz60 = n[2];
 		for (k = 0; k < 256; k = k + 17) begin
@@ -124,7 +112,19 @@ initial begin
 			end
 		end
 	end
-	lin = 0;
+	// the horizontal blend: weights x tap triples, the vertical at weight 1.0
+	kern = 0; hz60 = 0; vph = 0;
+	for (n = 0; n < 40; n = n + 1) begin
+		w0 = (n * 4099) % 32769; w2 = (n * 2311 + 7) % (32769 - w0);
+		for (gi = 0; gi < 6; gi = gi + 1) begin
+			c0 = (gi * 53 + n * 7) & 255; c1 = (gi * 97 + n * 29 + 11) & 255; c2 = (gi * 31 + n * 61 + 5) & 255;
+			repeat (LAT + 4) begin
+				cur = {{3{c2[7:0]}}, {3{c1[7:0]}}, {3{c0[7:0]}}}; nxt = 0;
+				@(posedge clk); while (!stb) @(posedge clk);
+			end
+			$display("hlin %0d %0d %0d %0d %0d %0d", w0, w2, c0, c1, c2, (o[23:16] == o[7:0] && o[15:8] == o[7:0]) ? o[7:0] : -1);
+		end
+	end
 	$finish;
 end
 endmodule

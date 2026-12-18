@@ -1,106 +1,79 @@
 #!/bin/bash
 # sim/hdmi_upsample: gates for the HDMI scaler (findings/scaler/plan.md).
 #
-#   ring*      the 16-line ring (step 3): tb_crt_frame's ring bookkeeping
-#              (see "the line-buffer ring" there): the reader never reads a
-#              line slot the writer is writing, no slot is overwritten while
-#              an HD line reads it, the lag stays inside the ring -- over
-#              whole frames (HD frames 3..6).  Line-rate mode: PAL, NTSC,
-#              PAL on the 60 Hz path, interlace, 31 kHz, VPOS -30 / +40, on
-#              the 8 buffers it uses (lag 3..4) and forced onto all 16
-#              (+ring16, the same)
-#   rat*       the exact-ratio stepping (step 4), Scaling sharp (cfg 1000)
-#              unless named: the ring check as above with the lag 2..15
-#              (in time: >= 2 at an HD line's first read, < 16 at its
-#              last), over four whole frames once VPOS has glided to its
-#              target, and the geometry (scl_check.py geom: y steps exactly
-#              2/5 resp. 1/3 per HD line; HD row 0's centre at source line
-#              23.8 PAL / 21.8333 NTSC: the study model's geometry, window
-#              24..311 / 22..261 at 2.5x / 3x, one HD row lower -- the same
-#              line phases; see plan.md).  rat50 rat60: PAL, NTSC (the study's frame,
-#              scaler/mkframes.py); ratarea50: Scaling area; ratlace50,
-#              ratlace60: interlace -- the long field's rows half a line
-#              lower in the source (centre 24.3 / 22.3333: its lines land
-#              half a line above, the fields interleave); ratf60: PAL on the
-#              60 Hz path (3x, ring only); ratvp50/ratvm50/ratvp60/ratvm60:
-#              VPOS +64 / -64 (the OSD's ends; the window moves by as many
-#              source lines, the vsync lines inside it), ring and stepping
-#   ratrows    the exact-ratio picture (Scaling sharp) against the
-#              line-rate picture of the same frame: every row with weight
-#              1.0 on line a = floor(y) is a line-rate row of that source
-#              line (the ring hands over the right line, the picture sits
-#              where the line-rate one does sideways), the rows before the
-#              window black
+#   rat*       chipset, Scaling sharp (cfg 1000) unless named: the ring
+#              check (tb_crt_frame "the line-buffer ring": the reader never
+#              reads a line the writer is writing, no line is overwritten
+#              while an HD line reads it, the lag 2..15 lines -- in time:
+#              >= 2 at an HD line's first read, < 16 at its last) over
+#              four whole frames once VPOS has glided to its target, and the
+#              geometry (scl_check.py geom: over the 720 rows DE shows, y
+#              steps exactly 2/5 resp. 1/3 per HD line; row 0's centre at
+#              source line 24.2 PAL / 22.1667 NTSC: the window 24..311 /
+#              22..261 fills the height, Paul 2026-12-18, nat_model.py).
+#              rat50 rat60: PAL, NTSC (the study's frame, scaler/mkframes.py)
+#              also the window check (scl_check.py window: row 0 shows line
+#              24 / 22, row 719 line 311 / 261, the picture lit from the
+#              frame's first lit line to row 719: no letterbox, the last
+#              line not cut), and HD frame 8 = nat_model.py's of the same
+#              frame within +-1 code (as nat*; ratarea50 too); ratarea50:
+#              Scaling area; ratlace50, ratlace60:
+#              interlace -- the long field's rows half a line lower in the
+#              source (the fields interleave); ratf60: PAL on the 60 Hz path
+#              (3x, ring only); ratvp50/ratvm50/ratvp60/ratvm60: VPOS +64 /
+#              -64 (the OSD's ends; the window moves by as many source
+#              lines, the vsync lines inside it), ring and stepping
+#   nat*       the RTL against the native-pixel scaler's model
+#              (findings/hdmi/native-scaler-plan.md S2; nat_model.py compare)
+#              on its cols pattern, HD frame 8: every pixel and channel
+#              within +-1 code, and nat_check.py (a)..(d) on the RTL's
+#              frame.  nat50s nat50a nat60s nat60a: chipset PAL / NTSC,
+#              Scaling sharp / area
 #   rtg*       RTG (tb_crt_frame +rtg720*: the Picasso96 mode 1280x720 at
-#              56.72 MHz, 1504 x 754, vsync position 12 -- 5 shows the last
-#              two lines twice: the writer reaches its vsync lines, which do
-#              not advance the reader, while the reader, ~8 lines behind by
-#              then, still shows the picture; the source's pixel timed as
-#              the RTL's, see tb_crt_frame "RTG source"; rtg_check.py on HD
-#              frames 8, 9), and no vsync fault at the pins.  Shown 1:1
-#              (frames of 736..775 lines): every HD pixel is the source pixel
-#              (x - x0 - dx, y - y0), x0 = (1280 - W) / 2, black outside the
-#              W columns (and HD column 0, the generator's), every source
-#              line in exactly one HD row (y0 = 0).  rtg720: 720p50 (the
-#              input brings 754 lines a frame, the HD frame 750: the reader
-#              falls behind 4 lines a frame, inside the ring of 16); rtg1024:
-#              1024 wide, centred; rtg720c: 113.44 MHz, 2496 x 757, 720p60,
-#              a CLUT mode: its pixel one clk_114 later than the 16-bit
-#              modes', past the write's tap of 1 -- one pixel right (dx 1,
-#              pinned).  rtg768: 1024x768 at 56.72 MHz, 1280 x 806 (55 Hz,
-#              the 60 Hz path): not 1:1, shown by time as before RTG 1:1
-#              (rtg_check.py mono: one source line per row, monotonic,
-#              steps <= 1).  Every rtg leg also checks the path the bench
-#              saw the upsampler take in frames 8, 9 ("rtg path N")
-#   tables     the linear-light tables (step 5): decode -> MAC -> encode
-#              (scanlines: and crt_lut.mem's page) for every code pair,
-#              phase, kernel, both ratios, bit-exact, against the float
-#              model: max error 1 (scl_mkroms.py check)
-#   unitlin    crt_post alone (tb_crt_post_unit): its linear path = the
-#              bit-exact model (scl_check.py lin)
-#   lin*       the linear-light blend (step 5) against the Python model
-#              (scl_model.py compare: scaler/scale.py, the study's model,
-#              on the RTL's own line-buffer rows -- the line-rate picture
-#              lr50 / lr60 of the same frame -- at the RTL's phases): every
-#              pixel and channel of HD frame 8 within +-1 code.  lin_sharp,
-#              lin_area: Scaling sharp / area; lin_dim, lin_black: scanlines
-#              dim / black (the two-line beam in linear light; Paul approved
-#              the dim one at 2.5x, the study's pal_2p5_crt_lin2_L.png);
-#              50: PAL 2.5x, 60: NTSC 3x.  Writes the PNGs (scl_png.py) to
-#              build/scaler/png: RTL, model, the study's renders, sheets
-#   natmodel   the native-pixel scaler's model (findings/hdmi/
-#              native-scaler-plan.md S0; nat_model.py): its selftest (the
-#              vertical weights = crt_swrom.mem, the fixed point = the float
-#              study model), and nat_check.py on its own HD frames of the
-#              cols pattern -- chip50, chip60, rtg640 (960x720), rtg800
-#              (960x720), Sharp and Area: (a) energy per source column /
-#              line, (b) every one there, (c) monotonic at the right
-#              positions, (d) centred.  Pictures in $B/nat_*.png
-#   natold*    today's RTL on the same pattern must FAIL nat_check (the
-#              plan's S0 gate; S2 turns these into nat50s/nat50a/... that
-#              must pass): natold50 chipset PAL, Scaling sharp; natold640
-#              RTG 640x480 at 1097 x 517 pixels of 4 clk_114 (50 Hz)
+#              56.72 MHz, 1504 x 754, vsync position 12; the source's pixel
+#              timed as the RTL's, see tb_crt_frame "RTG source"; rtg_check.py
+#              on HD frames 8, 9), and no vsync fault at the pins.  Shown 1:1:
+#              every HD pixel is the source pixel (x - x0 - dx, y - y0), x0 =
+#              (1280 - W) / 2, black outside the W columns (and HD column 0,
+#              the generator's), every source line in exactly one HD row.
+#              rtg720: 720p50 (the input brings 754 lines a frame, the HD
+#              frame 750: the reader falls behind 4 lines a frame until the
+#              write side's restart); rtg1024: 1024 wide, centred (32 lines
+#              in the ring); rtg720c: 113.44 MHz, 2496 x 757, 720p60, a CLUT
+#              mode: its pixel one clk_114 later than the 16-bit modes', past
+#              the write's tap of 1 -- one pixel right (dx 1, pinned).  Each
+#              also: the ring check (lag 2..15, rtg1024 ..31), the RTG path
+#              in frames 8, 9 ("rtg path N"), the writer (tb_crt_frame "the
+#              writer": every coded pixel stored once, in order, at its word;
+#              the measured W x H).  wrrtgvs: 1280x720 with vsync inside
+#              the active lines (+rtgvbp=-10): W 1280 measured every frame,
+#              the count not saturating (plan A2)
+#   unitlin    crt_post alone (tb_crt_post_unit): its linear path (vertical
+#              and horizontal blend) = the bit-exact model (scl_check.py lin)
+#   tables     the linear-light tables: decode -> MAC -> encode for every
+#              code pair, phase, kernel, both ratios, bit-exact, against
+#              the float model: max error 1 (scl_mkroms.py check)
+#   natmodel   the native-pixel scaler's model (plan S0; nat_model.py): its
+#              selftest (the vertical weights = crt_swrom.mem, the fixed
+#              point = the float study model), and nat_check.py on its own
+#              HD frames of the cols pattern -- chip50, chip60, rtg640
+#              (960x720), rtg800 (960x720), Sharp and Area: (a) energy per
+#              source column / line, (b) every one there, (c) monotonic at
+#              the right positions, (d) centred.  Pictures in $B/nat_*.png
 #
+# Retired in S2 (plan S2): ring* (the line-rate ring), ratrows, lr*, lin_*
+# (the line-rate picture they compare against is gone; nat* compare the RTL
+# with the model instead), natold* (became nat*), rtg768 (an RTG mode not
+# 1:1 has no geometry until S3).
 # The golden frames (golden.sh check) are the other gate of every step.
 # Usage: scaler_run.sh [leg ...] (default: all).  Logs: build/scaler/.
-# SCALER_JOBS parallel simulations (default 8).
+# SCALER_JOBS parallel simulations (default 2).
 set -e
 cd "$(dirname "$0")"
 ./crt_build.sh > /dev/null
 B=build/scaler
 mkdir -p $B
-declare -A ARGS=(
-	[ring50]="+first=3 +frames=4"
-	[ring60]="+ntsc +first=3 +frames=4"
-	[ringf60]="+force60 +first=3 +frames=4"
-	[ringlace]="+lace +first=3 +frames=4"
-	[ringdbl]="+dbl +first=3 +frames=4"
-	[ringvm]="+voff=-30 +first=10 +frames=4"
-	[ringvp]="+voff=40 +first=14 +frames=4"
-)
-for l in ring50 ring60 ringf60 ringlace ringdbl ringvm ringvp; do
-	ARGS[${l}_16]="${ARGS[$l]} +ring16"
-done
+declare -A ARGS
 FP="+frame=build/scaler_pal.hex"
 FN="+ntsc +frame=build/scaler_ntsc.hex"
 ARGS[rat50]="$FP +cfg=1000 +first=8 +frames=4 +out=$B/rat50"
@@ -113,32 +86,22 @@ ARGS[ratvp50]="$FP +cfg=1000 +voff=64 +first=24 +frames=3 +out=$B/ratvp50"
 ARGS[ratvm50]="$FP +cfg=1000 +voff=-64 +first=24 +frames=3 +out=$B/ratvm50"
 ARGS[ratvp60]="$FN +cfg=1000 +voff=64 +first=24 +frames=3 +out=$B/ratvp60"
 ARGS[ratvm60]="$FN +cfg=1000 +voff=-64 +first=24 +frames=3 +out=$B/ratvm60"
-for k in rtg720:+rtg720 rtg1024:"+rtg720 +rtgw=1024" rtg720c:+rtg720c \
-	rtg768:"+rtg720 +rtght=1280 +rtgvt=806 +rtgw=1024 +rtgh=768"; do
+for k in nat50s:chip50:1000 nat50a:chip50:2000 nat60s:chip60:1000 nat60a:chip60:2000; do
+	IFS=: read l md c <<< "$k"
+	n=""; [ $md = chip60 ] && n="+ntsc "
+	ARGS[$l]="$n+frame=build/nat_$md.hex +cfg=$c +first=8 +frames=1 +out=$B/$l"
+done
+for k in rtg720:+rtg720 rtg1024:"+rtg720 +rtgw=1024" rtg720c:+rtg720c wrrtgvs:"+rtg720 +rtgvbp=-10"; do
 	ARGS[${k%%:*}]="${k#*:} +first=8 +frames=2 +out=$B/${k%%:*}"
 done
-ARGS[lr50]="$FP +first=8 +frames=1 +out=$B/lr50"
-ARGS[lr60]="$FN +first=8 +frames=1 +out=$B/lr60"
-ARGS[lr50b]="$FP +voff=-16 +first=8 +frames=1 +out=$B/lr50b"
-ARGS[lr60b]="$FN +voff=-16 +first=8 +frames=1 +out=$B/lr60b"
-for k in sharp:1000 area:2000 dim:1001 black:1002; do
-	ARGS[lin_${k%%:*}50]="$FP +cfg=${k##*:} +first=8 +frames=1 +out=$B/lin_${k%%:*}50"
-	ARGS[lin_${k%%:*}60]="$FN +cfg=${k##*:} +first=8 +frames=1 +out=$B/lin_${k%%:*}60"
-done
-ARGS[natold50]="+frame=build/nat_chip50.hex +cfg=1000 +first=8 +frames=1 +out=$B/natold50"
-ARGS[natold640]="+rtg720 +rtgw=640 +rtgh=480 +rtght=1097 +rtgvt=517 +rtgcpp=4 +rtgimg=build/nat_rtg640.hex +first=8 +frames=1 +out=$B/natold640"
-LIN="lin_sharp50 lin_area50 lin_dim50 lin_black50 lin_sharp60 lin_area60 lin_dim60"
-ALL="ring50 ring60 ringf60 ringlace ringdbl ringvm ringvp ring50_16 ring60_16 ringf60_16 ringlace_16 ringdbl_16 ringvm_16 ringvp_16"
-ALL="$ALL rat50 rat60 ratarea50 ratlace50 ratlace60 ratf60 ratvp50 ratvm50 ratvp60 ratvm60 ratrows tables unitlin $LIN"
-ALL="$ALL rtg720 rtg1024 rtg720c rtg768 natmodel natold50 natold640"
+ALL="rat50 rat60 ratarea50 ratlace50 ratlace60 ratf60 ratvp50 ratvm50 ratvp60 ratvm60"
+ALL="$ALL nat50s nat50a nat60s nat60a rtg720 rtg1024 rtg720c wrrtgvs tables unitlin natmodel"
 legs=("$@"); [ ${#legs[@]} -eq 0 ] && legs=($ALL)
-want() { local x; for x in "${legs[@]}"; do [ "$x" = "$1" ] && return 0; done; return 1; }
-want ratrows && { want rat50 || legs+=(rat50); want lr50 || legs+=(lr50); }
-for x in $LIN; do want $x && for y in lr${x: -2} lr${x: -2}b; do want $y || legs+=($y); done; done
+[ -f build/nat_chip50.hex ] || python3 nat_model.py pattern chip50 build/nat_chip50.hex
+[ -f build/nat_chip60.hex ] || python3 nat_model.py pattern chip60 build/nat_chip60.hex
 for l in "${legs[@]}"; do [ -n "${ARGS[$l]}" ] && echo "$l ${ARGS[$l]}"; done | \
-	xargs -P ${SCALER_JOBS:-8} -L 1 bash -c 'l=$0; build/tb_crt_frame/Vtb "$@" > '"$B"'/$l.log 2>&1 || echo "$l: simulation failed"'
+	xargs -P ${SCALER_JOBS:-2} -L 1 bash -c 'l=$0; build/tb_crt_frame/Vtb "$@" > '"$B"'/$l.log 2>&1 || echo "$l: simulation failed"'
 fail=0
-pngs=""
 pass() { echo "  pass  $1"; }
 bad()  { echo "  FAIL  $1"; fail=1; }
 for l in "${legs[@]}"; do
@@ -147,22 +110,33 @@ for l in "${legs[@]}"; do
 		first=$(echo "${ARGS[$l]}" | sed 's/.*+first=\([0-9]*\).*/\1/')
 		m=$(python3 scl_check.py ring $B/$l.log $first 3 4 notime) && pass "$l: $m" || bad "$l: $m"
 		;;
-	lr50|lr60|lr50b|lr60b) ;;
-	rtg*)
-		w=1280; dx=0; path=1:1
-		[ $l = rtg1024 ] && w=1024
+	rtg*|wrrtgvs)
+		w=1280; dx=0; hi=15
+		[ $l = rtg1024 ] && { w=1024; hi=31; }
 		[ $l = rtg720c ] && dx=clut
-		if [ $l = rtg768 ]; then
-			path=time
-			m=$(python3 rtg_check.py mono $B/$l 8 9) && pass "$l: $m" || bad "$l: $m"
-		else
+		if [ $l != wrrtgvs ]; then
 			m=$(python3 rtg_check.py $w $dx 1 $B/$l 8 9) && pass "$l: $m" || bad "$l: $m"
+			m=$(python3 scl_check.py ring $B/$l.log 8 2 $hi) && pass "$l: ring $m" || bad "$l: ring $m"
+			[ "$(grep -cE '^rtg path (8|9): rtg$' $B/$l.log)" = 2 ] && pass "$l: frames 8, 9 on the rtg path" \
+				|| bad "$l: not on the rtg path: $(grep -E '^rtg path (8|9):' $B/$l.log | tr '\n' ' ')"
 		fi
-		# the path the bench saw the upsampler take (tb_crt_frame "rtg path N")
-		[ "$(grep -cE "^rtg path (8|9): $path\$" $B/$l.log)" = 2 ] && pass "$l: frames 8, 9 on the $path path" \
-			|| bad "$l: not on the $path path: $(grep -E '^rtg path (8|9):' $B/$l.log | tr '\n' ' ')"
+		# the writer: every coded pixel once, in order; W x H measured every frame from the third on
+		m=$(grep '^wr check:' $B/$l.log); [[ $m =~ ^wr\ check:\ [1-9][0-9]*\ writes,\ 0\ bad$ ]] && pass "$l: $m" || bad "$l: $m"
+		# (wrrtgvs: W only -- its source has 715 lines, rt_y 5..719, and the
+		# restart inside the picture cuts one: the geometry of such a mode is S3's)
+		h=" H 720"; [ $l = wrrtgvs ] && h=""
+		m=$(grep '^wr frame:' $B/$l.log | tail -n +3 | sort | uniq -c | tr -s ' ' | tr '\n' ';')
+		[ "$(grep '^wr frame:' $B/$l.log | tail -n +3 | grep -vc "W $w top .*$h stride")" = 0 ] && pass "$l: $m" || bad "$l: writer frames: $m"
 		# the vsync check at the pins (tb_crt_frame.v): one 5-line pulse per HD frame
 		grep -q '^vsync FAIL' $B/$l.log && bad "$l: $(grep -c '^vsync FAIL' $B/$l.log) vsync faults, first: $(grep -m1 '^vsync FAIL' $B/$l.log)"
+		;;
+	nat5*|nat6*)
+		md=chip${l:3:2}; k=sharp; [ ${l: -1} = a ] && k=area
+		m=$(python3 nat_model.py compare $md $k cols $B/${l}_8.hex) && pass "$l: $m" || bad "$l: $m"
+		m=$(python3 nat_check.py $md $k $B/${l}_8.hex) && pass "$l: nat_check $(echo "$m" | tail -1 | sed 's/^ *//')" \
+			|| bad "$l: nat_check $m"
+		python3 -c "import nat_check as C, sys; from PIL import Image; Image.fromarray(C.load(sys.argv[1])).save(sys.argv[2])" \
+			$B/${l}_8.hex $B/$l.png
 		;;
 	natmodel)
 		m=$(python3 nat_model.py selftest | tail -1) && pass "$l: $m" || bad "$l: $m"
@@ -174,11 +148,6 @@ for l in "${legs[@]}"; do
 			done
 		done
 		;;
-	natold*)
-		md=chip50; [ $l = natold640 ] && md=rtg640
-		m=$(python3 nat_check.py $md sharp $B/${l}_8.hex) && bad "$l: today's RTL passes nat_check (S0 expects a failure): $m" \
-			|| pass "$l: today's RTL fails nat_check, as S0 expects: $(echo "$m" | tail -1 | cut -c1-160)"
-		;;
 	tables)
 		m=$(python3 scl_mkroms.py check) && pass "$l: $m" || bad "$l: $m"
 		;;
@@ -186,21 +155,11 @@ for l in "${legs[@]}"; do
 		vvp -n build/tb_crt_post_unit.vvp > $B/unit.log
 		m=$(python3 scl_check.py lin $B/unit.log) && pass "$l: $m" || bad "$l: $m"
 		;;
-	lin_*)
-		k=${l#lin_}; hz=${k: -2}; k=${k%??}
-		m=$(python3 scl_model.py compare $B/lr${hz}_8.hex,$B/lr${hz}_phase.txt+$B/lr${hz}b_8.hex,$B/lr${hz}b_phase.txt \
-			$B/${l}_8.hex $B/${l}_phase.txt 8 $k $hz $B/${l}_model.png) \
-			&& pass "$l: $m" || bad "$l: $m"
-		pngs="$pngs $l:$k:$hz"
-		;;
-	ratrows)
-		m=$(python3 scl_check.py rows $B/lr50_8.hex $B/lr50_phase.txt $B/rat50_8.hex $B/rat50_phase.txt 8) && pass "$l: $m" || bad "$l: $m"
-		;;
 	rat*)
 		first=$(echo "${ARGS[$l]}" | sed 's/.*+first=\([0-9]*\).*/\1/')
 		m=$(python3 scl_check.py ring $B/$l.log $first 2 15) && pass "$l: ring $m" || bad "$l: ring $m"
 		[ $l = ratf60 ] && continue
-		hz=50; c=23.8; [ ${l: -2} = 60 ] && { hz=60; c=21.8333; }
+		hz=50; c=24.2; [ ${l: -2} = 60 ] && { hz=60; c=22.1667; }
 		case $l in ratvp*) c=$(python3 -c "print($c - 64)");; ratvm*) c=$(python3 -c "print($c + 64)");; esac
 		for f in $(seq $first $((first + 2))); do
 			cf=$c
@@ -208,8 +167,18 @@ for l in "${legs[@]}"; do
 			if [[ $l == ratlace* ]] && grep -q "^lf $f 1" $B/$l.log; then cf=$(python3 -c "print($c + 0.5)"); fi
 			m=$(python3 scl_check.py geom $B/${l}_phase.txt $f $hz $cf) && pass "$l: $m" || bad "$l: $m"
 		done
+		# the window fills the height: PAL 24..311 (the frame lit from line 26: row 5, centre 26.2), NTSC 22..261
+		w="24 311 5 719"; [ $hz = 60 ] && w="22 261 0 719"
+		if [ $l = rat50 ] || [ $l = rat60 ]; then
+			m=$(python3 scl_check.py window $B/${l}_phase.txt $B/${l}_8.hex 8 $w) && pass "$l: $m" || bad "$l: $m"
+		fi
+		# the study's frame against the model too (the nat* legs' check)
+		case $l in rat50|rat60|ratarea50)
+			md=chip$hz; k=sharp; [ $l = ratarea50 ] && k=area
+			src=build/scaler_pal.hex; [ $hz = 60 ] && src=build/scaler_ntsc.hex
+			m=$(python3 nat_model.py compare $md $k $src $B/${l}_8.hex) && pass "$l: $m" || bad "$l: $m";;
+		esac
 		;;
 	esac
 done
-[ -n "$pngs" ] && python3 scl_png.py $B/png $B $pngs > /dev/null && echo "  PNGs in $B/png"
 [ $fail -eq 0 ] && echo "ALL TESTS PASSED" || { echo "FAILURES"; exit 1; }

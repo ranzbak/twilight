@@ -3,10 +3,10 @@
 
 VPOS moves the picture by whole 64 us steps (one 15 kHz input line) of the
 HD raster's restart against the input: positive down, negative up.  One step
-is RPL HD lines: the input line over the HD line, 7264 clk_114 at
-113.4375 MHz over (H_TOTAL + 1) HD pixels at 74.25 MHz (signal_generator.sv
-counts 0 .. H_TOTAL) -- 2.40011 at 50 Hz (1980 + 1), 2.87985 on the 60 Hz
-path (1650 + 1) with the bench's PAL source.
+is RPL HD lines: the scaler's exact ratio (native-scaler-plan.md S2), 2.5 at
+50 Hz, 3 on the 60 Hz path.  An odd step at 50 Hz moves by half rows, no
+row of A matches: shift and where need moves of whole rows (vpos below
+does not).
 
   crt_vpos.py shift A.hex B.hex S HZ   B is A (VPOS 0) moved S steps: every
                                        non-black row y of B equals row
@@ -27,14 +27,20 @@ frame before) -- to the bottom.  Only rows live in both A and B are checked
                                        exactly one k); prints "at k" or
                                        "unclean"
   crt_vpos.py same A.hex B.hex T       A and B identical below the top T rows
+  crt_vpos.py vpos PHASEFILE FRAME HZ  the step HD frame FRAME sits at, from
+                                       its line phases (tb_crt_frame +out):
+                                       y steps exactly as scl_check.py geom
+                                       and row 0's centre lies a whole
+                                       number k of lines above VPOS 0's
+                                       (scl_check.py's 24.2 / 22.1667);
+                                       prints "at k" or "unclean"
 """
 import math
 import sys
 import numpy as np
 
 W, H = 1280, 720
-T_IN = 7264 / 113.4375e6
-RPL = {50: T_IN / (1981 / 74.25e6), 60: T_IN / (1651 / 74.25e6)}
+RPL = {50: 2.5, 60: 3.0}
 
 
 def load(fn):
@@ -88,7 +94,25 @@ def where(a, b, hz, lo, hi):
     return False, "unclean %s (best fit %+d rows)" % (hits, best(a, b))
 
 
+def vpos(fn, frame, hz):
+    import scl_check as S
+    p = S.phases(fn, frame, S.TOP)
+    if any(j not in p for j in range(720)) or any(p[j][4] - p[j - 1][4] != S.STEP[hz] for j in range(1, 720)):
+        return False, "unclean (stepping)"
+    j = next(j for j in range(720) if p[j][4] >= 0)
+    y0 = p[j][5] + (p[j][4] & 0xFFFFF) / 2 ** 20 + 0.5 - j * S.STEP[hz] / 2 ** 20
+    L = 312 if hz == 50 else 262
+    k = ({50: 24.2, 60: 22.1667}[hz] - y0 + L / 2) % L - L / 2
+    if abs(k - round(k)) > 0.002:
+        return False, "unclean (row 0 at line %.4f)" % y0
+    return True, "at %d" % round(k)
+
+
 if __name__ == "__main__":
+    if sys.argv[1] == "vpos":
+        ok, msg = vpos(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]))
+        print(msg)
+        sys.exit(0 if ok else 1)
     a, b = load(sys.argv[2]), load(sys.argv[3])
     if sys.argv[1] == "same":
         t = int(sys.argv[4])
