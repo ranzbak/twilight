@@ -24,10 +24,46 @@ Installation
 * Copy the minimig.card file to libs:picasso96/
 
 * Optionally, copy the Picasso96Settings file to Devs:
-  (The Picasso96Settings file contains some pre-defined screenmodes
-  which all work nicely on my Dell U2311H monitor - but may need
-  tweaking, or just outright fail to work on other monitors.)
+  (The Picasso96Settings file in this directory holds the screenmodes
+  tuned for the OpenAARS HDMI output (720p50) of the current core,
+  2026-12-18; the modes marked "active" in Picasso96Mode are the tuned
+  ones. See doc/workbench-setup.md, "Screen modes".)
 
 * Reboot, and you should be able to run Picasso96Mode to try out the
   various screenmodes, or select them from within applications.
 
+
+
+Editing the screen modes
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+Picasso96Settings is built from the text file Picasso96Settings.txt
+(one line per resolution and per mode, the Picasso96Mode fields) by
+p96settings.py (Python 3, no extra modules):
+
+  python3 p96settings.py build Picasso96Settings.txt Picasso96Settings
+  python3 p96settings.py dump Picasso96Settings > Picasso96Settings.txt
+
+The second line refreshes the comment under each mode (line rate and
+frame rate as Picasso96Mode shows them, and as the chipset beam counter
+runs them). A settings file saved by Picasso96Mode on the Amiga can be
+turned back into text with "dump".
+
+Rules for a mode on this core (see minimig.card.asm, SetGC):
+- 16-bit pixel clocks: 56.72 MHz (divide=0x1) or 28.36 MHz (divide=0x3);
+  256 colours add clock=0x80 (56.72 MHz: divide=0x3).
+- The driver programs the line in colour clocks: 16 pixels at 56.72 MHz,
+  8 at 28.36 MHz. HorTotal, the width, HorSyncStart and HorSyncSize
+  should be multiples of that.
+- A frame is VerTotal - 1 lines. Aim for 50 Hz (or 60) on the chipset:
+  colour clocks per line x lines = 70900 for 50 Hz.
+- Rows are Width x bytes per pixel, a multiple of 16 bytes.
+
+
+Building the driver
+~~~~~~~~~~~~~~~~~~~
+
+vasm (vasmm68k_mot) and the NDK assembler includes (include_i with
+lvo/*.i) are needed; point INC_ASM at the include directory:
+
+  make INC_ASM=/path/to/include_i

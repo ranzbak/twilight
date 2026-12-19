@@ -149,7 +149,7 @@ MinimigCard:
         dc.b    'minimig.card',0,0
         dc.b    '$VER: '
 IDString:
-        dc.b    'minimig.card 0.1 (26.06.2020)',0
+        dc.b    'minimig.card 0.2 (19.12.2026)',0
         dc.b    0
 expansionLibName:
         dc.b    'expansion.library',0
@@ -265,16 +265,28 @@ Expunge:
         tst.w   LIB_OPENCNT(a5)
         beq.b   .remove
 
+.delay:
         bset    #3,CARD_FLAGS(a5)
         moveq   #0,d0
         bra.b   .exit
 
 .remove:
+        move.l  OrigScreenToFront(pc),d0
+        beq.b   .unpatched
+        movea.l CARD_INTUITIONBASE(a5),a1
+        lea     ScreenToFrontPatch(pc),a0
+        cmpa.l  _LVOScreenToFront+2(a1),a0      ; JMP target: still ours?
+        bne.b   .delay          ; patched over us: unloading would leave a dangling jump
+        movea.l #_LVOScreenToFront,a0
+        jsr     _LVOSetFunction(a6)
+.unpatched:
         move.l  CARD_SEGMENTLIST(a5),d2
         movea.l a5,a1
         jsr     _LVORemove(a6)
 
         movea.l CARD_EXPANSIONBASE(a5),a1
+        jsr     _LVOCloseLibrary(a6)
+        movea.l CARD_INTUITIONBASE(a5),a1
         jsr     _LVOCloseLibrary(a6)
 
         moveq   #0,d0
@@ -537,10 +549,11 @@ InitCard:
         move.l  $4,a6
         jsr     _LVOAddIntServer(a6)
 
-;       FIXME - disable vblank interrupt for now.
-;       ori.l   #(1<<4),PSSO_BoardInfo_Flags(a2)        ; BIF_VBLANKINTERRUPT
-;       lea     SetInterrupt(pc),a1
-;       move.l  a1,PSSO_BoardInfo_SetInterrupt(a2)
+;       The Replay original drove VDE interrupt registers the Minimig lacks;
+;       here VBL_ISR (the VERTB server above) Causes the SoftInterrupt.
+        ori.l   #(1<<4),PSSO_BoardInfo_Flags(a2)        ; BIF_VBLANKINTERRUPT
+        lea     SetInterrupt(pc),a1
+        move.l  a1,PSSO_BoardInfo_SetInterrupt(a2)
 
         ifd     HasBlitter
         ori.l   #(1<<15),PSSO_BoardInfo_Flags(a2)       ; BIF_BLITTER
@@ -595,7 +608,7 @@ SetSwitch:
         move.w  PSSO_BoardInfo_MoniSwitch(a0),d1
         andi.w  #$FFFE,d1
         tst.b   d0
-        beq.b   .off
+;        beq.b   .off   ; vasm -no-opt: no short branch to the next instruction
 
 ;        ori.w   #$0001,d1
 .off:
@@ -775,7 +788,24 @@ SetPanning:
 ;  these values you will have to calculate the LinearStartingAddress
 ;  fields of the CRTC registers.
 
-;  On Minimig we simply set the start address.
+;  On Minimig we set the start address of the first visible pixel. The
+;  fetch has no stride, so this is exact for YOffset; XOffset is rounded
+;  down to 16 bytes by the hardware.
+        move.w  d1,PSSO_BoardInfo_XOffset(a0)
+        move.w  d2,PSSO_BoardInfo_YOffset(a0)
+        move.l  d2,-(sp)
+        mulu.w  d0,d2           ; YOffset * Width
+        moveq   #0,d0
+        move.w  d1,d0
+        add.l   d0,d2           ; + XOffset, in pixels
+        moveq   #1,d0           ; RGBFB_CLUT; the other formats offered are 2 bytes
+        cmp.l   d0,d7
+        beq.b   .clut
+        add.l   d2,d2
+.clut
+        adda.l  d2,a1
+        move.l  (sp)+,d2
+
         move.l  a1,d0
         move.l  d0,d1
         and.l   #$00ffffff,d1
@@ -943,13 +973,34 @@ SetClearMask:
 WaitVerticalSync:
 ;------------------------------------------------------------------------------
 ;  a0:  struct BoardInfo
-;  This function waits for the next horizontal retrace.
+;  This function waits for the start of the next vertical blank.
         BUG     "WaitVerticalSync"
 
-; On minimig can simply use VPOSR for this
+; The chipset beam counter runs the RTG raster: lines 0..VBStop are the
+; blank SetHardware programs (VBSTRT 0, VBSTOP VBStop).
+        move.l  d2,-(sp)
+        move.w  CardData_VBStop(a0),d1
+        lea     $dff004,a1      ; VPOSR, VHPOSR
+.in_blank:
+        bsr.b   .vpos
+        cmp.w   d1,d0
+        bls.b   .in_blank       ; in the blank now: wait for the picture
+.in_picture:
+        bsr.b   .vpos
+        cmp.w   d1,d0
+        bhi.b   .in_picture     ; wait for the blank to begin
+        move.l  (sp)+,d2
+        rts
 
-
-.wait_done:
+; d0 = 11-bit vpos; two equal reads, as one can tear across a 256-line step
+.vpos:
+        move.l  (a1),d0
+        move.l  (a1),d2
+        and.l   #$0007ff00,d0
+        and.l   #$0007ff00,d2
+        cmp.l   d0,d2
+        bne.b   .vpos
+        lsr.l   #8,d0
         rts
 
 ;------------------------------------------------------------------------------
@@ -1195,28 +1246,18 @@ PixelClocks_16bit:
 ;------------------------------------------------------------------------------
 SetInterrupt:
 ;------------------------------------------------------------------------------
+;  a0: struct BoardInfo
+;  d0.w: BOOL state
+;  Turns the vertical blank SoftInterrupt on or off; VBL_ISR does the rest.
 
-;       bchg.b  #1,$bfe001
+        lea     IntEnable(pc),a1
+        tst.w   d0
+        sne     (a1)
+        rts
 
-;       movea.l PSSO_BoardInfo_RegisterBase(a0),a1
-;       tst.b   d0
-;       beq.b   .disable
-
-;       move.w  VDE_InterruptEnable(a1),d0
-;       bne.b   .done
-
-;       move.w  #$0001,VDE_InterruptEnable(a1)
-;       BUG     "VDE_InterruptEnable = $0001"
-
-.done:  rts
-
-;.disable:
-;       move.w  VDE_InterruptEnable(a1),d0
-;       beq.b   .done
-
-;       move.w  #$0000,VDE_InterruptEnable(a1)
-;       BUG     "VDE_InterruptEnable = $0000"
-;       bra.b   .done
+IntEnable:
+        dc.b    0               ; one board per driver, like OrigScreenToFront
+        even
 
 ;------------------------------------------------------------------------------
 VBL_ISR:
@@ -1240,26 +1281,15 @@ VBL_ISR:
 .skip
         move.w  d0,CardData_HWTrigger(a1)
 
-;       move.w  VDE_InterruptEnable(a6),d0
-;       tst.b   d0
-;       beq.b   .no_soft_int
+        tst.b   IntEnable(pc)
+        beq.b   .no_soft_int
+        tst.l   PSSO_BoardInfo_SoftInterrupt+IS_CODE(a1)
+        beq.b   .no_soft_int    ; rtg.library has not set it up yet
+        movea.l $4.w,a6
+        lea     PSSO_BoardInfo_SoftInterrupt(a1),a1
+        jsr     _LVOCause(a6)
 
-;       move.w  VDE_InterruptRequest(a6),d0
-;       andi.w  #$0001,d0
-;       beq.b   .no_soft_int
-
-;       movea.l PSSO_BoardInfo_ExecBase(a1),a6
-;       lea     PSSO_BoardInfo_SoftInterrupt(a1),a1
-;       jsr     _LVOCause(a6)
-
-;       bchg.b  #1,$bfe001
-
-       movem.l (sp)+,a1/a6
-       moveq   #0,d0
-       rts
-
-;.no_soft_int:
-
+.no_soft_int:
        movem.l (sp)+,a1/a6
         moveq   #0,d0
         rts

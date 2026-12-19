@@ -1,0 +1,55 @@
+anno text='\x00$VER: Picasso96Settings V1.1 (21.07.97) \xa91996-1997 T.Abt A.Kneer\x00P'
+settings boardtype=10 ordering=0 lastselected=5 name='Minimig\x00ing'
+board name='Minimig'
+resolution id=0x50001000 width=640 height=480 active=1 lastselected=1 flags=0x2 name='Minimig:640x480'
+  mode opencount=0 active=1 width=640 height=480 depth=8 flags=0x0 htotal=800 hblank=0 hsyncstart=56 hsyncsize=44 hskew=0 henskew=0 vtotal=528 vblank=0 vsyncstart=20 vsyncsize=8 clock=0x80 divide=0x8 pixelclock=25208889
+  # 31.51 kHz 59.68 Hz in P96; 112 colour clocks x 527 lines = 60.06 Hz on the chipset
+  mode opencount=0 active=1 width=640 height=480 depth=8 flags=0x0 htotal=800 hblank=0 hsyncstart=80 hsyncsize=24 hskew=0 henskew=0 vtotal=548 vblank=0 vsyncstart=34 vsyncsize=16 clock=0x80 divide=0x8 pixelclock=25208889
+  # 31.51 kHz 57.50 Hz in P96; 112 colour clocks x 547 lines = 57.86 Hz on the chipset
+  mode opencount=0 active=1 width=640 height=480 depth=16 flags=0x0 htotal=1096 hblank=0 hsyncstart=16 hsyncsize=64 hskew=0 henskew=0 vtotal=518 vblank=0 vsyncstart=12 vsyncsize=5 clock=0x0 divide=0x3 pixelclock=28360000
+  # 25.88 kHz 49.95 Hz in P96; 137 colour clocks x 517 lines = 50.05 Hz on the chipset
+resolution id=0x50011000 width=1024 height=768 active=0 lastselected=0 flags=0x2 name='Minimig:1024x768'
+  mode opencount=0 active=1 width=1024 height=768 depth=8 flags=0x0 htotal=1279 hblank=0 hsyncstart=24 hsyncsize=64 hskew=0 henskew=0 vtotal=783 vblank=0 vsyncstart=4 vsyncsize=8 clock=0x80 divide=0x3 pixelclock=56720000
+  # 44.35 kHz 56.64 Hz in P96; 79 colour clocks x 782 lines = 57.38 Hz on the chipset
+  mode opencount=0 active=1 width=1024 height=768 depth=16 flags=0x0 htotal=1272 hblank=0 hsyncstart=16 hsyncsize=64 hskew=0 henskew=0 vtotal=807 vblank=0 vsyncstart=18 vsyncsize=8 clock=0x0 divide=0x1 pixelclock=56720000
+  # 44.59 kHz 55.26 Hz in P96; 79 colour clocks x 806 lines = 55.67 Hz on the chipset
+resolution id=0x50021000 width=1440 height=900 active=0 lastselected=0 flags=0x2 name='Minimig:1440x900'
+  mode opencount=0 active=1 width=1440 height=900 depth=8 flags=0x10 htotal=1920 hblank=0 hsyncstart=64 hsyncsize=160 hskew=0 henskew=0 vtotal=932 vblank=0 vsyncstart=1 vsyncsize=2 clock=0x80 divide=0x1 pixelclock=113440000
+  # 59.08 kHz 63.39 Hz in P96; 60 colour clocks x 931 lines = 63.46 Hz on the chipset
+resolution id=0x50031000 width=1280 height=800 active=0 lastselected=0 flags=0x2 name='Minimig:1280x800'
+  mode opencount=0 active=1 width=1280 height=800 depth=8 flags=0x10 htotal=1600 hblank=0 hsyncstart=16 hsyncsize=64 hskew=0 henskew=0 vtotal=832 vblank=0 vsyncstart=2 vsyncsize=8 clock=0x80 divide=0x2 pixelclock=75620000
+  # 47.26 kHz 56.81 Hz in P96; 75 colour clocks x 831 lines = 56.88 Hz on the chipset
+resolution id=0x50041000 width=800 height=600 active=1 lastselected=1 flags=0x2 name='Minimig:800x600'
+  mode opencount=0 active=1 width=800 height=600 depth=8 flags=0x0 htotal=1280 hblank=0 hsyncstart=72 hsyncsize=24 hskew=0 henskew=0 vtotal=768 vblank=0 vsyncstart=6 vsyncsize=5 clock=0x80 divide=0x5 pixelclock=37810000
+  # 29.54 kHz 38.46 Hz in P96; 120 colour clocks x 767 lines = 38.52 Hz on the chipset
+  mode opencount=0 active=1 width=800 height=600 depth=8 flags=0x0 htotal=1280 hblank=24 hsyncstart=120 hsyncsize=24 hskew=0 henskew=0 vtotal=768 vblank=0 vsyncstart=8 vsyncsize=5 clock=0x80 divide=0x3 pixelclock=56720000
+  # 44.31 kHz 57.70 Hz in P96; 80 colour clocks x 767 lines = 57.77 Hz on the chipset
+  mode opencount=0 active=1 width=800 height=600 depth=16 flags=0x0 htotal=912 hblank=0 hsyncstart=16 hsyncsize=64 hskew=0 henskew=0 vtotal=623 vblank=0 vsyncstart=12 vsyncsize=5 clock=0x0 divide=0x3 pixelclock=28360000
+  # 31.10 kHz 49.91 Hz in P96; 114 colour clocks x 622 lines = 49.99 Hz on the chipset
+resolution id=0x50081000 width=1280 height=720 active=1 lastselected=0 flags=0x2 name='Minimig:1280x720'
+  mode opencount=0 active=1 width=1280 height=720 depth=16 flags=0x0 htotal=1504 hblank=0 hsyncstart=0 hsyncsize=22 hskew=0 henskew=0 vtotal=754 vblank=0 vsyncstart=16 vsyncsize=4 clock=0x0 divide=0x1 pixelclock=56720000
+  # 37.71 kHz 50.02 Hz in P96; 94 colour clocks x 753 lines = 50.08 Hz on the chipset
+  mode opencount=0 active=1 width=1280 height=720 depth=8 flags=0x0 htotal=1504 hblank=0 hsyncstart=0 hsyncsize=22 hskew=0 henskew=0 vtotal=754 vblank=0 vsyncstart=15 vsyncsize=5 clock=0x80 divide=0x3 pixelclock=56720000
+  # 37.71 kHz 50.02 Hz in P96; 94 colour clocks x 753 lines = 50.08 Hz on the chipset
+resolution id=0x50051000 width=1344 height=768 active=0 lastselected=0 flags=0x2 name='Minimig:1344x768'
+  mode opencount=0 active=1 width=1344 height=768 depth=8 flags=0x18 htotal=1740 hblank=0 hsyncstart=16 hsyncsize=64 hskew=0 henskew=0 vtotal=790 vblank=0 vsyncstart=8 vsyncsize=8 clock=0x80 divide=0x2 pixelclock=75620000
+  # 43.46 kHz 55.01 Hz in P96; 81 colour clocks x 789 lines = 55.47 Hz on the chipset
+resolution id=0x50091000 width=720 height=480 active=1 lastselected=1 flags=0x2 name='Minimig:720x480'
+  mode opencount=0 active=1 width=720 height=480 depth=8 flags=0x0 htotal=800 hblank=0 hsyncstart=-56 hsyncsize=14 hskew=0 henskew=0 vtotal=528 vblank=0 vsyncstart=39 vsyncsize=4 clock=0x80 divide=0xa pixelclock=20625454
+  # 25.78 kHz 48.83 Hz in P96; 137 colour clocks x 527 lines = 49.10 Hz on the chipset
+  mode opencount=0 active=1 width=720 height=480 depth=8 flags=0x0 htotal=950 hblank=0 hsyncstart=96 hsyncsize=64 hskew=0 henskew=0 vtotal=588 vblank=0 vsyncstart=72 vsyncsize=28 clock=0x80 divide=0x7 pixelclock=28360000
+  # 29.85 kHz 50.77 Hz in P96; 118 colour clocks x 587 lines = 51.18 Hz on the chipset
+resolution id=0x50061000 width=832 height=480 active=1 lastselected=1 flags=0x2 name='Minimig:832x480'
+  mode opencount=0 active=1 width=832 height=480 depth=8 flags=0x0 htotal=1050 hblank=0 hsyncstart=72 hsyncsize=64 hskew=0 henskew=0 vtotal=560 vblank=0 vsyncstart=43 vsyncsize=8 clock=0x80 divide=0x7 pixelclock=28360000
+  # 27.01 kHz 48.23 Hz in P96; 131 colour clocks x 559 lines = 48.41 Hz on the chipset
+  mode opencount=0 active=1 width=832 height=480 depth=16 flags=0x0 htotal=1050 hblank=0 hsyncstart=72 hsyncsize=64 hskew=0 henskew=0 vtotal=560 vblank=0 vsyncstart=38 vsyncsize=8 clock=0x0 divide=0x3 pixelclock=28360000
+  # 27.01 kHz 48.23 Hz in P96; 131 colour clocks x 559 lines = 48.41 Hz on the chipset
+resolution id=0x500a1000 width=1280 height=1024 active=0 lastselected=0 flags=0x2 name='Minimig:1280x1024'
+  mode opencount=0 active=1 width=1280 height=1024 depth=8 flags=0x18 htotal=1664 hblank=0 hsyncstart=64 hsyncsize=64 hskew=0 henskew=0 vtotal=1054 vblank=0 vsyncstart=2 vsyncsize=8 clock=0x80 divide=0x1 pixelclock=113440000
+  # 68.17 kHz 64.68 Hz in P96; 52 colour clocks x 1053 lines = 64.74 Hz on the chipset
+resolution id=0x50071000 width=1152 height=864 active=0 lastselected=0 flags=0x2 name='Minimig:1152x864'
+  mode opencount=0 active=1 width=1152 height=864 depth=8 flags=0x18 htotal=1440 hblank=0 hsyncstart=16 hsyncsize=64 hskew=0 henskew=0 vtotal=900 vblank=0 vsyncstart=8 vsyncsize=8 clock=0x80 divide=0x2 pixelclock=75620000
+  # 52.51 kHz 58.35 Hz in P96; 67 colour clocks x 899 lines = 58.85 Hz on the chipset
+resolution id=0x500b1000 width=960 height=540 active=1 lastselected=0 flags=0x2 name='Minimig:960x540'
+  mode opencount=0 active=1 width=960 height=540 depth=16 flags=0x0 htotal=2000 hblank=0 hsyncstart=16 hsyncsize=64 hskew=0 henskew=0 vtotal=568 vblank=0 vsyncstart=12 vsyncsize=5 clock=0x0 divide=0x1 pixelclock=56720000
+  # 28.36 kHz 49.93 Hz in P96; 125 colour clocks x 567 lines = 50.02 Hz on the chipset

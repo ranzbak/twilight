@@ -66,6 +66,10 @@ repository (by Alastair M. Robinson, LGPL 2.1).
 1. Rename that monitor file (`PicassoIV`) to `Minimig`.
 1. Edit the icon's tool types: set `BOARDTYPE` to `minimig`.
 1. Copy `minimig.card` to `LIBS:Picasso96/`.
+1. Optionally, copy [amiga_sw/rtg/Picasso96Settings](../amiga_sw/rtg/Picasso96Settings)
+   to `DEVS:` (it replaces your own Picasso96 screen modes): Paul's screen
+   modes, tuned for the HDMI output of the current core (2026-12-18). The
+   modes marked "active" in Picasso96Mode are the tuned ones.
 1. Reboot, then run Picasso96Mode (Workbench → Prefs) to set up screen modes.
 
 **Add the MMU line.** With `68040.library` and `mmu.library` loaded, the MMU
@@ -99,7 +103,11 @@ this costs little. (The line's syntax follows MMULib's `MMU-Configuration`;
 not yet tried on the board.)
 
 **Screen modes.** The HDMI output limits which modes give a stable picture.
-These worked on Paul's display (enter them in Picasso96Mode):
+The quickest start is the settings file
+[amiga_sw/rtg/Picasso96Settings](../amiga_sw/rtg/Picasso96Settings) (see the
+install steps above): it holds the modes that work best with the current
+code. The tables below are older notes. These worked on Paul's display
+(enter them in Picasso96Mode):
 
 | Resolution | Depth   | Width | Height | Clock | il  | ds  | or   | Framesize | BorderSize | pos | syncsize | syncpol | freq  |
 | ---------- | ------- | ----- | ------ | ----- | --- | --- | ---- | --------- | ---------- | --- | -------- | ------- | ----- |
@@ -124,6 +132,25 @@ the Picasso96 settings). The HDMI frame is locked to the RTG frame (one
 50 Hz takes the PAL path, 60 Hz the NTSC one, and a mode at, say, 72 Hz
 gives a 720p72 signal most TVs reject. With the rate right, any resolution
 fills the screen.
+
+**Lower-bandwidth modes (2026-12-19, not yet tried on the board).** At
+1280x720 HiColor the screen fetch takes about 81% of the memory rounds of
+the Zorro II RAM bank, so drawing into the screen is slow
+(findings/rtg-review/report.md, R2). The settings file also has these
+modes, which the scaler enlarges to fill the screen:
+
+| Resolution | Depth   | Clock | Framesize (hor x vert) | Sync pos / size (hor, vert) | Frame rate | Fetch share |
+| ---------- | ------- | ----- | ---------------------- | --------------------------- | ---------- | ----------- |
+| 1280x720   | 256Col  | 56.72 | 1504 x 754             | 0/22, 15/5                  | 50.1 Hz    | about 41%   |
+| 960x540    | HiColor | 56.72 | 2000 x 568             | 16/64, 12/5                 | 50.0 Hz    | about 46%   |
+| 800x600    | HiColor | 28.36 | 912 x 623              | 16/64, 12/5                 | 50.0 Hz    | about 42%   |
+| 640x480    | HiColor | 28.36 | 1096 x 518             | 16/64, 12/5                 | 50.0 Hz    | about 27%   |
+
+(1280x720 256Col was already there.) Picasso96Mode shows 49.9 Hz for the
+three new ones; the chipset runs a frame of VerTotal - 1 lines (the
+driver's VTOTAL), which makes it 50.0. The file is built from
+`amiga_sw/rtg/Picasso96Settings.txt` by `amiga_sw/rtg/p96settings.py` (see
+`amiga_sw/rtg/README`).
 
 Two details of the picture: 256-colour (CLUT) modes sit one RTG pixel
 further right than HiColor ones, and modes with the active area one clock
