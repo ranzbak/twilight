@@ -976,31 +976,9 @@ WaitVerticalSync:
 ;  This function waits for the start of the next vertical blank.
         BUG     "WaitVerticalSync"
 
-; The chipset beam counter runs the RTG raster: lines 0..VBStop are the
-; blank SetHardware programs (VBSTRT 0, VBSTOP VBStop).
-        move.l  d2,-(sp)
-        move.w  CardData_VBStop(a0),d1
-        lea     $dff004,a1      ; VPOSR, VHPOSR
-.in_blank:
-        bsr.b   .vpos
-        cmp.w   d1,d0
-        bls.b   .in_blank       ; in the blank now: wait for the picture
-.in_picture:
-        bsr.b   .vpos
-        cmp.w   d1,d0
-        bhi.b   .in_picture     ; wait for the blank to begin
-        move.l  (sp)+,d2
-        rts
-
-; d0 = 11-bit vpos; two equal reads, as one can tear across a 256-line step
-.vpos:
-        move.l  (a1),d0
-        move.l  (a1),d2
-        and.l   #$0007ff00,d0
-        and.l   #$0007ff00,d2
-        cmp.l   d0,d2
-        bne.b   .vpos
-        lsr.l   #8,d0
+; A bare rts, as in 0.1: waiting on VPOSR here crashed the Amiga on the
+; switch to an RTG mode (board, 2026-12-19; cause not found: Picasso96 may
+; call this with interrupts off or from an interrupt).
         rts
 
 ;------------------------------------------------------------------------------
