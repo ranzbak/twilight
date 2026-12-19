@@ -24,9 +24,10 @@ Installation
 * Copy the minimig.card file to libs:picasso96/
 
 * Optionally, copy the Picasso96Settings file to Devs:
-  (The Picasso96Settings file contains some pre-defined screenmodes
-  which all work nicely on my Dell U2311H monitor - but may need
-  tweaking, or just outright fail to work on other monitors.)
+  (The Picasso96Settings file in this directory holds the screenmodes
+  tuned for the OpenAARS HDMI output (720p50) of the current core,
+  2026-12-18; the modes marked "active" in Picasso96Mode are the tuned
+  ones. See doc/workbench-setup.md, "Screen modes".)
 
 * Reboot, and you should be able to run Picasso96Mode to try out the
   various screenmodes, or select them from within applications.
