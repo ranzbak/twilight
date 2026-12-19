@@ -248,6 +248,8 @@ add_src $R/rtl/rtg/rtg_sprite.v
 # The RTG blitter (R8) and its SDRAM adapter.
 add_src $R/rtl/rtg/rtg_blit.v
 add_src $R/rtl/rtg/rtg_blit_sdram.v
+# The RTG card's own raster minimig_virtual_top instantiates (R9).
+add_src $R/rtl/rtg/rtg_crtc.v
 # The XADC die-temperature reader, for the Chipset OSD menu's first line.
 add_src $R/rtl/soc/fpga_temp.v
 # frame_freq.v became frame_freq.sv (HDMI chain clean-up, 2026-10-26);

@@ -134,6 +134,11 @@ def switch(log, maxodd):
         nodd = len(odd)
         early = not odd or odd[-1] <= seg[0] + 3
         steady = [f for f in seg if f > (odd[-1] if odd else seg[0] - 1)]
+        # black frames of the settled length: the writer holding the picture
+        # until the new geometry measures twice (R9's CRTC settles the length
+        # at once); they count with the odd ones (within the first four)
+        while steady and rows.get(steady[0], -1) == 0 and steady[0] <= seg[0] + 3:
+            steady.pop(0)
         # steady frames show the settled picture's rows (720; 640x480's row 0 sits
         # at y -0.17, a blend with the black line above: 719)
         rl = [rows[f] for f in steady if f in rows]

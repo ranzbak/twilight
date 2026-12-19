@@ -39,6 +39,10 @@ entity akiko is
         -- level while req; a read there returns its status (rtg_blit.v)
         rtg_blt_we     : out std_logic;
         rtg_blt_q      : in  std_logic_vector(15 downto 0) := (others => '0');
+        -- RTG CRTC (rtl/rtg/rtg_crtc.v, R9): its window 0xb80160-17f written
+        -- (level while req), and what a read there returns (its status)
+        rtg_crtc_we    : out std_logic;
+        rtg_crtc_q     : in  std_logic_vector(15 downto 0) := X"8320";
         -- Audio signals
         audio_buf      : in  std_logic;
         audio_ena      : out std_logic;
@@ -62,6 +66,7 @@ architecture rtl of akiko is
     signal rtg_ack    : std_logic;
     signal clut_sel   : std_logic;
     signal spr_sel    : std_logic;
+    signal crtc_sel   : std_logic;
     signal img_sel    : std_logic;
     signal blt_sel    : std_logic;
     signal clut_wr    : std_logic;
@@ -155,6 +160,7 @@ begin
     -- decodes addr(4:1) only (rtg_sprite.v uses 0xb80180 - 193)
     blt_sel    <= '1' when addr(10 downto 5) = "001110" and havertg else '0'; -- blitter registers at 0xb801c0 - 1df
     spr_sel    <= '1' when addr(10 downto 7) = "0011" and blt_sel = '0' else '0'; -- sprite registers at 0xb80180 - 1ff
+    crtc_sel   <= '1' when addr(10 downto 5) = "001011" else '0'; -- of them the CRTC at 0xb80160 - 17f
     img_sel    <= '1' when addr(10 downto 8) = "011" else '0'; -- sprite image at 0xb80300 - 3ff
     clut_sel   <= '1' when addr(10) = '1' else '0'; -- RTG CLUT at 0xb80400 - 7ff
     clut_idx_w <= addr(9 downto 2);     -- 256 CLUT entries mapped from b80400 - b807ff
@@ -165,6 +171,7 @@ begin
     rtg_spr_we(0) <= req and wr and spr_sel when havertg else '0';
     rtg_spr_we(1) <= req and wr and img_sel when havertg else '0';
     rtg_blt_we    <= req and wr and blt_sel;
+    rtg_crtc_we   <= req and wr and crtc_sel when havertg else '0';
 
     rtg_clut_r <= clut_rgb(23 downto 16);
     rtg_clut_g <= clut_rgb(15 downto 8);
@@ -182,7 +189,7 @@ begin
                 -- screen dragging, but I suspect screen dragging will cause a display "ReThink"
                 -- and thus mess with the AGA registers, so will probably need a full CRTC too.
                 if req = '1' and wr = '1' then
-                    if rtg_sel = '1' then
+                    if rtg_sel = '1' and crtc_sel = '0' then
                         case addr(4 downto 1) is
                             when X"0" => -- High word of framebuffer address
                                 rtg_addr(25 downto 16) <= d(9 downto 0);
@@ -218,6 +225,7 @@ begin
          ahi_q when ahi_sel = '1' else
          id_q when id_sel = '1' else
          rtg_blt_q when blt_sel = '1' else
+         rtg_crtc_q when crtc_sel = '1' else
          X"8320" when rtg_sel = '1'     -- just ID number from RTG registers
          else
          X"ffff";

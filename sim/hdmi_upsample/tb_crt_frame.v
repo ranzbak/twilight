@@ -371,7 +371,164 @@ always @* begin
 	rt_rgb = !(rt_y >= 0 && rt_y < rt_va && rt_p >= 0 && rt_p < rt_w) ? 24'h0 :
 	         rt_useimg ? rt_img[rt_y * rt_w + rt_p] : 24'h800000 | (rt_y[9:0] << 11) | rt_p[10:0];
 end
-wire [26:0] src = rtgsrc ? {rt_hs, rt_vs, 1'b0, rt_rgb} : src_pal;
+// ---- +crtc: the RTG source from the RTL (R9, findings/rtg-review/r9-crtc.md) ----
+// rtl/rtg/rtg_crtc.v makes the raster; minimig_virtual_top.v's RTG path
+// around it is copied: the fetch counter, rtg_pixel, the CLUT byte select,
+// VGA_PIXEL's RTG term, the blank delays and the colour register (red_reg
+// & co., black in the blank and with DISP off), VGA_HS / VGA_VS = the
+// CRTC's syncs while it is on (pal_to_ddr gets them active high);
+// VideoStream.vhd's read side (q registered from the read pointer, which
+// rdreq advances and the CRTC's frame start reloads) and akiko.vhd's CLUT
+// register.  Pixel n of the frame (the n-th the FIFO hands out) is the
+// coded pixel (n mod W, n / W) -- or +rtgimg's word n -- so the scaler's
+// checks (rtg_check.py, the writer's) see whether the raster's active area
+// is exactly the mode's.  The registers are written through the CRTC's
+// bus port as minimig.card's SetCrtc computes them from the P96 ModeInfo:
+//   +p96w=N +p96h=N +p96ht=N +p96hss=N +p96hsz=N +p96vt=N +p96vss=N +p96vsz=N
+//                the mode (default 1280x720 HiColor, Paul's 1504 x 754)
+//   +p96cw=H     the control word (akiko $B80104): bit 15 CLUT, 3:0 the
+//                fetch divider (default 0001: 56.72 MHz HiColor)
+//   +crtcon=F    ON written at input field F (default 4; the chipset's
+//                PAL source shows before, and runs on underneath)
+//   +crtcsw=F    an RTG-to-RTG mode change: at field F to 640x480 HiColor
+//                (Paul's 1096 x 518 at 28.36 MHz), at F + 8 back ("rtgsw:")
+//   +crtcoff=F   ON cleared at field F: the chipset's picture again
+//   +wrdx=N      the writer check's pixel offset (default 0: every P96 mode
+//                has 2+ clk_114 a pixel, the CLUT stage's clock stays inside it)
+reg     crtc = 0;
+integer p96w = 1280, p96h = 720, p96ht = 1504, p96hss = 0, p96hsz = 22, p96vt = 754, p96vss = 16, p96vsz = 4;
+integer p96cw = 1, crtcon = 4, crtcsw = -1, crtcoff = -1, cr_wrdx = 0, cr_w = 1280;
+initial begin
+	crtc = $test$plusargs("crtc");
+	if ($value$plusargs("p96w=%d", p96w)) ;
+	if ($value$plusargs("p96h=%d", p96h)) ;
+	if ($value$plusargs("p96ht=%d", p96ht)) ;
+	if ($value$plusargs("p96hss=%d", p96hss)) ;
+	if ($value$plusargs("p96hsz=%d", p96hsz)) ;
+	if ($value$plusargs("p96vt=%d", p96vt)) ;
+	if ($value$plusargs("p96vss=%d", p96vss)) ;
+	if ($value$plusargs("p96vsz=%d", p96vsz)) ;
+	if ($value$plusargs("p96cw=%h", p96cw)) ;
+	if ($value$plusargs("crtcon=%d", crtcon)) ;
+	if ($value$plusargs("crtcsw=%d", crtcsw)) ;
+	if ($value$plusargs("crtcoff=%d", crtcoff)) ;
+	if ($value$plusargs("wrdx=%d", cr_wrdx)) ;
+end
+reg         cr_we = 1'b0;
+reg  [4:1]  cr_a = 4'd0;
+reg  [15:0] cr_d = 16'd0;
+wire [15:0] cr_q;
+wire        cr_on, cr_disp, cr_hs, cr_vs, cr_hb, cr_vb, cr_fs, cr_irq;
+rtg_crtc cr (.clk(clk_114), .reset_n(1'b1), .we(cr_we), .a(cr_a), .d(cr_d), .q(cr_q),
+             .on(cr_on), .disp(cr_disp), .hs(cr_hs), .vs(cr_vs), .hblank(cr_hb), .vblank(cr_vb),
+             .fstart(cr_fs), .irq(cr_irq));
+reg  [3:0]  cr_pw = 4'd1;    // akiko's control word: fetch divider, CLUT
+reg         cr_clut = 1'b0;
+// one register write as akiko makes it: the level for a few clocks
+task cr_wr(input [4:1] a, input [15:0] d);
+	begin
+		@(posedge clk_114); cr_we <= 1'b1; cr_a <= a; cr_d <= d;
+		repeat (3) @(posedge clk_114);
+		cr_we <= 1'b0;
+		repeat (2) @(posedge clk_114);
+	end
+endtask
+// minimig.card SetCrtc: the ModeInfo in clk_114 clocks (2 x clocks per
+// pixel k2 = the fetch's clocks in CLUT, twice them in HiColor)
+task cr_mode(input integer w, input integer h, input integer ht, input integer hss, input integer hsz,
+             input integer vt, input integer vss, input integer vsz, input integer cw);
+	integer k2, lc, hs0, hs1;
+	begin
+		k2 = (cw[3:0] + 1) * (cw[15] ? 1 : 2);
+		lc = ht * k2 / 2;
+		hs0 = ((hss < 0) ? 0 : hss) * k2 / 2;
+		hs1 = hs0 + hsz * k2 / 2;
+		if (hs1 >= lc) hs1 = hs1 - lc;
+		cr_pw = cw[3:0]; cr_clut = cw[15]; cr_w = w;
+		cr_wr(4'h4, 16'(lc - 1));
+		cr_wr(4'h5, 16'(lc - w * k2 / 2 - 1));
+		cr_wr(4'h6, 16'(hs0));
+		cr_wr(4'h7, 16'(hs1));
+		cr_wr(4'h8, 16'(vt - 2));
+		cr_wr(4'h9, 16'(vt - 2 - h));
+		cr_wr(4'hA, 16'(vss));
+		cr_wr(4'hB, 16'(vss + vsz));
+		$display("crtc mode %0d x %0d, line %0d clk_114 (%0d / pixel x2), frame %0d lines, %0s, at field %0d, %0t",
+		         w, h, lc, k2, vt - 1, cw[15] ? "CLUT" : "HiColor", field_no, $time);
+	end
+endtask
+// the driver's sequence: SetGC (the mode), SetSwitch (ON) at +crtcon,
+// the mode changes, SetSwitch off
+initial if ($test$plusargs("crtc")) begin
+	#10;
+	cr_mode(p96w, p96h, p96ht, p96hss, p96hsz, p96vt, p96vss, p96vsz, p96cw);
+	wait (field_no == crtcon);
+	cr_wr(4'hC, 16'd1);
+	$display("swrtg: crtc ON at field %0d, %0t", field_no, $time);
+	if (crtcsw >= 0) begin
+		wait (field_no == crtcsw);
+		$display("rtgsw: RTG mode 640 x 480 at field %0d, %0t", field_no, $time);
+		cr_mode(640, 480, 1096, 16, 64, 518, 12, 5, 16'h0003);
+		wait (field_no == crtcsw + 8);
+		$display("rtgsw: RTG mode %0d x %0d at field %0d, %0t", p96w, p96h, field_no, $time);
+		cr_mode(p96w, p96h, p96ht, p96hss, p96hsz, p96vt, p96vss, p96vsz, p96cw);
+	end
+	if (crtcoff >= 0) begin
+		wait (field_no == crtcoff);
+		cr_wr(4'hC, 16'd0);
+		$display("crtc OFF at field %0d, %0t", field_no, $time);
+	end
+end
+// minimig_virtual_top.v's RTG path (copied; rtg_ext 0, no sprite)
+wire       cr_ena   = cr_on;
+wire       cr_blank = cr_vb | cr_hb;
+reg  [3:0] cr_pc = 4'd0;
+reg        cr_sel = 1'b0, cr_sel_d = 1'b0, cr_pd = 1'b0, cr_bd = 1'b1, cr_bd2 = 1'b1;
+wire       cr_pix  = cr_ena && !cr_blank && cr_pc == cr_pw;
+wire       cr_cpix = cr_sel & !cr_sel_d;
+wire       cr_stb  = cr_pd | (cr_cpix & cr_clut);
+always @(posedge clk_114) begin
+	cr_pd    <= cr_pix;
+	cr_bd    <= cr_blank;
+	cr_bd2   <= cr_bd;
+	cr_sel_d <= cr_sel;
+	if (cr_pc == {1'b0, cr_pw[3:1]}) cr_sel <= 1'b1;
+	if (cr_blank || cr_pix) begin
+		cr_pc  <= 4'd0;
+		cr_sel <= 1'b0;
+	end else cr_pc <= cr_pc + 4'd1;
+end
+// VideoStream's read side (reset_n = !fstart & ena) and akiko's CLUT register
+integer cr_out = 0, cr_qw = 0, cr_cid = 0;
+always @(posedge clk_114) begin
+	if (cr_pix) cr_out <= cr_out + 1;
+	if (cr_fs || !cr_ena) cr_out <= 0;
+	cr_qw  <= cr_out;
+	cr_cid <= 2 * cr_qw + (cr_sel_d ? 1 : 0);   // the low byte is the word's second pixel
+end
+function [23:0] cr_code(input integer n);
+	integer y, x;
+	begin
+		y = n / cr_w; x = n % cr_w;
+		cr_code = rt_useimg ? rt_img[n] : 24'h800000 | (24'(y[9:0]) << 11) | 24'(x[10:0]);
+	end
+endfunction
+reg [23:0] cr_rgb = 24'd0;
+always @(posedge clk_114)
+	cr_rgb <= !(!cr_bd2 && cr_disp) ? 24'd0 : cr_clut ? cr_code(cr_cid) : cr_code(cr_qw);
+wire rtgsrc_e = crtc ? cr_on : rtgsrc;   // the RTG source drives the scaler
+wire rtg_e    = crtc ? cr_on : rtg;      // i_rtg_enable (RTG_ENABLE)
+// the CRTC's frames shown (the PAL source runs on underneath, untouched)
+integer cr_frames = 0;
+always @(posedge clk_114) if (crtc && cr_on && cr_fs) cr_frames = cr_frames + 1;
+final if (crtc) $display("crtc: %0d RTG frames shown", cr_frames);
+
+// +crtcnomux (MUTANT, crtc_run.sh nomux): the CRTC's picture with the
+// chipset's syncs, as without the input mux in minimig_virtual_top.v
+reg crtcnomux = 0;
+initial crtcnomux = $test$plusargs("crtcnomux");
+wire [1:0]  cr_sync = crtcnomux ? src_pal[26:25] : {cr_hs, cr_vs};
+wire [26:0] src = rtgsrc_e ? (crtc ? {cr_sync, 1'b0, cr_rgb} : {rt_hs, rt_vs, 1'b0, rt_rgb}) : src_pal;
 // the pixel strobe: VGA_PIXEL as minimig_virtual_top.v makes it.  RTG
 // source: rtg_pixel_d (above); the Amiga picture with +rtg: vga_strobe,
 // its counter as there (_15khz: steps of 2 -> one clk_114 in 4).  The
@@ -381,7 +538,7 @@ wire [26:0] src = rtgsrc ? {rt_hs, rt_vs, 1'b0, rt_rgb} : src_pal;
 reg [2:0] vga_strobe_ctr = 3'd0;
 always @(posedge clk_114)
 	vga_strobe_ctr <= !dbl ? {vga_strobe_ctr[2:1], 1'b0} + 3'b010 : vga_strobe_ctr + 3'b001;
-wire pix_stb = rtgsrc ? rt_stb : rtg ? (vga_strobe_ctr == 3'b000) : 1'b0;
+wire pix_stb = rtgsrc_e ? (crtc ? cr_stb : rt_stb) : rtg_e ? (vga_strobe_ctr == 3'b000) : 1'b0;
 wire        pal_hs = src[26], pal_vs = src[25], src_hires = src[24];
 // +nosync: the new path's syncs from HD frame nosync on (set below)
 integer     nosync = -1;
@@ -405,7 +562,7 @@ pal_to_ddr #(.CRT_LUT_FILE("../../rtl/openaars/adv7511/crt_lut.mem"),
 	.clk_148(clk_148), .clk_114(clk_114), .reset(reset), .vga_clk_pixel(pix_stb),
 	.i_pal_hsync(dut_hs), .i_pal_vsync(dut_vs),
 	.i_pal_r(src_rgb[23:16]), .i_pal_g(src_rgb[15:8]), .i_pal_b(src_rgb[7:0]),
-	.i_hoffset(hoff[7:0]), .i_voffset(voff[7:0]), .i_rtg_enable(rtg),
+	.i_hoffset(hoff[7:0]), .i_voffset(voff[7:0]), .i_rtg_enable(rtg_e),
 	.i_hoffset_rtg(hoffrtg[7:0]), .i_voffset_rtg(voffrtg[7:0]),
 	.i_crt_cfg(crt_cfg), .i_pal_hires(src_hires), .i_pal_shres(1'b0),
 	.i_osd_clk(osd_clk), .i_osd_txt(osd_txt),   // the OSD text layer: tb_crt_osd2.vh
@@ -415,7 +572,7 @@ pal_to_ddr_ref ref0 (
 	.clk_148(clk_148), .clk_114(clk_114), .reset(reset), .vga_clk_pixel(1'b0),
 	.i_pal_hsync(pal_hs), .i_pal_vsync(pal_vs),
 	.i_pal_r(src_rgb[23:16]), .i_pal_g(src_rgb[15:8]), .i_pal_b(src_rgb[7:0]),
-	.i_hoffset(8'd0), .i_voffset(8'd0), .i_rtg_enable(rtg),
+	.i_hoffset(8'd0), .i_voffset(8'd0), .i_rtg_enable(rtg_e),
 	.o_clk_pixel(r_clk), .o_de(r_de), .o_vsync(r_vs), .o_hsync(r_hs), .o_data(r_d)
 );
 
@@ -639,7 +796,7 @@ always @(posedge clk_148) begin
 			        rg_vc[dut.myupsample.r_bnxt[13:8]]);
 		end
 		// the RTG source: the path this HD frame shows it on (mid-frame)
-		if (rtgsrc && hdl == 360)
+		if (rtgsrc_e && hdl == 360)
 			$display("rtg path %0d: %0s", hdfno, dut.myupsample.r_rtg_o ? "rtg" : "chip");
 		hdl = hdl + 1;
 	end
@@ -839,12 +996,12 @@ always @(posedge clk_114) begin
 	if (wr_rst_q)
 		$display("wr frame: W %0d top %0d H %0d stride %0d", dut.myupsample.r_wm, dut.myupsample.r_topm,
 		         dut.myupsample.r_hm, 256 << dut.myupsample.r_ws);
-	if (rtgsrc && !rt_useimg && dut.myupsample.r_rtg_on && dut.myupsample.r_wea) begin
+	if (rtgsrc_e && !rt_useimg && dut.myupsample.r_rtg_on && dut.myupsample.r_wea) begin
 		// the ring holds {b, g, r}, the coded pixel is {r, g, b}
 		wr_lo = {dut.myupsample.r_dina[7:0], dut.myupsample.r_dina[15:8], dut.myupsample.r_dina[23:16]};
 		wr_hi = {dut.myupsample.r_dina[31:24], dut.myupsample.r_dina[39:32], dut.myupsample.r_dina[47:40]};
 		wr_n = wr_n + 1;
-		wr_dx = (rt_cpp == 1) ? 1 : 0;
+		wr_dx = crtc ? cr_wrdx : (rt_cpp == 1) ? 1 : 0;
 		if (dut.myupsample.r_addra[7:0] != 8'(wr_x / 2) ||
 		    (wr_x - wr_dx < 0 ? wr_lo != 24'd0 : (!wr_lo[23] || wr_lo[10:0] != 11'(wr_x - wr_dx))) ||
 		    !(wr_hi == 24'd0 || (wr_hi[23] && wr_hi[10:0] == 11'(wr_x + 1 - wr_dx) && (wr_lo == 24'd0 || wr_hi == wr_lo + 24'd1)))) begin
@@ -855,7 +1012,7 @@ always @(posedge clk_114) begin
 	end
 	if (wr_le_q) wr_x = 0;   // after the line's last (lone) sample
 end
-final if (rtgsrc && !rt_useimg) $display("wr check: %0d writes, %0d bad", wr_n, wr_bad);
+final if ((rtgsrc || crtc) && !rt_useimg) $display("wr check: %0d writes, %0d bad", wr_n, wr_bad);
 // +wrdump (see the header)
 integer wd_f = 0, wd_st = 0;
 reg [8*300-1:0] wd_fn;

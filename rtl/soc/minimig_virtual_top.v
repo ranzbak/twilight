@@ -470,6 +470,44 @@ wire [7:0] rtg_clut_g;
 wire [7:0] rtg_clut_b;
 
 
+// R9: the RTG card's own raster (rtl/rtg/rtg_crtc.v; design note
+// findings/rtg-review/r9-crtc.md).  While the driver has it on (crtc_on)
+// the RTG picture's blanking, syncs and frame start are its, and the chipset
+// keeps its PAL / NTSC raster; else they are the AGA beam counter's under
+// BEAMCON0 DUAL, as before (the fallback: minimig.card NOCRTC, or this
+// switch 0, which leaves the block out and makes the driver fall back).
+localparam RTG_CRTC = 1;
+wire        rtg_crtc_we;    // akiko.vhd: $B80160-$B8017F written
+wire [15:0] rtg_crtc_q;     // ... and read
+wire        crtc_on, crtc_disp, crtc_hs, crtc_vs, crtc_hblank, crtc_vblank, crtc_fstart, crtc_irq;
+generate
+if (RTG_CRTC) begin : g_crtc
+    rtg_crtc mycrtc
+    (
+        .clk(CLK_114),
+        .reset_n(tg68_rst_114),
+        .we(rtg_crtc_we & havertg),
+        .a(tg68_host_addr[4:1]),
+        .d(tg68_host_d),
+        .q(rtg_crtc_q),
+        .on(crtc_on),
+        .disp(crtc_disp),
+        .hs(crtc_hs),
+        .vs(crtc_vs),
+        .hblank(crtc_hblank),
+        .vblank(crtc_vblank),
+        .fstart(crtc_fstart),
+        .irq(crtc_irq)
+    );
+end else begin : g_nocrtc
+    assign rtg_crtc_q = 16'h8320;   // no C7 signature: the driver keeps DUAL
+    assign {crtc_on, crtc_hs, crtc_vs, crtc_hblank, crtc_vblank, crtc_fstart, crtc_irq} = 7'd0;
+    assign crtc_disp = 1'b1;
+end
+endgenerate
+// the RTG picture's vertical blank, from whichever raster drives it
+wire rtg_vbl = crtc_on ? crtc_vblank : rtg_vblank;
+
 // RTG data fetch strobe
 assign rtg_pixel=(rtg_ena && (!rtg_blank || (!rtg_blank_d && rtg_ext)) &&
         rtg_pixelctr==rtg_pixelwidth) ? 1'b1 : 1'b0;
@@ -485,7 +523,7 @@ assign vga_strobe = vga_strobe_ctr==3'b000 ? 1'b1 : 1'b0;
 // Export a VGA pixel strobe for the dither module.
 assign VGA_PIXEL=rtg_ena ? (rtg_pixel_d | (rtg_clut_pixel & rtg_clut)) : vga_strobe;
 
-assign rtg_blank = rtg_vblank | hblank_out;
+assign rtg_blank = crtc_on ? crtc_vblank | crtc_hblank : rtg_vblank | hblank_out;
 
 always @(posedge CLK_114) begin
     rtg_pixel_d<=rtg_pixel;
@@ -560,7 +598,7 @@ assign rtg_addr_mangled[22:0]=rtg_stripe ? (rtg_addr[22:0] & ~(23'd1 << RTG_STRI
 VideoStream myvs
 (
     .clk(CLK_114),
-    .reset_n((!vblank_out) & rtg_ena),
+    .reset_n((crtc_on ? !crtc_fstart : !vblank_out) & rtg_ena),
     .enable(rtg_ena),
     .baseaddr({rtg_baseaddr[24:4],4'b0}),
     // SDRAM interface
@@ -588,7 +626,7 @@ rtg_sprite myspr
     .d(tg68_host_d),
     .pix_adv(rtg_pixel_d | (rtg_clut_pixel & rtg_clut)),
     .blank(rtg_blank),
-    .vblank(rtg_vblank),
+    .vblank(rtg_vbl),
     .clut(rtg_clut),
     .on(spr_on),
     .rgb(spr_rgb)
@@ -640,10 +678,13 @@ end else begin : g_noblit
 end
 endgenerate
 
+// RTG on: its picture, black in its blanking and while SetDisplay has it
+// off (under DUAL Agnus blanks the chipset there, so it was black already)
+wire rtg_show = !rtg_blank_d2 && crtc_disp;
 always @ (posedge CLK_114) begin
-    red_reg   <= #1 rtg_ena && !rtg_blank_d2 ? spr_on ? spr_rgb[23:16] : rtg_clut ? rtg_clut_r : rtg_r : red;
-    green_reg <= #1 rtg_ena && !rtg_blank_d2 ? spr_on ? spr_rgb[15:8]  : rtg_clut ? rtg_clut_g : rtg_g : green;
-    blue_reg  <= #1 rtg_ena && !rtg_blank_d2 ? spr_on ? spr_rgb[7:0]   : rtg_clut ? rtg_clut_b : rtg_b : blue;
+    red_reg   <= #1 rtg_ena ? !rtg_show ? 8'd0 : spr_on ? spr_rgb[23:16] : rtg_clut ? rtg_clut_r : rtg_r : red;
+    green_reg <= #1 rtg_ena ? !rtg_show ? 8'd0 : spr_on ? spr_rgb[15:8]  : rtg_clut ? rtg_clut_g : rtg_g : green;
+    blue_reg  <= #1 rtg_ena ? !rtg_show ? 8'd0 : spr_on ? spr_rgb[7:0]   : rtg_clut ? rtg_clut_b : rtg_b : blue;
 end
 
 
@@ -654,8 +695,10 @@ end
 // VGA_PIXEL's domain: the RTG 1:1 path's strobe tap RTG_STB_LAT is the same.
 // The OSD is the 720p text layer in the HDMI chain, written through OSD_TXT.)
 assign VGA_CS           = cs_reg;
-assign VGA_VS           = vsyncpol ^ vs_reg;
-assign VGA_HS           = hsyncpol ^ hs_reg;
+// the scaler's input mux (pal_to_ddr takes !VGA_HS / !VGA_VS): the RTG
+// raster's syncs while it drives the picture, else the chipset's
+assign VGA_VS           = crtc_on ? !crtc_vs : vsyncpol ^ vs_reg;
+assign VGA_HS           = crtc_on ? !crtc_hs : hsyncpol ^ hs_reg;
 assign VGA_R[7:0]       = red_reg[7:0];
 assign VGA_G[7:0]       = green_reg[7:0];
 assign VGA_B[7:0]       = blue_reg[7:0];
@@ -776,6 +819,7 @@ assign tg68_host_d    = 16'd0;
 assign tg68_host_wr   = 1'b0;
 assign rtg_spr_we     = 2'b00;
 assign rtg_blt_we     = 1'b0;
+assign rtg_crtc_we    = 1'b0;
 `else
 
 TG68K #(
@@ -905,6 +949,8 @@ TG68K #(
     .rtg_spr_we(rtg_spr_we),
     .rtg_blt_we(rtg_blt_we),
     .rtg_blt_q(rtg_blt_q),
+    .rtg_crtc_we(rtg_crtc_we),
+    .rtg_crtc_q(rtg_crtc_q),
     .audio_buf(aud_addr[15]),
     .audio_ena(aud_ena_cpu),
     .audio_int(aud_int),
@@ -1511,7 +1557,8 @@ minimig #(
     .vid_hires    (VID_HIRES        ), // HDMI CRT emulation: Denise HIRES
     .vid_shres    (VID_SHRES        ), // HDMI CRT emulation: Denise SHRES
     .rtg_ena      (rtg_ena_mm       ),
-    .ext_int2     (1'b0             ),
+    .rtg_crtc_on  (crtc_on          ), // RTG on by its own raster: the OSD's status bit too
+    .ext_int2     (crtc_irq         ), // the RTG raster's vertical blank (R9)
     .ext_int6     (aud_int          ),
     .ram_64meg    (ram_64meg        ),
     // SD card engine Gayle DMA (SD_ENGINE = 1; ignored otherwise)
@@ -1529,7 +1576,7 @@ minimig #(
     .sdc_g_rvalid (sdc_g_rvalid     )
 );
 
-assign rtg_ena = havertg && rtg_ena_mm;
+assign rtg_ena = havertg && (rtg_ena_mm || crtc_on);
 assign RTG_ENABLE = rtg_ena;
 
 `endif

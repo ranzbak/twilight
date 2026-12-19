@@ -291,6 +291,8 @@ entity TG68K is
 		rtg_spr_we      : out    std_logic_vector(1 downto 0); -- akiko.vhd; address and data on host_addr / host_d
 		rtg_blt_we      : out    std_logic;                    -- akiko.vhd: the R8 blitter's registers, same bus
 		rtg_blt_q       : in     std_logic_vector(15 downto 0) := (others => '0');
+		rtg_crtc_we     : out    std_logic;                    -- akiko.vhd: the RTG CRTC's window (rtl/rtg/rtg_crtc.v)
+		rtg_crtc_q      : in     std_logic_vector(15 downto 0) := X"8320";
 		-- Audio interface
 		audio_buf       : in     std_logic;
 		audio_ena       : out    std_logic;
@@ -1882,6 +1884,8 @@ BEGIN
 			rtg_spr_we     => rtg_spr_we,
 			rtg_blt_we     => rtg_blt_we,
 			rtg_blt_q      => rtg_blt_q,
+			rtg_crtc_we    => rtg_crtc_we,
+			rtg_crtc_q     => rtg_crtc_q,
 			audio_buf      => audio_buf,
 			audio_ena      => audio_ena,
 			audio_int      => audio_int
