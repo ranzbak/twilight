@@ -32,6 +32,9 @@ entity akiko is
         rtg_clut_r     : out std_logic_vector(7 downto 0);
         rtg_clut_g     : out std_logic_vector(7 downto 0);
         rtg_clut_b     : out std_logic_vector(7 downto 0);
+        -- RTG mouse sprite writes (rtl/rtg/rtg_sprite.v): bit 0 its registers
+        -- at 0xb80180-1ff, bit 1 its image at 0xb80300-3ff; level while req
+        rtg_spr_we     : out std_logic_vector(1 downto 0);
         -- Audio signals
         audio_buf      : in  std_logic;
         audio_ena      : out std_logic;
@@ -54,6 +57,8 @@ architecture rtl of akiko is
     signal rtg_sel    : std_logic;
     signal rtg_ack    : std_logic;
     signal clut_sel   : std_logic;
+    signal spr_sel    : std_logic;
+    signal img_sel    : std_logic;
     signal clut_wr    : std_logic;
     signal clut_idx_w : std_logic_vector(7 downto 0);
     signal clut_high  : std_logic_vector(7 downto 0);
@@ -98,7 +103,7 @@ begin
     -- Host interface
     -- Defer any requests not handled by the Cornerturn or RTG to the host CPU
 
-    host_sel <= not (rtg_sel or clut_sel or ahi_sel or ct_sel);
+    host_sel <= not (rtg_sel or clut_sel or ahi_sel or ct_sel or spr_sel or img_sel);
     host_req <= req and host_sel;
 
     -- Audio registers
@@ -140,12 +145,17 @@ begin
 
     -- RTG registers and CLUT
 
-    rtg_sel    <= '1' when addr(10 downto 8) = "001" else '0'; -- RTG registers at 0xb801xx
+    rtg_sel    <= '1' when addr(10 downto 7) = "0010" else '0'; -- RTG registers at 0xb80100 - 17f
+    spr_sel    <= '1' when addr(10 downto 7) = "0011" else '0'; -- sprite registers at 0xb80180 - 1ff
+    img_sel    <= '1' when addr(10 downto 8) = "011" else '0'; -- sprite image at 0xb80300 - 3ff
     clut_sel   <= '1' when addr(10) = '1' else '0'; -- RTG CLUT at 0xb80400 - 7ff
     clut_idx_w <= addr(9 downto 2);     -- 256 CLUT entries mapped from b80400 - b807ff
     clut_wr    <= wr and addr(1);       -- Write 32-bit clut entry on write to lower word.
 
-    rtg_ack <= req and (rtg_sel or clut_sel);
+    rtg_ack <= req and (rtg_sel or clut_sel or spr_sel or img_sel);
+
+    rtg_spr_we(0) <= req and wr and spr_sel when havertg else '0';
+    rtg_spr_we(1) <= req and wr and img_sel when havertg else '0';
 
     rtg_clut_r <= clut_rgb(23 downto 16);
     rtg_clut_g <= clut_rgb(15 downto 8);
