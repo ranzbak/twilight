@@ -52,8 +52,9 @@ else
   RUNS=""
   for b in $BITS; do comp $b $W; RUNS="$RUNS ${b}_w$W${MUT:+_$MUT}:x"; done
 fi
+# JOBS: parallel vvp runs (default 1, machine cap is 2 sims machine-wide)
 # each run: <tb suffix>:<leg>; leg x = the plusargs given, else +<leg> (fb = none)
-echo $RUNS | tr ' ' '\n' | xargs -P 2 -I{} bash -c 'IFS=: read -r t l <<< "{}"; \
+echo $RUNS | tr ' ' '\n' | xargs -P ${JOBS:-1} -I{} bash -c 'IFS=: read -r t l <<< "{}"; \
   case $l in x) p="'"$*"'";; fb) p="";; *) p="+$l";; esac; \
   nice -n 19 vvp -n build/tb_$t $p > build/run_${t}_$l.log 2>&1'
 rc=0

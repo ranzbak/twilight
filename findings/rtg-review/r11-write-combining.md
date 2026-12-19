@@ -141,14 +141,17 @@ both buffers, as it clears today's write buffer.
   acknowledge, exactly as today; a hit returns the new bytes. A read that goes to
   SDRAM (miss, or cache-inhibited) whose line is in the open combining buffer
   waits in `CPU_SM_SDWAI` and flushes it; it requests the SDRAM only after the line
-  is in the drain buffer. From there the order is the arbiter's: the drain sits
-  above the CPU read in both slots, and for the same bank its slot conditions are
-  the read's (same formulas on its own address), so the write always goes first,
-  in the same round or an earlier one. A partly written line stays pending and
-  keeps that priority. The drain's request goes up one clock after the line
-  arrives, so its registered bank checks are always computed from its own
-  address (the old write buffer raises request and address on the same edge, so
-  its checks are one clock stale for a clock; not changed here).
+  is in the drain buffer. From there the arbiter keeps the order: a CPU read is
+  not given a slot while a line for its bank waits in the drain buffer or in the
+  handshake (`cpu_drbank`, folded into the registered `cpu_slot1ok`/`cpu_slot2ok`).
+  The drain's own priority alone is not enough: slot 2 deliberately leaves a long
+  line to the next slot 1, and the read then fell through to slot 2 and read the
+  row before it was written (sim F2 caught it, every full line; the mutant
+  `MUT=nodrbank` shows it). Reads to other banks are not held. The drain's request
+  goes up one clock after the line arrives, so its registered bank checks are
+  always computed from its own address (the old write buffer raises request and
+  address on the same edge, so its checks are one clock stale for a clock; not
+  changed here).
 - **RTG scan-out.** It reads banks 1-3 from SDRAM; a CPU write reaches SDRAM at the
   latest 32 clocks after the CPU's last write to that line plus the wait for a
   slot. No pixel stays in a buffer. The scan-out keeps slot 2 first and its
@@ -190,6 +193,8 @@ bank checks, the registered slot types. Added logic levels:
   on the `sdaddr`/`ba` IOB flops at ph1.
 - The word written is pre-selected into a register one clock ahead (`dr_word`,
   `dr_wm`), so the IOB data flops see one more register input, not an 8:1 mux.
+- `cpu_slot1ok`/`cpu_slot2ok` (registers) get one more input, `cpu_drbank` (two
+  2-bit compares on registers); the ph1/ph9 chains are unchanged by it.
 - `cpu_cache_new`: the line compare is registered; the write-accept condition adds
   one 2-input term on registers.
 - Nothing in the clk_114 -> dll_28 crossing, nothing in the CPU address decode.
@@ -217,22 +222,42 @@ Throughput, sim/rtg_vram, built stripe (STRIPE=8), 720p16, short raster
 | RTG window, scan-out on | 17.71 MB/s (active lines 16.12) | 32.54 MB/s (active 25.72) |
 | RTG window, no scan-out | 27.80 MB/s | 75.63 MB/s |
 
-Full-frame baseline at HEAD (WCOMB did not exist): STRIPE=0 4.21 MB/s, STRIPE=8
-16.61 MB/s, scan-out 81.3%, PASS. The full-frame `LEGS=r11` set was not run yet.
+Full frame (`LEGS=r11`, STRIPE=8, 720p16, one whole frame; run on the cloud VM,
+same tool versions; the WCOMB=0 RTG figure matches the earlier local 16.61):
+
+| leg | WCOMB=0 | WCOMB=1 |
+|---|---|---|
+| RTG window, scan-out on (fb) | 16.61 MB/s (active 16.09) | 27.96 MB/s (active 25.74) |
+| Zorro II fast RAM, scan-out on (z2) | 27.80 MB/s | 43.56 MB/s |
+| RTG window, no scan-out | 27.80 MB/s | 75.63 MB/s |
+
+All 8 legs PASS: 0 pixel, CPU, readback or written-word errors, 0 underruns
+(FIFO min 400-456 words of 512).
 
 Latency (+lat, write to visible in SDRAM): worst 307 clocks WCOMB=0, 340 WCOMB=1,
 bound 400. Mutant `MUT=notmo` (no timeout flush): FAIL, 262/262 probes over
 bound (1600 clocks), as required.
 
-Coherency: sim/sdram_coherency +nobg rounds=50: round counts identical to HEAD
-(57, all the documented posted-write/linebuf classes), R11 F1-F5 240 checks 0
-failed, 0 model errors. The "P2C lw hi ... got xxxx" seen at HEAD (54481 ns bg,
+Coherency, sim/sdram_coherency rounds=50 (final RTL with the read-ordering fix):
+
+| run | R11 F1-F5 | total errors | timeouts |
+|---|---|---|---|
+| +nobg | 240 checked, 0 failed | 57 (= HEAD) | 0 |
+| background on | 240 checked, 0 failed | 5 (= HEAD) | 0 |
+| `MUT=nodrbank` (+nobg) | 240 checked, 38 failed (F2) | 95 | 0 |
+| before the fix (+nobg / bg) | 40 / 46 failed (F2) | 97 / 51 | 0 |
+
+The HEAD totals are the documented posted-write/linebuf classes, 0 model errors.
+The first version of this section claimed F1-F5 0 failed from a run made before
+the last slot-2 rule change; that rule let a CPU read overtake a pending line
+(F2 words 0 and 5 read back X), fixed by the `cpu_drbank` guard. The "P2C lw hi ... got xxxx" seen at HEAD (54481 ns bg,
 25708 ns nobg) is in HEAD's reference counts: the posted-write late class, not
 writebuffer_hold X; no bench fix.
 
 sim/chip32 (WCOMB=1): std PASS with T1-T7 bit-identical to the reference
 (slots 1:1079, 2083 checks, checksum c140f8a19ea7e96d); fast PASS; T9 std and
 fast traces identical; T10 0 wrong. Mutant legs not rerun (chip path unchanged).
+Re-run on the final RTL: std PASS, checksum c140f8a19ea7e96d unchanged.
 
 Latent, not changed: the old write buffer raises `sdr_write_req` and `sdr_adr`
 on the same edge, so `wb_slot1ok`/`wb_slot2ok` see a one-clock-stale bank.

@@ -483,6 +483,9 @@ reg zatn;
 reg cpu_reservertg;
 reg cpu_slot1ok;
 reg cpu_slot2ok;
+wire cpu_drbank = WCOMB != 0 && (
+       (dr_pend && dr_adr[24:23] == cpuAddr_r[24:23])
+    || (wc_req  && wc_adr[24:23] == cpuAddr_r[24:23]));
 reg wb_reservertg;
 reg wb_slot1ok;
 reg wb_slot2ok;
@@ -500,8 +503,10 @@ reg aud_slot1req;
 always @(posedge sysclk) begin
 
     cpu_reservertg <= rtgce && cpuAddr_r[24:23]==rtgAddr[24:23] ? 1'b1 : 1'b0;
-    cpu_slot1ok <= !zatn && (slot2_type == IDLE || slot2_bank != cpuAddr_r[24:23]) ? 1'b1 : 1'b0;
-    cpu_slot2ok <= !refresh_pending && (|cpuAddr_r[24:23] // Reserve bank 0 for slot 1
+    // R11: no read of a bank with a combined line still to write (it may be the
+    // line the read waited for; slot 2 can leave a line to slot 1, sim F2)
+    cpu_slot1ok <= !zatn && !cpu_drbank && (slot2_type == IDLE || slot2_bank != cpuAddr_r[24:23]) ? 1'b1 : 1'b0;
+    cpu_slot2ok <= !refresh_pending && !cpu_drbank && (|cpuAddr_r[24:23] // Reserve bank 0 for slot 1
         && (slot1_type == IDLE || slot1_bank != cpuAddr_r[24:23])) ? 1'b1 : 1'b0;
 
     wb_reservertg <= rtgce && writebufferAddr[24:23]==rtgAddr[24:23] ? 1'b1 : 1'b0;
