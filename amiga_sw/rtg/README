@@ -60,6 +60,24 @@ Rules for a mode on this core (see minimig.card.asm, SetGC):
 - Rows are Width x bytes per pixel, a multiple of 16 bytes.
 
 
+Video memory
+~~~~~~~~~~~~
+
+* With the OSD's System item "SDRAM Z3 board" set to RTG, the core offers
+  the 16 MB SDRAM Zorro III board as video memory (manufacturer $139c,
+  product $12, at $40000000; not added to the free memory). The driver finds
+  it with FindConfigDev and uses all of it. This is the faster place: the
+  core spreads it over two SDRAM banks and keeps it write-through in the
+  68040's data cache.
+
+* Without that board the driver allocates 4 MB (then 2 MB, then 1 MB) of
+  fast RAM, Zorro II first. It refuses memory the display cannot read
+  (anything outside $200000-$9FFFFF and $40000000-$40FFFFFF); Picasso96
+  then reports no board.
+
+* Tool type VIDEOMEMORY=<MB> on the monitor icon caps the video memory,
+  for example VIDEOMEMORY=8. With allocated memory the rest is freed.
+
 Hardware mouse sprite
 ~~~~~~~~~~~~~~~~~~~~~
 
@@ -99,10 +117,7 @@ vasm from source (http://sun.hasenbraten.de/vasm/):
   wget http://sun.hasenbraten.de/vasm/release/vasm.tar.gz && tar xzf vasm.tar.gz
   make -C vasm CPU=m68k SYNTAX=mot && cp vasm/vasmm68k_mot ~/bin/
 
-The
-source has a short branch to the next instruction (SetSwitch), which vasm
-refuses with -no-opt, so build without it:
+Then, from this directory (the Makefile's flags; minimig.card is committed
+built this way):
 
-  cd amiga_sw/rtg
-  make INC_ASM=~/.vscode/extensions/bartmanabyss.amiga-debug-1.7.7/bin/linux/opt/m68k-amiga-elf/sys-include \
-       VASM_FLAGS="-quiet -nowarn=1012 -nowarn=2058 -m68020 -Fhunkexe -kick1hunks -nosym"
+  make INC_ASM=~/.vscode/extensions/bartmanabyss.amiga-debug-1.7.7/bin/linux/opt/m68k-amiga-elf/sys-include

@@ -618,7 +618,7 @@ int ApplyConfiguration(char reloadkickstart, char applydrives)
 	}
 
     ConfigCPU(config.cpu);
-    ConfigMemory(config.memory);
+    ConfigMemory(config.memory, config.autofire & CONFIG_Z3RTG);
     ConfigChipset(config.chipset);
     ConfigFloppy(config.floppy.drives, config.floppy.speed);
     // out of range (not written by this firmware): off

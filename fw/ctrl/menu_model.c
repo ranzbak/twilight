@@ -261,6 +261,8 @@ static const struct { unsigned char off, shift, bits, apply; } fields[MMF_FIELDS
     [MMF_FAST]        = { offsetof(configTYPE, memory),      4, 2, F_MEMORY },
     [MMF_HRTMON]      = { offsetof(configTYPE, memory),      6, 1, F_MEMORY },
     [MMF_BOARDS]      = { offsetof(configTYPE, memory),      7, 1, F_MEMORY },
+    // the SDRAM Z3 board as RTG video memory: config.h CONFIG_Z3RTG
+    [MMF_Z3RTG]       = { offsetof(configTYPE, autofire),    6, 1, F_MEMORY },
     [MMF_CD32PAD]     = { offsetof(configTYPE, autofire),    2, 1, F_JOY },
     [MMF_AUTOFIRE]    = { offsetof(configTYPE, autofire),    0, 2, F_JOY },
     [MMF_TURBO]       = { offsetof(configTYPE, cpu),         2, 2, F_CPU },
@@ -294,7 +296,7 @@ void mm_set_field(unsigned char f, unsigned char v)
     switch (fields[f].apply)
     {
     case F_CHIPSET: ConfigChipset(config.chipset); break;
-    case F_MEMORY:  ConfigMemory(config.memory); break;
+    case F_MEMORY:  ConfigMemory(config.memory, config.autofire & CONFIG_Z3RTG); break;
     case F_CPU:     ConfigCPU(config.cpu); break;
     case F_JOY:     ConfigAutofire(config.autofire); break;
     case F_FLOPPY:  ConfigFloppy(config.floppy.drives, config.floppy.speed); break;

@@ -81,6 +81,8 @@ module autoconfig_tb;
   logic  [1:0] slowram_config = 2'b00;
   logic        m68020 = 1'b0;
   logic        ram_64meg = 1'b0;
+  logic        ddr3_only = 1'b0;
+  logic        z3ram_rtg = 1'b0;  // the first ZIII board as RTG video memory
 
   logic        sel_r = 1'b0;      // bus select, steered to one of the two DUTs
   // 0 -> Z3RAM3=0, 1 -> Z3RAM3=1 (leftover SDRAM board), 2 -> Z3RAM3=1 with
@@ -110,7 +112,7 @@ module autoconfig_tb;
     .address_in(address), .data_out(dout0), .data_in(data_in),
     .rd(rd), .hwr(hwr), .lwr(lwr), .sel(sel0),
     .slowram_config(slowram_config), .fastram_config(fastram_config),
-    .m68020(m68020), .ram_64meg(ram_64meg), .ddr3_only(1'b0),
+    .m68020(m68020), .ram_64meg(ram_64meg), .ddr3_only(ddr3_only), .z3ram_rtg(z3ram_rtg),
     .board_configured(bcfg0), .board_shutup(bshut0),
     .toccata_base_addr(tocc0), .z3ram3_base(z3b0), .autoconfig_done(done0));
 
@@ -119,7 +121,7 @@ module autoconfig_tb;
     .address_in(address), .data_out(dout1), .data_in(data_in),
     .rd(rd), .hwr(hwr), .lwr(lwr), .sel(sel1),
     .slowram_config(slowram_config), .fastram_config(fastram_config),
-    .m68020(m68020), .ram_64meg(ram_64meg), .ddr3_only(1'b0),
+    .m68020(m68020), .ram_64meg(ram_64meg), .ddr3_only(ddr3_only), .z3ram_rtg(z3ram_rtg),
     .board_configured(bcfg1), .board_shutup(bshut1),
     .toccata_base_addr(tocc1), .z3ram3_base(z3b1), .autoconfig_done(done1));
 
@@ -130,7 +132,7 @@ module autoconfig_tb;
     .address_in(address), .data_out(dout2), .data_in(data_in),
     .rd(rd), .hwr(hwr), .lwr(lwr), .sel(sel2),
     .slowram_config(slowram_config), .fastram_config(fastram_config),
-    .m68020(m68020), .ram_64meg(ram_64meg), .ddr3_only(1'b0),
+    .m68020(m68020), .ram_64meg(ram_64meg), .ddr3_only(ddr3_only), .z3ram_rtg(z3ram_rtg),
     .board_configured(bcfg2), .board_shutup(bshut2),
     .toccata_base_addr(tocc2), .z3ram3_base(z3b2), .autoconfig_done(done2));
 
@@ -329,6 +331,10 @@ module autoconfig_tb;
   // Where the OS put the third ZIII RAM board in the run just done, and how
   // big it said it was; see the capture in config_chain.
   bit              z3ram3_seen;
+  // the first ZIII board as RTG video memory (manufacturer $139C, product $12)
+  bit              rtg_seen, rtg_memlist;
+  longint unsigned rtg_base, rtg_size;
+  logic      [7:0] rtg_serial;
   longint unsigned z3ram3_alloc_base;
   longint unsigned z3ram3_alloc_size;
   longint unsigned z3ram3_alloc_lsize;
@@ -358,6 +364,7 @@ module autoconfig_tb;
       notes   = "";
       z3ram3_seen = 1'b0; z3ram3_alloc_base = 0;
       z3ram3_alloc_size = 0; z3ram3_alloc_lsize = 0;
+      rtg_seen = 1'b0; rtg_memlist = 1'b0; rtg_base = 0; rtg_size = 0;
 
       for (idx = 0; idx < 8; idx = idx + 1) begin
         ac_reg('h00, er_type);
@@ -427,6 +434,9 @@ module autoconfig_tb;
           // whether or not ram_64meg put that second board in the chain.
           // TG68K.vhd has to decode the board here, so the base the OS chose
           // and the base the hardware latched must agree.
+          if (er_type[7:6] == 2'b10 && manuf == 16'h139C && er_prod == 8'h12) begin
+            rtg_seen = 1'b1; rtg_memlist = memlist; rtg_base = base; rtg_size = psize;
+          end
           if (er_type[7:6] == 2'b10 && memlist && serial == 32'd3) begin
             z3ram3_alloc_base  = base;
             z3ram3_alloc_size  = psize;   // what the board occupies
@@ -615,6 +625,7 @@ module autoconfig_tb;
   // ---------------------------------------------------------------- the sweep
   integer f, mm, sr, z3, pol, dv, r64;
   integer z3b_checked = 0, z3b_bad = 0;
+  integer rt, d3o, rtg_checked, rtg_bad;
   longint unsigned exp_size, exp_lsize;
   string  s_verdict, s_third;
 
@@ -795,6 +806,54 @@ module autoconfig_tb;
     $display(" %0d configurations checked, %0d bad.", z3b_checked, z3b_bad);
     if (z3b_bad != 0)
       $display(" *** the third ZIII board is not decodable from what the hardware latched ***");
+
+    // ---- the first ZIII board as RTG video memory (z3ram_rtg, R3)
+    // It must be offered as the 16 MB Zorro III board it is, at $40000000
+    // (where TG68K.vhd decodes it), with product $12 and WITHOUT the memory
+    // list flag, so it is configured (board_configured[1], which enables the
+    // decode) but no fast RAM is linked from it.  With "DDR3 only" it is still
+    // offered, followed by the DDR3 board; and with z3ram_rtg = 0 the board is
+    // the plain fast RAM board (product $10) exactly as before.
+    $display("");
+    $display("=== the first ZIII board as RTG video memory ===");
+    $display("    fast=11, 020=1, slow=00.  build 1 = SDRAM (Z3RAM3), 2 = DDR3 (Z3RAM3_DDR3, 256 MB)");
+    $display("");
+    $display(" build rtg ddr3only wrorder | boards as the OS sees them");
+    $display(" ----- --- -------- ------- | -------------------------------------------------------");
+    rtg_checked = 0; rtg_bad = 0;
+    for (z3 = 1; z3 <= 2; z3 = z3 + 1)
+      for (rt = 0; rt <= 1; rt = rt + 1)
+        for (d3o = 0; d3o <= 1; d3o = d3o + 1)
+          for (pol = 0; pol <= 1; pol = pol + 1) begin
+            dsel = z3[1:0]; fastram_config = 2'b11; slowram_config = 2'b00;
+            m68020 = 1'b1; ram_64meg = 1'b0; WRPOL = pol; SHUTUP_IDX = -1;
+            z3ram_rtg = rt[0]; ddr3_only = d3o[0];
+            do_reset();
+            if (pol) s_order = " 48,44 "; else s_order = " 44,48 ";
+            config_chain();
+            s_verdict = "OK";
+            if (rt) begin
+              if (!rtg_seen)                       s_verdict = "FAIL: the RTG board is not offered";
+              else if (rtg_memlist)                s_verdict = "FAIL: the RTG board is linked as memory";
+              else if (rtg_size != 64'h1000000)    s_verdict = $sformatf("FAIL: RTG board %s", hsize(rtg_size));
+              else if (rtg_base != 64'h40000000)   s_verdict = $sformatf("FAIL: RTG board at $%08x", rtg_base[31:0]);
+              else if (bcfg[1] !== 1'b1)           s_verdict = "FAIL: board_configured[1] clear: no decode";
+              else if (d3o && z3 == 2 && fast_linked != 64'h10000000)
+                                                   s_verdict = $sformatf("FAIL: DDR3 only links %s", hsize(fast_linked));
+            end else begin
+              if (rtg_seen)                        s_verdict = "FAIL: product $12 offered without z3ram_rtg";
+            end
+            rtg_checked = rtg_checked + 1;
+            if (s_verdict != "OK") rtg_bad = rtg_bad + 1;
+            if (nboards == 0) s_boards = "  (no board offered)";
+            else              s_boards = summary;
+            $display("   %0d     %0d     %0d     %s |%s", z3, rt, d3o, s_order, s_boards);
+            $display("                            |   linked-fast=%s configured=%05b done=%0d  %s",
+                     hsize(fast_linked), bcfg, done, s_verdict);
+          end
+    z3ram_rtg = 1'b0; ddr3_only = 1'b0;
+    $display("");
+    $display(" %0d configurations checked, %0d bad.", rtg_checked, rtg_bad);
 
     $finish;
   end

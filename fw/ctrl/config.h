@@ -100,6 +100,14 @@ typedef struct
     ((((autofire) & CONFIG_OSD_POS_MASK) >> CONFIG_OSD_POS_SHIFT) > CONFIG_OSD_BOTTOM ? CONFIG_OSD_CENTRE \
      : (((autofire) & CONFIG_OSD_POS_MASK) >> CONFIG_OSD_POS_SHIFT))
 
+// System's "SDRAM Z3 board": the 16 MB SDRAM Zorro III board is fast RAM (0)
+// or the RTG card's video memory (1; rtl/minimig/minimig_autoconfig.v
+// z3ram_rtg, amiga_sw/rtg/minimig.card.asm FindCard).  config.autofire bit 6,
+// for the same reason as the OSD bits above: never written before, so config
+// files from older firmware load as Fast RAM.  Sent as the memory config's
+// second byte (ConfigMemory); applied by the core under reset.
+#define CONFIG_Z3RTG          0x40
+
 typedef struct
 {
   char          id[8];
@@ -127,7 +135,8 @@ typedef struct
 	unsigned char kick13patch;
 	// bits 1:0 the autofire rate, bit 2 the CD32 pad (ConfigAutofire sends
 	// bits 2:0 to the core); bits 5:3 the new OSD menu's size and position
-	// (CONFIG_OSD_* below); bits 7:6 free
+	// (CONFIG_OSD_* below); bit 6 the SDRAM Z3 board as RTG memory
+	// (CONFIG_Z3RTG); bit 7 free
 	unsigned char autofire;
   kickstartTYPE extrom;		// Added in V2 config
 	unsigned char drivesounds;	// Added in V3 config

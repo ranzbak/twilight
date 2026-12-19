@@ -136,6 +136,15 @@ entity TG68K is
 		-- into the board.  Must agree with the size the autoconfig ROM
 		-- advertises (rtl/minimig/minimig_autoconfig_rom.v).
 		z3ram3_size_log2 : integer := 24;
+		-- The first ZIII board (16 MB of SDRAM, banks 2 and 3): its address
+		-- bit z3ram_stripe and its bank bit (23) change places, so every
+		-- 2^z3ram_stripe bytes alternate between the two banks.  The RTG
+		-- scan-out then leaves the CPU the other bank for half its sweep
+		-- (findings/rtg-review/report.md R4, sim/rtg_vram).  A permutation:
+		-- the board stays plain memory either way.  Must equal
+		-- minimig_virtual_top.v's RTG_STRIPE, which passes it; 0 = off,
+		-- otherwise 4..20.
+		z3ram_stripe     : integer := 0;
 		-- 1: with the AGA chipset, an aligned longword to chip RAM -- or a
 		-- longword READ of the Kickstart ROM with Turbo kick off -- is ONE 7 MHz
 		-- chipset cycle carrying both words, as on the A1200/A4000's 32-bit chip
@@ -209,6 +218,9 @@ entity TG68K is
 		ziiiram_active  : in     std_logic;
 		ziiiram2_active : in     std_logic;
 		ziiiram3_active : in     std_logic;
+		-- the first ZIII board is the RTG video memory (minimig_autoconfig.v):
+		-- its copyback pages are cached write-through (the faster core)
+		z3ram_rtg       : in     std_logic                     := '0';
 		-- A31-A24 of the base the OS assigned to the third ZIII RAM board,
 		-- latched by rtl/minimig/minimig_autoconfig.v.  Valid once
 		-- ziiiram3_active is set; the decode below follows it rather than
@@ -448,6 +460,7 @@ ARCHITECTURE logic OF TG68K IS
 	-- RAM configuration), registered on clk_cpu the same way
 	SIGNAL cichip_ok       : std_logic := '0';
 	SIGNAL cslow_cfg       : std_logic_vector(1 downto 0) := "00";
+	SIGNAL cz3_rtg         : std_logic := '0';
 	-- SIGNAL eth_base         : std_logic_vector(7 downto 0);
 	-- SIGNAL eth_cfgd         : std_logic;
 	SIGNAL sel_z2ram       : std_logic;
@@ -762,6 +775,7 @@ ARCHITECTURE logic OF TG68K IS
 			z3ram_ena1   : in  std_logic;
 			ichip_ena    : in  std_logic;
 			slow_cfg     : in  std_logic_vector(1 downto 0);
+			z3ram_rtg    : in  std_logic;
 			snoop_stb    : in  std_logic;
 			snoop_addr   : in  std_logic_vector(31 downto 0);
 			mem_req      : out std_logic;
@@ -844,6 +858,7 @@ BEGIN
 			cz3_ena1  <= z3ram3_ena;
 			cichip_ok <= ichip_ok;
 			cslow_cfg <= slow_config;
+			cz3_rtg   <= z3ram_rtg;
 		END IF;
 	END PROCESS;
 
@@ -1220,10 +1235,16 @@ BEGIN
 
 	ramaddr(25)           <= sel_z3ram2; -- Second block of 32 meg
 	ramaddr(24)           <= (x_addr(24) and sel_z3ram2) or sel_z3ram; -- Remap the first block of Zorro III RAM to 0x1000000
-	ramaddr(23)           <= (x_addr(23) xor (x_addr(22) or x_addr(21))) and not sel_z3ram3;
+	-- (z3ram_stripe: the first ZIII board's bank bit and bit z3ram_stripe
+	-- change places; minimig_virtual_top.v's rtg_addr_mangled does the same)
+	ramaddr(23)           <= x_addr(z3ram_stripe) when z3ram_stripe /= 0 and sel_z3ram = '1' else
+	                         (x_addr(23) xor (x_addr(22) or x_addr(21))) and not sel_z3ram3;
 	ramaddr(22)           <= x_addr(21) when sel_z3ram3 = '1' else x_addr(22);
 	ramaddr(21)           <= x_addr(21) xor sel_z3ram3;
-	ramaddr(20 downto 0)  <= x_addr(20 downto 0);
+	g_ramaddr : FOR i IN 0 TO 20 GENERATE
+		ramaddr(i)        <= x_addr(23) xor (x_addr(22) or x_addr(21))
+		                     when z3ram_stripe /= 0 and i = z3ram_stripe and sel_z3ram = '1' else x_addr(i);
+	END GENERATE;
 
 	-- The adapter's ADVANCING address (A, then A+2 within one access): what
 	-- the 7 MHz chipset machine latches, and what dbg_rtg shows.
@@ -1547,6 +1568,7 @@ BEGIN
 					z3ram_ena1   => cz3_ena1,
 					ichip_ena    => cichip_ok,
 					slow_cfg     => cslow_cfg,
+					z3ram_rtg    => cz3_rtg,
 					-- the chipset's DMA writes, held for one clk_cpu edge (see
 					-- snp_stb_held): code they hit leaves the instruction cache
 					snoop_stb    => snp_stb_held,

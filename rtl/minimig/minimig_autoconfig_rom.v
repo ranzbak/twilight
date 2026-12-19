@@ -28,6 +28,7 @@ localparam z3base2='h80;
 localparam z3base3='hc0;
 localparam ethbase='h100;
 localparam sndbase='h140;
+localparam z3rtgbase='h180;
 
 initial
 begin
@@ -63,6 +64,23 @@ begin
 	ram[z3base+'h14/2] = 4'b0110;
 	ram[z3base+'h16/2] = 4'b0011;
 	ram[z3base+'h26/2] = 4'b1101;   // Serial no: 2
+
+
+	// The same board as RTG video memory (minimig_autoconfig.v z3ram_rtg):
+	// no add-to-memory-list flag, product 0x12, otherwise identical, so the
+	// OS gives it the same place.  minimig.card looks for 0x139c / 0x12.
+
+	ram[z3rtgbase+'h0] = 4'b1000;   // Zorro-III card, no memory list, no ROM
+	ram[z3rtgbase+'h2/2] = 4'b0000; // 8MB (extended to 16 in reg 08)
+	ram[z3rtgbase+'h4/2] = 4'b1110; // ProductID = 0x12
+	ram[z3rtgbase+'h6/2] = 4'b1101;
+	ram[z3rtgbase+'h8/2] = 4'b0000; // as the memory board: extended size (16 meg)
+	ram[z3rtgbase+'ha/2] = 4'b1111; // 0000 - logical size matches physical size
+	ram[z3rtgbase+'h10/2] = 4'b1110; // Manufacturer ID: 0x139c
+	ram[z3rtgbase+'h12/2] = 4'b1100;
+	ram[z3rtgbase+'h14/2] = 4'b0110;
+	ram[z3rtgbase+'h16/2] = 4'b0011;
+	ram[z3rtgbase+'h26/2] = 4'b1101; // Serial no: 2
 
 
 	// Extra 32 meg of RAM for 64-meg platforms

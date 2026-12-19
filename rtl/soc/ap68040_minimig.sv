@@ -32,6 +32,9 @@
 //    registers, autoconfig, the RTG space, undecoded space.  A TCI line  //
 //    is never allocated, in either cache.  ICHIP = 0 is the old rule     //
 //    (only fast RAM cached), for an A/B comparison.                       //
+//  * z3ram_rtg: the SDRAM Zorro III board is the RTG video memory.  The   //
+//    display fetches it behind the caches, so a copyback page there is    //
+//    cached write-through (the core's dc_wt): no MMU line needed.        //
 //  * Code in the instruction cache is kept coherent with the writes this //
 //    bridge can see (the core's xinv port): the processor's own bus      //
 //    writes there (presented with TS: the core holds the store at WB     //
@@ -92,6 +95,10 @@ module ap68040_minimig
 	// $000000 is RAM), and gary's slow RAM configuration
 	input  logic        ichip_ena,
 	input  logic  [1:0] slow_cfg,
+	// the SDRAM Zorro III board ($40000000, 16 MB) is the RTG card's video
+	// memory: the display reads it unsnooped, so its copyback pages are
+	// cached write-through (the core's dc_wt; changes only under reset)
+	input  logic        z3ram_rtg,
 
 	// chipset DMA writes to chip RAM (sdram_ctrl's chip-slot writes, held
 	// by the wrapper for exactly one clk edge): the byte address
@@ -147,13 +154,14 @@ ap68040 #(
 	// (ICHIP: the ROM and chip RAM change while the processor is held in
 	// reset -- a Kickstart or an image loaded by the OSD -- and nothing
 	// snoops that: reset empties the instruction cache)
-	.RST_ICINV(ICHIP)
+	.RST_ICINV(ICHIP),
+	.DC_WT_PAGE(8'h40)   // board 1, as TG68K.vhd's sel_z3ram decodes it
 ) core (
 	.clk(clk), .bclk_en(1'b1), .rsti_n(nreset),
 	.a_o(a_o), .a_oe(),
 	// no other master: nothing to snoop on the bus (xinv instead)
 	.a_i(32'd0), .ts_n_i(1'b1), .rw_n_i(1'b1), .siz_i(2'd0), .tt_i(2'd0), .sc(2'd0),
-	.xinv(xinv), .xinv_pa(xinv_pa),
+	.xinv(xinv), .xinv_pa(xinv_pa), .dc_wt(z3ram_rtg),
 	.mi_n(), .ta_n_o(), .ta_oe(),
 	.d_i(d_i), .d_o(d_o), .d_oe(),
 	.rw_n(rw_n), .siz(siz), .tt(tt), .tm(tm), .tln(), .upa(),

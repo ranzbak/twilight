@@ -1,0 +1,342 @@
+// RTG video memory bench (findings/rtg-review/report.md R3, R4)
+//
+// The real rtl/sdram/sdram_ctrl.v (with cpu_cache_new and the SDRAM model)
+// serving two masters at once:
+//
+//   the scan-out   rtl/rtg/VideoStream.vhd (as VideoStream_sim.v, which run.sh
+//                  checks against the ghdl netlist of the VHDL), reading
+//                  the framebuffer in slot 2 with its 512-word FIFO, one word
+//                  every CPW clk_114 of the active line
+//   a CPU          the unit port, always one longword write pending (or, with
+//                  +rd, one read): sequential through the same framebuffer
+//
+// The framebuffer is in the SDRAM Zorro III board ($40000000 = SDRAM
+// $1000000, banks 2 and 3).  STRIPE (a define, run.sh) is the bank stripe
+// bit of R4: 0 is the mapping of before (TG68K.vhd ramaddr, every board-1
+// address with A23 ^ (A22 | A21) as its bank bit), N swaps address bit N with
+// that bank bit for board 1.  The CPU's address and the scan-out's go through
+// the bench's copies of TG68K.vhd's ramaddr and minimig_virtual_top.v's
+// rtg_addr_mangled; both copies are below, side by side, and must stay the
+// RTL's.
+//
+// What it reports, against findings/rtg-review/stripe_model.py:
+//   * the CPU's share of the 7.09 MHz rounds and its write (or read) rate,
+//     over whole frames and over the active lines alone
+//   * underruns: a pixel read while the FIFO holds no fetched word
+//   * data: every pixel the scan-out delivers is the value the bench put at
+//     that address (preloaded, or the CPU's later write of its other value);
+//     every longword the CPU wrote is in the SDRAM where the scan-out
+//     reads it.  A mapping that differs between the two masters fails here.
+//
+// PASS needs no underrun, no data error, no timeout; run.sh also fails on
+// any timing ERROR of the SDRAM model (two slots in one bank show up there
+// first: that is how the stale RTG bank check in sdram_ctrl was found).
+//
+// Plusargs: +htot= +act= +cpw= +vact= +vtot= (clk_114 per line, active clk_114
+// per line, clk_114 per word, lines; default 1280x720 16-bit at 56.72 MHz,
+// 1504x754) +frames=  +rd (CPU reads)  +nocpu  +fbofs= (byte offset in the
+// board, default 0)
+
+`timescale 1ps / 1ps
+`define SOC_SIM
+
+module rtg_vram_tb;
+
+`ifndef STRIPE
+`define STRIPE 0
+`endif
+localparam integer STRIPE = `STRIPE;
+
+// FAST corner board delays, as sim/sdram_coherency
+localparam integer DLY_CLK_PIN = 6999;
+localparam integer T_CO        = 200;
+localparam integer T_IN        = 493;
+
+reg clk = 1'b0;
+always begin #4407 clk = 1'b1; #4408 clk = 1'b0; end
+reg pin_clk = 1'b0;
+always @(clk) pin_clk <= #DLY_CLK_PIN clk;
+reg [3:0] c16 = 4'd0;
+always @(posedge clk) c16 <= c16 + 4'd1;
+wire clk7_en = (c16 < 4'd4);
+
+// ---------------------------------------------------------------- the two address mappings
+// TG68K.vhd ramaddr for board 1 (sel_z3ram): {01, x23..x0} with bit 23
+// A23 ^ (A22 | A21), and with STRIPE that bank bit swapped with bit STRIPE.
+function [25:0] cpu_map(input [23:0] x);   // x: byte offset in board 1
+  reg b23;
+  begin
+    b23 = x[23] ^ (x[22] | x[21]);
+    cpu_map = {2'b01, b23, x[22:0]};
+    if (STRIPE != 0) begin
+      cpu_map[23]     = x[STRIPE];
+      cpu_map[STRIPE] = b23;
+    end
+  end
+endfunction
+// minimig_virtual_top.v rtg_addr_mangled, from VideoStream's address
+function [25:0] rtg_map(input [25:0] a);
+  reg b23;
+  begin
+    b23 = a[23] ^ (a[22] | a[21]);
+    rtg_map = {a[25:24], b23, a[22:0]};
+    if (STRIPE != 0 && a[25:24] == 2'b01) begin
+      rtg_map[23]     = a[STRIPE];
+      rtg_map[STRIPE] = b23;
+    end
+  end
+endfunction
+
+// the value at a board-1 word (byte offset x): two per word, the preload's
+// (v=0) and the CPU's (v=1)
+function [15:0] pat(input [23:0] x, input v);
+  pat = (x[16:1] * 16'h9E37) ^ {x[23:17], x[23:17], 2'b01} ^ (v ? 16'hFFFF : 16'h0000);
+endfunction
+
+// ---------------------------------------------------------------- DUT
+reg          reset_in = 1'b0;
+wire [12:0]  sdaddr;
+wire [3:0]   sd_cs;
+wire [1:0]   ba, dqm;
+wire         sd_we, sd_ras, sd_cas;
+wire [15:0]  sdata_fpga;
+wire         reset_out;
+
+reg  [25:1]  cpu_wadr = 25'd0;
+reg          cpu_req = 1'b0, cpu_we = 1'b0;
+reg  [3:0]   cpu_bs = 4'b0000;
+reg  [31:0]  cpu_wdat = 32'd0;
+wire [31:0]  cpu_rdat;
+wire         cpu_ack;
+
+wire [25:0]  vs_a;
+wire         vs_req;
+wire [15:0]  rtgRd, vs_q;
+wire         rtgfill;
+reg          vs_rst_n = 1'b0;
+reg          rdreq = 1'b0;
+reg  [25:0]  fb_base;
+
+sdram_ctrl sdc (
+  .sysclk(clk), .clk7_en(clk7_en), .reset_in(reset_in), .cache_rst(reset_in),
+  .cache_inhibit(1'b0), .cacheline_clr(1'b0), .cpu_cache_ctrl(4'b0011), .reset_out(reset_out),
+  .snoop_stb_out(), .snoop_addr_out(),
+  .sdaddr(sdaddr), .sd_cs(sd_cs), .ba(ba), .sd_we(sd_we), .sd_ras(sd_ras), .sd_cas(sd_cas),
+  .dqm(dqm), .sdata(sdata_fpga),
+  .hostWR(32'd0), .hostAddr(22'd0), .hostce(1'b0), .hostwe(1'b0), .hostbytesel(4'b0000),
+  .hostRD(), .hostena(),
+  .chipAddr(23'd0), .chipL(1'b1), .chipU(1'b1), .chipL2(1'b1), .chipU2(1'b1),
+  .chipRW(1'b1), .chip_dma(1'b1), .chipWR(16'd0), .chipWR2(16'd0), .chipRD(), .chip48(),
+  .rtgAddr(rtg_map(vs_a)), .rtgce(vs_req), .rtgfill(rtgfill), .rtgRd(rtgRd),
+  .audAddr(23'd0), .audce(1'b0), .audfill(), .audRd(),
+  .cpu_req(cpu_req), .cpu_we(cpu_we), .cpu_ir(1'b0), .cpu_wadr(cpu_wadr),
+  .cpu_bs(cpu_bs), .cpu_wdat(cpu_wdat), .cpu_rdat(cpu_rdat),
+  .enaWRreg(), .ena7RDreg(), .ena7WRreg(), .cpu_ack(cpu_ack), .cpu_hit()
+);
+
+// minimig_virtual_top.v: enable = rtg_ena, reset_n = !vblank_out & rtg_ena,
+// baseaddr = the Akiko base (16-byte aligned), fill = rtg_fill
+VideoStream_sim vs (
+  .clk(clk), .reset_n(vs_rst_n), .enable(1'b1), .baseaddr(fb_base),
+  .a(vs_a), .req(vs_req), .d(rtgRd), .fill(rtgfill), .rdreq(rdreq), .q(vs_q)
+);
+
+wire [12:0] pin_addr;  assign #T_CO pin_addr = sdaddr;
+wire [1:0]  pin_ba;    assign #T_CO pin_ba   = ba;
+wire        pin_cs;    assign #T_CO pin_cs   = sd_cs[0];
+wire        pin_ras;   assign #T_CO pin_ras  = sd_ras;
+wire        pin_cas;   assign #T_CO pin_cas  = sd_cas;
+wire        pin_we;    assign #T_CO pin_we   = sd_we;
+wire [1:0]  pin_dqm;   assign #T_CO pin_dqm  = dqm;
+wire        oe = !sdc.sdata_oe_n[0];
+reg         oe_d = 1'b0;      always @(oe)            oe_d     <= #T_CO oe;
+reg  [15:0] dq_out_d;         always @(sdc.sdata_out) dq_out_d <= #T_CO sdc.sdata_out;
+wire [15:0] dq_pin = oe_d ? dq_out_d : 16'bz;
+reg  [15:0] dq_in_d = 16'bz;  always @(dq_pin)        dq_in_d  <= #T_IN dq_pin;
+assign sdata_fpga = oe ? 16'bz : dq_in_d;
+sdr16mx16 sdram (
+  .Dq(dq_pin), .Addr(pin_addr), .Ba(pin_ba), .Clk(pin_clk), .Cke(1'b1),
+  .Cs_n(pin_cs), .Ras_n(pin_ras), .Cas_n(pin_cas), .We_n(pin_we),
+  .LDQM(pin_dqm[0]), .UDQM(pin_dqm[1])
+);
+initial force sdram.Debug = 1'b0;
+// writebuffer_hold has no reset value: the FPGA powers it up at 0, here only
+// a first slot write clears its X (sim/sdram_coherency does chip writes first)
+initial sdc.writebuffer_hold = 1'b0;
+
+// backdoor to the model: SDRAM word address p (bits 24:1): bank p[24:23],
+// {row, column} p[22:1]
+task bd_write(input [25:0] p, input [15:0] v);
+  case (p[24:23])
+    2'd0: sdram.Bank0[p[22:1]] = v;
+    2'd1: sdram.Bank1[p[22:1]] = v;
+    2'd2: sdram.Bank2[p[22:1]] = v;
+    2'd3: sdram.Bank3[p[22:1]] = v;
+  endcase
+endtask
+function [15:0] bd_read(input [25:0] p);
+  case (p[24:23])
+    2'd0: bd_read = sdram.Bank0[p[22:1]];
+    2'd1: bd_read = sdram.Bank1[p[22:1]];
+    2'd2: bd_read = sdram.Bank2[p[22:1]];
+    2'd3: bd_read = sdram.Bank3[p[22:1]];
+  endcase
+endfunction
+
+// ---------------------------------------------------------------- raster
+integer htot, act, cpw, vact, vtot, frames, fbofs, fbbytes;
+reg     rd_mode, cpu_on;
+integer x = 0, y = 0, wc = 0, frame = 0;
+reg     measuring = 1'b0, active = 1'b0, done = 1'b0;
+// counters
+integer n_cyc = 0, n_cyc_act = 0, n_cpu = 0, n_cpu_act = 0, n_rtg = 0, n_rtg_act = 0;
+integer n_under = 0, n_bad = 0, n_bad_cpu = 0, minlvl = 512, fills = 0, reads = 0;
+integer pix = 0;   // words the scan-out has delivered this frame
+
+// The raster.  Line 0..vact-1 active (one word every cpw clocks for the first
+// act clocks), then blank; the FIFO is held in reset from line vact to the
+// line before the last, so it has one line to fill before line 0 (the
+// driver's rtg_vbend gives it more).
+always @(posedge clk) if (reset_out && !done) begin
+  rdreq <= 1'b0;
+  if (y < vact && x < act) begin
+    wc <= wc + 1;
+    if (wc == cpw - 1) begin wc <= 0; rdreq <= 1'b1; end
+  end else wc <= 0;
+  vs_rst_n <= !(y >= vact && y < vtot - 1);
+  if (x == htot - 1) begin
+    x <= 0;
+    if (y == vtot - 1) begin
+      y <= 0;
+      if (measuring) frame = frame + 1;
+      measuring <= 1'b1;               // frame 0 warms up, then measure
+      if (measuring && frame == frames) done <= 1'b1;
+    end else y <= y + 1;
+  end else x <= x + 1;
+  active <= (y < vact);
+end
+
+// the FIFO's fill level (words fetched minus words read since its reset),
+// and every delivered word against the two values its address may hold
+reg rdreq_d = 1'b0;
+always @(posedge clk) begin
+  rdreq_d <= rdreq;
+  if (!vs_rst_n) begin fills = 0; reads = 0; pix = 0; end
+  else begin
+    // (a word filled at this edge is not yet readable at it)
+    if (rdreq) begin
+      if (reads >= fills && measuring) n_under = n_under + 1;
+      reads = reads + 1;
+      if (measuring && fills - reads < minlvl) minlvl = fills - reads;
+    end
+    if (rtgfill) fills = fills + 1;
+  end
+  if (rdreq_d && measuring) begin : chk
+    reg [23:0] o;
+    o = fbofs + 2 * pix;
+    if (vs_q !== pat(o, 1'b0) && vs_q !== pat(o, 1'b1)) begin
+      n_bad = n_bad + 1;
+      if (n_bad <= 10) $display("FAIL pixel: line %0d word %0d (board +%06h) = %04h, expect %04h or %04h",
+                                y, pix, o, vs_q, pat(o, 1'b0), pat(o, 1'b1));
+    end
+  end
+  if (rdreq_d) pix = pix + 1;
+end
+
+// slot accounting: one sample per round, at the RAS of each slot
+always @(posedge clk) if (measuring && !done) begin
+  if (sdc.sdram_state == 4'd2) begin   // slot 1 was allocated at ph1
+    n_cyc = n_cyc + 1; if (active) n_cyc_act = n_cyc_act + 1;
+    if (sdc.slot1_type == 3'd3 || sdc.slot1_type == 3'd2) begin n_cpu = n_cpu + 1; if (active) n_cpu_act = n_cpu_act + 1; end
+  end
+  if (sdc.sdram_state == 4'd10) begin  // slot 2 at ph9
+    if (sdc.slot2_type == 3'd3 || sdc.slot2_type == 3'd2) begin n_cpu = n_cpu + 1; if (active) n_cpu_act = n_cpu_act + 1; end
+    if (sdc.slot2_type == 3'd5) begin n_rtg = n_rtg + 1; if (active) n_rtg_act = n_rtg_act + 1; end
+  end
+end
+
+// ---------------------------------------------------------------- the CPU
+// One unit at a time, request low for one clock between units (the wrapper's
+// contract).  Writes: longword fill through the whole framebuffer, the
+// second value of each word; reads: one per 16-byte line (each a fill).
+integer cpu_ofs, n_units_m = 0, n_units_act = 0;
+task cpu_unit(input we_, input [23:0] o);
+  integer c;
+  reg [25:0] p;
+  begin
+    p = cpu_map(o);
+    @(posedge clk); cpu_wadr = p[25:1]; cpu_we = we_; cpu_bs = 4'b1111;
+                    cpu_wdat = {pat(o, 1'b1), pat(o + 2, 1'b1)};
+    @(posedge clk); cpu_req = 1'b1;
+    c = 0;
+    @(posedge clk);
+    while (cpu_ack !== 1'b1 && c < 4000) begin @(posedge clk); c = c + 1; end
+    if (c >= 4000) begin
+      n_bad_cpu = n_bad_cpu + 1;
+      $display("FAIL CPU timeout at board +%06h (sdram %07h, wb_req %b, cache_req %b, rtgce %b, y %0d, sm %0d, wena %b)",
+               o, p, sdc.writebuffer_req, sdc.cache_req, vs_req, y, sdc.cpu_cache.cpu_sm_state, sdc.cpu_cache.write_ena);
+    end else if (!we_ && cpu_rdat !== {pat(o, 1'b0), pat(o + 2, 1'b0)}
+                      && cpu_rdat !== {pat(o, 1'b1), pat(o + 2, 1'b1)}) begin
+      n_bad_cpu = n_bad_cpu + 1;
+      if (n_bad_cpu <= 10) $display("FAIL CPU read board +%06h = %08h", o, cpu_rdat);
+    end
+    cpu_req = 1'b0; cpu_we = 1'b0;
+    if (measuring && !done) begin n_units_m = n_units_m + 1; if (active) n_units_act = n_units_act + 1; end
+  end
+endtask
+
+integer i, err_bd;
+real    rounds, rounds_act, us;
+initial begin
+  if (!$value$plusargs("htot=%d", htot))   htot = 1504 * 2;
+  if (!$value$plusargs("act=%d", act))     act = 1280 * 2;
+  if (!$value$plusargs("cpw=%d", cpw))     cpw = 2;
+  if (!$value$plusargs("vact=%d", vact))   vact = 720;
+  if (!$value$plusargs("vtot=%d", vtot))   vtot = 754;
+  if (!$value$plusargs("frames=%d", frames)) frames = 1;
+  if (!$value$plusargs("fbofs=%h", fbofs)) fbofs = 0;
+  rd_mode = $test$plusargs("rd");
+  cpu_on  = !$test$plusargs("nocpu");
+  fbbytes = vact * (act / cpw) * 2;
+  fb_base = {2'b01, 24'd0} + fbofs;
+  $display("RTG_VRAM STRIPE=%0d htot=%0d act=%0d cpw=%0d vact=%0d vtot=%0d frames=%0d fb +%06h (%0d bytes) cpu=%0s",
+           STRIPE, htot, act, cpw, vact, vtot, frames, fbofs, fbbytes, !cpu_on ? "off" : rd_mode ? "read" : "write");
+  // the framebuffer's first value, through the CPU's mapping
+  for (i = 0; i < fbbytes + 64; i = i + 2) bd_write(cpu_map(fbofs + i), pat(fbofs + i, 1'b0));
+  repeat (20) @(posedge clk);
+  reset_in = 1'b1;
+  @(posedge reset_out);
+  cpu_ofs = fbbytes / 2;               // start mid-screen, away from the scan-out
+  while (!done) begin
+    if (cpu_on) begin
+      cpu_unit(!rd_mode, fbofs + (cpu_ofs & ~32'h3));
+      cpu_ofs = cpu_ofs + (rd_mode ? 16 : 4);
+      if (cpu_ofs >= fbbytes) cpu_ofs = 0;
+    end else @(posedge clk);
+  end
+  // every longword the CPU wrote reads back where the scan-out fetches it
+  err_bd = 0;
+  if (cpu_on && !rd_mode)
+    for (i = 0; i < fbbytes; i = i + 2)
+      if (bd_read(rtg_map(fb_base + i)) !== pat(fbofs + i, 1'b0) &&
+          bd_read(rtg_map(fb_base + i)) !== pat(fbofs + i, 1'b1)) begin
+        err_bd = err_bd + 1;
+        if (err_bd <= 10) $display("FAIL readback board +%06h = %04h", fbofs + i, bd_read(rtg_map(fb_base + i)));
+      end
+  rounds = n_cyc; rounds_act = n_cyc_act; us = n_cyc / 7.09;
+  $display("RTG_VRAM scan-out: %0.1f%% of rounds (active lines %0.1f%%), FIFO min %0d words, underruns %0d",
+           100.0 * n_rtg / rounds, 100.0 * n_rtg_act / rounds_act, minlvl, n_under);
+  $display("RTG_VRAM CPU %0s: %0.1f%% of rounds (active lines %0.1f%%) -> %0.2f MB/s (active lines %0.2f MB/s); %0d slot grants, %0d units acknowledged",
+           rd_mode ? "16-byte line reads" : "longword writes",
+           100.0 * n_cpu / rounds, 100.0 * n_cpu_act / rounds_act,
+           n_units_m * (rd_mode ? 16.0 : 4.0) / us, n_units_act * (rd_mode ? 16.0 : 4.0) / (n_cyc_act / 7.09),
+           n_cpu, n_units_m);
+  $display("RTG_VRAM data: %0d pixel errors, %0d CPU errors, %0d readback errors", n_bad, n_bad_cpu, err_bd);
+  if (n_under == 0 && n_bad == 0 && n_bad_cpu == 0 && err_bd == 0 && n_cyc > 0)
+    $display("RTG_VRAM TB: PASS");
+  else
+    $display("RTG_VRAM TB: FAIL");
+  $finish;
+end
+
+endmodule

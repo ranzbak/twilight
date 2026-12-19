@@ -73,6 +73,7 @@ module userio #(
   // setting did nothing.  Both ends of the wire were correct, which is why
   // reading them told us nothing.
   output wire [  8-1:0] memory_config,
+  output wire           z3ram_rtg,          // SDRAM Z3 board = RTG video memory (userio_osd.v)
   output wire [  5-1:0] chipset_config,
   output wire [  4-1:0] floppy_config,
   output wire [  2-1:0] scanline,
@@ -592,6 +593,7 @@ userio_osd #(.CORE_CAPS(CORE_CAPS)) osd1
   .osd_txt          (osd_txt),
   .key_disable      (key_disable),
   .memory_config    (memory_config),
+  .z3ram_rtg        (z3ram_rtg),
   .chipset_config   (chipset_config),
   .floppy_config    (floppy_config),
   .scanline         (scanline),
