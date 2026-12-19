@@ -448,6 +448,11 @@ reg wb_reservertg;
 reg wb_slot1ok;
 reg wb_slot2ok;
 reg rtg_slot2ok;
+// The scan-out's bank against slot 1's at ph9 itself, not a clock before: the
+// last fill word of the previous burst (ph8) advances rtgAddr, and when that
+// crosses into the other bank (the R4 stripe, or a 2 MB boundary) a stale
+// check let slot 2 activate the bank slot 1 still had open (sim/rtg_vram).
+wire rtg_slot2bank_ok = slot1_type == IDLE || slot1_bank != rtgAddr[24:23];
 reg aud_slot1req;
 
 always @(posedge sysclk) begin
@@ -462,7 +467,7 @@ always @(posedge sysclk) begin
     wb_slot2ok <= !refresh_pending && (|writebufferAddr[24:23] // Reserve bank 0 for slot 1
         && (slot1_type == IDLE || slot1_bank != writebufferAddr[24:23])) ? 1'b1 : 1'b0;
 
-    rtg_slot2ok <= !refresh_pending && (slot1_type == IDLE || slot1_bank != rtgAddr[24:23]) ? 1'b1 : 1'b0;
+    rtg_slot2ok <= !refresh_pending;   // and rtg_slot2bank_ok, at ph9
 
     //  zatn <= !(|hostslot_cnt) && hostce && (slot2_type==IDLE || slot2_bank!=2'b00);
     // Don't bother throttling the host CPU - it's already lowest priority.
@@ -702,7 +707,7 @@ always @ (posedge sysclk) begin
                 slot2_type            <= #1 IDLE;
                 slot2_write           <= #1 1'b0;
 
-                if(rtgce && rtg_slot2ok) begin
+                if(rtgce && rtg_slot2ok && rtg_slot2bank_ok) begin
                     slot2_type        <= #1 RTG;
                     sdaddr            <= #1 rtgAddr[22:10];
                     ba                <= #1 rtgAddr[24:23];
