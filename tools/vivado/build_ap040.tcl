@@ -250,6 +250,11 @@ add_src $R/rtl/rtg/rtg_blit.v
 add_src $R/rtl/rtg/rtg_blit_sdram.v
 # The RTG card's own raster minimig_virtual_top instantiates (R9).
 add_src $R/rtl/rtg/rtg_crtc.v
+# The RTG scan-out of R10/R12 (findings/rtg-review/r10-r12-stride-format.md),
+# minimig_virtual_top with RTG_STRIDE = 1; project_1.xpr predates them.
+add_src $R/rtl/rtg/rtg_linegen.v
+add_src $R/rtl/rtg/rtg_fetch_sdram.v
+add_src $R/rtl/rtg/rtg_fifo.v
 # The XADC die-temperature reader, for the Chipset OSD menu's first line.
 add_src $R/rtl/soc/fpga_temp.v
 # frame_freq.v became frame_freq.sv (HDMI chain clean-up, 2026-10-26);

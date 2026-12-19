@@ -52,12 +52,30 @@ turned back into text with "dump".
 Rules for a mode on this core (see minimig.card.asm, SetGC):
 - 16-bit pixel clocks: 56.72 MHz (divide=0x1) or 28.36 MHz (divide=0x3);
   256 colours add clock=0x80 (56.72 MHz: divide=0x3).
+- 32-bit (depth=32, A8R8G8B8, "TrueAlpha"): 37.81 MHz (divide=0x2) or
+  28.36 MHz (divide=0x3), no faster: two words a pixel. The scan-out gets
+  at most one 16-byte burst per SDRAM round, less refresh: a 32-bit line
+  must need no more than about 90% of the rounds of its line period
+  (width x 4 / 16 bursts against line clocks / 16). 800x600 and 640x480
+  fit at 50 Hz (88% and 58%); 960x540 (95.6%), 1024x768 and 1280x720 do
+  not (sim/rtg_vram). At 37.81 MHz a colour clock is 10.67 pixels: make
+  HorTotal - Width a multiple of 32.
 - The driver programs the line in colour clocks: 16 pixels at 56.72 MHz,
   8 at 28.36 MHz. HorTotal, the width, HorSyncStart and HorSyncSize
   should be multiples of that.
 - A frame is VerTotal - 1 lines. Aim for 50 Hz (or 60) on the chipset:
   colour clocks per line x lines = 70900 for 50 Hz.
-- Rows are Width x bytes per pixel, a multiple of 16 bytes.
+- Rows need not be a multiple of 16 bytes any more: the fetch has a stride
+  and starts each line at any word (R10), so screens larger than the mode
+  scroll (CLUT in two-pixel steps), and screens can be dragged (split line,
+  BIF_VGASCREENSPLIT; HasSplit in minimig.card.asm).
+
+Scan-out registers (word writes; findings/rtg-review/r10-r12-stride-format.md):
+
+  $B80100 / $B80102  start address, bits 25:16 / 15:1 (word-exact)
+  $B80106  bit 0: R5G6B5, bit 2: A8R8G8B8
+  $B80108  stride (bytes)          $B8010A  words per line (0: no restart)
+  $B8010C  split line ($FFF: off)  $B8010E / $B80110  split address
 
 
 Video memory

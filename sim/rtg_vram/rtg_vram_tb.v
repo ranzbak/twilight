@@ -37,6 +37,20 @@
 // 1504x754) +frames=  +rd (CPU reads)  +nocpu  +fbofs= (byte offset in the
 // board, default 0)
 //
+// R10 / R12 (NEWFETCH define, run.sh: the scan-out is rtg_linegen +
+// rtg_fetch_sdram + rtg_fifo, as minimig_virtual_top.v with RTG_STRIDE = 1;
+// findings/rtg-review/r10-r12-stride-format.md).  Registers through
+// rtg_linegen's write port; every word read must be the word at line base +
+// 2 x (its index in the line), the line base start + line x stride, or from
+// the split line on, split address + (line - split) x stride:
+//   +start= +stride= (bytes, hex start) +words= (per line; 0 = no restart:
+//   the frame is one stream, checked as before) +split= +sbase= (hex)
+//   +bpp32   two words per pixel (the pre-read one clock before the
+//            strobe), and every pixel's rgb32 must be {A:R low byte, G:B} of
+//            its two words, held until the next pixel
+//   +over    one more read after each line (the extend clock): the reader's
+//            per-line restart must skip it
+//
 // R11 (write combining, WCOMB define, default 1; findings/rtg-review/
 // r11-write-combining.md):
 //   +z2      the CPU writes Zorro II RAM (SDRAM bank 1) instead of the
@@ -214,10 +228,35 @@ sdram_ctrl #(.WCOMB(`WCOMB), .BLIT(`BLIT)) sdc (
 
 // minimig_virtual_top.v: enable = rtg_ena, reset_n = !vblank_out & rtg_ena,
 // baseaddr = the Akiko base (16-byte aligned), fill = rtg_fill
+`ifdef NEWFETCH
+reg          lg_rst_n = 1'b0, lg_we = 1'b0, pre = 1'b0, line_end = 1'b0, bpp32 = 1'b0;
+reg  [7:1]   lg_a = 7'd0;
+reg  [15:0]  lg_d = 16'd0;
+wire [25:1]  ln_addr;
+wire [11:0]  ln_words;
+wire         ln_next, f_we, fmt32;
+wire [15:0]  f_wd;
+wire [10:0]  f_level;
+wire [23:0]  rgb32;
+rtg_linegen lg (.clk(clk), .reg_rst_n(lg_rst_n), .reset_n(vs_rst_n), .we(lg_we), .a(lg_a), .d(lg_d),
+                .fmt32(fmt32), .ln_addr(ln_addr), .ln_words(ln_words), .ln_next(ln_next));
+rtg_fetch_sdram fetch (.clk(clk), .reset_n(vs_rst_n), .enable(1'b1), .ln_addr(ln_addr), .ln_words(ln_words),
+                .ln_next(ln_next), .a(vs_a), .req(vs_req), .d(rtgRd), .fill(rtgfill),
+                .we(f_we), .wd(f_wd), .level(f_level));
+rtg_fifo fifo (.clk(clk), .reset_n(vs_rst_n), .we(f_we), .wd(f_wd), .level(f_level), .words(ln_words),
+               .line_end(line_end), .rdreq(rdreq), .pre(pre), .fmt32(fmt32), .q(vs_q), .rgb32(rgb32));
+task lg_write(input [7:0] o, input [15:0] v);
+  begin
+    @(posedge clk); lg_a <= o[7:1]; lg_d <= v; lg_we <= 1'b1;
+    @(posedge clk); lg_we <= 1'b0;
+  end
+endtask
+`else
 VideoStream_sim vs (
   .clk(clk), .reset_n(vs_rst_n), .enable(1'b1), .baseaddr(fb_base),
   .a(vs_a), .req(vs_req), .d(rtgRd), .fill(rtgfill), .rdreq(rdreq), .q(vs_q)
 );
+`endif
 
 wire [12:0] pin_addr;  assign #T_CO pin_addr = sdaddr;
 wire [1:0]  pin_ba;    assign #T_CO pin_ba   = ba;
@@ -275,8 +314,16 @@ integer pix = 0;   // words the scan-out has delivered this frame
 // act clocks), then blank; the FIFO is held in reset from line vact to the
 // line before the last, so it has one line to fill before line 0 (the
 // driver's rtg_vbend gives it more).
+integer start, stride, words, split, sbase;
+reg     over;
 always @(posedge clk) if (reset_out && !done) begin
   rdreq <= 1'b0;
+`ifdef NEWFETCH
+  pre <= 1'b0;
+  line_end <= y < vact && x == act + 1;
+  if (y < vact && x == act && over && !noscan) begin rdreq <= 1'b1; pre <= bpp32; end
+  if (y < vact && x < act && !noscan && bpp32 && wc == cpw - 2) pre <= 1'b1;
+`endif
   if (y < vact && x < act && !noscan) begin
     wc <= wc + 1;
     if (wc == cpw - 1) begin wc <= 0; rdreq <= 1'b1; end
@@ -294,6 +341,54 @@ always @(posedge clk) if (reset_out && !done) begin
   active <= (y < vact);
 end
 
+`ifdef NEWFETCH
+// every word read: line ry, index k in it (the pre-read and the strobe both
+// count); checked when q shows it, the clock after.  rgb32 at the clock
+// after each strobe, and held until the next.
+function [23:0] lbase(input integer yy);
+  lbase = (yy >= split) ? sbase + (yy - split) * stride : start + yy * stride;
+endfunction
+integer ry = 0, ry_max = 0, k = 0, n_rgb = 0, n_hold = 0;
+reg        rd_d = 1'b0, chk_d = 1'b0, strobe_d = 1'b0, holding = 1'b0;
+reg [23:0] exp_o, exp_hi, held;
+wire       rd_any = rdreq || (bpp32 && pre);
+always @(posedge clk) begin
+  rd_d <= rd_any;
+  strobe_d <= rdreq;
+  if (!vs_rst_n) begin ry = 0; k = 0; pix = 0; chk_d <= 1'b0; end
+  else begin
+    if (rd_d && chk_d && measuring && vs_q !== pat(exp_o, 1'b0) && vs_q !== pat(exp_o, 1'b1)) begin
+      n_bad = n_bad + 1;
+      if (n_bad <= 10) $display("FAIL word: line %0d (y %0d) board +%06h = %04h, expect %04h or %04h",
+                                ry, y, exp_o, vs_q, pat(exp_o, 1'b0), pat(exp_o, 1'b1));
+    end
+    if (strobe_d && bpp32 && chk_d && measuring) begin : rgbchk
+      reg ok; integer v1, v2;
+      ok = 0;
+      for (v1 = 0; v1 < 2; v1 = v1 + 1) for (v2 = 0; v2 < 2; v2 = v2 + 1)
+        if (rgb32 === ({pat(exp_hi, v1), pat(exp_o, v2)} & 24'hffffff)) ok = 1;
+      if (!ok) begin
+        n_rgb = n_rgb + 1;
+        if (n_rgb <= 10) $display("FAIL rgb32: line %0d board +%06h = %06h", ry, exp_hi, rgb32);
+      end
+    end
+    if (strobe_d) begin held <= rgb32; holding <= 1'b1; end
+    else if (holding && bpp32 && measuring && rgb32 !== held) begin
+      n_hold = n_hold + 1;
+      if (n_hold <= 10) $display("FAIL rgb32 not held: line %0d %06h -> %06h", ry, held, rgb32);
+    end
+    if (rd_any) begin
+      if (measuring && (ln_words == 0 || k < ln_words) && (f_level == 0 || f_level[10])) n_under = n_under + 1;
+      if (measuring && f_level < minlvl && !f_level[10]) minlvl = f_level;
+      exp_hi <= exp_o;
+      exp_o  <= ln_words == 0 ? start + 2 * pix : lbase(ry) + 2 * k;
+      chk_d  <= ln_words == 0 || k < ln_words;
+      k = k + 1; pix = pix + 1;
+    end
+    if (line_end) begin ry = ry + 1; k = 0; if (measuring && ry > ry_max) ry_max = ry; end
+  end
+end
+`else
 // the FIFO's fill level (words fetched minus words read since its reset),
 // and every delivered word against the two values its address may hold
 reg rdreq_d = 1'b0;
@@ -320,6 +415,7 @@ always @(posedge clk) begin
   end
   if (rdreq_d) pix = pix + 1;
 end
+`endif
 
 // slot accounting: one sample per round, at the RAS of each slot
 always @(posedge clk) if (measuring && !done) begin
@@ -523,12 +619,37 @@ initial begin
   if (bmode != 0) begin cpu_on = 1'b0; frames = 1 << 30; end   // the blits end the run
   fbbytes = vact * (act / cpw) * 2;
   fb_base = {2'b01, 24'd0} + fbofs;
+  over = $test$plusargs("over");
+`ifdef NEWFETCH
+  bpp32 = $test$plusargs("bpp32");
+  if (!$value$plusargs("words=%d", words))   words = (act / cpw) * (bpp32 ? 2 : 1);
+  if (!$value$plusargs("stride=%d", stride)) stride = 2 * words;
+  if (!$value$plusargs("start=%h", start))   start = 0;
+  if (!$value$plusargs("split=%d", split))   split = 4095;
+  if (!$value$plusargs("sbase=%h", sbase))   sbase = 0;
+  // the CPU's region and the preload: board +0 up to the last word fetched
+  fbofs = 0; fb_base = {2'b01, 24'd0};
+  fbbytes = words == 0 ? start + vact * (act / cpw) * 2 : 0;
+  for (i = 0; i < vact; i = i + 1)
+    if (words != 0 && lbase(i) + 2 * words > fbbytes) fbbytes = lbase(i) + 2 * words;
+  fbbytes = (fbbytes + 64) & ~63;
+  minlvl = 2048;
+  $display("RTG_VRAM NEWFETCH start +%06h stride %0d words %0d split %0d sbase +%06h%0s%0s",
+           start, stride, words, split, sbase, bpp32 ? " 32-bit" : "", over ? " over-read" : "");
+`endif
   $display("RTG_VRAM WCOMB=%0d target=%0s scan-out=%0s%0s", `WCOMB, z2_mode ? "Zorro II RAM (bank 1)" : "framebuffer",
            noscan ? "off" : "on", lat_mode ? ", latency probe" : "");
   $display("RTG_VRAM STRIPE=%0d htot=%0d act=%0d cpw=%0d vact=%0d vtot=%0d frames=%0d fb +%06h (%0d bytes) cpu=%0s",
            STRIPE, htot, act, cpw, vact, vtot, frames, fbofs, fbbytes, !cpu_on ? "off" : rd_mode ? "read" : "write");
   // the framebuffer's first value, through the CPU's mapping
   for (i = 0; i < fbbytes + 64; i = i + 2) bd_write(cpu_map(fbofs + i), pat(fbofs + i, 1'b0));
+`ifdef NEWFETCH
+  lg_rst_n = 1'b1;   // addresses in board 1: SDRAM $1000000 (the driver's CardAddress)
+  lg_write(8'h00, {7'd0, 1'b1, start[23:16]}); lg_write(8'h02, start[15:0]);
+  lg_write(8'h06, bpp32 ? 16'h0004 : 16'h0001);
+  lg_write(8'h08, stride); lg_write(8'h0a, words); lg_write(8'h0c, split);
+  lg_write(8'h0e, {7'd0, 1'b1, sbase[23:16]}); lg_write(8'h10, sbase[15:0]);
+`endif
   repeat (20) @(posedge clk);
   reset_in = 1'b1;
   @(posedge reset_out);
@@ -600,6 +721,11 @@ initial begin
   if (bmode != 0)
     $display("RTG_VRAM blitter: %0d blits, %0d bytes wrong; fill %0.2f MB/s, copy %0.2f MB/s, CPU copy %0.2f MB/s",
              n_blits, n_blit_err, bl_mb_fill, bl_mb_copy, bl_mb_ccopy);
+`ifdef NEWFETCH
+  $display("RTG_VRAM lines: %0d a frame; 32-bit: %0d rgb32 errors, %0d not held", ry_max, n_rgb, n_hold);
+  if (ry_max != vact) n_bad = n_bad + 1;
+  n_bad = n_bad + n_rgb + n_hold;
+`endif
   if (n_under == 0 && n_bad == 0 && n_bad_cpu == 0 && err_bd == 0 && err_ex == 0 && err_lat == 0 && n_cyc > 0
       && n_blit_err == 0)
     $display("RTG_VRAM TB: PASS");

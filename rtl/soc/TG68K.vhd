@@ -288,7 +288,7 @@ entity TG68K is
 		rtg_clut_r      : out    std_logic_vector(7 downto 0);
 		rtg_clut_g      : out    std_logic_vector(7 downto 0);
 		rtg_clut_b      : out    std_logic_vector(7 downto 0);
-		rtg_spr_we      : out    std_logic_vector(1 downto 0); -- akiko.vhd; address and data on host_addr / host_d
+		rtg_spr_we      : out    std_logic_vector(2 downto 0); -- akiko.vhd; address and data on host_addr / host_d
 		rtg_blt_we      : out    std_logic;                    -- akiko.vhd: the R8 blitter's registers, same bus
 		rtg_blt_q       : in     std_logic_vector(15 downto 0) := (others => '0');
 		rtg_crtc_we     : out    std_logic;                    -- akiko.vhd: the RTG CRTC's window (rtl/rtg/rtg_crtc.v)
