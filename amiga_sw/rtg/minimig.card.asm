@@ -42,6 +42,22 @@
 ;blitterhistory
 HasSprite
 
+; The core's RTG raster (rtl/rtg/rtg_crtc.v, R9; findings/rtg-review/r9-crtc.md).
+; Its registers, RegisterBase + (the window $B80160-$B8017F):
+CRTC_STATUS     equ     $60     ; read: {$C7, 0, IE, ON, pending, vblank}
+CRTC_HTOTAL     equ     $68     ; last clock of a line (clk_114 units)
+CRTC_HACT       equ     $6A     ; last blank clock
+CRTC_HSSTRT     equ     $6C
+CRTC_HSSTOP     equ     $6E
+CRTC_VTOTAL     equ     $70     ; last line of a frame
+CRTC_VACT       equ     $72     ; last blank line
+CRTC_VSSTRT     equ     $74
+CRTC_VSSTOP     equ     $76
+CRTC_ON         equ     $78
+CRTC_DISP       equ     $7A
+CRTC_IE         equ     $7C
+CRTC_ACK        equ     $7E
+
 beacon:
         move.l  #8191,d0
 .loop
@@ -556,6 +572,7 @@ InitCard:
 ;  a1:  char **ToolTypes
 
         bsr     VideoMemoryToolType
+        bsr     CrtcToolTypes
         movem.l a2/a5/a6,-(sp)
         movea.l a0,a2
 
@@ -672,13 +689,19 @@ InitCard:
 
         lea     PSSO_BoardInfo_HardInterrupt(a2),a1
         lea     VBL_ISR(pc),a0
-        move.l  a0,IS_CODE(a1)
         moveq   #INTB_VERTB,d0
+        tst.b   CrtcMode(pc)
+        beq.b   .dualint
+        lea     CRTC_ISR(pc),a0         ; the RTG raster's own vertical blank, INT2
+        moveq   #INTB_PORTS,d0
+.dualint
+        move.l  a0,IS_CODE(a1)
         move.l  $4,a6
         jsr     _LVOAddIntServer(a6)
 
 ;       The Replay original drove VDE interrupt registers the Minimig lacks;
-;       here VBL_ISR (the VERTB server above) Causes the SoftInterrupt.
+;       here VBL_ISR (the VERTB server above, DUAL) or CRTC_ISR (the PORTS
+;       server, the core's RTG raster) Causes the SoftInterrupt.
         ori.l   #(1<<4),PSSO_BoardInfo_Flags(a2)        ; BIF_VBLANKINTERRUPT
         lea     SetInterrupt(pc),a1
         move.l  a1,PSSO_BoardInfo_SetInterrupt(a2)
@@ -745,6 +768,16 @@ SetSwitch:
         beq     .done
         move.w  d0,PSSO_BoardInfo_MoniSwitch(a0)
 
+        tst.b   CrtcMode(pc)
+        beq.b   .dual
+        movea.l PSSO_BoardInfo_RegisterBase(a0),a1
+        moveq   #0,d1
+        tst.b   d0
+        sne     d1
+        andi.w  #1,d1
+        move.w  d1,CRTC_ON(a1)          ; the RTG picture on its own raster, or the chipset's
+        bra.b   .done
+.dual
         tst.b   d0
         beq.s   .done
 
@@ -890,6 +923,10 @@ SetGC:
         move.w  d1,CardData_Beamcon0(a0)
         BUG     "BEAMCON0 %lx",d1
 
+        tst.b   CrtcMode(pc)
+        beq.b   .dualgc
+        bsr     SetCrtc
+.dualgc
         tst.w   PSSO_BoardInfo_MoniSwitch(a0)
         beq     .done
         move.w  #5,CardData_HWTrigger(a0)
@@ -1068,6 +1105,15 @@ SetDisplay:
 ;  NOTE: return the opposite of the state
 
         BUG "SetDisplay %ld",d0
+        tst.b   CrtcMode(pc)
+        beq.b   .nodisp
+        movea.l PSSO_BoardInfo_RegisterBase(a0),a1
+        moveq   #0,d1
+        tst.b   d0
+        sne     d1
+        andi.w  #1,d1
+        move.w  d1,CRTC_DISP(a1)        ; off: the RTG picture black, its raster running
+.nodisp
         not.b   d0
         andi.w  #1,d0
         rts
@@ -1106,7 +1152,30 @@ WaitVerticalSync:
 
 ; A bare rts, as in 0.1: waiting on VPOSR here crashed the Amiga on the
 ; switch to an RTG mode (board, 2026-12-19; cause not found: Picasso96 may
-; call this with interrupts off or from an interrupt).
+; call this with interrupts off or from an interrupt).  With the tool type
+; WAITVSYNC (off by default; only on the core's RTG raster) it polls the
+; raster's vblank bit instead, each phase bounded (~2^18 reads, tens of ms)
+; so it cannot hang whatever the raster does.
+        tst.b   WaitVSync(pc)
+        beq.b   .ret
+        movea.l PSSO_BoardInfo_RegisterBase(a0),a1
+        move.l  #$40000,d1
+.inblank
+        move.w  CRTC_STATUS(a1),d0
+        btst    #0,d0
+        beq.b   .active
+        subq.l  #1,d1
+        bne.b   .inblank
+        bra.b   .ret
+.active
+        move.l  #$40000,d1
+.toblank
+        move.w  CRTC_STATUS(a1),d0
+        btst    #0,d0
+        bne.b   .ret
+        subq.l  #1,d1
+        bne.b   .toblank
+.ret
         rts
 
 ;------------------------------------------------------------------------------
@@ -1359,11 +1428,48 @@ SetInterrupt:
         lea     IntEnable(pc),a1
         tst.w   d0
         sne     (a1)
+        tst.b   CrtcMode(pc)
+        beq.b   .done
+        movea.l PSSO_BoardInfo_RegisterBase(a0),a1
+        moveq   #0,d1
+        tst.w   d0
+        sne     d1
+        andi.w  #1,d1
+        move.w  d1,CRTC_IE(a1)          ; the raster's vertical blank on INT2
+.done
         rts
 
 IntEnable:
         dc.b    0               ; one board per driver, like OrigScreenToFront
+CrtcMode:
+        dc.b    0               ; the core's RTG raster (CrtcToolTypes), else DUAL
+WaitVSync:
+        dc.b    0               ; tool type WAITVSYNC (with CrtcMode only)
         even
+
+;------------------------------------------------------------------------------
+CRTC_ISR:
+;------------------------------------------------------------------------------
+;  The PORTS (INT2) server in CrtcMode: a1 is_Data (the BoardInfo).  INT2 is
+;  shared (CIA-A, Gayle): only a pending RTG vertical blank is ours; it is
+;  acknowledged in the core, then the SoftInterrupt Caused.  Returns Z set
+;  always, so the chain goes on to the other servers.
+
+        movem.l a1/a6,-(sp)
+        movea.l PSSO_BoardInfo_RegisterBase(a1),a0
+        move.w  CRTC_STATUS(a0),d0
+        btst    #1,d0
+        beq.b   .notours
+        move.w  d0,CRTC_ACK(a0)
+        tst.l   PSSO_BoardInfo_SoftInterrupt+IS_CODE(a1)
+        beq.b   .notours        ; rtg.library has not set it up yet
+        movea.l $4.w,a6
+        lea     PSSO_BoardInfo_SoftInterrupt(a1),a1
+        jsr     _LVOCause(a6)
+.notours
+        movem.l (sp)+,a1/a6
+        moveq   #0,d0
+        rts
 
 ;------------------------------------------------------------------------------
 VBL_ISR:
@@ -1563,6 +1669,134 @@ GetBytesPerPixel:
         dc.b    2       ; RGBFB_Y4U2V2
         dc.b    1       ; RGBFB_Y4U1V1
 
+
+;==============================================================================
+;------------------------------------------------------------------------------
+CrtcToolTypes:
+;------------------------------------------------------------------------------
+;  a1:  char **ToolTypes (InitCard's; may be NULL)
+;  CrtcMode when the core has the RTG raster (its status reads $C7xx; an
+;  older core reads $8320 there) and the tool type NOCRTC is not set
+;  (NOCRTC: the DUAL path, the fallback).  WAITVSYNC: WaitVerticalSync
+;  waits for the raster's vertical blank.  All registers are kept.
+
+        movem.l d0/a0,-(sp)
+        move.w  $b80100+CRTC_STATUS,d0
+        andi.w  #$ff00,d0
+        cmpi.w  #$c700,d0
+        bne.b   .done
+        lea     NoCrtcTT(pc),a0
+        bsr.b   FindToolType
+        bne.b   .done
+        lea     CrtcMode(pc),a0
+        st      (a0)
+        lea     WaitVSyncTT(pc),a0
+        bsr.b   FindToolType
+        beq.b   .done
+        lea     WaitVSync(pc),a0
+        st      (a0)
+.done
+        movem.l (sp)+,d0/a0
+        rts
+
+;------------------------------------------------------------------------------
+FindToolType:
+;------------------------------------------------------------------------------
+;  a0:  the name, 0-terminated (a tool type starting with it matches)
+;  a1:  char **ToolTypes (may be NULL)
+;  d0:  -1 found, else 0 (and the Z flag)
+
+        movem.l d1/a1-a3,-(sp)
+        moveq   #0,d0
+        move.l  a1,d1
+        beq.b   .out
+.next
+        move.l  (a1)+,d1
+        beq.b   .out
+        movea.l d1,a2
+        movea.l a0,a3
+.cmp
+        move.b  (a3)+,d1
+        beq.b   .found
+        cmp.b   (a2)+,d1
+        beq.b   .cmp
+        bra.b   .next
+.found
+        moveq   #-1,d0
+.out
+        movem.l (sp)+,d1/a1-a3
+        tst.l   d0
+        rts
+
+NoCrtcTT:
+        dc.b    'NOCRTC',0
+WaitVSyncTT:
+        dc.b    'WAITVSYNC',0
+        even
+
+;------------------------------------------------------------------------------
+SetCrtc:
+;------------------------------------------------------------------------------
+;  a0:  struct BoardInfo, a1: struct ModeInfo (SetGC's; CardData_Control set)
+;  The ModeInfo's timing on the core's raster, in clk_114 clocks: P96's
+;  pixels times the clocks per pixel, (pixel clock divider + 1), half that
+;  in CLUT (two pixels a fetch).  Line 0 / clock 0 start right after the
+;  active area, as the DUAL path programs Agnus.  The frame is VerTotal - 1
+;  lines like the DUAL path's (its VTOTAL is VerTotal - 2): the modes in
+;  Picasso96Settings are tuned to 50 Hz on that (r9-crtc.md).
+
+        movem.l d0-d4/a2,-(sp)
+        movea.l PSSO_BoardInfo_RegisterBase(a0),a2
+        move.w  CardData_Control(a0),d4
+        move.w  d4,(4,a2)               ; pixel clock and CLUT now (DUAL: SetHardware per frame)
+        move.w  d4,d3
+        andi.w  #$f,d3
+        addq.w  #1,d3                   ; clocks per fetch
+        tst.w   d4
+        bmi.b   .clut                   ; CLUT: 2 x clocks per pixel = clocks per fetch
+        add.w   d3,d3                   ; HiColor: 2 x clocks per pixel
+.clut
+        move.w  PSSO_ModeInfo_HorTotal(a1),d0
+        mulu.w  d3,d0
+        lsr.l   #1,d0                   ; the line, clocks
+        move.w  d0,d1
+        subq.w  #1,d1
+        move.w  d1,CRTC_HTOTAL(a2)
+        move.w  PSSO_ModeInfo_Width(a1),d1
+        mulu.w  d3,d1
+        lsr.l   #1,d1
+        move.w  d0,d2
+        sub.w   d1,d2
+        subq.w  #1,d2
+        move.w  d2,CRTC_HACT(a2)
+        move.w  PSSO_ModeInfo_HorSyncStart(a1),d1
+        bpl.b   .hsp
+        moveq   #0,d1                   ; negative (a front porch < 0): at the blank's start
+.hsp
+        mulu.w  d3,d1
+        lsr.l   #1,d1
+        move.w  d1,CRTC_HSSTRT(a2)
+        move.w  PSSO_ModeInfo_HorSyncSize(a1),d2
+        mulu.w  d3,d2
+        lsr.l   #1,d2
+        add.w   d1,d2
+        cmp.w   d0,d2
+        blo.b   .hse
+        sub.w   d0,d2                   ; past the line's end: wraps into the next
+.hse
+        move.w  d2,CRTC_HSSTOP(a2)
+
+        move.w  PSSO_ModeInfo_VerTotal(a1),d0
+        subq.w  #2,d0
+        move.w  d0,CRTC_VTOTAL(a2)
+        sub.w   PSSO_ModeInfo_Height(a1),d0
+        move.w  d0,CRTC_VACT(a2)
+        move.w  PSSO_ModeInfo_VerSyncStart(a1),d1
+        move.w  d1,CRTC_VSSTRT(a2)
+        add.w   PSSO_ModeInfo_VerSyncSize(a1),d1
+        move.w  d1,CRTC_VSSTOP(a2)
+        movem.l (sp)+,d0-d4/a2
+        rts
 
 ;==============================================================================
 

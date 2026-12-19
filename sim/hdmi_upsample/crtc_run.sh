@@ -1,0 +1,146 @@
+#!/bin/bash
+# sim/hdmi_upsample: R9, the RTG card's own raster (rtl/rtg/rtg_crtc.v,
+# findings/rtg-review/r9-crtc.md) into the HDMI scaler (tb_crt_frame +crtc:
+# the CRTC RTL with minimig_virtual_top.v's RTG path copied around it, the
+# registers as minimig.card SetCrtc writes them).
+#
+#   mN       every mode of amiga_sw/rtg/Picasso96Settings.txt (N its line),
+#            ON at input field 1, HD frames 10..11.  The genlock: every HD
+#            frame from 6 on ends at an RTG frame end, one length (+-1 line)
+#            -- printed, "CEA" when it is 750 +-1 --, one 5-line vsync each
+#            (no fault); the writer measures the mode's W x H every frame
+#            from the third (the raster's active area is exactly the
+#            mode's) and stores every coded pixel once, in order ("wr
+#            check"); the ring
+#            (lag 2..D-1, the stride's D).  1280-wide modes also 1:1
+#            (rtg_check.py on frames 10, 11).
+#            A mode whose frame is not 750 +- 1 HD lines (the 15 untuned
+#            ones, sim/rtg_crtc/frames.py --table) reports its failures
+#            as xfail: wrong on HDMI before R9 too, until it is retuned.
+#   sw       an RTG-to-RTG mode change, the driver's order (SetGC, no ON
+#            change): 1280x720 HiColor (ON at field 4) -> 640x480 HiColor
+#            (field 12) -> back (field 20): per switch at most 3 HD frames
+#            of another length, then steady (scl_check.py switch), HD
+#            frames 28, 29 1:1 (rtg_check.py), the ring
+#   off      Workbench (PAL) -> RTG 1280x720 (field 4) -> off (field 12):
+#            HD frames 22..25 = leg pal's (the chipset's picture, by its
+#            pixel hash): the chipset picture comes back as it was
+#   pal      the same frame with the CRTC never on (off's reference)
+#   nomux    MUTANT: m10's mode with the chipset's syncs and the CRTC's
+#            picture (no input mux): must FAIL (the writer's W x H, the
+#            1:1 picture)
+# Usage: crtc_run.sh [leg ...] (default all).  Logs: build/crtc/.  At most
+# CRTC_JOBS simulations at a time (default 1: the machine's limit is two);
+# SIM: a prefix for each (default nice -n 19; e.g. a flock slot lock).
+set -e
+cd "$(dirname "$0")"
+./crt_build.sh > /dev/null
+B=build/crtc
+mkdir -p $B
+declare -A ARGS INFO
+# the modes: P96 ModeInfo -> plusargs (the control word as ResolvePixelClock
+# picks it), and "W H D 1to1" for the checks
+while IFS='|' read -r n w h a i; do
+	ARGS[m$n]="+crtc $a +crtcon=1 +first=10 +frames=2"
+	INFO[m$n]="$w $h $i"
+	[ "$w" = 1280 ] && ARGS[m$n]="${ARGS[m$n]} +out=$B/m$n"
+done < <(python3 - ../../amiga_sw/rtg/Picasso96Settings.txt <<'PY'
+import re, sys
+n = 0
+for l in open(sys.argv[1]):
+    if not l.strip().startswith('mode '):
+        continue
+    m = {k: int(v, 0) for k, v in re.findall(r'(\w+)=(-?\w+)', l)}
+    clut = m['depth'] == 8
+    pw = round((2 if clut else 1) * 113440000 / m['pixelclock']) - 1
+    cw = (0x8000 if clut else 0) | pw
+    w = m['width']
+    d = 64 if w <= 512 else 32 if w <= 1024 else 16
+    print(n, w, m['height'],
+          '+p96w=%d +p96h=%d +p96ht=%d +p96hss=%d +p96hsz=%d +p96vt=%d +p96vss=%d +p96vsz=%d +p96cw=%x' % (
+              w, m['height'], m['htotal'], m['hsyncstart'], m['hsyncsize'], m['vtotal'],
+              m['vsyncstart'], m['vsyncsize'], cw),
+          # off: the frame is not 750 +- 1 HD lines (sim/rtg_crtc/frames.py --table),
+          # the mode is not shown right until it is retuned: its failures are xfail
+          '%d 0 %d' % (d, abs((m['htotal'] * (pw + 1) * (1 if clut else 2) // 2 * (m['vtotal'] - 1)) * 750 / 2266516 - 750) > 1),
+          sep='|')
+    n += 1
+PY
+)
+MODES=$(for k in "${!INFO[@]}"; do echo $k; done | sort -V | tr '\n' ' ')
+ARGS[sw]="+crtc +crtcon=4 +crtcsw=12 +first=28 +frames=2 +out=$B/sw"
+ARGS[off]="+crtc +crtcon=4 +crtcoff=12 +first=22 +frames=4"
+ARGS[pal]="+crtc +crtcon=1000 +first=22 +frames=4"
+ARGS[nomux]="+crtc +crtcnomux +crtcon=1 +first=10 +frames=2 +out=$B/nomux"
+ALL="$MODES sw off pal nomux"
+legs=("$@"); [ ${#legs[@]} -eq 0 ] && legs=($ALL)
+[[ " ${legs[*]} " == *" off "* && " ${legs[*]} " != *" pal "* ]] && legs+=(pal)
+for l in "${legs[@]}"; do [ -n "${ARGS[$l]}" ] && echo "$l ${ARGS[$l]}"; done | \
+	xargs -P ${CRTC_JOBS:-1} -L 1 bash -c 'l=$0; ${SIM:-nice -n 19} build/tb_crt_frame/Vtb "$@" > '"$B"'/$l.log 2>&1 || echo "$l: simulation failed"'
+fail=0
+pass() { echo "  pass  $1"; }
+bad()  { if [ "${xf:-0}" = 1 ]; then echo "  xfail $1 (off 50 Hz)"; else echo "  FAIL  $1"; fail=1; fi; }
+# genlock: HD frames from 6 on, one length +-1, ending at RTG frame ends
+genlock() {
+	python3 - "$1" <<'PY'
+import re, sys
+f = {int(m[1]): int(m[2]) for m in (re.match(r'hd frame (\d+): (\d+) lines', l) for l in open(sys.argv[1])) if m}
+L = [f[k] for k in sorted(f) if k >= 6]
+if len(L) < 4:
+    print('only %d HD frames from 6 on' % len(L)); sys.exit(1)
+ok = max(L) - min(L) <= 1
+print('HD frames 6..%d: %s lines%s' % (max(f), ' '.join(map(str, L)),
+      ' (CEA 750 +-1)' if all(abs(x - 750) <= 1 for x in L) else ''))
+sys.exit(0 if ok else 1)
+PY
+}
+for l in "${legs[@]}"; do
+	log=$B/$l.log; xf=0
+	case $l in
+	m*)
+		read w h d dx xf <<< "${INFO[$l]}"
+		m=$(genlock $log) && pass "$l ${w}x$h: $m" || bad "$l ${w}x$h: $m"
+		m=$(grep '^vsync check' $log); [[ $m =~ \ 0\ faults$ ]] && pass "$l: $m" || bad "$l: $m"
+		m=$(grep '^wr frame:' $log | tail -n +3 | sort | uniq -c | tr -s ' ' | tr '\n' ';')
+		[ "$(grep '^wr frame:' $log | tail -n +3 | grep -vc "W $w top .* H $h stride")" = 0 ] && pass "$l: $m" || bad "$l: writer frames: $m"
+		m=$(grep '^wr check:' $log); [[ $m =~ ^wr\ check:\ [1-9][0-9]*\ writes,\ 0\ bad$ ]] && pass "$l: $m" || bad "$l: $m"
+		m=$(python3 scl_check.py ring $log 8 2 $((d - 1))) && pass "$l: ring $m" || bad "$l: ring $m"
+		if [ "$w" = 1280 ]; then
+			m=$(python3 rtg_check.py 1280 $dx 1 $B/$l 10 11) && pass "$l: $m" || bad "$l: $m"
+		fi
+		;;
+	sw)
+		m=$(python3 scl_check.py switch $log 3) && pass "$l: $(echo "$m" | tr '\n' ' ')" || bad "$l: $(echo "$m" | tr '\n' ' ')"
+		m=$(python3 rtg_check.py 1280 0 1 $B/$l 28 29) && pass "$l: $m" || bad "$l: $m"
+		m=$(python3 scl_check.py ring $log 24 2 15) && pass "$l: ring $m" || bad "$l: ring $m"
+		m=$(grep '^vsync check' $log); [[ $m =~ \ 0\ faults$ ]] && pass "$l: $m" || bad "$l: $m"
+		;;
+	off)
+		m=$(python3 - $log $B/pal.log <<'PY'
+import re, sys
+def pics(fn):
+    return {int(m[1]): m[2] for m in (re.match(r'pic (\d+): (\w+)', l) for l in open(fn)) if m}
+a, b = pics(sys.argv[1]), pics(sys.argv[2])
+ref = {b[k] for k in range(22, 26)}
+got = [a.get(k) for k in range(22, 26)]
+ok = len(ref) == 1 and all(g in ref for g in got)
+print('HD frames 22..25 %s the chipset picture (pal: %s)' % ('are' if ok else 'are NOT', ' '.join(sorted(ref))))
+sys.exit(0 if ok else 1)
+PY
+) && pass "$l: $m" || bad "$l: $m"
+		m=$(grep '^vsync check' $log); [[ $m =~ \ 0\ faults$ ]] && pass "$l: $m" || bad "$l: $m"
+		;;
+	pal)
+		m=$(grep '^vsync check' $log); [[ $m =~ \ 0\ faults$ ]] && pass "$l: $m" || bad "$l: $m"
+		;;
+	nomux)
+		# the mutant must fail the mode checks: report what caught it
+		c=0
+		[ "$(grep '^wr frame:' $log | tail -n +3 | grep -vc 'W 1280 top .* H 720 stride')" = 0 ] || c=$((c + 1))
+		python3 rtg_check.py 1280 0 1 $B/$l 10 11 > /dev/null || c=$((c + 1))
+		[ $c -gt 0 ] && pass "$l: the mutant fails $c of 2 checks ($(grep '^wr frame:' $log | tail -1))" \
+			|| bad "$l: the mutant (no sync mux) passed"
+		;;
+	esac
+done
+[ $fail -eq 0 ] && echo "ALL TESTS PASSED" || { echo "FAILURES"; exit 1; }

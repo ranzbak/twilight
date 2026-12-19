@@ -302,6 +302,7 @@ module minimig #(
   output  vid_hires,     // Denise BPLCON0 HIRES / SHRES (HDMI CRT emulation; carried with the picture)
   output  vid_shres,
   output  rtg_ena,
+  input   rtg_crtc_on,   // RTG on by its own raster (rtl/rtg/rtg_crtc.v, R9), not by DUAL: for the OSD status
   output reg ntsc = NTSC, //PAL/NTSC video mode selection
   input   ext_int2, // External interrupt for Akiko
   input   ext_int6, // External interrupt for AHI audio
@@ -772,7 +773,7 @@ userio #(.CORE_CAPS(CORE_CAPS | CAPS_IDE2)) USERIO1
   .clk7n_en(clk7n_en),
   .reset(reset),
   .sof(sof),
-  .rtg_ena(rtg_ena),
+  .rtg_ena(rtg_ena | rtg_crtc_on),
   .reg_address_in(reg_address),
   .data_in(custom_data_in),
   .data_out(user_data_out),
