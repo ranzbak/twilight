@@ -133,6 +133,25 @@ the Picasso96 settings). The HDMI frame is locked to the RTG frame (one
 gives a 720p72 signal most TVs reject. With the rate right, any resolution
 fills the screen.
 
+**Lower-bandwidth modes (2026-12-19, not yet tried on the board).** At
+1280x720 HiColor the screen fetch takes about 81% of the memory rounds of
+the Zorro II RAM bank, so drawing into the screen is slow
+(findings/rtg-review/report.md, R2). The settings file also has these
+modes, which the scaler enlarges to fill the screen:
+
+| Resolution | Depth   | Clock | Framesize (hor x vert) | Sync pos / size (hor, vert) | Frame rate | Fetch share |
+| ---------- | ------- | ----- | ---------------------- | --------------------------- | ---------- | ----------- |
+| 1280x720   | 256Col  | 56.72 | 1504 x 754             | 0/22, 15/5                  | 50.1 Hz    | about 41%   |
+| 960x540    | HiColor | 56.72 | 2000 x 568             | 16/64, 12/5                 | 50.0 Hz    | about 46%   |
+| 800x600    | HiColor | 28.36 | 912 x 623              | 16/64, 12/5                 | 50.0 Hz    | about 42%   |
+| 640x480    | HiColor | 28.36 | 1096 x 518             | 16/64, 12/5                 | 50.0 Hz    | about 27%   |
+
+(1280x720 256Col was already there.) Picasso96Mode shows 49.9 Hz for the
+three new ones; the chipset runs a frame of VerTotal - 1 lines (the
+driver's VTOTAL), which makes it 50.0. The file is built from
+`amiga_sw/rtg/Picasso96Settings.txt` by `amiga_sw/rtg/p96settings.py` (see
+`amiga_sw/rtg/README`).
+
 Two details of the picture: 256-colour (CLUT) modes sit one RTG pixel
 further right than HiColor ones, and modes with the active area one clock
 longer (`rtg_ext`) show one extra column. The RTG picture has its own Video
