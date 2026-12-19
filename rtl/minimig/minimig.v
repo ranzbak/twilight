@@ -273,6 +273,7 @@ module minimig #(
   output  [3:0] cpu_config,
   output  [4:0] board_configured,
   output  [7:0] z3ram3_base, // A31-A24 the OS gave the third ZIII RAM board
+  output  reg   z3ram_rtg,   // the first ZIII board (SDRAM) is RTG video memory, not fast RAM
   output  turbochipram,
   output  ichip_ok,           // chip RAM is 2 MB, no ROM overlay: a CPU may cache code from it
   output  turbokick,
@@ -736,6 +737,7 @@ paula PAULA1
 );
 
 wire  [8-1:0] userio_memory_config; //memory configuration
+wire          userio_z3ram_rtg;     //the SDRAM ZIII board as RTG video memory
 wire  [3:0] userio_floppy_config; //floppy drives configuration (drive number and speed)
 wire  [4:0] userio_chipset_config; //chipset features selection
 wire  [4:0] userio_ide_config0; //HDD & HDC config: bit #0 enables Gayle, bit #1 enables Master drive, bit #2 enables Slave drive, bits #3/#4 ATAPI
@@ -748,6 +750,7 @@ assign fastchip   = cpu_config_reg[4];
 
 always @(posedge clk) begin
   memory_config <= userio_memory_config;
+  z3ram_rtg <= userio_z3ram_rtg;
   floppy_config <= userio_floppy_config;
   chipset_config <= userio_chipset_config;
   ide_config0 <= userio_ide_config0;
@@ -803,6 +806,7 @@ userio #(.CORE_CAPS(CORE_CAPS | CAPS_IDE2)) USERIO1
   .osd_rx_seq(osd_rx_seq),
   .osd_txt(osd_txt),
   .memory_config(userio_memory_config),
+  .z3ram_rtg(userio_z3ram_rtg),
   .chipset_config(userio_chipset_config),
   .floppy_config(userio_floppy_config),
   .scanline(scanline),
@@ -1309,6 +1313,7 @@ minimig_autoconfig #(
   .sel(sel_autoconfig),
   .fastram_config(memory_config[5:4]),
   .ddr3_only(memory_config[7]),
+  .z3ram_rtg(z3ram_rtg),
   // The Zorro III boards (and the Toccata after them in the chain) are only
   // offered to a 32-bit CPU.  The OSD's stored CPU field said so for TG68K; an
   // AP68040 (CORE_CAPS[0]) always has 32 address bits, and its OSD cannot set

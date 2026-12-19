@@ -31,3 +31,30 @@ Installation
 * Reboot, and you should be able to run Picasso96Mode to try out the
   various screenmodes, or select them from within applications.
 
+
+Video memory
+~~~~~~~~~~~~
+
+* With the OSD's System item "SDRAM Z3 board" set to RTG, the core offers
+  the 16 MB SDRAM Zorro III board as video memory (manufacturer $139c,
+  product $12, at $40000000; not added to the free memory). The driver finds
+  it with FindConfigDev and uses all of it. This is the faster place: the
+  core spreads it over two SDRAM banks and keeps it write-through in the
+  68040's data cache.
+
+* Without that board the driver allocates 4 MB (then 2 MB, then 1 MB) of
+  fast RAM, Zorro II first. It refuses memory the display cannot read
+  (anything outside $200000-$9FFFFF and $40000000-$40FFFFFF); Picasso96
+  then reports no board.
+
+* Tool type VIDEOMEMORY=<MB> on the monitor icon caps the video memory,
+  for example VIDEOMEMORY=8. With allocated memory the rest is freed.
+
+Building
+~~~~~~~~
+
+  make
+
+  needs vasmm68k_mot and the NDK 3.9 assembler includes, by default in
+  ~/NDK_3.9/Include/include_i/; elsewhere: make INC_ASM=<path>/
+

@@ -141,7 +141,7 @@ void OsdHide(void) { logc("OsdHide"); }
 void OsdReset(void) { logc("OsdReset"); }
 void OsdDoReset(int enter, int leave) { logc("OsdDoReset(%d,%d)", enter, leave); }
 void ConfigChipset(unsigned char v) { logc("ConfigChipset(%02x)", v); }
-void ConfigMemory(unsigned char v) { logc("ConfigMemory(%02x)", v); }
+void ConfigMemory(unsigned char v, unsigned char z3rtg) { logc(z3rtg ? "ConfigMemory(%02x,rtg)" : "ConfigMemory(%02x)", v); }
 void ConfigCPU(unsigned char v) { logc("ConfigCPU(%02x)", v); }
 void ConfigAutofire(unsigned char v) { logc("ConfigAutofire(%02x)", v); }
 void ConfigFloppy(unsigned char d, unsigned char s) { logc("ConfigFloppy(%d,%d)", d, s); }
@@ -1358,27 +1358,27 @@ int main(int argc, char **argv)
 	/* ---- Volume: a bar, Left/Right, clamped; the LShift shortcut's toast ---- */
 	key(KEY_MENU);
 	check("reopened on System", ui_tab, UI_TAB_SYSTEM);
-	check("System: Volume", go("Volume"), 14);
+	check("System: Volume", go("Volume"), 15);
 	key(KEY_RIGHT);
 	check("Right on Volume: EDIT", ui_edit, 1);
 	calls_clear();
 	key(KEY_RIGHT);
 	check("Volume Right: 21", config.audio.volume, 21);
 	check_has("Volume Right: ConfigAudio(21)", calls, "ConfigAudio(21);", 1);
-	check_str("Volume value: 21", cells(14, 59, 2), "21");
+	check_str("Volume value: 21", cells(15, 59, 2), "21");
 	/* 21 / 31 of 16 cells = 87 eighths: 10 full, one 7/8, the rest empty */
-	check("Volume bar: cell 0 full", osd2_chr[14][UI_BAR_COL], OSD_G_BAR0 + 8);
-	check("Volume bar: cell 9 full", osd2_chr[14][UI_BAR_COL + 9], OSD_G_BAR0 + 8);
-	check("Volume bar: cell 10 7/8", osd2_chr[14][UI_BAR_COL + 10], OSD_G_BAR0 + 7);
-	check("Volume bar: cell 11 empty", osd2_chr[14][UI_BAR_COL + 11], OSD_G_BAR0);
-	check("Volume bar: white on the dark blue track", osd2_atr[14][UI_BAR_COL], OSD2_ATTR(OSD2_C_WHITE, OSD2_C_DKBLUE));
-	check("Volume: the change arrows", osd2_chr[14][UI_BAR_COL - 2] == OSD_G_LEFT && osd2_chr[14][62] == OSD_G_RIGHT, 1);
+	check("Volume bar: cell 0 full", osd2_chr[15][UI_BAR_COL], OSD_G_BAR0 + 8);
+	check("Volume bar: cell 9 full", osd2_chr[15][UI_BAR_COL + 9], OSD_G_BAR0 + 8);
+	check("Volume bar: cell 10 7/8", osd2_chr[15][UI_BAR_COL + 10], OSD_G_BAR0 + 7);
+	check("Volume bar: cell 11 empty", osd2_chr[15][UI_BAR_COL + 11], OSD_G_BAR0);
+	check("Volume bar: white on the dark blue track", osd2_atr[15][UI_BAR_COL], OSD2_ATTR(OSD2_C_WHITE, OSD2_C_DKBLUE));
+	check("Volume: the change arrows", osd2_chr[15][UI_BAR_COL - 2] == OSD_G_LEFT && osd2_chr[15][62] == OSD_G_RIGHT, 1);
 	config.audio.volume = 31;
 	calls_clear();
 	key(KEY_RIGHT);
 	check("Volume clamps at 31", config.audio.volume, 31);
 	check_has("Volume at 31: no ConfigAudio", calls, "ConfigAudio", 0);
-	check("Volume 31: the bar full", osd2_chr[14][UI_BAR_COL + 15], OSD_G_BAR0 + 8);
+	check("Volume 31: the bar full", osd2_chr[15][UI_BAR_COL + 15], OSD_G_BAR0 + 8);
 	config.audio.volume = 20;
 	key(KEY_ENTER);
 	check("Enter: EDIT done", ui_edit, 0);
@@ -1389,6 +1389,18 @@ int main(int argc, char **argv)
 	check_str("LShift keypad +: the toast in the help field", cells(18, 1, 22), "vol 21 ###########    ");
 	wait_counts(UI_T(1000) + 1);
 	check_str("the toast gone after 1 s: the help again", cells(18, 1, 9), "The audio");
+
+	/* ---- SDRAM Z3 board: config.autofire bit 6, ConfigMemory's second byte ---- */
+	check("System: SDRAM Z3 board", go("SDRAM Z3 board"), 9);
+	key(KEY_RIGHT);
+	calls_clear();
+	key(KEY_RIGHT);
+	check("SDRAM Z3 board Right: RTG", config.autofire & CONFIG_Z3RTG, CONFIG_Z3RTG);
+	check_has("SDRAM Z3 board Right: ConfigMemory(..,rtg)", calls, ",rtg);", 1);
+	check_str("SDRAM Z3 board: the value", cells(9, 58, 3), "RTG");
+	key(KEY_LEFT);
+	check("SDRAM Z3 board Left: Fast RAM", config.autofire & CONFIG_Z3RTG, 0);
+	key(KEY_ENTER);
 
 	/* ---- Main: eject DF0, the file selector, insert ---- */
 	key(KEY_F1);
@@ -1573,9 +1585,9 @@ int main(int argc, char **argv)
 	/* ---- Kickstart: the selector, the dialog (No first) ---- */
 	key(KEY_MENU);
 	key(KEY_F3);
-	check("Kickstart selected", go("Kickstart ROM"), 10);
-	check_str("Kickstart: kick31.rom, right-aligned", cells(10, 51, 10), "kick31.rom");
-	check("Kickstart: the submenu arrow", osd2_chr[10][62], OSD_G_SUB);
+	check("Kickstart selected", go("Kickstart ROM"), 11);
+	check_str("Kickstart: kick31.rom, right-aligned", cells(11, 51, 10), "kick31.rom");
+	check("Kickstart: the submenu arrow", osd2_chr[11][62], OSD_G_SUB);
 	scans = 0;
 	key(KEY_ENTER);
 	check("Kickstart: another kind of file, scanned again", scans > 0, 1);

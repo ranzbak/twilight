@@ -279,6 +279,9 @@ wire [4:0]     board_configured;
 // A31-A24 the OS assigned to the third ZIII RAM board (the DDR3 board when
 // haveddr3); minimig latches it during autoconfig, TG68K decodes against it.
 wire [7:0]     z3ram3_base;
+// The first ZIII board (SDRAM) is offered as RTG video memory (OSD System,
+// "SDRAM Z3 board"); minimig_autoconfig.v, TG68K.vhd.
+wire           z3ram_rtg;
 // Chipset DMA write snoop out of sdram_ctrl, into a CPU that has its own data
 // cache.  Unused by the TG68K.
 wire           snoop_stb;
@@ -537,11 +540,19 @@ wire rtg_ramreq;
 wire [15:0] rtg_fromram;
 wire rtg_fill;
 
-// Replicate the CPU's address mangling.
+// Replicate the CPU's address mangling (TG68K.vhd ramaddr), including the
+// first ZIII board's bank stripe: in that board ($1000000 in the SDRAM) bit
+// RTG_STRIPE and the bank bit 23 change places (TG68K.vhd z3ram_stripe).
+// The scan-out sweeps the two banks in turn and the CPU gets slot 1 for the
+// other one (findings/rtg-review/report.md R4, sim/rtg_vram).  0 = off.
+localparam RTG_STRIPE = 0;
 wire [25:0] rtg_addr_mangled;
+wire        rtg_bank   = rtg_addr[23]^(rtg_addr[22]|rtg_addr[21]);
+wire        rtg_stripe = RTG_STRIPE != 0 && rtg_addr[25:24] == 2'b01;
 assign rtg_addr_mangled[25:24]=rtg_addr[25:24];
-assign rtg_addr_mangled[23]=rtg_addr[23]^(rtg_addr[22]|rtg_addr[21]);
-assign rtg_addr_mangled[22:0]=rtg_addr[22:0];
+assign rtg_addr_mangled[23]=rtg_stripe ? rtg_addr[RTG_STRIPE] : rtg_bank;
+assign rtg_addr_mangled[22:0]=rtg_stripe ? (rtg_addr[22:0] & ~(23'd1 << RTG_STRIPE)) | ({22'd0, rtg_bank} << RTG_STRIPE)
+                                         : rtg_addr[22:0];
 
 VideoStream myvs
 (
@@ -701,6 +712,7 @@ TG68K #(
     .havec2p(havec2p ? "true" : "false"),
     .haveddr3(haveddr3 ? "true" : "false"),
     .z3ram3_size_log2(z3ram3_size_log2),
+    .z3ram_stripe (RTG_STRIPE       ),
     .ap040_has_mmu(ap040_has_mmu),
     .ap040_has_fpu(ap040_has_fpu),
     .ap040_enable_cache(ap040_enable_cache),
@@ -786,6 +798,7 @@ TG68K #(
     .ziiiram_active(board_configured[1]),
     .ziiiram2_active(board_configured[2]),
     .ziiiram3_active(board_configured[3]),
+    .z3ram_rtg    (z3ram_rtg        ), // board 1 is the RTG video memory: write-through
     .z3ram3_base  (z3ram3_base      ),
     .snoop_stb    (snoop_stb        ), // chipset DMA write snoop, for the
     .snoop_addr   (snoop_addr       ), // AP68040's data cache
@@ -1378,6 +1391,7 @@ minimig #(
     .cpu_config   (cpu_config       ), // CPU config
     .board_configured(board_configured),
     .z3ram3_base  (z3ram3_base      ), // -> TG68K, which decodes board 3 against it
+    .z3ram_rtg    (z3ram_rtg        ), // -> TG68K: board 1 is RTG memory
     .turbochipram (turbochipram     ), // turbo chipRAM
     .ichip_ok     (ichip_ok         ), // chip code may be cached (TG68K ap040_fast_ichip)
     .turbokick    (turbokick        ), // turbo kickstart

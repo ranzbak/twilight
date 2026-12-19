@@ -83,7 +83,7 @@ void ConfigVideo(unsigned char scanlines, unsigned char crt_mask, unsigned char 
 // config.videopos and config.videopos_rtg to the core (osd.c)
 void ConfigVideoPos(void);
 void ConfigAudio(unsigned char volume);
-void ConfigMemory(unsigned char memory);
+void ConfigMemory(unsigned char memory, unsigned char z3rtg);
 void ConfigCPU(unsigned char cpu);
 void ConfigChipset(unsigned char chipset);
 void ConfigFloppy(unsigned char drives, unsigned char speed);

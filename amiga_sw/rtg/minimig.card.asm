@@ -28,6 +28,7 @@
         include exec/exec.i
         include intuition/intuitionbase.i
         include libraries/expansionbase.i
+        include libraries/configvars.i
         include hardware/intbits.i
         include exec/interrupts.i
 
@@ -91,6 +92,10 @@ BUG MACRO
 ****************************************************************************
 
 MEMORY_SIZE EQU $400000
+; the SDRAM Zorro III board offered as video memory (OSD System, "SDRAM Z3
+; board" = RTG; rtl/minimig/minimig_autoconfig_rom.v)
+VRAM_MANUFACTURER EQU $139c
+VRAM_PRODUCT    EQU $12
 MEMF_REPLAY EQU (1<<14)
 
 
@@ -314,8 +319,9 @@ FindCard:
 ;  BoardInfo struct supplied by the caller, the rtg.library, for example
 ;  the MemoryBase, MemorySize and RegisterBase fields.
 
-        movem.l a2/a3/a6,-(sp)
+        movem.l d2/a2/a3/a6,-(sp)
         movea.l a0,a2
+        movea.l a6,a3
 
         move.l  #MEMORY_SIZE,PSSO_BoardInfo_MemorySize(a2)
         move.l  #$b80100,(PSSO_BoardInfo_RegisterBase,a2)
@@ -326,6 +332,24 @@ FindCard:
         sub.w   #$8320,d1   ; Is this the Chameleon/MiST RTG implementation?
         bne     .exit
 
+        ; The SDRAM Zorro III board as video memory: configured by the OS,
+        ; no memory linked from it.  All of it is the card's.
+        movea.l CARD_EXPANSIONBASE(a3),a6
+        suba.l  a0,a0
+        move.l  #VRAM_MANUFACTURER,d0
+        moveq   #VRAM_PRODUCT,d1
+        jsr     _LVOFindConfigDev(a6)
+        tst.l   d0
+        beq.b   .alloc
+        movea.l d0,a0
+        bclr    #CDB_CONFIGME,cd_Flags(a0)      ; claimed by this driver
+        move.l  cd_BoardSize(a0),PSSO_BoardInfo_MemorySize(a2)
+        move.l  cd_BoardAddr(a0),d0
+        moveq   #0,d2                           ; nothing allocated
+        bra.b   .check
+
+        ; Otherwise fast RAM (the board is fast RAM or absent).
+.alloc
         move.l  $4.w,a6
         move.l  #MEMORY_SIZE,d0
         addi.l  #$00001FF,d0            ; add 512 bytes-1
@@ -353,16 +377,117 @@ FindCard:
 
 
 .ok
+        move.l  d0,d2                   ; the allocation, for FreeMem
         addi.l  #$000001FF,d0           ; add 512-1
         andi.l  #$FFFFFE00,d0           ; and with ~(512-1) to align memory
+
+        ; The display fetches only Zorro II RAM ($200000-$9FFFFF) and the
+        ; SDRAM Zorro III board ($40000000-$40FFFFFF): anything else (the
+        ; DDR3 board) would show garbage, so it is refused.
+.check
+        move.l  d0,d1
+        add.l   PSSO_BoardInfo_MemorySize(a2),d1        ; the end
+        cmp.l   #$200000,d0
+        blo.b   .notz2
+        cmp.l   #$A00000,d1
+        bls.b   .good
+.notz2
+        cmp.l   #$40000000,d0
+        blo.b   .bad
+        cmp.l   #$41000000,d1
+        bls.b   .good
+.bad
+        BUG     "minimig.card: video memory at %lx cannot be displayed",d0
+        tst.l   d2
+        beq.b   .fail
+        movea.l d2,a1
+        move.l  PSSO_BoardInfo_MemorySize(a2),d0
+        addi.l  #$1ff,d0
+        move.l  $4.w,a6
+        jsr     _LVOFreeMem(a6)
+.fail
+        moveq   #0,d0
+        bra.b   .exit
+
+.good
         move.l  d0,PSSO_BoardInfo_MemoryBase(a2)
+        lea     AllocBase(pc),a0
+        move.l  d2,(a0)
 
         moveq   #-1,d0
-.exit:
-        movem.l (sp)+,a2/a3/a6
+.exit
+        movem.l (sp)+,d2/a2/a3/a6
         rts
 
+; the AllocMem'd block of the fast RAM path (0: the Zorro III board)
+AllocBase:
+        dc.l    0
 
+;------------------------------------------------------------------------------
+VideoMemoryToolType:
+;------------------------------------------------------------------------------
+;  a0:  struct BoardInfo
+;  a1:  char **ToolTypes (InitCard's; may be NULL)
+;  VIDEOMEMORY=<n> caps the video memory at n MB.  What an AllocMem'd block
+;  holds beyond it goes back to the system.  All registers are kept.
+
+        movem.l d0-d3/a0-a3/a6,-(sp)
+        move.l  a1,d0
+        beq.b   .done
+        movea.l a0,a2
+        movea.l a1,a3
+        moveq   #63,d2                  ; at most 64 tool types
+.next
+        move.l  (a3)+,d0
+        beq.b   .done
+        movea.l d0,a0
+        lea     VideoMemoryTT(pc),a1
+.cmp
+        move.b  (a1)+,d0
+        beq.b   .num
+        cmp.b   (a0)+,d0
+        beq.b   .cmp
+        dbf     d2,.next
+        bra.b   .done
+.num
+        moveq   #0,d3
+.dig
+        moveq   #0,d0
+        move.b  (a0)+,d0
+        sub.b   #'0',d0
+        cmp.b   #9,d0
+        bhi.b   .got
+        mulu.w  #10,d3
+        add.l   d0,d3
+        cmp.l   #4096,d3
+        bhi.b   .done
+        bra.b   .dig
+.got
+        swap    d3                      ; MB to bytes
+        lsl.l   #4,d3
+        beq.b   .done
+        cmp.l   PSSO_BoardInfo_MemorySize(a2),d3
+        bhs.b   .done
+        move.l  AllocBase(pc),d0
+        beq.b   .set
+        movea.l PSSO_BoardInfo_MemoryBase(a2),a1
+        adda.l  d3,a1                   ; the first byte given back
+        add.l   PSSO_BoardInfo_MemorySize(a2),d0
+        addi.l  #$1ff,d0                ; the allocation's end
+        sub.l   a1,d0
+        move.l  $4.w,a6
+        jsr     _LVOFreeMem(a6)
+.set
+        move.l  d3,PSSO_BoardInfo_MemorySize(a2)
+.done
+        movem.l (sp)+,d0-d3/a0-a3/a6
+        rts
+
+VideoMemoryTT:
+        dc.b    'VIDEOMEMORY=',0
+        even
+
+;------------------------------------------------------------------------------
 ScreenToFrontPatch:
         cmp.l   ib_FirstScreen(a6),a0
         beq     .skip
@@ -416,7 +541,9 @@ OrigScreenToFront:
 InitCard:
 ;------------------------------------------------------------------------------
 ;  a0:  struct BoardInfo
+;  a1:  char **ToolTypes
 
+        bsr     VideoMemoryToolType
         movem.l a2/a5/a6,-(sp)
         movea.l a0,a2
 
@@ -445,7 +572,8 @@ InitCard:
         move.l  #MEMORY_SIZE-$40000,PSSO_BoardInfo_MemorySpaceSize(a2)
         move.l  PSSO_BoardInfo_MemoryBase(a2),d0
         move.l  d0,PSSO_BoardInfo_MemorySpaceBase(a2)
-        addi.l  #MEMORY_SIZE-$4000,d0
+        add.l   PSSO_BoardInfo_MemorySize(a2),d0
+        subi.l  #$4000,d0
         move.l  d0,PSSO_BoardInfo_MouseSaveBuffer(a2)
 
         ori.l   #(1<<20),PSSO_BoardInfo_Flags(a2)       ; BIF_INDISPLAYCHAIN
@@ -595,7 +723,7 @@ SetSwitch:
         move.w  PSSO_BoardInfo_MoniSwitch(a0),d1
         andi.w  #$FFFE,d1
         tst.b   d0
-        beq.b   .off
+        beq.w   .off            ; (.w: vasm -no-opt refuses a short branch to the next instruction)
 
 ;        ori.w   #$0001,d1
 .off:

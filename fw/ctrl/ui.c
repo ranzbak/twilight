@@ -77,7 +77,7 @@ static unsigned char toast_on;
 static unsigned char see_through;           /* F6: the black background transparent (not saved) */
 static char toast[UI_TOAST_COLS + 1];
 static unsigned long toast_timer, status_timer;
-static unsigned char sys_mem, sys_chip;     /* System as it was entered */
+static unsigned char sys_mem, sys_chip, sys_z3rtg;  /* System as it was entered */
 static unsigned char pending, pending_into; /* after a leaving prompt: a category (into its list) or PENDING_CLOSE */
 static signed char err_page;                /* the error page's category (errors.h) */
 static const struct ui_page *page;          /* the page shown (UI_F_PAGE) */
@@ -764,6 +764,7 @@ static void sys_snapshot(void)
 {
 	sys_mem = config.memory;
 	sys_chip = config.chipset & 0x1c;
+	sys_z3rtg = config.autofire & CONFIG_Z3RTG;
 }
 
 /* a category is shown: System as it was (its leaving prompt), Storage's
@@ -1017,7 +1018,8 @@ static int leave_check(unsigned char to, unsigned char into)
 	static const char *const b[] = { "Yes", "No" };
 	pending = to;
 	pending_into = into;
-	if (ui_tab == UI_TAB_SYSTEM && (config.memory != sys_mem || (config.chipset & 0x1c) != sys_chip)) {
+	if (ui_tab == UI_TAB_SYSTEM && (config.memory != sys_mem || (config.chipset & 0x1c) != sys_chip ||
+	                                (config.autofire & CONFIG_Z3RTG) != sys_z3rtg)) {
 		ui_dialog("Reset", "Memory or chipset changed: this", "needs a reset. Reset the Amiga?", b, 2, 0, leave_done);
 		return 1;
 	}

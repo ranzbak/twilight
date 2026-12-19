@@ -40,6 +40,11 @@ module userio_osd #(
 	// applied under reset with the rest of the memory map, because changing
 	// which boards autoconfig offers cannot take effect mid-session.
 	output	reg [8-1:0] memory_config = 8'b0_0_00_01_01,
+	// The SDRAM Zorro III board is the RTG card's video memory instead of
+	// fast RAM (minimig_autoconfig.v): the memory config's second data byte,
+	// bit 0.  Applied under reset with the memory map; a firmware that sends
+	// one byte leaves it 0 (fast RAM).
+	output	reg z3ram_rtg = 1'b0,
 	output	reg [4:0] chipset_config = 0,
 	output	reg [3:0] floppy_config = 0,
 	output	reg [1:0] scanline = 0,
@@ -76,6 +81,7 @@ module userio_osd #(
 wire	[7:0] wrdat;			//SPI data byte received
 
 reg   [8-1:0] t_memory_config = 8'b0_0_00_01_01;
+reg         t_z3ram_rtg = 1'b0;
 reg   [4:0] t_ide_config0 = 0;
 reg   [4:0] t_ide_config1 = 0;
 reg   [4:0] t_cpu_config = 0;
@@ -97,6 +103,7 @@ always @(posedge clk)
       cpu_config[1:0] <= t_cpu_config[1:0];
       memory_config[5:0] <= t_memory_config[5:0];
       memory_config[7]   <= t_memory_config[7];
+      z3ram_rtg          <= t_z3ram_rtg;
     end
 // Temporarily update memory configuration immediately.
 //	 memory_config[5:0] <= t_memory_config[5:0];
@@ -335,7 +342,8 @@ always @ (posedge clk) begin
       if (spi_osd_ctrl_sel)     begin if (dat_cnt == 0) key_disable <= #1 wrdat[1]; end
       if (spi_chip_cfg_sel)     begin if (dat_cnt == 0) t_chipset_config <= #1 wrdat[4:0]; end
       if (spi_cpu_cfg_sel)      begin if (dat_cnt == 0) t_cpu_config <= #1 wrdat[4:0]; end
-      if (spi_memory_cfg_sel)   begin if (dat_cnt == 0) t_memory_config <= #1 wrdat[7:0]; end
+      if (spi_memory_cfg_sel)   begin if (dat_cnt == 0) t_memory_config <= #1 wrdat[7:0];
+                                      if (dat_cnt == 1) t_z3ram_rtg <= #1 wrdat[0]; end
       if (spi_video_cfg_sel)    begin if (dat_cnt == 0) {dither, hdmi_geo, scanline} <= #1 {wrdat[7:6], wrdat[3:0]};
                                       if (dat_cnt == 1) crt_fx <= #1 wrdat[7:0]; end
       if (spi_floppy_cfg_sel)   begin if (dat_cnt == 0) floppy_config <= #1 wrdat[3:0]; end

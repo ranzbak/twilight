@@ -294,6 +294,7 @@ static const char *const v_chip[] = { "0.5 MB", "1.0 MB", "1.5 MB", "2.0 MB" };
 static const char *const v_slow[] = { "none", "0.5 MB", "1.0 MB", "1.5 MB" };
 static const char *const v_fast[] = { "none", "2.0 MB", "4.0 MB", "maximum" };
 static const char *const v_boards[] = { "all", "DDR3 only" };
+static const char *const v_z3rtg[] = { "Fast RAM", "RTG" };
 static const char *const v_hrtmon[] = { "disabled", "enabled" };
 static const char *const v_autofire[] = { "off", "fast", "medium", "slow" };
 
@@ -317,6 +318,8 @@ static const struct ui_item system_items[] = {
 	  .values = v_fast, .get = mm_get_field, .set = mm_set_field, .kind = UI_CYCLE, .arg = MMF_FAST, .nvalues = 4 },
 	{ "Fast-RAM boards", "Which fast-RAM boards autoconfig offers. DDR3 only puts every fast-RAM allocation on the DDR3 board. Needs a reset.",
 	  .values = v_boards, .get = mm_get_field, .set = mm_set_field, .kind = UI_CYCLE, .arg = MMF_BOARDS, .nvalues = 2 },
+	{ "SDRAM Z3 board", "The 16 MB SDRAM Zorro III board as fast RAM or as RTG video memory. Needs Fast RAM maximum or DDR3 only, and a reset.",
+	  .values = v_z3rtg, .get = mm_get_field, .set = mm_set_field, .kind = UI_CYCLE, .arg = MMF_Z3RTG, .nvalues = 2 },
 	{ "HRTmon", "The HRTmon debugger/monitor. Needs a reset.",
 	  .values = v_hrtmon, .get = mm_get_field, .set = mm_set_field, .kind = UI_CYCLE, .arg = MMF_HRTMON, .nvalues = 2 },
 	{ "Kickstart ROM", "Enter chooses a Kickstart ROM image on the card. Loading it restarts the Amiga.",

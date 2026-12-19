@@ -68,7 +68,7 @@ int SendFileV2(RAFile *file, unsigned char *key, int keysize, int address, int s
 unsigned char OpenHardfile(unsigned int unit) { return 0; }
 int CD_Open(int slot) { return 0; }
 void ConfigIDE(unsigned char port, unsigned char on, unsigned char master, unsigned char slave, unsigned char atapi) { }
-void ConfigMemory(unsigned char memory) { }
+void ConfigMemory(unsigned char memory, unsigned char z3rtg) { }
 void ConfigCPU(unsigned char cpu) { }
 void ConfigChipset(unsigned char chipset) { }
 void ConfigFloppy(unsigned char drives, unsigned char speed) { }

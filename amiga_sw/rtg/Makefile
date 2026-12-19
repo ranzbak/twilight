@@ -1,5 +1,5 @@
 AS=vasmm68k_mot
-INC_ASM=~/NDK_3.9/Include/include_i/
+INC_ASM ?= ~/NDK_3.9/Include/include_i/
 VASM_FLAGS	:= -quiet -nowarn=1012 -m68020 -Fhunkexe -kick1hunks -nosym -no-opt
 
 TARGET		:= minimig.card

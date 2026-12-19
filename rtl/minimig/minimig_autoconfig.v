@@ -38,6 +38,13 @@ module minimig_autoconfig #(
 	// allocates from whichever it likes and a benchmark says nothing about
 	// which memory answered.  Only meaningful with Z3RAM3 = 1.
 	input         ddr3_only,
+	// The first Zorro-III board (16 MB of SDRAM) is the RTG card's video
+	// memory: it is offered with its own product ID (0x12) and without the
+	// add-to-memory-list flag, so the OS configures it but never allocates
+	// from it, and minimig.card finds it with FindConfigDev.  Its place in
+	// the chain, its base and its decode stay what they are; with ddr3_only
+	// it is still offered (the DDR3 board then follows it).
+	input         z3ram_rtg,
 	input m68020,
 	input ram_64meg,
 	output reg [4:0] board_configured,
@@ -98,7 +105,9 @@ wire [3:0] rom_q;
 reg rom_we;
 
 assign roma_rd[5:0] = address_in[6:1];
-assign roma_rd[8:6] = acdevice;
+// (the RTG variant of the first ZIII board is a ROM entry of its own, at the
+// unused device index 110)
+assign roma_rd[8:6] = (acdevice == 3'b001 && z3ram_rtg) ? 3'b110 : acdevice;
 assign data_out = sel ? {rom_q,12'hfff} : 16'h0000;
 
 Autoconfig_ROM #(
@@ -157,7 +166,7 @@ begin
 			// their board_configured bits stay clear -- which is what gates
 			// their address decodes in TG68K.vhd.
 			if (ddr3_only && Z3RAM3)
-				acdevice <= 3'b011;
+				acdevice <= z3ram_rtg ? 3'b001 : 3'b011;
 			else
 				acdevice <= |fastram_config ? 3'b000 : 3'b111;
 			init<=1'b0;
