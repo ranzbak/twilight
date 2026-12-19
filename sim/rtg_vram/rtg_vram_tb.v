@@ -314,7 +314,7 @@ integer pix = 0;   // words the scan-out has delivered this frame
 // act clocks), then blank; the FIFO is held in reset from line vact to the
 // line before the last, so it has one line to fill before line 0 (the
 // driver's rtg_vbend gives it more).
-integer start, stride, words, split, sbase;
+integer start, stride, words, split, sbase, rstclk;
 reg     over;
 always @(posedge clk) if (reset_out && !done) begin
   rdreq <= 1'b0;
@@ -328,7 +328,9 @@ always @(posedge clk) if (reset_out && !done) begin
     wc <= wc + 1;
     if (wc == cpw - 1) begin wc <= 0; rdreq <= 1'b1; end
   end else wc <= 0;
-  vs_rst_n <= !(y >= vact && y < vtot - 1);
+  // +rstclk=N: the CRTC's restart instead (minimig_virtual_top.v, crtc_on):
+  // reset only the first N clocks of the blank's first line
+  vs_rst_n <= rstclk ? !(y == vact && x < rstclk) : !(y >= vact && y < vtot - 1);
   if (x == htot - 1) begin
     x <= 0;
     if (y == vtot - 1) begin
@@ -609,6 +611,7 @@ initial begin
   if (!$value$plusargs("vact=%d", vact))   vact = 720;
   if (!$value$plusargs("vtot=%d", vtot))   vtot = 754;
   if (!$value$plusargs("frames=%d", frames)) frames = 1;
+  if (!$value$plusargs("rstclk=%d", rstclk)) rstclk = 0;
   if (!$value$plusargs("fbofs=%h", fbofs)) fbofs = 0;
   rd_mode = $test$plusargs("rd");
   cpu_on  = !$test$plusargs("nocpu");
