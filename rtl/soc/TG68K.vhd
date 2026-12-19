@@ -276,6 +276,7 @@ entity TG68K is
 		rtg_clut_r      : out    std_logic_vector(7 downto 0);
 		rtg_clut_g      : out    std_logic_vector(7 downto 0);
 		rtg_clut_b      : out    std_logic_vector(7 downto 0);
+		rtg_spr_we      : out    std_logic_vector(1 downto 0); -- akiko.vhd; address and data on host_addr / host_d
 		-- Audio interface
 		audio_buf       : in     std_logic;
 		audio_ena       : out    std_logic;
@@ -1854,6 +1855,7 @@ BEGIN
 			rtg_clut_r     => rtg_clut_r,
 			rtg_clut_g     => rtg_clut_g,
 			rtg_clut_b     => rtg_clut_b,
+			rtg_spr_we     => rtg_spr_we,
 			audio_buf      => audio_buf,
 			audio_ena      => audio_ena,
 			audio_int      => audio_int

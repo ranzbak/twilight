@@ -31,3 +31,51 @@ Installation
 * Reboot, and you should be able to run Picasso96Mode to try out the
   various screenmodes, or select them from within applications.
 
+
+
+Hardware mouse sprite
+~~~~~~~~~~~~~~~~~~~~~
+
+The driver sets BIF_HARDWARESPRITE, so Picasso96 draws the mouse pointer
+with the core's sprite (rtl/rtg/rtg_sprite.v) instead of drawing it into
+the screen memory.  This is on by default.  The pointer no longer flickers
+while the screen is drawn, and moving it costs no screen memory access.
+
+* Size: 32 x 32 pixels, three colours and transparent.  Both pointer sizes
+  of Picasso96 work: the normal one (16 pixels wide) and HIRESSPRITE (32).
+  BIGSPRITE doubles it in hardware (up to 64 x 64).  A pointer image with
+  more than 32 lines is cut at line 32.
+* It works in the 256-colour (CLUT) and the HiColor modes, and it is scaled
+  with the picture on the HDMI output.
+
+To turn it off (back to the software pointer): add the tool type
+SOFTSPRITE=Yes to the monitor icon (DEVS:Monitors/Minimig), and reboot.
+
+Registers (word writes; see rtl/rtg/rtg_sprite.v):
+
+  $B80180  X position (signed), $B80182 Y position (signed)
+  $B80184  bit 0: sprite on
+  $B80186  bit 0: zoom 2 x 2
+  $B80188  colour 1 red, $B8018A colour 1 green:blue
+  $B8018C / $B8018E colour 2, $B80190 / $B80192 colour 3
+  $B80300  the image: 32 rows of 8 bytes (plane 0 as a long, plane 1 as a
+           long; bit 31 is the left pixel)
+
+
+Building minimig.card
+~~~~~~~~~~~~~~~~~~~~~
+
+Needs vasm (vasmm68k_mot) and the Amiga includes with the lvo/ files (for
+example the bartmanabyss amiga-debug VS Code extension's sys-include).
+vasm from source (http://sun.hasenbraten.de/vasm/):
+
+  wget http://sun.hasenbraten.de/vasm/release/vasm.tar.gz && tar xzf vasm.tar.gz
+  make -C vasm CPU=m68k SYNTAX=mot && cp vasm/vasmm68k_mot ~/bin/
+
+The
+source has a short branch to the next instruction (SetSwitch), which vasm
+refuses with -no-opt, so build without it:
+
+  cd amiga_sw/rtg
+  make INC_ASM=~/.vscode/extensions/bartmanabyss.amiga-debug-1.7.7/bin/linux/opt/m68k-amiga-elf/sys-include \
+       VASM_FLAGS="-quiet -nowarn=1012 -nowarn=2058 -m68020 -Fhunkexe -kick1hunks -nosym"

@@ -559,10 +559,31 @@ VideoStream myvs
     .q(rtg_dat)
 );
 
+// The RTG mouse sprite (R7), aligned with the picture's colour below.
+wire [1:0]  rtg_spr_we; // akiko.vhd: sprite registers / image write
+wire        spr_on;
+wire [23:0] spr_rgb;
+
+rtg_sprite myspr
+(
+    .clk(CLK_114),
+    .reset_n(tg68_rst_114),
+    .reg_we(rtg_spr_we[0]),
+    .img_we(rtg_spr_we[1]),
+    .a(tg68_host_addr[7:1]),
+    .d(tg68_host_d),
+    .pix_adv(rtg_pixel_d | (rtg_clut_pixel & rtg_clut)),
+    .blank(rtg_blank),
+    .vblank(rtg_vblank),
+    .clut(rtg_clut),
+    .on(spr_on),
+    .rgb(spr_rgb)
+);
+
 always @ (posedge CLK_114) begin
-    red_reg   <= #1 rtg_ena && !rtg_blank_d2 ? rtg_clut ? rtg_clut_r : rtg_r : red;
-    green_reg <= #1 rtg_ena && !rtg_blank_d2 ? rtg_clut ? rtg_clut_g : rtg_g : green;
-    blue_reg  <= #1 rtg_ena && !rtg_blank_d2 ? rtg_clut ? rtg_clut_b : rtg_b : blue;
+    red_reg   <= #1 rtg_ena && !rtg_blank_d2 ? spr_on ? spr_rgb[23:16] : rtg_clut ? rtg_clut_r : rtg_r : red;
+    green_reg <= #1 rtg_ena && !rtg_blank_d2 ? spr_on ? spr_rgb[15:8]  : rtg_clut ? rtg_clut_g : rtg_g : green;
+    blue_reg  <= #1 rtg_ena && !rtg_blank_d2 ? spr_on ? spr_rgb[7:0]   : rtg_clut ? rtg_clut_b : rtg_b : blue;
 end
 
 
@@ -693,6 +714,7 @@ assign tg68_ddr_wdat = 32'd0;
 assign tg68_host_addr = 8'd0;
 assign tg68_host_d    = 16'd0;
 assign tg68_host_wr   = 1'b0;
+assign rtg_spr_we     = 2'b00;
 `else
 
 TG68K #(
@@ -817,6 +839,7 @@ TG68K #(
     .rtg_clut_r(rtg_clut_r),
     .rtg_clut_g(rtg_clut_g),
     .rtg_clut_b(rtg_clut_b),
+    .rtg_spr_we(rtg_spr_we),
     .audio_buf(aud_addr[15]),
     .audio_ena(aud_ena_cpu),
     .audio_int(aud_int),

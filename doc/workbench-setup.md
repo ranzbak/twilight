@@ -151,6 +151,14 @@ position does not move the picture (it is centred from the line's pixels).
 | 1280x720   | 256Col  | 1280  | 720    | 113.44 |     |     | hor  | 2496      | 0          | 1088 | 64       |         | 45.4kHz |
 |            |         |       |        |        |     |     | vert | 757       | 0          | 12   | 5        |         | 60Hz    |
 
+**The mouse pointer is a hardware sprite.** The driver offers the core's
+sprite to Picasso96, which uses it by default: the pointer doesn't flicker
+while the screen is drawn, and it scales with the picture. It shows up to
+32 x 32 pixels in three colours (64 x 64 with Picasso96's BIGSPRITE), in
+the 256-colour and HiColor modes. A pointer taller than 32 lines is cut. To
+go back to the software pointer, add the tool type `SOFTSPRITE=Yes` to the
+monitor icon (`DEVS:Monitors/Minimig`) and reboot.
+
 **Things to know:**
 
 - The frame buffer has to be in Zorro II fast RAM. The driver asks for 4 MB

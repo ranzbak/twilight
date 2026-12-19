@@ -242,6 +242,9 @@ add_src $R/rtl/host/sdcard_spi.v
 add_src $R/rtl/minimig/sdcard_gayle.v
 # Stage E2: the unit splitter TG68K.vhd instantiates for both RAM ports.
 add_src $R/rtl/soc/ap040_ram_seq.vhd
+# The RTG mouse sprite minimig_virtual_top instantiates (R7); project_1.xpr
+# predates it.
+add_src $R/rtl/rtg/rtg_sprite.v
 # The XADC die-temperature reader, for the Chipset OSD menu's first line.
 add_src $R/rtl/soc/fpga_temp.v
 # frame_freq.v became frame_freq.sv (HDMI chain clean-up, 2026-10-26);

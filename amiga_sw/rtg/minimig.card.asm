@@ -39,7 +39,7 @@
 
 ;HasBlitter
 ;blitterhistory
-;HasSprite
+HasSprite
 
 beacon:
         move.l  #8191,d0
@@ -1271,6 +1271,134 @@ GetCompatibleFormats:
 
         moveq   #-1,d0
         rts
+
+        ifd     HasSprite
+; The hardware mouse sprite (rtl/rtg/rtg_sprite.v): registers at
+; RegisterBase+$80 ($B80180: X, Y, enable, zoom, three colours), the 32 x 32
+; image at RegisterBase+$200 ($B80300, 8 bytes a row: plane 0 as a long,
+; plane 1 as a long).  Word and long writes only (akiko has no byte lanes).
+SPR_X           EQU     $80
+SPR_Y           EQU     $82
+SPR_ENA         EQU     $84
+SPR_ZOOM        EQU     $86
+SPR_COL1        EQU     $88     ; red word, green:blue word; colour 2, 3 follow
+SPR_IMAGE       EQU     $200
+SPR_ROWS        EQU     32
+
+;------------------------------------------------------------------------------
+SetSprite:
+;------------------------------------------------------------------------------
+;  a0:  struct BoardInfo
+;  d0:  BOOL activate
+;  d7:  RGBFTYPE RGBFormat
+
+        movea.l PSSO_BoardInfo_RegisterBase(a0),a1
+        moveq   #0,d1
+        tst.w   d0
+        beq.s   .off
+        moveq   #1,d1
+.off:   move.w  d1,SPR_ENA(a1)
+        moveq   #1,d0
+        rts
+
+;------------------------------------------------------------------------------
+SetSpritePosition:
+;------------------------------------------------------------------------------
+;  a0:  struct BoardInfo
+;  d7:  RGBFTYPE RGBFormat
+;  bi->MouseX/Y: the image's top left in the bitmap (the hotspot applied),
+;  minus the panning offset: the position on the display.
+
+        movea.l PSSO_BoardInfo_RegisterBase(a0),a1
+        move.w  PSSO_BoardInfo_MouseX(a0),d0
+        sub.w   PSSO_BoardInfo_XOffset(a0),d0
+        move.w  d0,SPR_X(a1)
+        move.w  PSSO_BoardInfo_MouseY(a0),d0
+        sub.w   PSSO_BoardInfo_YOffset(a0),d0
+        move.w  d0,SPR_Y(a1)
+        moveq   #1,d0
+        rts
+
+;------------------------------------------------------------------------------
+SetSpriteColor:
+;------------------------------------------------------------------------------
+;  a0:  struct BoardInfo
+;  d0.b: index (0..2: sprite colours 1..3)
+;  d1.b: red, d2.b: green, d3.b: blue
+;  d7:  RGBFTYPE RGBFormat
+
+        andi.w  #$ff,d0
+        cmpi.w  #2,d0
+        bhi.s   .done
+        movea.l PSSO_BoardInfo_RegisterBase(a0),a1
+        lsl.w   #2,d0
+        lea     SPR_COL1(a1),a1
+        adda.w  d0,a1
+        andi.w  #$ff,d1
+        move.w  d1,(a1)+                ; red
+        move.b  d2,d1
+        lsl.w   #8,d1
+        move.b  d3,d1
+        move.w  d1,(a1)                 ; green:blue
+.done:  moveq   #1,d0
+        rts
+
+;------------------------------------------------------------------------------
+SetSpriteImage:
+;------------------------------------------------------------------------------
+;  a0:  struct BoardInfo
+;  d7:  RGBFTYPE RGBFormat
+;  bi->MouseImage: two header words (longs with BIF_HIRESSPRITE), then per
+;  line plane 0 and plane 1, a word each (16 pixels) or a long each (32).
+;  BIF_BIGSPRITE: MouseWidth/Height count doubled pixels, the data is not;
+;  the hardware zoom doubles it.
+;  shortcut: rows past 32 of data are cut; a bigger store if pointers grow.
+
+        movem.l d2-d4/a2,-(sp)
+        movea.l PSSO_BoardInfo_RegisterBase(a0),a1
+        move.l  PSSO_BoardInfo_Flags(a0),d2
+        moveq   #0,d3
+        move.b  PSSO_BoardInfo_MouseHeight(a0),d3
+        moveq   #0,d0
+        btst    #17,d2                  ; BIB_BIGSPRITE
+        beq.s   .nozoom
+        moveq   #1,d0
+        addq.w  #1,d3                   ; data lines: half the shown ones
+        lsr.w   #1,d3
+.nozoom:
+        move.w  d0,SPR_ZOOM(a1)
+        movea.l PSSO_BoardInfo_MouseImage(a0),a2
+        move.l  a2,d0
+        bne.s   .image
+        moveq   #0,d3                   ; no image: a transparent sprite
+.image:
+        addq.l  #4,a2                   ; the header
+        btst    #16,d2                  ; BIB_HIRESSPRITE
+        beq.s   .lores
+        addq.l  #4,a2
+.lores:
+        lea     SPR_IMAGE(a1),a1
+        moveq   #0,d1
+        moveq   #SPR_ROWS-1,d4
+.row:   subq.w  #1,d3
+        bmi.s   .clear
+        btst    #16,d2
+        bne.s   .hires
+        move.w  (a2)+,(a1)+             ; plane 0, pixels 0..15
+        move.w  d1,(a1)+
+        move.w  (a2)+,(a1)+             ; plane 1
+        move.w  d1,(a1)+
+        bra.s   .next
+.hires: move.l  (a2)+,(a1)+             ; plane 0, pixels 0..31
+        move.l  (a2)+,(a1)+             ; plane 1
+        bra.s   .next
+.clear: move.l  d1,(a1)+
+        move.l  d1,(a1)+
+.next:  dbf     d4,.row
+        movem.l (sp)+,d2-d4/a2
+        moveq   #1,d0
+        rts
+        endc
 
 
 ;------------------------------------------------------------------------------
