@@ -26,7 +26,12 @@ module sdram_ctrl #(
     // R11 write combining (findings/rtg-review/r11-write-combining.md): CPU
     // writes to SDRAM banks 1-3 are combined into 16-byte lines and written
     // up to a whole line per slot.  0 = the controller as before.
-    parameter WCOMB = 1
+    parameter WCOMB = 1,
+    // R8 blitter line port (findings/rtg-review/r8-blitter.md): reads in the
+    // lowest-priority place of both slots, writes through the R11 drain
+    // buffer, cache snoop for its writes.  Needs WCOMB.  0 = the bl_* port is
+    // ignored and the controller is the one without it.
+    parameter BLIT = 0
 ) (
     // system
     input  wire           sysclk,
@@ -103,7 +108,21 @@ module sdram_ctrl #(
     output reg            ena7RDreg,
     output reg            ena7WRreg,
     output wire           cpu_ack,
-    output wire           cpu_hit
+    output wire           cpu_hit,
+    // R8 blitter (BLIT), through rtl/rtg/rtg_blit_sdram.v: SDRAM line addresses
+    input  wire           bl_rd_req,      // bl_rd_adr stable while high, and the clock before
+    input  wire [25:4]    bl_rd_adr,
+    output reg            bl_rd_ack,      // pulse: slot taken
+    output wire           bl_rd_valid,    // 8 words, word 0 first
+    output wire [15:0]    bl_rd_dat,
+    input  wire           bl_wr_req,
+    input  wire [25:4]    bl_wr_adr,
+    input  wire [127:0]   bl_wr_dat,      // word k at [16k+15:16k]
+    input  wire [15:0]    bl_wr_dqm,      // word k {U,L} at [2k+1:2k], active low
+    output reg            bl_wr_ack = 1'b0, // pulse: in the drain buffer
+    input  wire           bl_fence,       // the blit starts: earlier CPU writes first
+    output wire           bl_fence_ok,
+    output wire           bl_wr_idle      // every blitter line written, caches updated
 );
 
 
@@ -261,6 +280,19 @@ reg           dr_multi;       // more than one left
 reg           dr_few;         // four or fewer left: fits a slot 2
 reg  [16-1:0] dr_word;        // dr_d[dr_sel], registered for the DQ IOB flops
 reg  [ 2-1:0] dr_wm;          // dr_m[dr_sel]
+// R8: the blitter (r8-blitter.md)
+wire          wc_open;        // cpu_cache_new's combining line holds bytes
+reg           slot1_blt;      // this slot reads for the blitter (bl_rd_valid)
+reg           slot2_blt;
+reg           snp_pend = 1'b0; // a blitter line's cache snoop is still to run
+reg           snp_run = 1'b0;  // ... and runs in this round's ph5..ph13
+reg           snp_act = 1'b0;  // one beat: ph5, ph7, ph9, ph11
+reg           bl_clr = 1'b0;   // a blitter line: the line buffer goes
+reg           dr_order = 1'b0; // the drain holds a line the blitter must not read past
+reg           bl_rq_d = 1'b0;
+wire [3:0]    snp_ph = sdram_state - 4'd6;
+wire [1:0]    snp_i = snp_ph[2:1];                    // beat (longword) 0..3
+wire          snp_sel = BLIT != 0 && snp_run;
 
 // Registered CPU address.  With the unit port the request is a level held
 // until the acknowledge, so this is simply one cycle behind cpu_req rising.
@@ -337,7 +369,7 @@ cpu_cache_new #(.WCOMB(WCOMB)) cpu_cache (
     .cache_en         (1'b1), // cache enable
     .cpu_cache_ctrl   (cpu_cache_ctrl), // CPU cache control
     .cache_inhibit    (cache_inhibit), // cache inhibit
-    .cacheline_clr    (cacheline_clr),
+    .cacheline_clr    (cacheline_clr || bl_clr),
     .cpu_req          (cpu_req),
     .cpu_we           (cpu_we),
     .cpu_ir           (cpu_ir),
@@ -361,13 +393,20 @@ cpu_cache_new #(.WCOMB(WCOMB)) cpu_cache (
     .wc_dat           (wc_dat),
     .wc_dqm           (wc_dqm),
     .wc_ack           (wc_ack),
-    .snoop_act        (snoop_act), // snoop act (write only - just update existing data in cache)
-    .snoop_adr        ({1'b0, chipAddr, 1'b0}), // snoop address (unregistered, as before)
-    .snoop_dat_w      ({chipWR2, chipWR}), // snoop write data
-    .snoop_bs         ({!chipU2, !chipL2, !chipU, !chipL})
+    .wc_open          (wc_open),
+    // snoop: the chipset's writes (ph3/ph4), and R8's blitter lines (four
+    // longword beats act ph6/8/10/12, SNOOP ph7..ph13, from the drain buffer;
+    // snp_sel a register, on from ph5: the tag RAM read for an act in cycle T
+    // takes snoop_adr of T-1, and ph4 is the chip snoop's own SNOOP cycle)
+    .snoop_act        (snoop_act || snp_act), // snoop act (write only - just update existing data in cache)
+    .snoop_adr        (snp_sel ? {dr_adr, snp_i, 2'b00} : {1'b0, chipAddr, 1'b0}), // snoop address (chip: unregistered, as before)
+    .snoop_dat_w      (snp_sel ? {dr_d[{snp_i, 1'b1}], dr_d[{snp_i, 1'b0}]} : {chipWR2, chipWR}), // snoop write data
+    .snoop_bs         (snp_sel ? ~{dr_m[{snp_i, 1'b1}], dr_m[{snp_i, 1'b0}]} : {!chipU2, !chipL2, !chipU, !chipL})
 );
 
 assign cpu_ack = ccachehit;
+assign bl_rd_valid = BLIT != 0 && ((slot1_blt && cache_fill_1) || (slot2_blt && cache_fill_2));
+assign bl_rd_dat   = sdata_reg;
 assign readcache_fill = (cache_fill_1 && slot1_type == CPU_READCACHE) || (cache_fill_2 && slot2_type == CPU_READCACHE);
 
 //// chip line read ////
@@ -486,6 +525,9 @@ reg cpu_slot2ok;
 wire cpu_drbank = WCOMB != 0 && (
        (dr_pend && dr_adr[24:23] == cpuAddr_r[24:23])
     || (wc_req  && wc_adr[24:23] == cpuAddr_r[24:23]));
+wire bl_drbank = WCOMB != 0 && (
+       (dr_pend && dr_adr[24:23] == bl_rd_adr[24:23])
+    || (wc_req  && wc_adr[24:23] == bl_rd_adr[24:23]));
 reg wb_reservertg;
 reg wb_slot1ok;
 reg wb_slot2ok;
@@ -498,6 +540,9 @@ wire rtg_slot2bank_ok = slot1_type == IDLE || slot1_bank != rtgAddr[24:23];
 reg dr_reservertg;
 reg dr_slot1ok;
 reg dr_slot2ok;
+reg bl_reservertg;
+reg bl_slot1ok;
+reg bl_slot2ok;
 reg aud_slot1req;
 
 always @(posedge sysclk) begin
@@ -521,6 +566,16 @@ always @(posedge sysclk) begin
     // takes a line only when slot 1 is busy this round, or when it fits.
     dr_slot2ok <= !refresh_pending && (|dr_adr[24:23]
         && (slot1_type == IDLE ? dr_few : slot1_bank != dr_adr[24:23])) ? 1'b1 : 1'b0;
+
+    // R8 blitter reads: the CPU read's checks on the blitter's address (the
+    // request is taken a clock after it rises, so these have seen it)
+    bl_reservertg <= rtgce && bl_rd_adr[24:23]==rtgAddr[24:23] ? 1'b1 : 1'b0;
+    // and R11's guard: no read of a bank with a combined line still to write
+    // (dr_order covers the blitter's own lines and the fenced CPU line; this
+    // covers a CPU line combined after the blit started)
+    bl_slot1ok <= !bl_drbank && (slot2_type == IDLE || slot2_bank != bl_rd_adr[24:23]) ? 1'b1 : 1'b0;
+    bl_slot2ok <= !refresh_pending && !bl_drbank && (|bl_rd_adr[24:23]
+        && (slot1_type == IDLE || slot1_bank != bl_rd_adr[24:23])) ? 1'b1 : 1'b0;
 
     rtg_slot2ok <= !refresh_pending;   // and rtg_slot2bank_ok, at ph9
 
@@ -559,14 +614,24 @@ wire dr_issue = dr_s1 || dr_s2;
 // auto precharge: the line's last word, or the slot's last free cycle
 wire dr_last = !dr_multi || (dr_s1 && dr_s1_fin) || (dr_s2 && dr_s2_fin);
 
-wire       dr_load = WCOMB != 0 && wc_req && !dr_pend && !wc_ack;
+// Two producers (R8): cpu_cache_new's combined line first, then the
+// blitter's; neither while the last blitter line's cache snoop is pending
+// (it reads dr_d and dr_m).
+wire       dr_free = !dr_pend && !wc_ack && !bl_wr_ack && !(BLIT != 0 && snp_pend);
+wire       wc_ld   = WCOMB != 0 && wc_req && dr_free;
+wire       bl_ld   = BLIT != 0 && WCOMB != 0 && bl_wr_req && !wc_req && dr_free;
+wire       dr_load = wc_ld || bl_ld;
+wire       ld_cpu  = BLIT == 0 || wc_req;
+wire [25:4]  ld_adr = ld_cpu ? wc_adr : bl_wr_adr;
+wire [127:0] ld_dat = ld_cpu ? wc_dat : bl_wr_dat;
+wire [15:0]  ld_dqm = ld_cpu ? wc_dqm : bl_wr_dqm;
 wire [7:0] dr_newleft;
 genvar dri;
 generate for (dri = 0; dri < 8; dri = dri + 1) begin : g_dr
-    assign dr_newleft[dri] = !(&wc_dqm[2*dri+1:2*dri]);
+    assign dr_newleft[dri] = !(&ld_dqm[2*dri+1:2*dri]);
     always @(posedge sysclk) if (dr_load) begin
-        dr_d[dri] <= #1 wc_dat[16*dri+15:16*dri];
-        dr_m[dri] <= #1 wc_dqm[2*dri+1:2*dri];
+        dr_d[dri] <= #1 ld_dat[16*dri+15:16*dri];
+        dr_m[dri] <= #1 ld_dqm[2*dri+1:2*dri];
     end
 end endgenerate
 
@@ -579,8 +644,9 @@ wire [7:0] dr_left_nx = dr_issue ? dr_left & ~(8'd1 << dr_sel) : dr_left;
 wire [7:0] dr_nx = dr_load ? dr_newleft : dr_left_nx;
 
 always @(posedge sysclk) begin
-    wc_ack      <= #1 dr_load;
-    if (dr_load) dr_adr <= #1 wc_adr;
+    wc_ack      <= #1 wc_ld;
+    bl_wr_ack   <= #1 bl_ld;
+    if (dr_load) dr_adr <= #1 ld_adr;
     dr_left     <= #1 dr_nx;
     dr_sel      <= #1 lsb8(dr_nx);
     dr_multi    <= #1 |(dr_nx & (dr_nx - 8'd1));
@@ -594,6 +660,36 @@ always @(posedge sysclk) begin
     end else begin
         dr_pend <= #1 dr_load ? |dr_newleft : (dr_issue && !dr_multi) ? 1'b0 : dr_pend;
         dr_req  <= #1 (dr_issue && !dr_multi) ? 1'b0 : dr_pend;
+    end
+end
+
+//// R8 blitter: ordering and cache snoop ////
+// The fence: the line open in cpu_cache_new when the blit starts (if any) is
+// older than the blit; it is done when there is none, or as it is loaded.
+// dr_order marks a drain line the blitter's reads must not pass: its own, or
+// the CPU's from the fence.  A blitter line is then written into the ways of
+// cpu_cache_new that hold it, through the chip snoop port, four longword
+// beats in ph6..ph13 (the chip snoop is ph3/ph4); the line buffer is cleared.
+assign bl_fence_ok = !wc_open || wc_ld;
+assign bl_wr_idle  = !dr_order && !snp_pend;
+wire   bl_rq       = BLIT != 0 && bl_rd_req && bl_rq_d && !dr_order;
+always @(posedge sysclk) begin
+    bl_rq_d <= #1 BLIT != 0 && bl_rd_req;
+    bl_clr  <= #1 bl_ld;
+    if (!reset || BLIT == 0) begin
+        dr_order <= #1 1'b0;
+        snp_pend <= #1 1'b0;
+        snp_run  <= #1 1'b0;
+        snp_act  <= #1 1'b0;
+    end else begin
+        if (bl_ld || (bl_fence && (wc_ld || dr_pend))) dr_order <= #1 1'b1;
+        else if (!dr_pend)                              dr_order <= #1 1'b0;
+        if (bl_ld) snp_pend <= #1 1'b1;
+        else if (snp_run && sdram_state == ph13) snp_pend <= #1 1'b0;
+        if (sdram_state == ph4) snp_run <= #1 snp_pend;
+        else if (sdram_state == ph13) snp_run <= #1 1'b0;
+        snp_act <= #1 snp_run && (sdram_state == ph5 || sdram_state == ph7
+                                  || sdram_state == ph9 || sdram_state == ph11);
     end
 end
 
@@ -617,6 +713,8 @@ always @ (posedge sysclk) begin
         slot2_line                <= #1 1'b0;
         slot1_dr                  <= #1 1'b0;
         slot2_dr                  <= #1 1'b0;
+        slot1_blt                 <= #1 1'b0;
+        slot2_blt                 <= #1 1'b0;
         refreshcnt                <= #1 REFRESHSCHEDULE;
     end
     sdata_oe_n                  <= #1 16'hFFFF;
@@ -627,6 +725,7 @@ always @ (posedge sysclk) begin
     cache_fill_1                <= #1 1'b0;
     cache_fill_2                <= #1 1'b0;
     snoop_act                   <= #1 1'b0;
+    bl_rd_ack                   <= #1 1'b0;
     if(!init_done) begin
         if(sdram_state == ph1) begin
             case(initstate)
@@ -690,6 +789,7 @@ always @ (posedge sysclk) begin
                 cache_fill_2          <= #1 1'b1; // slot 2
                 slot1_write           <= #1 1'b0;
                 slot1_line            <= #1 1'b0;
+                slot1_blt             <= #1 1'b0;
                 slot1_type            <= #1 IDLE;
                 //              if(|hostslot_cnt) begin
                 //                  hostslot_cnt        <= #1 hostslot_cnt - 8'd1;
@@ -778,6 +878,19 @@ always @ (posedge sysclk) begin
                     slot1_addr          <= #1 {zmAddr,2'b00};
                     slot1_write         <= #1 hostwe;
                 end
+                // R8 blitter read, last: a read nobody else takes (type
+                // CPU_WRITECACHE with slot1_write low; slot1_blt routes the data)
+                else if(bl_rq && bl_slot1ok && !bl_reservertg) begin
+                    slot1_type          <= #1 CPU_WRITECACHE;
+                    sdaddr              <= #1 bl_rd_adr[22:10];
+                    ba                  <= #1 bl_rd_adr[24:23];
+                    slot1_bank          <= #1 bl_rd_adr[24:23];
+                    slot1_dqm           <= #1 2'b00;
+                    sd_cmd              <= #1 CMD_ACTIVE;
+                    slot1_addr          <= #1 {bl_rd_adr, 4'b0000};
+                    slot1_blt           <= #1 1'b1;
+                    bl_rd_ack           <= #1 1'b1;
+                end
             end
 
             ph2 : begin
@@ -847,6 +960,7 @@ always @ (posedge sysclk) begin
                 slot2_type            <= #1 IDLE;
                 slot2_write           <= #1 1'b0;
                 slot2_line            <= #1 1'b0;
+                slot2_blt             <= #1 1'b0;
 
                 if(rtgce && rtg_slot2ok && rtg_slot2bank_ok) begin
                     slot2_type        <= #1 RTG;
@@ -893,6 +1007,18 @@ always @ (posedge sysclk) begin
                     slot2_dqm         <= #1 2'b00;
                     slot2_addr        <= #1 {cpuAddr_r[25:1], 1'b0};
                     sd_cmd            <= #1 CMD_ACTIVE;
+                end
+                // R8 blitter read, last (as in slot 1)
+                else if(bl_rq && bl_slot2ok) begin
+                    slot2_type        <= #1 CPU_WRITECACHE;
+                    sdaddr            <= #1 bl_rd_adr[22:10];
+                    ba                <= #1 bl_rd_adr[24:23];
+                    slot2_bank        <= #1 bl_rd_adr[24:23];
+                    slot2_dqm         <= #1 2'b00;
+                    slot2_addr        <= #1 {bl_rd_adr, 4'b0000};
+                    sd_cmd            <= #1 CMD_ACTIVE;
+                    slot2_blt         <= #1 1'b1;
+                    bl_rd_ack         <= #1 1'b1;
                 end
 
             end

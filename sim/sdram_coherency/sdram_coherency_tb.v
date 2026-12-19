@@ -51,6 +51,9 @@
 `ifndef WCOMB
 `define WCOMB 1
 `endif
+`ifndef BLIT
+`define BLIT 1
+`endif
 
 module sdram_coherency_tb;
 
@@ -129,7 +132,29 @@ wire         cpu_ack;
 reg ci_now  = 1'b0;
 reg clr_now = 1'b0;
 reg crst_now = 1'b0;   // R11 F5: a CPU (cache) reset with a combined line open
-sdram_ctrl #(.WCOMB(`WCOMB)) dut (
+// R8: the blitter (rtl/rtg/rtg_blit.v) on the bl_* port, through its SDRAM
+// adapter with the built stripe (8): board offset o with o[8] = 0 and o below
+// $200000 is SDRAM $1000000 + o, bank 2 -- the CPU's {cpu_hi = 3'b010, o[22:1]}.
+reg          bl_we = 1'b0;
+reg  [4:1]   bl_a = 4'd0;
+reg  [15:0]  bl_d = 16'd0;
+wire         bl_busy;
+wire         bl_rd_req, bl_rd_ack, bl_rd_valid, bl_wr_req, bl_wr_ack, bl_fence, bl_fence_ok, bl_wr_idle;
+wire [23:4]  blt_rd_ofs, blt_wr_ofs;
+wire [25:4]  bl_rd_adr, bl_wr_adr;
+wire [15:0]  bl_rd_dat, blt_wr_be, bl_wr_dqm;
+wire [127:0] bl_wr_dat;
+rtg_blit blt (
+  .clk(clk), .reset_n(reset_in), .reg_we(bl_we), .a(bl_a), .d(bl_d), .busy(bl_busy), .status(),
+  .rd_req(bl_rd_req), .rd_adr(blt_rd_ofs), .rd_ack(bl_rd_ack), .rd_valid(bl_rd_valid), .rd_dat(bl_rd_dat),
+  .wr_req(bl_wr_req), .wr_adr(blt_wr_ofs), .wr_dat(bl_wr_dat), .wr_be(blt_wr_be), .wr_ack(bl_wr_ack),
+  .fence(bl_fence), .fence_ok(bl_fence_ok), .wr_idle(bl_wr_idle)
+);
+rtg_blit_sdram #(.STRIPE(8)) blt_sd (
+  .rd_ofs(blt_rd_ofs), .wr_ofs(blt_wr_ofs), .wr_be(blt_wr_be),
+  .rd_adr(bl_rd_adr), .wr_adr(bl_wr_adr), .wr_dqm(bl_wr_dqm)
+);
+sdram_ctrl #(.WCOMB(`WCOMB), .BLIT(`BLIT)) dut (
   .sysclk(clk), .clk7_en(clk7_en), .reset_in(reset_in), .cache_rst(reset_in && !crst_now),
   .cache_inhibit(ci_now), .cacheline_clr(clr_now), .cpu_cache_ctrl(4'b0011), .reset_out(reset_out),
   .sdaddr(sdaddr), .sd_cs(sd_cs), .ba(ba), .sd_we(sd_we), .sd_ras(sd_ras), .sd_cas(sd_cas),
@@ -143,7 +168,11 @@ sdram_ctrl #(.WCOMB(`WCOMB)) dut (
   .audAddr(23'd0), .audce(1'b0), .audfill(), .audRd(),
   .cpu_req(cpu_req), .cpu_we(cpu_we), .cpu_ir(cpu_ir), .cpu_wadr(cpuAddr),
   .cpu_bs(cpu_bs), .cpu_wdat(cpu_wdat), .cpu_rdat(cpu_rdat),
-  .enaWRreg(), .ena7RDreg(), .ena7WRreg(), .cpu_ack(cpu_ack), .cpu_hit()
+  .enaWRreg(), .ena7RDreg(), .ena7WRreg(), .cpu_ack(cpu_ack), .cpu_hit(),
+  .bl_rd_req(bl_rd_req), .bl_rd_adr(bl_rd_adr), .bl_rd_ack(bl_rd_ack), .bl_rd_valid(bl_rd_valid),
+  .bl_rd_dat(bl_rd_dat), .bl_wr_req(bl_wr_req), .bl_wr_adr(bl_wr_adr), .bl_wr_dat(bl_wr_dat),
+  .bl_wr_dqm(bl_wr_dqm), .bl_wr_ack(bl_wr_ack), .bl_fence(bl_fence), .bl_fence_ok(bl_fence_ok),
+  .bl_wr_idle(bl_wr_idle)
 );
 
 // ---------------------------------------------------------------- board / IOB delay model
@@ -394,6 +423,7 @@ integer   SWEEPMUT = 0;
 reg [7:0] swp_gold [0:63];              // the window's bytes as last written
 reg       p_req_sw = 1'b0;               // mailbox: main asks cpu_seq to sweep
 reg       p_req_ft = 1'b0;               // mailbox: main asks cpu_seq for the R11 fast-RAM checks
+reg       p_req_bt = 1'b0;               // mailbox: main asks cpu_seq for the R8 blitter checks
 
 // One word cycle with explicit byte selects (active low).
 task cpu_write_bs;                       // one word, explicit byte selects
@@ -600,6 +630,124 @@ task fast_tests;
   end
 endtask
 
+// ---------------------------------------------------------------- R8: the blitter
+// The CPU's view of what the blitter wrote (r8-blitter.md, "Coherency").
+// Lines in bank 2 the CPU has read, so the old data sits in cpu_cache_new:
+//   B1 line buffer and ways primed with the line; a whole-line fill; read back
+//   B2 ways primed, the line buffer moved to another line; a fill of bytes
+//      3..12; every word read back (old bytes outside, new inside)
+//   B3 the fence: a CPU write left in the open combining line, the blit
+//      started a few clocks later (inside the 32-clock timeout), a fill over
+//      it: the fill must win
+//   B4 the fence for a copy: the CPU writes the source's line, the copy
+//      starts at once: the destination must have the CPU's word
+//   B5 copy then read: lines the CPU had read are the destination of a copy
+// Mutants (run.sh MUT=): nosnoop (B2), noclr (B1), nofence (B3/B4) must fail.
+localparam [23:0] B_O = 24'h030000;      // board offset; CPU word address {3'b010, o[22:1]}
+localparam integer B_N = 12;
+integer b_err = 0, b_chk = 0;
+reg [31:0] b_cu;
+task bl_reg(input [3:0] a, input [15:0] v);
+  begin
+    @(posedge clk); bl_a = a; bl_d = v; bl_we = 1'b1;
+    repeat (3) @(posedge clk); bl_we = 1'b0;
+    repeat (2) @(posedge clk);
+  end
+endtask
+// the parameters of a blit (op 0 fill, 1 copy), all but CTRL
+task bl_setup(input [23:0] dst, input [23:0] src, input [13:0] w, input [11:0] h, input [31:0] pat);
+  begin
+    bl_reg(4'h0, dst[23:16]); bl_reg(4'h1, dst[15:0]);
+    bl_reg(4'h2, src[23:16]); bl_reg(4'h3, src[15:0]);
+    bl_reg(4'h4, 16'd512);    bl_reg(4'h5, 16'd512);
+    bl_reg(4'h6, w);          bl_reg(4'h7, h);
+    bl_reg(4'h8, pat[31:16]); bl_reg(4'h9, pat[15:0]);
+  end
+endtask
+task bl_go(input [2:0] ctrl);
+  integer c;
+  begin
+    @(posedge clk); bl_a = 4'hA; bl_d = ctrl; bl_we = 1'b1;
+    @(posedge clk); bl_we = 1'b0;
+    repeat (4) @(posedge clk);
+    c = 0;
+    while (bl_busy !== 1'b0 && c < 20000) begin @(posedge clk); c = c + 1; end
+    if (c >= 20000) begin timeouts = timeouts + 1; $display("TIMEOUT blit at %t", $time); end
+  end
+endtask
+function [22:1] b_wa(input [23:0] o); b_wa = o[22:1]; endfunction
+task b_check(input [8*16:1] what, input [23:0] o, input [15:0] want);
+  begin
+    cpu_unit(1'b0, 1'b0, b_wa(o), 4'b1100, 32'd0, b_cu);
+    b_chk = b_chk + 1; checks = checks + 1;
+    if (b_cu[31:16] !== want) begin
+      b_err = b_err + 1; errors = errors + 1;
+      if (b_err <= 20) $display("FAIL %0s board +%06h  got %04h  want %04h  (sdram %04h)  at %t", what, o, b_cu[31:16], want, sdram.Bank2[b_wa(o)], $time);
+    end
+  end
+endtask
+task blit_tests;
+  integer j, k;
+  reg [23:0] o, o2;
+  reg [15:0] w;
+  begin
+    cpu_hi = 3'b010;
+    for (j = 0; j < B_N; j = j + 1) begin
+      // B1
+      o = B_O + 512 * j;
+      for (k = 0; k < 8; k = k + 1) sdram.Bank2[b_wa(o) + k] = 16'h0B00 + k;
+      cpu_unit(1'b0, 1'b0, b_wa(o) + 5, 4'b1100, 32'd0, b_cu);
+      cpu_unit(1'b0, 1'b0, b_wa(o), 4'b1100, 32'd0, b_cu);
+      bl_setup(o, 0, 16, 1, {16'hB100 + j[15:0], 16'hB1FF - j[15:0]});   // j[15:0]: a bare integer makes each half 32 bits
+      bl_go(3'd0);
+      b_check("B1 line buffer  ", o,      16'hB100 + j);
+      b_check("B1 way word 5   ", o + 10, 16'hB1FF - j);
+      // B2
+      o = B_O + 24'h10000 + 512 * j;
+      o2 = B_O + 24'h20000 + 512 * j;
+      for (k = 0; k < 8; k = k + 1) sdram.Bank2[b_wa(o) + k] = 16'h0C00 + k;
+      cpu_unit(1'b0, 1'b0, b_wa(o), 4'b1100, 32'd0, b_cu);
+      cpu_unit(1'b0, 1'b0, b_wa(o2), 4'b1100, 32'd0, b_cu);
+      bl_setup(o + 3, 0, 10, 1, 32'hC2C2C2C2);
+      bl_go(3'd0);
+      for (k = 0; k < 8; k = k + 1) begin
+        w = 16'h0C00 + k;
+        if (2 * k >= 3 && 2 * k <= 12)     w[15:8] = 8'hC2;
+        if (2 * k + 1 >= 3 && 2 * k + 1 <= 12) w[7:0] = 8'hC2;
+        b_check("B2 way, edges   ", o + 2 * k, w);
+      end
+      // B3
+      o = B_O + 24'h30000 + 512 * j;
+      bl_setup(o, 0, 16, 1, 32'hB3B3B3B3);
+      cpu_unit(1'b1, 1'b0, b_wa(o) + 2, 4'b1100, {16'h3333, 16'd0}, b_cu);
+      bl_go(3'd0);
+      b_check("B3 fence, fill  ", o + 4, 16'hB3B3);
+      // B4
+      o = B_O + 24'h40000 + 512 * j;            // source
+      o2 = B_O + 24'h50000 + 512 * j;           // destination
+      for (k = 0; k < 8; k = k + 1) sdram.Bank2[b_wa(o) + k] = 16'h0D00 + k;
+      bl_setup(o2, o, 16, 1, 0);
+      cpu_unit(1'b1, 1'b0, b_wa(o) + 3, 4'b1100, {16'h4444 + j[15:0], 16'd0}, b_cu);
+      bl_go(3'd1);
+      b_check("B4 fence, copy  ", o2 + 6, 16'h4444 + j);
+      b_check("B4 copy word 0  ", o2,     16'h0D00);
+      // B5
+      o = B_O + 24'h60000 + 512 * j;
+      o2 = B_O + 24'h70000 + 512 * j;
+      for (k = 0; k < 8; k = k + 1) begin
+        sdram.Bank2[b_wa(o) + k]  = 16'h0E00 + k;
+        sdram.Bank2[b_wa(o2) + k] = 16'h0F00 + k;
+      end
+      cpu_unit(1'b0, 1'b0, b_wa(o2) + 7, 4'b1100, 32'd0, b_cu);
+      bl_setup(o2 + 1, o + 1, 14, 1, 0);
+      bl_go(3'd1);
+      b_check("B5 copy, primed ", o2 + 14, 16'h0E07);
+      b_check("B5 copy word 3  ", o2 + 6,  16'h0E03);
+    end
+    cpu_hi = 3'b000;
+  end
+endtask
+
 integer    bi;
 reg [22:1] ba_bg;   // the background address, kept so fail() can print it
 integer    cseed = 32'h1234_5678;
@@ -612,6 +760,12 @@ initial begin : cpu_seq
     if (p_req_wr) begin
       p_req_wr = 1'b0;
       cpu_write(p_adr, p_val);
+      p_done = 1'b1;
+      while (p_done) @(posedge clk);
+    end
+    else if (p_req_bt) begin
+      p_req_bt = 1'b0;
+      blit_tests;
       p_done = 1'b1;
       while (p_done) @(posedge clk);
     end
@@ -881,6 +1035,12 @@ initial begin
     p_done = 1'b0;
   end
 
+  if (`BLIT && !$test$plusargs("noblit")) begin
+    p_req_bt = 1'b1;
+    while (!p_done) @(posedge clk);
+    p_done = 1'b0;
+  end
+
   run_bg = 1'b0;
   repeat (400) @(posedge clk);
   $display("");
@@ -895,6 +1055,7 @@ initial begin
   $display("  read across a cacheline_clr pulse  %0d checked, %0d FAILED", clr_chk, clr_err);
   $display("  background CPU reads              %0d checked, %0d FAILED", bg_chk, bg_err);
   $display("  R11 fast RAM, WCOMB=%0d (F1-F5)     %0d checked, %0d FAILED", `WCOMB, f_chk, f_err);
+  $display("  R8 blitter -> CPU (B1-B5)          %0d checked, %0d FAILED", b_chk, b_err);
   $display("  port timeouts                     %0d", timeouts);
   if (errors == 0 && timeouts == 0) $display("=== PASS ===");
   else                              $display("=== FAIL: %0d errors, %0d timeouts ===", errors, timeouts);

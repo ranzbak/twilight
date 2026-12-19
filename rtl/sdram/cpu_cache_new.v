@@ -78,6 +78,7 @@ module cpu_cache_new #(
   output wire [128-1:0] wc_dat,        // word k at [16k+15:16k]
   output wire [ 16-1:0] wc_dqm,        // word k {U,L} at [2k+1:2k], active low
   input  wire           wc_ack,
+  output wire           wc_open,       // the line holds bytes not yet in sdram_ctrl (R8's fence)
   // snoop
   input  wire           snoop_act, // snoop act (write only - just update existing data in cache)
   input  wire [ AW-1:0] snoop_adr, // chip address
@@ -695,6 +696,7 @@ module cpu_cache_new #(
   reg           wc_valid;
   reg           wc_same;        // cpu_wadr's line is wc_adr (registered: the fields lead cpu_req by a clock)
   reg  [ 5-1:0] wc_tmo;
+  assign        wc_open  = wc_valid;
   wire          cpu_wc   = (WCOMB != 0) && (cpu_wadr[24:23] != 2'b00);
   wire          wc_ok    = !wc_valid || (wc_same && !wc_req);
   wire          wc_take  = !rst && (cpu_sm_state == CPU_SM_IDLE) && cpu_req && cpu_we && cpu_wc && wc_ok;

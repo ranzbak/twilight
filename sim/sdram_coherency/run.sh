@@ -7,6 +7,8 @@
 #   ./run.sh fast sg7 +rounds=50  shorter run
 #   WCOMB=0 ./run.sh ...          without R11 write combining; MUT=noalias|rstdrop
 #                                 the R11 mutants; RUNTAG=x names the log
+#   MUT=nosnoop|noclr|nofence     the R8 blitter mutants (B1-B5 must fail);
+#                                 +noblit skips the blitter checks
 #
 # Use the FAST corner for coherency work: at the slow corner the read path is
 # one word late all by itself (findings/constraints/sdram-sim-results.md) and
@@ -22,17 +24,24 @@ R=../../rtl/sdram
 # CPU reset drops the open line) and MUT=nodrbank (slot 2 may read a bank whose
 # line is not written yet) are mutants: the F1-F5 count MUST go up.
 W=${WCOMB:-1}; T=${CORNER}_${GRADE}_w$W${MUT:+_$MUT}${RUNTAG:+_$RUNTAG}
-CC=$R/cpu_cache_new.v; SC=$R/sdram_ctrl.v
+CC=$R/cpu_cache_new.v
+# R8 mutants (sdram_ctrl): nosnoop (blitter lines not written into the ways),
+# noclr (the line buffer not cleared), nofence (the blit does not wait for the
+# CPU's open line): the B1-B5 count MUST go up.
+SC=$R/sdram_ctrl.v
 case "$MUT" in
   noalias) sed 's/ \&\& !wc_alias)/)/' $CC > build/cc_$MUT.v ;;
   rstdrop) sed 's/if (wc_rst) begin/if (wc_rst || rst) begin/' $CC > build/cc_$MUT.v ;;
-  nodrbank) sed 's/!refresh_pending \&\& !cpu_drbank/!refresh_pending/' $SC > build/sc_$MUT.v
-           cmp -s $SC build/sc_$MUT.v && exit 1; SC=build/sc_$MUT.v ;;
+  nodrbank) sed 's/!refresh_pending \&\& !cpu_drbank/!refresh_pending/' $SC > build/sc_$MUT.v ;;
+  nosnoop) sed 's/(snoop_act || snp_act)/(snoop_act)/' $SC > build/sc_$MUT.v ;;
+  noclr)   sed 's/(cacheline_clr || bl_clr)/(cacheline_clr)/' $SC > build/sc_$MUT.v ;;
+  nofence) sed 's/^assign bl_fence_ok = .*/assign bl_fence_ok = 1;/' $SC > build/sc_$MUT.v ;;
 esac
 if [ -n "$MUT" ] && [ -f build/cc_$MUT.v ]; then cmp -s $CC build/cc_$MUT.v && exit 1; CC=build/cc_$MUT.v; fi
+if [ -n "$MUT" ] && [ -f build/sc_$MUT.v ]; then cmp -s $SC build/sc_$MUT.v && exit 1; SC=build/sc_$MUT.v; fi
 iverilog -g2012 -gspecify $DEF -DWCOMB=$W -o build/tb_$T -s sdram_coherency_tb \
   sdram_coherency_tb.v ../../lib/models/AS4C16M16SA.v \
-  $SC $R/cpu_enable_cadence.v $CC \
+  $SC $R/cpu_enable_cadence.v $CC ../../rtl/rtg/rtg_blit.v ../../rtl/rtg/rtg_blit_sdram.v \
   $R/dpram_inf_256x32.v $R/dpram_inf_be_1024x32.v $R/dpram_inf_generic.v
 set -o pipefail; nice -n 19 vvp -n build/tb_$T "$@" | grep -v "^VCD" > build/$T.log
 grep -v "^at time" build/$T.log | grep -v "^ *$" | tail -16

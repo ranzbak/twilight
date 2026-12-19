@@ -38,7 +38,7 @@
 
 ;debug
 
-;HasBlitter
+HasBlitter
 ;blitterhistory
 HasSprite
 
@@ -684,13 +684,7 @@ InitCard:
         move.l  a1,PSSO_BoardInfo_SetInterrupt(a2)
 
         ifd     HasBlitter
-        ori.l   #(1<<15),PSSO_BoardInfo_Flags(a2)       ; BIF_BLITTER
-        lea     BlitRectNoMaskComplete(pc),a1
-        move.l  a1,PSSO_BoardInfo_BlitRectNoMaskComplete(a2)
-        lea     BlitRect(pc),a1
-        move.l  a1,PSSO_BoardInfo_BlitRect(a2)
-        lea     WaitBlitter(pc),a1
-        move.l  a1,PSSO_BoardInfo_WaitBlitter(a2)
+        bsr     BlitterInit
         ENDC
 
         ifd     HasSprite
@@ -1534,6 +1528,376 @@ SetSpriteImage:
         movem.l (sp)+,d2-d4/a2
         moveq   #1,d0
         rts
+        endc
+
+
+        ifd     HasBlitter
+;==============================================================================
+; The RTG blitter (rtl/rtg/rtg_blit.v, findings/rtg-review/r8-blitter.md):
+; fill and copy in the video memory.  Registers at RegisterBase+$C0
+; ($B801C0), word writes (a long is two, high word first); a read there is
+; STATUS: $B1 in the high byte when the engine is built in, bit 0 busy.
+; Offsets are from MemoryBase (the SDRAM Zorro III board); widths and strides
+; are bytes, the fill pattern is a long whose byte at address A is byte A mod 4.
+; Everything the engine does not do goes to Picasso96's own routine (the
+; ...Default pointer), after the engine is idle.
+BLT_DST         EQU     $C0     ; long: offset 23:0
+BLT_SRC         EQU     $C4
+BLT_DSTRIDE     EQU     $C8
+BLT_SRCSTRIDE   EQU     $CA
+BLT_WIDTH       EQU     $CC     ; bytes; copy at most BLT_MAXCOPY
+BLT_HEIGHT      EQU     $CE
+BLT_PAT         EQU     $D0     ; long
+BLT_CTRL        EQU     $D4     ; starts: bit 0 copy, bit 1 bottom-up, bit 2 invert
+BLT_STAT        EQU     $C0     ; read
+BLT_MAXCOPY     EQU     4080    ; the row buffer
+BLT_MIN         EQU     256     ; smaller rectangles: the CPU is quicker
+
+;------------------------------------------------------------------------------
+BlitterInit:
+;------------------------------------------------------------------------------
+;  a2: struct BoardInfo.  Only with the engine in the core and the SDRAM
+;  Zorro III board as video memory (not the fast RAM fallback).
+        movea.l PSSO_BoardInfo_RegisterBase(a2),a0
+        move.w  BLT_STAT(a0),d0
+        lsr.w   #8,d0
+        cmpi.b  #$B1,d0
+        bne.s   .none
+        move.l  AllocBase(pc),d0
+        bne.s   .none
+        ori.l   #(1<<15),PSSO_BoardInfo_Flags(a2)       ; BIF_BLITTER
+        lea     FillRect(pc),a1
+        move.l  a1,PSSO_BoardInfo_FillRect(a2)
+        lea     InvertRect(pc),a1
+        move.l  a1,PSSO_BoardInfo_InvertRect(a2)
+        lea     BlitRect(pc),a1
+        move.l  a1,PSSO_BoardInfo_BlitRect(a2)
+        lea     BlitRectNoMaskComplete(pc),a1
+        move.l  a1,PSSO_BoardInfo_BlitRectNoMaskComplete(a2)
+        lea     WaitBlitter(pc),a1
+        move.l  a1,PSSO_BoardInfo_WaitBlitter(a2)
+.none:  rts
+
+;------------------------------------------------------------------------------
+WaitBlitter:
+;------------------------------------------------------------------------------
+;  a0: struct BoardInfo
+        movea.l PSSO_BoardInfo_RegisterBase(a0),a1
+BltIdle:                                ; a1: RegisterBase; trashes d0
+.wait:  move.w  BLT_STAT(a1),d0
+        btst    #0,d0
+        bne.s   .wait
+        rts
+
+;------------------------------------------------------------------------------
+FillRect:
+;------------------------------------------------------------------------------
+;  a0: struct BoardInfo, a1: struct RenderInfo
+;  d0.w x, d1.w y, d2.w width, d3.w height, d4.l pen, d5.b mask, d7 RGBFormat
+        movem.l d0-d7/a0-a3,-(sp)
+        cmpi.b  #$ff,d5
+        bne     .soft
+        bsr     BltBpp
+        cmpi.w  #3,d6                   ; 24 bit: the pattern does not repeat in a long
+        beq     .soft
+        tst.w   d6
+        beq     .soft
+        move.l  d4,a3                   ; the pen
+        moveq   #0,d4
+        move.w  4(a1),d4                ; ri->BytesPerRow
+        andi.l  #$ffff,d0
+        andi.l  #$ffff,d1
+        andi.l  #$ffff,d2
+        andi.l  #$ffff,d3
+        mulu.w  d6,d0
+        mulu.w  d4,d1
+        add.l   d1,d0
+        add.l   (a1),d0                 ; + ri->Memory: the first byte
+        mulu.w  d6,d2                   ; bytes per row
+        move.l  d2,d1
+        mulu.w  d3,d1
+        cmpi.l  #BLT_MIN,d1
+        blo     .soft
+        move.l  d0,d1                   ; pixels on their own alignment
+        or.l    d4,d1
+        move.l  d6,d5
+        subq.l  #1,d5
+        and.l   d5,d1
+        bne     .soft
+        move.l  a3,d1                   ; the pen, as a long of whole pixels
+        cmpi.w  #4,d6
+        beq.s   .pat
+        cmpi.w  #2,d6
+        beq.s   .p16
+        andi.l  #$ff,d1
+        move.l  d1,d5
+        lsl.l   #8,d5
+        or.l    d5,d1
+.p16:   andi.l  #$ffff,d1
+        move.l  d1,d5
+        swap    d5
+        or.l    d5,d1
+.pat:   movea.l d1,a1
+        moveq   #0,d7                   ; fill
+        bsr     BltStart
+        tst.l   d0
+        bne     .soft
+        movem.l (sp)+,d0-d7/a0-a3
+        rts
+.soft:  movea.l PSSO_BoardInfo_RegisterBase(a0),a1
+        bsr     BltIdle
+        movem.l (sp)+,d0-d7/a0-a3
+        move.l  PSSO_BoardInfo_FillRectDefault(a0),-(sp)
+        rts
+
+;------------------------------------------------------------------------------
+InvertRect:
+;------------------------------------------------------------------------------
+;  a0: struct BoardInfo, a1: struct RenderInfo
+;  d0.w x, d1.w y, d2.w width, d3.w height, d4.b mask, d7 RGBFormat
+;  A copy onto itself, inverted.
+        movem.l d0-d7/a0-a3,-(sp)
+        cmpi.b  #$ff,d4
+        bne.s   .soft
+        move.w  d2,d4                   ; width
+        move.w  d3,d5                   ; height
+        move.w  d0,d2                   ; the destination is the source
+        move.w  d1,d3
+        movea.l a1,a2
+        moveq   #5,d6                   ; copy, invert
+        bsr     BltCopy
+        tst.l   d0
+        bne.s   .soft
+        movem.l (sp)+,d0-d7/a0-a3
+        rts
+.soft:  movea.l PSSO_BoardInfo_RegisterBase(a0),a1
+        bsr     BltIdle
+        movem.l (sp)+,d0-d7/a0-a3
+        move.l  PSSO_BoardInfo_InvertRectDefault(a0),-(sp)
+        rts
+
+;------------------------------------------------------------------------------
+BlitRect:
+;------------------------------------------------------------------------------
+;  a0: struct BoardInfo, a1: struct RenderInfo
+;  d0.w srcx, d1.w srcy, d2.w dstx, d3.w dsty, d4.w width, d5.w height,
+;  d6.b mask, d7 RGBFormat
+        movem.l d0-d7/a0-a3,-(sp)
+        cmpi.b  #$ff,d6
+        bne.s   .soft
+        movea.l a1,a2
+        moveq   #1,d6                   ; copy
+        bsr     BltCopy
+        tst.l   d0
+        bne.s   .soft
+        movem.l (sp)+,d0-d7/a0-a3
+        rts
+.soft:  movea.l PSSO_BoardInfo_RegisterBase(a0),a1
+        bsr     BltIdle
+        movem.l (sp)+,d0-d7/a0-a3
+        move.l  PSSO_BoardInfo_BlitRectDefault(a0),-(sp)
+        rts
+
+;------------------------------------------------------------------------------
+BlitRectNoMaskComplete:
+;------------------------------------------------------------------------------
+;  a0: struct BoardInfo, a1: source RenderInfo, a2: destination RenderInfo
+;  d0.w srcx, d1.w srcy, d2.w dstx, d3.w dsty, d4.w width, d5.w height,
+;  d6.b opcode (minterm), d7 RGBFormat.  Only the plain copy ($C).
+        movem.l d0-d7/a0-a3,-(sp)
+        cmpi.b  #$c,d6
+        bne.s   .soft
+        moveq   #1,d6
+        bsr     BltCopy
+        tst.l   d0
+        bne.s   .soft
+        movem.l (sp)+,d0-d7/a0-a3
+        rts
+.soft:  movea.l PSSO_BoardInfo_RegisterBase(a0),a1
+        bsr     BltIdle
+        movem.l (sp)+,d0-d7/a0-a3
+        move.l  PSSO_BoardInfo_BlitRectNoMaskCompleteDefault(a0),-(sp)
+        rts
+
+;------------------------------------------------------------------------------
+BltCopy:
+;------------------------------------------------------------------------------
+;  a0: BoardInfo, a1: source RenderInfo, a2: destination RenderInfo
+;  d0-d5.w srcx, srcy, dstx, dsty, width, height; d6 CTRL; d7 RGBFormat
+;  -> d0.l 0 started, -1 not (the caller goes software)
+        movem.l d1-d7/a1-a3,-(sp)
+        movea.l d6,a3                   ; CTRL
+        bsr     BltBpp
+        tst.l   d6
+        beq.s   .no
+        andi.l  #$ffff,d0
+        andi.l  #$ffff,d1
+        andi.l  #$ffff,d2
+        andi.l  #$ffff,d3
+        andi.l  #$ffff,d4
+        andi.l  #$ffff,d5
+        mulu.w  d6,d4                   ; bytes per row
+        cmpi.l  #BLT_MAXCOPY,d4
+        bhi.s   .no
+        move.l  d4,d7
+        mulu.w  d5,d7
+        cmpi.l  #BLT_MIN,d7
+        blo.s   .no
+        mulu.w  d6,d0
+        moveq   #0,d7
+        move.w  4(a1),d7                ; source BytesPerRow
+        mulu.w  d7,d1
+        add.l   d0,d1
+        add.l   (a1),d1                 ; the source's first byte
+        mulu.w  d6,d2
+        moveq   #0,d0
+        move.w  4(a2),d0                ; destination BytesPerRow
+        mulu.w  d0,d3
+        add.l   d2,d3
+        add.l   (a2),d3                 ; the destination's first byte
+        move.l  d0,d6
+        move.l  d3,d0                   ; BltStart's registers
+        move.l  d4,d2
+        move.l  d5,d3
+        move.l  d6,d4
+        move.l  d7,d5
+        move.l  a3,d7
+        bsr     BltStart
+        bra.s   .x
+.no:    moveq   #-1,d0
+.x:     movem.l (sp)+,d1-d7/a1-a3
+        rts
+
+;------------------------------------------------------------------------------
+BltStart:
+;------------------------------------------------------------------------------
+;  a0: BoardInfo; d0.l destination, d1.l source (copy), d2.l bytes per row,
+;  d3.l rows, d4.l destination stride, d5.l source stride, d7.l CTRL,
+;  a1: fill pattern.  -> d0.l 0 started, -1 not: a rectangle outside the
+;  video memory (a bitmap Picasso96 keeps in fast RAM).
+        movem.l d1-d7/a1-a3,-(sp)
+        move.l  d3,d6
+        subq.l  #1,d6
+        mulu.w  d4,d6
+        add.l   d2,d6
+        movea.l d6,a3                   ; the destination's span
+        bsr     InVram
+        tst.l   d6
+        bne.s   .no
+        btst    #0,d7
+        beq.s   .push
+        exg     d0,d1
+        move.l  d3,d6
+        subq.l  #1,d6
+        mulu.w  d5,d6
+        add.l   d2,d6
+        bsr     InVram
+        exg     d0,d1
+        tst.l   d6
+        bne.s   .no
+.push:  move.l  a3,d6
+        bsr     PushDC
+        movea.l PSSO_BoardInfo_RegisterBase(a0),a2
+        exg     a1,a2
+        move.l  d0,d6
+        bsr     BltIdle
+        move.l  d6,d0
+        exg     a1,a2                   ; a2 registers, a1 pattern
+        btst    #0,d7
+        beq.s   .go
+        cmp.l   d1,d0                   ; destination after the source:
+        bls.s   .go                     ; rows bottom-up, from the last
+        bset    #1,d7
+        move.l  d3,d6
+        subq.l  #1,d6
+        mulu.w  d4,d6
+        add.l   d6,d0
+        move.l  d3,d6
+        subq.l  #1,d6
+        mulu.w  d5,d6
+        add.l   d6,d1
+.go:    sub.l   PSSO_BoardInfo_MemoryBase(a0),d0
+        sub.l   PSSO_BoardInfo_MemoryBase(a0),d1
+        move.l  d0,BLT_DST(a2)
+        move.l  d1,BLT_SRC(a2)
+        move.w  d4,BLT_DSTRIDE(a2)
+        move.w  d5,BLT_SRCSTRIDE(a2)
+        move.w  d2,BLT_WIDTH(a2)
+        move.w  d3,BLT_HEIGHT(a2)
+        move.l  a1,BLT_PAT(a2)
+        move.w  d7,BLT_CTRL(a2)
+        moveq   #0,d0
+        bra.s   .x
+.no:    moveq   #-1,d0
+.x:     movem.l (sp)+,d1-d7/a1-a3
+        rts
+
+;------------------------------------------------------------------------------
+InVram:
+;------------------------------------------------------------------------------
+;  a0: BoardInfo, d0.l first byte, d6.l span -> d6.l 0 inside the video
+;  memory, -1 not
+        move.l  d0,-(sp)
+        sub.l   PSSO_BoardInfo_MemoryBase(a0),d0
+        cmp.l   PSSO_BoardInfo_MemorySize(a0),d0
+        bhs.s   .out
+        add.l   d0,d6
+        cmp.l   PSSO_BoardInfo_MemorySize(a0),d6
+        bhi.s   .out
+        moveq   #0,d6
+        bra.s   .x
+.out:   moveq   #-1,d6
+.x:     move.l  (sp)+,d0
+        rts
+
+;------------------------------------------------------------------------------
+PushDC:
+;------------------------------------------------------------------------------
+;  d0.l first byte, d6.l span.  The 68040's data cache keeps the video memory
+;  (write-through) and the engine cannot reach it (the core is snooped only
+;  through the instruction cache), so its lines of the destination go before
+;  the engine writes: CPUSHL per line up to 1 KB, else CPUSHA DC.
+;  Picasso96 calls WaitBlitter before the CPU touches board memory again.
+;  68020/030: CacheClearE.
+        movem.l d0-d1/d6/a0-a1/a5-a6,-(sp)
+        movea.l $4.w,a6
+        move.w  AttnFlags(a6),d1
+        andi.w  #(1<<3)|(1<<7),d1       ; AFF_68040 | AFF_68060
+        bne.s   .sup
+        movea.l d0,a0
+        move.l  d6,d0
+        move.l  #$800,d1                ; CACRF_ClearD
+        jsr     _LVOCacheClearE(a6)
+        bra.s   .x
+.sup:   lea     .push(pc),a5
+        jsr     _LVOSupervisor(a6)
+.x:     movem.l (sp)+,d0-d1/d6/a0-a1/a5-a6
+        rts
+        machine 68040
+.push:  cmpi.l  #1024,d6
+        bhi.s   .all
+        add.l   d0,d6                   ; the end
+        andi.w  #$fff0,d0
+        movea.l d0,a0
+.line:  cpushl  dc,(a0)
+        lea     16(a0),a0
+        cmpa.l  d6,a0
+        blo.s   .line
+        rte
+.all:   cpusha  dc
+        rte
+        machine 68020
+
+;------------------------------------------------------------------------------
+BltBpp:
+;------------------------------------------------------------------------------
+;  d7 RGBFormat -> d6.l bytes per pixel, 0 for the formats the engine skips
+        moveq   #0,d6
+        cmpi.l  #16,d7
+        bhs.s   .x
+        move.b  .tab(pc,d7.l),d6
+.x:     rts
+.tab:   dc.b    0,1,3,3,2,2,4,4,4,4,2,2,2,2,0,0
         endc
 
 

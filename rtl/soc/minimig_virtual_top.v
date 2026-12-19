@@ -594,6 +594,52 @@ rtg_sprite myspr
     .rgb(spr_rgb)
 );
 
+// R11 write combining (findings/rtg-review/r11-write-combining.md): CPU writes
+// to SDRAM banks 1-3 (Zorro II RAM, the SDRAM Zorro III board = RTG memory)
+// go to the SDRAM as 16-byte lines.  0 = the controller as before (board A/B).
+localparam WCOMB = 1;
+
+// The RTG blitter (R8, findings/rtg-review/r8-blitter.md): fill and copy in
+// the video memory, through sdram_ctrl's bl_* port (rtg_blit_sdram.v maps
+// it onto the SDRAM Zorro III board, with the same RTG_STRIPE).  Needs WCOMB.
+// 0 = not built: akiko's window then reads 0, and the driver stays software.
+localparam BLIT = 1;
+wire         rtg_blt_we;    // akiko.vhd: blitter registers, $B801C0-$B801DF
+wire [15:0]  rtg_blt_q;
+wire         bl_rd_req, bl_rd_ack, bl_rd_valid, bl_wr_req, bl_wr_ack;
+wire         bl_fence, bl_fence_ok, bl_wr_idle;
+wire [23:4]  blt_rd_ofs, blt_wr_ofs;
+wire [25:4]  bl_rd_adr, bl_wr_adr;
+wire [15:0]  bl_rd_dat, blt_wr_be, bl_wr_dqm;
+wire [127:0] bl_wr_dat;
+generate
+if (BLIT != 0 && WCOMB != 0 && havertg) begin : g_blit
+    rtg_blit myblit (
+        .clk(CLK_114), .reset_n(tg68_rst_114),
+        .reg_we(rtg_blt_we), .a(tg68_host_addr[4:1]), .d(tg68_host_d),
+        .busy(), .status(rtg_blt_q),
+        .rd_req(bl_rd_req), .rd_adr(blt_rd_ofs), .rd_ack(bl_rd_ack),
+        .rd_valid(bl_rd_valid), .rd_dat(bl_rd_dat),
+        .wr_req(bl_wr_req), .wr_adr(blt_wr_ofs), .wr_dat(bl_wr_dat), .wr_be(blt_wr_be),
+        .wr_ack(bl_wr_ack),
+        .fence(bl_fence), .fence_ok(bl_fence_ok), .wr_idle(bl_wr_idle)
+    );
+    rtg_blit_sdram #(.STRIPE(RTG_STRIPE)) myblit_sdram (
+        .rd_ofs(blt_rd_ofs), .wr_ofs(blt_wr_ofs), .wr_be(blt_wr_be),
+        .rd_adr(bl_rd_adr), .wr_adr(bl_wr_adr), .wr_dqm(bl_wr_dqm)
+    );
+end else begin : g_noblit
+    assign rtg_blt_q = 16'd0;
+    assign bl_rd_req = 1'b0;
+    assign bl_wr_req = 1'b0;
+    assign bl_fence  = 1'b0;
+    assign bl_rd_adr = 22'd0;
+    assign bl_wr_adr = 22'd0;
+    assign bl_wr_dat = 128'd0;
+    assign bl_wr_dqm = 16'hFFFF;
+end
+endgenerate
+
 always @ (posedge CLK_114) begin
     red_reg   <= #1 rtg_ena && !rtg_blank_d2 ? spr_on ? spr_rgb[23:16] : rtg_clut ? rtg_clut_r : rtg_r : red;
     green_reg <= #1 rtg_ena && !rtg_blank_d2 ? spr_on ? spr_rgb[15:8]  : rtg_clut ? rtg_clut_g : rtg_g : green;
@@ -729,6 +775,7 @@ assign tg68_host_addr = 8'd0;
 assign tg68_host_d    = 16'd0;
 assign tg68_host_wr   = 1'b0;
 assign rtg_spr_we     = 2'b00;
+assign rtg_blt_we     = 1'b0;
 `else
 
 TG68K #(
@@ -856,6 +903,8 @@ TG68K #(
     .rtg_clut_g(rtg_clut_g),
     .rtg_clut_b(rtg_clut_b),
     .rtg_spr_we(rtg_spr_we),
+    .rtg_blt_we(rtg_blt_we),
+    .rtg_blt_q(rtg_blt_q),
     .audio_buf(aud_addr[15]),
     .audio_ena(aud_ena_cpu),
     .audio_int(aud_int),
@@ -886,13 +935,9 @@ wire           hostreq;
 wire           hostack;
 wire           hostce;
 
-// R11 write combining (findings/rtg-review/r11-write-combining.md): CPU writes
-// to SDRAM banks 1-3 (Zorro II RAM, the SDRAM Zorro III board = RTG memory)
-// go to the SDRAM as 16-byte lines.  0 = the controller as before (board A/B).
-localparam WCOMB = 1;
 
 //sdram sdram (
-sdram_ctrl #(.WCOMB(WCOMB)) sdram (
+sdram_ctrl #(.WCOMB(WCOMB), .BLIT(BLIT != 0 && WCOMB != 0 && havertg)) sdram (
     .cache_rst    (tg68_rst_114     ),
     .cache_inhibit(cache_inhibit    ),
     .cacheline_clr(cacheline_clr    ),
@@ -931,6 +976,21 @@ sdram_ctrl #(.WCOMB(WCOMB)) sdram (
     .cpu_rdat     (tg68_ram_rdat    ),
     .cpu_ack      (tg68_ram_ack     ),
     .cpu_hit      (tg68_ram_hit     ),
+
+    // R8 blitter
+    .bl_rd_req    (bl_rd_req        ),
+    .bl_rd_adr    (bl_rd_adr        ),
+    .bl_rd_ack    (bl_rd_ack        ),
+    .bl_rd_valid  (bl_rd_valid      ),
+    .bl_rd_dat    (bl_rd_dat        ),
+    .bl_wr_req    (bl_wr_req        ),
+    .bl_wr_adr    (bl_wr_adr        ),
+    .bl_wr_dat    (bl_wr_dat        ),
+    .bl_wr_dqm    (bl_wr_dqm        ),
+    .bl_wr_ack    (bl_wr_ack        ),
+    .bl_fence     (bl_fence         ),
+    .bl_fence_ok  (bl_fence_ok      ),
+    .bl_wr_idle   (bl_wr_idle       ),
 
     // Amiga chip ram
     //  .cpu_dma      (tg68_cdma        ),

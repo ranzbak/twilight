@@ -245,6 +245,9 @@ add_src $R/rtl/soc/ap040_ram_seq.vhd
 # The RTG mouse sprite minimig_virtual_top instantiates (R7); project_1.xpr
 # predates it.
 add_src $R/rtl/rtg/rtg_sprite.v
+# The RTG blitter (R8) and its SDRAM adapter.
+add_src $R/rtl/rtg/rtg_blit.v
+add_src $R/rtl/rtg/rtg_blit_sdram.v
 # The XADC die-temperature reader, for the Chipset OSD menu's first line.
 add_src $R/rtl/soc/fpga_temp.v
 # frame_freq.v became frame_freq.sv (HDMI chain clean-up, 2026-10-26);

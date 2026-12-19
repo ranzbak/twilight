@@ -45,6 +45,21 @@
 //   +lat     one isolated longword at a time; each must be in the SDRAM within
 //            LAT_BOUND clocks (the combining timeout); reports the worst
 //   +notmo   (with -DMUT_NOTMO) see run.sh: the mutation leg
+//
+// R8 (the blitter, BLIT define, default 1; findings/rtg-review/r8-blitter.md):
+// the real rtl/rtg/rtg_blit.v + rtg_blit_sdram.v on sdram_ctrl's bl_* port,
+// programmed through its register port as akiko does.  Its targets are
+// outside the scanned frame buffer (the scan-out's pixel check stays), in
+// the same two banks.  With +nocpu:
+//   +bfill   fills: a 2560-byte-wide rectangle (throughput), then unaligned
+//            ones in 8, 16 and 32 bits
+//   +bcopy   copies: a 2560-byte-wide rectangle (throughput), then unaligned
+//            and overlapping ones (scroll up, down, left, right), invert
+//   +ccopy   the CPU baseline for copy: per 16-byte line four longword reads
+//            (the first misses) and four longword writes, through the frame
+//            buffer's mapping
+// Every byte of each rectangle, and 16 bytes either side of every row, is
+// checked against a model of the copy (memmove semantics) after it is done.
 // In write mode every longword the CPU wrote must read back EXACTLY (not just
 // "old or new") once the CPU has been idle for LAT_BOUND clocks.
 
@@ -59,6 +74,9 @@ module rtg_vram_tb;
 localparam integer STRIPE = `STRIPE;
 `ifndef WCOMB
 `define WCOMB 1
+`endif
+`ifndef BLIT
+`define BLIT 1
 `endif
 // +lat: an isolated write reaches the SDRAM within this many clocks of its
 // acknowledge: with WCOMB, 32 clocks of combining timeout plus the wait for a
@@ -152,7 +170,28 @@ reg          rdreq = 1'b0;
 reg  [25:0]  fb_base;
 reg          noscan = 1'b0;
 
-sdram_ctrl #(.WCOMB(`WCOMB)) sdc (
+// the blitter (R8)
+reg          bl_we = 1'b0;
+reg  [4:1]   bl_a = 4'd0;
+reg  [15:0]  bl_d = 16'd0;
+wire         bl_busy;
+wire         bl_rd_req, bl_rd_ack, bl_rd_valid, bl_wr_req, bl_wr_ack, bl_fence, bl_fence_ok, bl_wr_idle;
+wire [23:4]  blt_rd_ofs, blt_wr_ofs;
+wire [25:4]  bl_rd_adr, bl_wr_adr;
+wire [15:0]  bl_rd_dat, blt_wr_be, bl_wr_dqm;
+wire [127:0] bl_wr_dat;
+rtg_blit blt (
+  .clk(clk), .reset_n(reset_in), .reg_we(bl_we), .a(bl_a), .d(bl_d), .busy(bl_busy), .status(),
+  .rd_req(bl_rd_req), .rd_adr(blt_rd_ofs), .rd_ack(bl_rd_ack), .rd_valid(bl_rd_valid), .rd_dat(bl_rd_dat),
+  .wr_req(bl_wr_req), .wr_adr(blt_wr_ofs), .wr_dat(bl_wr_dat), .wr_be(blt_wr_be), .wr_ack(bl_wr_ack),
+  .fence(bl_fence), .fence_ok(bl_fence_ok), .wr_idle(bl_wr_idle)
+);
+rtg_blit_sdram #(.STRIPE(STRIPE)) blt_sd (
+  .rd_ofs(blt_rd_ofs), .wr_ofs(blt_wr_ofs), .wr_be(blt_wr_be),
+  .rd_adr(bl_rd_adr), .wr_adr(bl_wr_adr), .wr_dqm(bl_wr_dqm)
+);
+
+sdram_ctrl #(.WCOMB(`WCOMB), .BLIT(`BLIT)) sdc (
   .sysclk(clk), .clk7_en(clk7_en), .reset_in(reset_in), .cache_rst(reset_in),
   .cache_inhibit(1'b0), .cacheline_clr(1'b0), .cpu_cache_ctrl(4'b0011), .reset_out(reset_out),
   .snoop_stb_out(), .snoop_addr_out(),
@@ -166,7 +205,11 @@ sdram_ctrl #(.WCOMB(`WCOMB)) sdc (
   .audAddr(23'd0), .audce(1'b0), .audfill(), .audRd(),
   .cpu_req(cpu_req), .cpu_we(cpu_we), .cpu_ir(1'b0), .cpu_wadr(cpu_wadr),
   .cpu_bs(cpu_bs), .cpu_wdat(cpu_wdat), .cpu_rdat(cpu_rdat),
-  .enaWRreg(), .ena7RDreg(), .ena7WRreg(), .cpu_ack(cpu_ack), .cpu_hit()
+  .enaWRreg(), .ena7RDreg(), .ena7WRreg(), .cpu_ack(cpu_ack), .cpu_hit(),
+  .bl_rd_req(bl_rd_req), .bl_rd_adr(bl_rd_adr), .bl_rd_ack(bl_rd_ack), .bl_rd_valid(bl_rd_valid),
+  .bl_rd_dat(bl_rd_dat), .bl_wr_req(bl_wr_req), .bl_wr_adr(bl_wr_adr), .bl_wr_dat(bl_wr_dat),
+  .bl_wr_dqm(bl_wr_dqm), .bl_wr_ack(bl_wr_ack), .bl_fence(bl_fence), .bl_fence_ok(bl_fence_ok),
+  .bl_wr_idle(bl_wr_idle)
 );
 
 // minimig_virtual_top.v: enable = rtg_ena, reset_n = !vblank_out & rtg_ena,
@@ -320,6 +363,146 @@ task cpu_unit(input we_, input [23:0] o);
   end
 endtask
 
+// ---------------------------------------------------------------- the blitter
+// board-1 byte, through the CPU's mapping (the blitter's adapter maps the same)
+function [7:0] bd_rb(input [23:0] o);
+  reg [15:0] w;
+  begin
+    w = bd_read(cpu_map({o[23:1], 1'b0}));
+    bd_rb = o[0] ? w[7:0] : w[15:8];
+  end
+endfunction
+task bd_wb(input [23:0] o, input [7:0] v);
+  reg [15:0] w;
+  begin
+    w = bd_read(cpu_map({o[23:1], 1'b0}));
+    if (o[0]) w[7:0] = v; else w[15:8] = v;
+    bd_write(cpu_map({o[23:1], 1'b0}), w);
+  end
+endtask
+task bl_reg(input [3:0] a, input [15:0] v);
+  begin
+    @(posedge clk); bl_a = a; bl_d = v; bl_we = 1'b1;
+    repeat (3) @(posedge clk); bl_we = 1'b0;
+    repeat (2) @(posedge clk);
+  end
+endtask
+integer n_blit_err = 0, n_blits = 0;
+real    bl_mb_fill = 0.0, bl_mb_copy = 0.0, bl_mb_ccopy = 0.0;
+// the expected bytes: the model is built before the blit from the SDRAM
+reg [7:0] exp_mem [0:24'h1FFFFF];   // the targets are in +100000..+1FFFFF
+// One blit, checked.  op: 0 fill, 1 copy, 5 copy inverted.  dst/src: the
+// first row (top-down); the model decides bottom-up like the driver.
+// Returns the MB/s of the blit (bytes of the rectangle / its time).
+task blit(input integer op, input [23:0] dst, input [23:0] src, input integer w, input integer h,
+          input integer dstr, input integer sstr, input [31:0] pat, output real mbs);
+  integer r, c, t0, t1, e0;
+  reg [23:0] d0, s0;
+  reg up;
+  begin
+    // the model: every destination byte from the source as it was (memmove)
+    for (r = 0; r < h; r = r + 1)
+      for (c = -16; c < w + 16; c = c + 1)
+        exp_mem[(dst + r * dstr + c) & 24'h1FFFFF] = bd_rb(dst + r * dstr + c);
+    for (r = 0; r < h; r = r + 1)
+      for (c = 0; c < w; c = c + 1)
+        if (op == 0) exp_mem[(dst + r * dstr + c) & 24'h1FFFFF] = pat >> (8 * (3 - ((dst + r * dstr + c) & 3)));
+        else exp_mem[(dst + r * dstr + c) & 24'h1FFFFF] = bd_rb(src + r * sstr + c) ^ (op == 5 ? 8'hFF : 8'h00);
+    up = op != 0 && dst > src;
+    d0 = up ? dst + (h - 1) * dstr : dst;
+    s0 = up ? src + (h - 1) * sstr : src;
+    bl_reg(4'h0, d0[23:16]); bl_reg(4'h1, d0[15:0]);
+    bl_reg(4'h2, s0[23:16]); bl_reg(4'h3, s0[15:0]);
+    bl_reg(4'h4, dstr);      bl_reg(4'h5, sstr);
+    bl_reg(4'h6, w);         bl_reg(4'h7, h);
+    bl_reg(4'h8, pat[31:16]); bl_reg(4'h9, pat[15:0]);
+    t0 = $time / 8815;
+    bl_reg(4'hA, op | (up ? 2 : 0));
+    while (bl_busy !== 1'b0 || t0 + 8 > $time / 8815) @(posedge clk);
+    t1 = $time / 8815;
+    mbs = (1.0 * w * h) / ((t1 - t0) * 8.815e-3);
+    e0 = n_blit_err;
+    for (r = 0; r < h; r = r + 1)
+      for (c = -16; c < w + 16; c = c + 1)
+        if (bd_rb(dst + r * dstr + c) !== exp_mem[(dst + r * dstr + c) & 24'h1FFFFF]) begin
+          n_blit_err = n_blit_err + 1;
+          if (n_blit_err <= 10)
+            $display("FAIL blit %0d row %0d byte %0d (board +%06h) = %02h, expect %02h",
+                     n_blits, r, c, dst + r * dstr + c, bd_rb(dst + r * dstr + c), exp_mem[(dst + r * dstr + c) & 24'h1FFFFF]);
+        end
+    $display("RTG_VRAM blit %0d: %0s dst +%06h src +%06h %0d x %0d bytes, strides %0d/%0d: %0.2f MB/s, %0d wrong",
+             n_blits, op == 0 ? "fill" : op == 5 ? "invert" : "copy", dst, src, w, h, dstr, sstr, mbs, n_blit_err - e0);
+    n_blits = n_blits + 1;
+  end
+endtask
+// a region with a known pattern (any byte value), for copies
+task bl_preload(input [23:0] o, input integer n);
+  integer k;
+  for (k = 0; k < n; k = k + 2) bd_write(cpu_map(o + k), (o + k) * 16'h3B1D ^ 16'h5A00);
+endtask
+// CPU copy baseline: per line, four longword reads then four longword writes
+task cpu_copy(input [23:0] dst, input [23:0] src, input integer n, output real mbs);
+  integer k, j, t0;
+  reg [31:0] v [0:3];
+  reg [25:0] p;
+  begin
+    t0 = $time / 8815;
+    for (k = 0; k < n; k = k + 16) begin
+      for (j = 0; j < 4; j = j + 1) begin
+        p = cpu_map(src + k + 4 * j);
+        // #1: driven like a registered master (zero-delay races the port check)
+        @(posedge clk); #1 cpu_wadr = p[25:1]; cpu_we = 1'b0; cpu_bs = 4'b1111;
+        @(posedge clk); #1 cpu_req = 1'b1;
+        @(posedge clk); while (cpu_ack !== 1'b1) @(posedge clk);
+        v[j] = cpu_rdat; cpu_req = 1'b0;
+      end
+      for (j = 0; j < 4; j = j + 1) begin
+        p = cpu_map(dst + k + 4 * j);
+        @(posedge clk); #1 cpu_wadr = p[25:1]; cpu_we = 1'b1; cpu_bs = 4'b1111; cpu_wdat = v[j];
+        @(posedge clk); #1 cpu_req = 1'b1;
+        @(posedge clk); while (cpu_ack !== 1'b1) @(posedge clk);
+        cpu_req = 1'b0; cpu_we = 1'b0;
+      end
+    end
+    mbs = n / (($time / 8815 - t0) * 8.815e-3);
+    repeat (LAT_BOUND) @(posedge clk);
+    for (k = 0; k < n; k = k + 1)
+      if (bd_rb(dst + k) !== bd_rb(src + k)) begin
+        n_blit_err = n_blit_err + 1;
+        if (n_blit_err <= 10) $display("FAIL cpu copy byte %0d", k);
+      end
+    $display("RTG_VRAM CPU copy %0d bytes: %0.2f MB/s", n, mbs);
+  end
+endtask
+integer bmode;   // 0 none, 1 fill, 2 copy, 3 CPU copy
+real    mbs;
+task blit_legs;
+  begin
+    if (bmode == 1) begin
+      blit(0, 24'h100000, 0, 2560, 48, 2560, 0, 32'h1234ABCD, bl_mb_fill);   // throughput: 48 rows of 1280 16-bit pixels
+      blit(0, 24'h140003, 0, 77, 5, 2560, 0, 32'h5A5A5A5A, mbs);             // 8 bit, odd start and end
+      blit(0, 24'h150006, 0, 202, 7, 1000, 0, 32'hF00FF00F, mbs);            // 16 bit, unaligned edges, stride 1000
+      blit(0, 24'h160004, 0, 40, 9, 5120, 0, 32'h11223344, mbs);             // 32 bit
+      blit(0, 24'h170000, 0, 16, 3, 16, 0, 32'h99999999, mbs);               // one line a row, rows adjacent
+      blit(0, 24'h17100F, 0, 1, 1, 16, 0, 32'h77777777, mbs);                // one byte
+    end else if (bmode == 2) begin
+      bl_preload(24'h100000, 2560 * 50);
+      blit(1, 24'h180000, 24'h100000, 2560, 48, 2560, 2560, 0, bl_mb_copy);  // throughput, aligned
+      blit(1, 24'h1C0007, 24'h100003, 1203, 9, 2560, 2560, 0, mbs);          // unaligned both sides, shift 4
+      blit(1, 24'h1C8002, 24'h10100B, 333, 6, 1000, 1800, 0, mbs);           // odd shift, other strides
+      blit(1, 24'h100000, 24'h100000 + 2560, 2560, 20, 2560, 2560, 0, mbs);   // scroll up one row
+      blit(1, 24'h100000 + 3 * 2560 + 2, 24'h100000 + 2, 500, 20, 2560, 2560, 0, mbs);   // scroll down three rows
+      blit(1, 24'h108005, 24'h108000, 1500, 4, 2560, 2560, 0, mbs);          // right by 5, same rows
+      blit(1, 24'h109000, 24'h109009, 1500, 4, 2560, 2560, 0, mbs);          // left by 9, same rows
+      blit(1, 24'h1D0000, 24'h100000, 4080, 2, 4096, 4096, 0, mbs);          // the widest copy
+      blit(5, 24'h10A001, 24'h10A001, 300, 5, 2560, 2560, 0, mbs);           // invert in place
+    end else if (bmode == 3) begin
+      bl_preload(24'h100000, 2560 * 48);
+      cpu_copy(24'h180000, 24'h100000, 2560 * 48, bl_mb_ccopy);
+    end
+  end
+endtask
+
 integer i, err_bd, err_ex = 0, cpu_start, lat_mode, lat, lat_max = 0, n_lat = 0, err_lat = 0;
 reg [25:0] lp;
 real    rounds, rounds_act, us;
@@ -336,6 +519,8 @@ initial begin
   z2_mode = $test$plusargs("z2");
   noscan  = $test$plusargs("noscan");
   lat_mode = $test$plusargs("lat");
+  bmode = $test$plusargs("bfill") ? 1 : $test$plusargs("bcopy") ? 2 : $test$plusargs("ccopy") ? 3 : 0;
+  if (bmode != 0) begin cpu_on = 1'b0; frames = 1 << 30; end   // the blits end the run
   fbbytes = vact * (act / cpw) * 2;
   fb_base = {2'b01, 24'd0} + fbofs;
   $display("RTG_VRAM WCOMB=%0d target=%0s scan-out=%0s%0s", `WCOMB, z2_mode ? "Zorro II RAM (bank 1)" : "framebuffer",
@@ -347,6 +532,11 @@ initial begin
   repeat (20) @(posedge clk);
   reset_in = 1'b1;
   @(posedge reset_out);
+  if (bmode != 0) begin
+    wait (measuring);
+    blit_legs;
+    @(posedge clk) done <= 1'b1;
+  end
   cpu_ofs = fbbytes / 2;               // start mid-screen, away from the scan-out
   cpu_start = cpu_ofs;
   while (!done) begin
@@ -407,7 +597,11 @@ initial begin
              n_lat, lat_max, LAT_BOUND, err_lat);
   $display("RTG_VRAM data: %0d pixel errors, %0d CPU errors, %0d readback errors, %0d written words wrong",
            n_bad, n_bad_cpu, err_bd, err_ex);
-  if (n_under == 0 && n_bad == 0 && n_bad_cpu == 0 && err_bd == 0 && err_ex == 0 && err_lat == 0 && n_cyc > 0)
+  if (bmode != 0)
+    $display("RTG_VRAM blitter: %0d blits, %0d bytes wrong; fill %0.2f MB/s, copy %0.2f MB/s, CPU copy %0.2f MB/s",
+             n_blits, n_blit_err, bl_mb_fill, bl_mb_copy, bl_mb_ccopy);
+  if (n_under == 0 && n_bad == 0 && n_bad_cpu == 0 && err_bd == 0 && err_ex == 0 && err_lat == 0 && n_cyc > 0
+      && n_blit_err == 0)
     $display("RTG_VRAM TB: PASS");
   else
     $display("RTG_VRAM TB: FAIL");
