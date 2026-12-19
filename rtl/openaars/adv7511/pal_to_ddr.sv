@@ -159,6 +159,7 @@ module pal_to_ddr #(
   logic        w_m_stb;
   logic        w_m_lstart;
   logic [7:0]  w_m_vphase;
+  logic [15:0] w_m_lw0, w_m_lw1;
   logic        w_vsync;
   logic        w_frame_end;
   logic [7:0]  w_crt_r, w_crt_g, w_crt_b;
@@ -199,7 +200,6 @@ module pal_to_ddr #(
   reg  [1:0] r_ctl_scan  = 2'd0;
   reg  [1:0] r_ctl_mask  = 2'd0;
   reg  [1:0] r_ctl_bloom = 2'd0;
-  reg        r_ctl_hz60  = 1'b0;
   reg  [1:0] r_ctl_kern  = 2'd0;   // the vertical kernel: sharp, area, beam dim, beam black
   reg        r_ctl_area  = 1'b0;   // Scaling area (else sharp)
   always @(posedge clk_148) begin
@@ -209,7 +209,6 @@ module pal_to_ddr #(
                    (w_crt_scan == 2'd3) ? 2'd3 : 2'd2;
     r_ctl_mask  <= r_crt_ok ? r_crt_cfg[7:6] : 2'd0;
     r_ctl_bloom <= r_crt_ok ? r_crt_cfg[9:8] : 2'd0;
-    r_ctl_hz60  <= ~r_50hz;
   end
 
   wire [23:0] w_crt_rgb;
@@ -226,13 +225,14 @@ module pal_to_ddr #(
     .i_nxt(w_m_nxt),
     .i_w0(w_m_w0),
     .i_w2(w_m_w2),
-    .i_hz60(r_ctl_hz60),
     .i_hblur(2'd0),
     .i_mask(r_ctl_mask),
     .i_bloom(r_ctl_bloom),
     .i_lut(r_ctl_scan),       // the LUT page that goes with the beam profile
     .i_kern(r_ctl_kern),
     .i_vphase(w_m_vphase),    // static per HD line
+    .i_lw0(w_m_lw0),
+    .i_lw1(w_m_lw1),
     .o_rgb(w_crt_rgb)
   );
   assign {w_crt_b, w_crt_g, w_crt_r} = w_crt_rgb;
@@ -261,17 +261,9 @@ module pal_to_ddr #(
   // The upsampler (pal_to_hd_upsample.sv).  XP: its X origin per path,
   // calibrated by scaler_run.sh's rtg720 (50 Hz) and rtg720c (60 Hz), RTG
   // 1:1 pixel-exact; it holds crt_post's latency and the generator's window.
-  // RTG_VB: the restart's move (input lines) that keeps the ring's lag >= 2
-  // at the picture's first row in the 720-line modes (1504 x 754 at 50 Hz,
-  // 2496 x 757 at 60 Hz, vsync 12 lines after the picture: Picasso96
-  // vertical sync position 12); the sequencer (S3) replaces it.
-  localparam signed [7:0] RTG_VB50 = -8'sd6;
-  localparam signed [7:0] RTG_VB60 = -8'sd9;
   pal_to_hd_upsample #(
     .XP50(198),
-    .XP60(196),
-    .RTG_VB50(RTG_VB50),
-    .RTG_VB60(RTG_VB60)
+    .XP60(196)
   ) myupsample (
     .clk_in(clk_114),
     .clk_out(clk_148),
@@ -299,7 +291,9 @@ module pal_to_ddr #(
     .o_w2(w_m_w2),
     .o_pix_stb(w_m_stb),
     .o_line_start(w_m_lstart),
-    .o_vphase(w_m_vphase)
+    .o_vphase(w_m_vphase),
+    .o_lw0(w_m_lw0),
+    .o_lw1(w_m_lw1)
   );
 
   // the generator's active window: the pin DE (adv_ddr), osd_text's position;

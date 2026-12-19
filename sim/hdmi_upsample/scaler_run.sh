@@ -48,6 +48,44 @@
 #              the measured W x H).  wrrtgvs: 1280x720 with vsync inside
 #              the active lines (+rtgvbp=-10): W 1280 measured every frame,
 #              the count not saturating (plan A2)
+#   rtgn*      RTG through the sequencer (native-scaler-plan.md S3): the
+#              cols pattern (nat_model.py pattern rtgWxH) as the RTG picture,
+#              HD frame 8 = nat_model.py's (its RTG geometry is nat_seq.py,
+#              the sequencer bit for bit) within +-1 code, nat_check.py
+#              (a)..(d) (square pixels, centred, filling the height), the
+#              ring (lag 2..D-1: the stride's D = 64 / 32 / 16 lines) and
+#              no vsync fault.  Paul's P96 modes (FrameSize / Position /
+#              SyncSize, 2026-12-18): rtg640 / rtg640a 640x480 at 28.36 MHz
+#              (4 clk_114 a pixel), 1096 x 519, Sharp / Area: 960x720 at x
+#              160; rtg720x480 720x480 1128 x 504 (square: 1080x720);
+#              rtg800 / rtg800a 800x600 at 37.81 MHz (3 clk_114), 1206 x
+#              629; and rtg640v 640x480 in 1081 x 525 (the lag drifts 23 of
+#              D 32 lines); rtg768 / rtg768a 1024x768 at 60 Hz, 1173 x 806
+#              (960x720, d 1.067: Area's box over 1 line, renormalised);
+#              rtg320 320x256 in 1000 x 284 of 8 clk_114 (D 64); rtgclamp
+#              640x480 in 946 x 600: 720 (q - d) outside the band, d clamped
+#              to q - 26/720 (an 839x629 picture, centred, never torn);
+#              rtgbp13 / 17 / 25: rtg640 with the back porch 13 / 17 / 25
+#              lines: the same picture (the first line on row 0), no RTG_VB
+#   rtgvsin    1280x720 with vsync inside the active lines (+rtgvbp=-10): W
+#              1280 measured every frame, the count not saturating (plan A2;
+#              S2's wrrtgvs); the line the restart falls in is the next
+#              frame's line -1; the sequencer moves the restart up (L 16) so
+#              all 715 lines land in a frame: H 715 from writer frame 6 on
+#   rtgsw      a mode switch 640x480 -> 1280x720 (field 8) -> 640x480 (field
+#              16, i_rtg stays 1): per switch at most 3 HD frames of another
+#              length (the source field the switch cuts, the restart at the
+#              new length's first negedge, the one jump to the new move,
+#              Paul's Q6), black frames until the geometry holds, then steady
+#              (scl_check.py switch); HD frame 26 = the model's 640x480
+#   sw720 sw720b   Workbench (PAL) -> RTG 1280x720, Paul's exact mode (V5
+#              board 2026-12-18: 16-bit 1504 x 754 at 56.72 MHz, hsync 22,
+#              active from 224, vsync 4 lines 16 after the picture; sw720b
+#              his 8-bit timing, vsync 5 lines 15 after): the switch check
+#              as rtgsw but at most 2 (no cut field), then 1:1 (rtg_check.py)
+#              and the ring
+#   seqcons    nat_seq.py consistency: the sequencer's formulas on the
+#              chipset's inputs give its RATIO_VB50/60 and RATIO_YB50/60
 #   unitlin    crt_post alone (tb_crt_post_unit): its linear path (vertical
 #              and horizontal blend) = the bit-exact model (scl_check.py lin)
 #   tables     the linear-light tables: decode -> MAC -> encode for every
@@ -61,6 +99,7 @@
 #              source column / line, (b) every one there, (c) monotonic at
 #              the right positions, (d) centred.  Pictures in $B/nat_*.png
 #
+# Renamed in S3: wrrtgvs -> rtgvsin.
 # Retired in S2 (plan S2): ring* (the line-rate ring), ratrows, lr*, lin_*
 # (the line-rate picture they compare against is gone; nat* compare the RTL
 # with the model instead), natold* (became nat*), rtg768 (an RTG mode not
@@ -91,14 +130,44 @@ for k in nat50s:chip50:1000 nat50a:chip50:2000 nat60s:chip60:1000 nat60a:chip60:
 	n=""; [ $md = chip60 ] && n="+ntsc "
 	ARGS[$l]="$n+frame=build/nat_$md.hex +cfg=$c +first=8 +frames=1 +out=$B/$l"
 done
-for k in rtg720:+rtg720 rtg1024:"+rtg720 +rtgw=1024" rtg720c:+rtg720c wrrtgvs:"+rtg720 +rtgvbp=-10"; do
+for k in rtg720:+rtg720 rtg1024:"+rtg720 +rtgw=1024" rtg720c:+rtg720c rtgvsin:"+rtg720 +rtgvbp=-10"; do
 	ARGS[${k%%:*}]="${k#*:} +first=8 +frames=2 +out=$B/${k%%:*}"
 done
+# the sequencer's RTG legs: leg -> "model mode, kernel, ring lag max (D - 1), bench timing"
+R640="+rtgw=640 +rtgh=480 +rtght=1096 +rtgvt=519 +rtgcpp=4 +rtghs=272 +rtgha0=408 +rtgvs=5 +rtgfp=20"
+declare -A NRTG=(
+	[rtg640]="rtg640x480 sharp 31 $R640"
+	[rtg640a]="rtg640x480 area 31 $R640"
+	[rtg640v]="rtg640x480 sharp 31 +rtgw=640 +rtgh=480 +rtght=1081 +rtgvt=525 +rtgcpp=4 +rtghs=272 +rtgha0=408 +rtgvs=5 +rtgfp=20"
+	[rtg720x480]="rtg720x480 sharp 31 +rtgw=720 +rtgh=480 +rtght=1128 +rtgvt=504 +rtgcpp=4 +rtghs=272 +rtgha0=368 +rtgvs=5 +rtgfp=12"
+	[rtg800]="rtg800x600 sharp 31 +rtgw=800 +rtgh=600 +rtght=1206 +rtgvt=629 +rtgcpp=3 +rtghs=192 +rtgha0=342 +rtgvs=5 +rtgfp=15"
+	[rtg800a]="rtg800x600 area 31 +rtgw=800 +rtgh=600 +rtght=1206 +rtgvt=629 +rtgcpp=3 +rtghs=192 +rtgha0=342 +rtgvs=5 +rtgfp=15"
+	[rtg768]="rtg1024x768 sharp 31 +rtgw=1024 +rtgh=768 +rtght=1173 +rtgvt=806 +rtgcpp=2 +rtghs=40 +rtgha0=100 +rtgvs=5 +rtgfp=3"
+	[rtg768a]="rtg1024x768 area 31 +rtgw=1024 +rtgh=768 +rtght=1173 +rtgvt=806 +rtgcpp=2 +rtghs=40 +rtgha0=100 +rtgvs=5 +rtgfp=3"
+	[rtg320]="rtg320x256 sharp 63 +rtgw=320 +rtgh=256 +rtght=1000 +rtgvt=284 +rtgcpp=8 +rtghs=64 +rtgha0=164 +rtgvs=5 +rtgfp=3"
+	[rtgclamp]="rtg640x480_t3784 sharp 31 +rtgw=640 +rtgh=480 +rtght=946 +rtgvt=600 +rtgcpp=4 +rtghs=100 +rtgha0=200 +rtgvs=5 +rtgfp=40"
+	[rtgbp13]="rtg640x480 sharp 31 $R640 +rtgvbp=13"
+	[rtgbp17]="rtg640x480 sharp 31 $R640 +rtgvbp=17"
+	[rtgbp25]="rtg640x480 sharp 31 $R640 +rtgvbp=25"
+)
+for l in "${!NRTG[@]}"; do
+	read md k hi t <<< "${NRTG[$l]}"
+	c=""; [ $k = area ] && c="+cfg=2000 "
+	ARGS[$l]="+rtg720 $t +rtgimg=build/nat_${md%_t*}.hex $c+first=8 +frames=1 +out=$B/$l"
+done
+ARGS[rtgsw]="+rtg720 $R640 +rtgimg=build/nat_rtg640x480.hex +rtgsw=8 +first=26 +frames=1 +out=$B/rtgsw"
+ARGS[sw720]="+swrtg=6 +rtghs=22 +rtgha0=224 +rtgvs=4 +rtgfp=16 +first=12 +frames=2 +out=$B/sw720"
+ARGS[sw720b]="+swrtg=6 +rtghs=22 +rtgha0=224 +rtgvs=5 +rtgfp=15 +first=12 +frames=2 +out=$B/sw720b"
 ALL="rat50 rat60 ratarea50 ratlace50 ratlace60 ratf60 ratvp50 ratvm50 ratvp60 ratvm60"
-ALL="$ALL nat50s nat50a nat60s nat60a rtg720 rtg1024 rtg720c wrrtgvs tables unitlin natmodel"
+ALL="$ALL nat50s nat50a nat60s nat60a rtg720 rtg1024 rtg720c rtgvsin"
+ALL="$ALL rtg640 rtg640a rtg640v rtg720x480 rtg800 rtg800a rtg768 rtg768a rtg320 rtgclamp rtgbp13 rtgbp17 rtgbp25"
+ALL="$ALL rtgsw sw720 sw720b seqcons tables unitlin natmodel"
 legs=("$@"); [ ${#legs[@]} -eq 0 ] && legs=($ALL)
 [ -f build/nat_chip50.hex ] || python3 nat_model.py pattern chip50 build/nat_chip50.hex
 [ -f build/nat_chip60.hex ] || python3 nat_model.py pattern chip60 build/nat_chip60.hex
+for md in rtg640x480 rtg720x480 rtg800x600 rtg1024x768 rtg320x256; do
+	[ -f build/nat_$md.hex ] || python3 nat_model.py pattern $md build/nat_$md.hex
+done
 for l in "${legs[@]}"; do [ -n "${ARGS[$l]}" ] && echo "$l ${ARGS[$l]}"; done | \
 	xargs -P ${SCALER_JOBS:-2} -L 1 bash -c 'l=$0; build/tb_crt_frame/Vtb "$@" > '"$B"'/$l.log 2>&1 || echo "$l: simulation failed"'
 fail=0
@@ -110,11 +179,38 @@ for l in "${legs[@]}"; do
 		first=$(echo "${ARGS[$l]}" | sed 's/.*+first=\([0-9]*\).*/\1/')
 		m=$(python3 scl_check.py ring $B/$l.log $first 3 4 notime) && pass "$l: $m" || bad "$l: $m"
 		;;
-	rtg*|wrrtgvs)
+	rtgsw|sw720*)
+		mx=2; [ $l = rtgsw ] && mx=3
+		m=$(python3 scl_check.py switch $B/$l.log $mx) && pass "$l: $(echo "$m" | tr '\n' ' ')" || bad "$l: $(echo "$m" | tr '\n' ' ')"
+		if [ $l = rtgsw ]; then
+			m=$(python3 nat_model.py compare rtg640x480 sharp cols $B/${l}_26.hex) && pass "$l: frame 26 $m" || bad "$l: frame 26 $m"
+			m=$(python3 scl_check.py ring $B/$l.log 21 2 31) && pass "$l: ring $m" || bad "$l: ring $m"
+		else
+			m=$(python3 rtg_check.py 1280 0 1 $B/$l 12 13) && pass "$l: $m" || bad "$l: $m"
+			m=$(python3 scl_check.py ring $B/$l.log 10 2 15) && pass "$l: ring $m" || bad "$l: ring $m"
+			m=$(grep '^wr check:' $B/$l.log); [[ $m =~ ^wr\ check:\ [1-9][0-9]*\ writes,\ 0\ bad$ ]] && pass "$l: $m" || bad "$l: $m"
+		fi
+		m=$(grep '^vsync check' $B/$l.log); [[ $m =~ \ 0\ faults$ ]] && pass "$l: $m" || bad "$l: $m"
+		;;
+	seqcons)
+		m=$(python3 nat_seq.py consistency | tr '\n' ' ') && pass "$l: $m" || bad "$l: $m"
+		;;
+	rtg*)
+		if [ -n "${NRTG[$l]}" ]; then
+			read md k hi t <<< "${NRTG[$l]}"
+			m=$(python3 nat_model.py compare $md $k cols $B/${l}_8.hex) && pass "$l: $m" || bad "$l: $m"
+			m=$(python3 nat_check.py $md $k $B/${l}_8.hex) && pass "$l: nat_check $(echo "$m" | tail -1 | sed 's/^ *//')" \
+				|| bad "$l: nat_check $m"
+			m=$(python3 scl_check.py ring $B/$l.log 8 2 $hi) && pass "$l: ring $m" || bad "$l: ring $m"
+			grep -q '^vsync FAIL' $B/$l.log && bad "$l: $(grep -c '^vsync FAIL' $B/$l.log) vsync faults"
+			python3 -c "import nat_check as C, sys; from PIL import Image; Image.fromarray(C.load(sys.argv[1])).save(sys.argv[2])" \
+				$B/${l}_8.hex $B/$l.png
+			continue
+		fi
 		w=1280; dx=0; hi=15
 		[ $l = rtg1024 ] && { w=1024; hi=31; }
 		[ $l = rtg720c ] && dx=clut
-		if [ $l != wrrtgvs ]; then
+		if [ $l != rtgvsin ]; then
 			m=$(python3 rtg_check.py $w $dx 1 $B/$l 8 9) && pass "$l: $m" || bad "$l: $m"
 			m=$(python3 scl_check.py ring $B/$l.log 8 2 $hi) && pass "$l: ring $m" || bad "$l: ring $m"
 			[ "$(grep -cE '^rtg path (8|9): rtg$' $B/$l.log)" = 2 ] && pass "$l: frames 8, 9 on the rtg path" \
@@ -122,11 +218,12 @@ for l in "${legs[@]}"; do
 		fi
 		# the writer: every coded pixel once, in order; W x H measured every frame from the third on
 		m=$(grep '^wr check:' $B/$l.log); [[ $m =~ ^wr\ check:\ [1-9][0-9]*\ writes,\ 0\ bad$ ]] && pass "$l: $m" || bad "$l: $m"
-		# (wrrtgvs: W only -- its source has 715 lines, rt_y 5..719, and the
-		# restart inside the picture cuts one: the geometry of such a mode is S3's)
-		h=" H 720"; [ $l = wrrtgvs ] && h=""
-		m=$(grep '^wr frame:' $B/$l.log | tail -n +3 | sort | uniq -c | tr -s ' ' | tr '\n' ';')
-		[ "$(grep '^wr frame:' $B/$l.log | tail -n +3 | grep -vc "W $w top .*$h stride")" = 0 ] && pass "$l: $m" || bad "$l: writer frames: $m"
+		# (rtgvsin: its source has 715 lines, rt_y 5..719; S2 lost the line the
+		# restart fell in (H 714), the S3 move (top 16) keeps it: H 715 once settled)
+		h=" H 720"; n=3; [ $l = rtgvsin ] && { h=" H 715"; n=6; }
+		[ $l = rtgvsin ] && { m=$(python3 scl_check.py ring $B/$l.log 8 2 $hi) && pass "$l: ring $m" || bad "$l: ring $m"; }
+		m=$(grep '^wr frame:' $B/$l.log | tail -n +$n | sort | uniq -c | tr -s ' ' | tr '\n' ';')
+		[ "$(grep '^wr frame:' $B/$l.log | tail -n +$n | grep -vc "W $w top .*$h stride")" = 0 ] && pass "$l: $m" || bad "$l: writer frames: $m"
 		# the vsync check at the pins (tb_crt_frame.v): one 5-line pulse per HD frame
 		grep -q '^vsync FAIL' $B/$l.log && bad "$l: $(grep -c '^vsync FAIL' $B/$l.log) vsync faults, first: $(grep -m1 '^vsync FAIL' $B/$l.log)"
 		;;

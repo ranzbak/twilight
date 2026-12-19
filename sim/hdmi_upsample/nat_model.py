@@ -84,6 +84,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, 'scaler'))
 import scl_mkroms as R
+import nat_seq as S
 
 WONE, OW, OH = R.WONE, 1280, 720
 K = {'sharp': 0.5, 'area': 1.0}
@@ -102,11 +103,19 @@ def mode(name):
                  yb=20, pb=8)                # today's y and crt_swrom.mem phase
         m['c0'] = m['x0'] + F(m['npx'] * m['px'], 2) - F(1279, 2) * m['dx']
         return m
-    W, H = {'rtg640': (640, 480), 'rtg800': (800, 600)}[name]
-    d = max(F(W, 1280), F(H, 720))
-    return dict(chip=False, W=W, H=H, dx=d, dy=d, c0=F(W, 2) - F(1279, 2) * d,
-                yc0=F(H, 2) - F(719, 2) * d, px=1, x0=0, npx=W, res=(1,), top=0, pich=H,
-                lines=(0, H), centre=(640, 360), yb=24, pb=16)
+    # RTG: rtgWxH (rtg640 / rtg800: 640x480 / 800x600), optionally _tT: the
+    # source line's clk_114 (the genlock band; without, the square fit)
+    name, _, t = {'rtg640': 'rtg640x480', 'rtg800': 'rtg800x600'}.get(name, name).partition('_t')
+    W, H = (int(v) for v in name[3:].split('x'))
+    g = S.rtg(W, H, 0, int(t) if t else None, 0)
+    d = F(g['d'], S.Q)
+    c0q = ((W >> 1) << 24) - ((1279 * g['d']) >> 1)
+    # the sequencer's integers (the RTL's, bit for bit): dq, c0q, y0q (row
+    # 0's y - 1/2), the gains
+    return dict(chip=False, W=W, H=H, dx=d, dy=d, c0=F(c0q, S.Q), yc0=F(g['ypic'], S.Q) + F(1, 2),
+                dq=g['d'], c0q=c0q, y0q=g['ypic'], g={'sharp': g['gs'], 'area': g['ga']},
+                px=1, x0=0, npx=W, res=(1,), top=0, pich=H, lines=(0, H),
+                centre=(640, 360), yb=24, pb=16)
 
 
 def hd_x(m, s):
@@ -170,10 +179,10 @@ def q24(x):
 
 def hweights(m, kern):
     """per HD column: i0 and the Q15 weights of taps i0, i0+1, i0+2"""
-    dxq = q24(m['dx'])
+    dxq = m.get('dq', q24(m['dx']))
     bq = dxq >> 1 if kern == 'sharp' else dxq
-    g = int(round(2 ** 40 / bq))                     # G = 1/b, Q16
-    lo = q24(m['c0']) + np.arange(OW, dtype=np.int64) * dxq - (bq >> 1)
+    g = S.gain(bq)                                   # G = 1/b, Q16
+    lo = m.get('c0q', q24(m['c0'])) + np.arange(OW, dtype=np.int64) * dxq - (bq >> 1)
     i0 = lo >> 24
     w = lambda ov: (ov * g + (1 << 24)) >> 25        # Q24 x Q16 -> Q15, rounded
     w0 = np.minimum(WONE, w(((i0 + 1) << 24) - lo))
@@ -183,7 +192,10 @@ def hweights(m, kern):
 
 def vweights(m, kern, phase, exact=False):
     """scl_mkroms.weights / qweights for kernels 0/1 at the mode's dy and
-    phase bits (exact: floats)"""
+    phase bits (exact: floats); RTG: the RTL's run-time weights at the
+    sequencer's Gy (scl_mkroms.rtl_vweights)"""
+    if 'g' in m and not exact:
+        return R.rtl_vweights(2 * phase + 1, m['g'][kern])
     d0 = (phase + 0.5) / (1 << m['pb'])
     w = K[kern] * float(m['dy'])
     w1 = max(0.0, min(d0 + w / 2, 1.5) - max(d0 - w / 2, 0.5)) / w
@@ -196,7 +208,10 @@ def vweights(m, kern, phase, exact=False):
 def rows(m):
     """per HD row: the line a and the phase"""
     yb = m['yb']
-    y = int(round((m['yc0'] - F(1, 2)) * (1 << yb))) + np.arange(OH, dtype=np.int64) * int(round(m['dy'] * (1 << yb)))
+    if 'y0q' in m:
+        y = m['y0q'] + np.arange(OH, dtype=np.int64) * m['dq']
+    else:
+        y = int(round((m['yc0'] - F(1, 2)) * (1 << yb))) + np.arange(OH, dtype=np.int64) * int(round(m['dy'] * (1 << yb)))
     return y >> yb, (y >> (yb - m['pb'])) & ((1 << m['pb']) - 1)
 
 
@@ -248,7 +263,7 @@ def selftest():
     for name in ('chip50', 'rtg640', 'rtg800'):
         m = mode(name)
         g = hd_x(m, m['x0'] + m['npx'] * m['px'] / 2), hd_y(m, m['top'] + m['pich'] / 2)
-        ok &= abs(g[0] - m['centre'][0]) < 1e-9 and abs(g[1] - m['centre'][1]) < 1e-9
+        ok &= abs(g[0] - m['centre'][0]) < 1e-4 and abs(g[1] - m['centre'][1]) < 1e-4   # RTG: d in Q24
         src = source(m, 'desktop' if not m['chip'] else os.path.join(HERE, 'build/scaler_pal.hex'))
         x0, x1 = (0, OW) if m['chip'] else (int(hd_x(m, 0)) + 2, int(hd_x(m, m['W'])) - 2)
         y0, y1 = (0, OH) if m['chip'] else (int(hd_y(m, 0)) + 2, int(hd_y(m, m['H'])) - 2)

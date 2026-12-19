@@ -58,6 +58,10 @@
 //                line-major; nat_model.py pattern writes them) in place of
 //                the coded pixel below
 //   +hoffrtg=N +voffrtg=N   the RTG picture's Video Pos pair (default 0)
+//   +swrtg=N     the PAL picture until input field N, then the RTG source
+//                and i_rtg_enable (Workbench -> RTG)
+//   +rtgsw=N     an RTG mode switch: at field N to 1280x720 (+rtg720's
+//                timing, the coded pixel), at N + 8 back to the +rtg* mode
 //   +hoff=N +voff=N   the OSD Video Pos offsets of the new path (8 bit,
 //                signed, -128..127; default 0, the reference path keeps 0)
 //   +voff2=N +vofframe=F +voffline=L   change VPOS to voff2 during HD frame
@@ -310,8 +314,29 @@ integer swrtg = -1;
 initial if (!$value$plusargs("swrtg=%d", swrtg)) swrtg = -1;
 // +rtg is a prefix match, so +rtghs=... sets it too: off until the switch
 initial #1 if (swrtg >= 0) rtg = 0;
+// +rtgsw=N: an RTG mode switch at field N to the 1280x720 default (+rtg720's
+// timing, the coded pixel) and back to the +rtg* mode at field N + 8
+integer rtgsw = -1, sw_n = 0;
+integer sw_s [0:10];   // the +rtg* mode's timing, kept for the way back
+initial if (!$value$plusargs("rtgsw=%d", rtgsw)) rtgsw = -1;
+initial #2 begin
+	sw_s[0] = rt_ht; sw_s[1] = rt_vt; sw_s[2] = rt_w; sw_s[3] = rt_va; sw_s[4] = rt_vbp; sw_s[5] = rt_cpp;
+	sw_s[6] = RT_HS; sw_s[7] = RT_HA0; sw_s[8] = RT_VS; sw_s[9] = RT_FP; sw_s[10] = rt_useimg;
+end
 always @(posedge clk_114) begin
-	if (swrtg >= 0 && !rtgsrc && field_no == swrtg) begin
+	if (rtgsw >= 0 && sw_n < 2 && field_no == rtgsw + 8 * sw_n) begin
+		if (sw_n == 0) begin
+			rt_ht = 1504; rt_vt = 754; rt_w = 1280; rt_va = 720; rt_cpp = 2;
+			RT_HS = 64; RT_HA0 = 128; RT_VS = 5; RT_FP = 12; rt_vbp = 17; rt_useimg = 0;
+		end else begin
+			rt_ht = sw_s[0]; rt_vt = sw_s[1]; rt_w = sw_s[2]; rt_va = sw_s[3]; rt_vbp = sw_s[4]; rt_cpp = sw_s[5];
+			RT_HS = sw_s[6]; RT_HA0 = sw_s[7]; RT_VS = sw_s[8]; RT_FP = sw_s[9]; rt_useimg = sw_s[10];
+		end
+		rt_c <= 0;
+		rt_v <= 0;
+		$display("rtgsw: RTG mode %0d x %0d at field %0d, %0t", rt_w, rt_va, field_no, $time);
+		sw_n = sw_n + 1;
+	end else if (swrtg >= 0 && !rtgsrc && field_no == swrtg) begin
 		rtgsrc <= 1'b1;
 		rtg    <= 1'b1;
 		rt_c   <= 0;
@@ -601,7 +626,7 @@ always @(posedge clk_148) begin
 		if (dump) begin
 			if (fdp == 0) begin $sformat(fname, "%0s_phase.txt", out); fdp = $fopen(fname, "w"); end
 			$fwrite(fdp, "%0d %0d %0d %0d %0d %0d %0d %0d %0d\n", fno_n, hdl, 0, 0,
-			        dut.w_m_vphase, 1, $signed(dut.myupsample.r_yl), rg_vc[dut.myupsample.r_bcur[13:8]],
+			        dut.w_m_vphase, 1, $signed(dut.myupsample.r_yl) >>> 4, rg_vc[dut.myupsample.r_bcur[13:8]],
 			        rg_vc[dut.myupsample.r_bnxt[13:8]]);
 		end
 		// the RTG source: the path this HD frame shows it on (mid-frame)
@@ -628,11 +653,12 @@ wire vp_real = dut.myupsample.w_vp_realf;
 wire vp_virt = dut.myupsample.r_vp_fire;
 always @(posedge clk_114)
 	if ($test$plusargs("vpdebug") && (vp_real || vp_virt))
-		$display("vp %0s restart at input line %0d hpos %0d: cnt %0d cyc %0d n1 %0d n2 %0d p0 %0d p1 %0d tgt %0d ph %0d since %0d s %0d dbl %0d",
+		$display("vp %0s restart at input line %0d hpos %0d: cnt %0d cyc %0d n1 %0d n2 %0d p0 %0d p1 %0d tgt %0d ph %0d since %0d s %0d dbl %0d lb %0d jump %0d seenl %0d sval %0d",
 		         vp_real ? "real" : "virtual", vcnt, hpos, dut.myupsample.r_vp_cnt, dut.myupsample.r_vp_cyc,
 		         dut.myupsample.r_vp_n1, dut.myupsample.r_vp_n2, dut.myupsample.r_vp_p0,
 		         dut.myupsample.r_vp_p1, dut.myupsample.r_vp_tgt, dut.myupsample.r_vp_ph,
-		         dut.myupsample.r_vp_since, $signed(dut.myupsample.r_vp_s), dut.myupsample.r_vp_dbl);
+		         dut.myupsample.r_vp_since, $signed(dut.myupsample.r_vp_s), dut.myupsample.r_vp_dbl,
+		         $signed(dut.myupsample.r_vp_lb), dut.myupsample.r_vp_jump, dut.myupsample.r_vp_seenl, dut.myupsample.r_sval);
 // the VPOS-change legs
 reg voff_changed = 0;
 always @(posedge clk_148)
@@ -740,7 +766,7 @@ always @(posedge clk_148) begin
 		rg_cs = dut.myupsample.r_bcur[13:8];
 		rg_ns = dut.myupsample.r_bnxt[13:8];
 		rg_cl = rg_line[rg_cs]; rg_nl = rg_line[rg_ns];
-		rg_a  = $signed(dut.myupsample.r_yl[31:20]);
+		rg_a  = $signed(dut.myupsample.r_yl[35:24]);
 		rg_lc = rg_a + (dut.myupsample.r_rtg_o ? dut.myupsample.r_top_o : 0);
 		rg_act = 1'b0;
 		rg_cnt = dut.myupsample.r_rowc;

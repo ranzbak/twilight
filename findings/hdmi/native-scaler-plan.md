@@ -440,6 +440,85 @@ Machine-load rules for every stage:
   - rtgsw: 640x480 -> 1280x720 -> 640x480 at frame N; at most 1 bad frame
     per switch, then exact. The restart jumps at once (Q6): no glide.
 
+#### S3 as done (2026-12-19)
+- **Sequencer** (pal_to_hd_upsample.sv "The sequencer", clk_114): at each
+  write restart it takes the frame that ended (W, H, top, T, the restart's
+  place P0 in its line) and gives d, G (Sharp / Area), V (Sharp / Area), y
+  of HD line 0, TOP and the restart move L. One restoring divider (48 steps,
+  six divisions, ~330 clk_in) and one constant multiplier; every product and
+  sum registered. sim/hdmi_upsample/nat_seq.py rtg() is the definition, bit
+  for bit; nat_model.py's RTG modes take their integers from it.
+- **Reader**: RTG x and y from the sequencer, taken at HD line 8 (the r_rtg_w
+  pattern); black until the geometry holds (r_sval: a whole RTG frame
+  measured and the restart at its move), so one to three black frames at a
+  mode change. y in Q24 (36 bits) for both paths; the chipset loads its
+  constants into the same registers and is bit-identical to S2. HD lines
+  0..7 after a restart (blanking: rows start at VT_TOP 15) show no row.
+- **Run-time vertical weights**: kernels 0/1 (Sharp / Area) w1 = clamp((e Gy
+  + 2^17) >> 18 + 16384, 0..32768) from the phase (the chipset: its 8-bit
+  bucket and exact Gy, = SWROM bit for bit, checked by scl_mkroms.py check;
+  RTG: 16 bits). crt_post's SWROM keeps only the beams: 512 x 36.
+- **Restart (VPOS)**: RTG adds L to the restart, its own VPOS moves y, not
+  the restart. Q6 jump: a change of the geometry move (RATIO_VB, L), a mode
+  change and power-up arm r_vp_jump; the next restart with the fields
+  measured ignores the window rules (only "under N/2 is ignored" stays). An
+  RTG mode switch keeps i_rtg = 1: once two fields are measured, a field
+  more than VP_M lines off the last one (w_vp_nchg) restarts at its negedge
+  (move 0, a virtual restart so clk_out gets it by r_vp_tgl) and counts as
+  the first field seen, so the first move used comes from a whole field of
+  the new mode. Without it (found by rtgsw) the cut field's N drove the
+  watchdog (11-line HD frames for ~70 frames) and the sequencer's move from
+  a frame spanning the switch swung for ~20 frames.
+- **Deleted**: RTG_VB50/60 and RATIO_STEP*/YB*/VB* as module parameters
+  (chipset localparams now); pal_to_ddr's r_ctl_hz60; crt_post's i_hz60;
+  1536 of SWROM's 2048 entries; the RTG constant-geometry x0/DXR path.
+- **Anomalies from S2.** "wr check: 1 bad" (rtg720 family, word 0d72 data 0):
+  the chipset's sample count of the line in which RTG switched on was
+  flushed as an RTG word at that line's end; the restart now clears the
+  count (0 bad everywhere). wrrtgvs "H 714 of 715": the line the restart
+  fell in is the next frame's line -1; the sequencer's move (L 16) puts the
+  restart before the picture, H 715 (the leg is now rtgvsin and expects it
+  from writer frame 6).
+- **Deviations.**
+  - q = QHD / T (time-based, T measured in clk_in at the hsync), not N / 750.
+  - TPH = K / T is not used: RTG's y has no p-term (p = 1 - P0 / T enters L
+    only); RATIO_TPH stays for the chipset.
+  - The band is q -+ (D - 6) / 720, not (D - 4) / 720 (lag 2 at both ends
+    and two lines for the drift inside one frame); d is also clamped to
+    0.25 .. 2.
+  - Centring on floor(W / 2), floor(H / 2), so odd sizes sit half a sample
+    left / up.
+  - Area at d > 1 renormalised by the clamp in the w1 formula (no table).
+  - NTSC: RATIO_VB60 -13 and RATIO_YB60 -1.7608 (were -14 / -2.7608): what
+    the sequencer gives on the chipset (seqcons); the same lines and phase
+    buckets, so the same pictures, ring lag 2..12 (was 3..13). PAL
+    unchanged (-14 / -1.7279).
+  - LAGC (the reader's fixed lag, 0.35 line) calibrated in the bench:
+    formula vs measured lag at rtg720 row 0 2.378 / 2.385.
+  - RTG moves need two fields (predicted from n1 / p0, never interlaced);
+    RTG has no 31 kHz rules (r_vp_dbl 0 for RTG).
+  - The chipset start-up is one jump too: HD frame 3 of ~784 lines instead
+    of S2's glide 762 / 762 / 7xx.
+  - CX (the chipset's horizontal centre: sample 1156 of the line, 4 per
+    lowres pixel, at HD x 639.5) is one named constant awaiting a board
+    calibration (the V5 board shows PAL Workbench ~45 HD px left of the
+    bench); C050 / C060 are expressed through it (values unchanged).
+- **Legs** (scaler_run.sh): rtg640 / rtg640a / rtg640v, rtg720x480 (Paul's
+  square timing), rtg800 / rtg800a, rtg768 / rtg768a, rtg320, rtgclamp,
+  rtgbp13/17/25, rtgvsin (was wrrtgvs), rtgsw (640x480 -> 1280x720 ->
+  640x480, i_rtg held: per switch the cut source field, the restart at the
+  new length, one jump; up to 3 odd HD frames allowed, measured 2 and 3:
+  750 / 755 and 750 / 747 / 762, 2..3 black frames), sw720 / sw720b (Paul's
+  exact 720p mode 16-bit / 8-bit from Workbench: 2 odd frames 707 / 752,
+  black 2, 0 vsync faults), seqcons.
+- **Re-baselined**: scaler_run.sh rtgvsin expects H 715 (was 714);
+  crt_run.sh rtg / rtg0 use +rtg720 (the PAL picture with i_rtg, S2's
+  source, has no RTG geometry and stays black); the reader shows no row on
+  HD lines 0..7 after a restart (bench "wrongline" counted them). Every RTG leg: RTL = model (0 codes), nat_check, ring lag
+  in 2..D-1, vsync check.
+- PNGs: findings/hdmi/native-scaler-s3/ (desktop 640x480, 720x480 square,
+  800x600, and Paul's 720p after the switch).
+
 ### S4: one input rate on openaars
 - minimig.v:482-487: crt_any = 1 under MINIMIG_OPENAARS, so dblscan is always
   off and HDMI always gets 15 kHz, except the chipset's native 31 kHz modes.

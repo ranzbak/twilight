@@ -22,8 +22,9 @@
 #   gate31     every CRT item selected (mask, bloom, beam too) but 31 kHz
 #              input: the picture of bypass31 (pic hashes), the beam filter
 #              never on
-#   rtg        RTG on (+rtg: the Amiga picture, 312-line frames; the 1280 x
-#              720 RTG modes are scaler_run.sh's): every CRT item
+#   rtg        RTG on (+rtg720: the 1280 x 720 coded source; since S3 the
+#              sequencer shows RTG only from a real RTG source, the Amiga
+#              picture with i_rtg (+rtg, S2's leg) stays black): every CRT item
 #              selected (mask, bloom, beam too) and CRT off (+cfg=0), both
 #              with RTG on: frame 3 byte-identical, so the CRT effects stay
 #              gated off; the beam filter never on
@@ -129,6 +130,7 @@
 # Retired in S2 (native-scaler-plan.md): ripple (crt_wrom.mem, the
 # time-based weights, is gone; the vertical weights are crt_swrom.mem's,
 # scaler_run.sh tables / nat*), vposdbl (31 kHz has no geometry until S4).
+# Re-baselined in S3: rtg / rtg0 take +rtg720 (a real RTG source), not +rtg.
 #
 # The Lores/Hires Filter legs (dim_hv, bloom_hv, split, the unit's [1 6 1]/8
 # and [1 2 1]/4 steps) went with the filters on 2026-10-26
@@ -148,8 +150,8 @@ declare -A ARGS=(
 	[bypass31]="+dbl +frames=2"
 	[gate31]="+dbl +cfg=fff +frames=2"
 	[bypass60]="+force60 +frames=2"
-	[rtg]="+rtg +cfg=fff +out=$I/rtg"
-	[rtg0]="+rtg +cfg=0 +out=$I/rtg0"
+	[rtg]="+rtg720 +cfg=fff +out=$I/rtg"
+	[rtg0]="+rtg720 +cfg=0 +out=$I/rtg0"
 	[beamfx15]="+cfg=3ff"
 	[beamfx31]="+dbl +cfg=3ff"
 	[beamfx60]="+force60 +cfg=3ff"

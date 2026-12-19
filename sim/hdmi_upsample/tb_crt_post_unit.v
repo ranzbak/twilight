@@ -6,7 +6,9 @@
 // lines for scl_check.py lin -- per {hz60, kernel} K and phase P a block of
 // pixels with all taps C on the cur line and N on the next in every
 // channel, the output O once the pipeline holds the block, S: the three
-// channels equal (bit-exact model: scl_mkroms.py rtl_blend) -- and the
+// channels equal (bit-exact model: scl_mkroms.py rtl_blend; kernels 0 / 1
+// with i_lw0 / i_lw1 from pal_to_hd_upsample's formula at the chipset's
+// Gy, scl_mkroms.py rtl_vweights, the beams from SWROM) -- and the
 // horizontal blend: "hlin W0 W2 C0 C1 C2 O" (taps C0..C2, weights W0 / W2,
 // the vertical at weight 1.0; model: nat_model.py's horizontal step).
 `timescale 1ns/1ps
@@ -22,11 +24,17 @@ reg clk = 0; always #3.367 clk = ~clk;
 reg stb = 0, ls = 0; reg [71:0] cur = 0, nxt = 0; reg [15:0] w0 = 16'd32768, w2 = 0;
 reg [1:0] hblur = 0, mask = 0, lutp = 0, bloom = 0;
 reg [1:0] kern = 0; reg [7:0] vph = 0; reg hz60 = 0;
+// kernels 0 / 1: pal_to_hd_upsample's weights at the chipset's bucket centre
+// (wires, not always @*: they must hold at time 0, before any input changes)
+wire        [19:0] gy  = hz60 ? (kern[0] ? 20'd196608 : 20'd393216) : (kern[0] ? 20'd163840 : 20'd327680);
+wire signed [38:0] vm  = ($signed({1'b0, vph, 1'b1, 8'd0}) - 18'sd65536) * $signed({1'b0, gy});
+wire signed [21:0] vq  = 22'((vm + 39'sd131072) >>> 18) + 22'sd16384;
+wire        [15:0] lw1 = vq[21] ? 16'd0 : (vq > 22'sd32768) ? 16'd32768 : vq[15:0];
 wire [23:0] o;
 crt_post #(.HAS_MASK(1), .LUT_FILE(LUT), .BLOOM_FILE(BLM),
            .SDEC_FILE(SDEC), .SENC_FILE(SENC), .SWROM_FILE(SWROM)) dut (
 	.clk(clk), .i_stb(stb), .i_line_start(ls), .i_cur(cur), .i_nxt(nxt), .i_w0(w0), .i_w2(w2),
-	.i_hz60(hz60), .i_hblur(hblur), .i_mask(mask), .i_bloom(bloom), .i_lut(lutp),
+	.i_lw0(16'd32768 - lw1), .i_lw1(lw1), .i_hblur(hblur), .i_mask(mask), .i_bloom(bloom), .i_lut(lutp),
 	.i_kern(kern), .i_vphase(vph), .o_rgb(o));
 always @(posedge clk) stb <= ~stb;
 integer i, n, t, err = 0, k, gi, gw, c0, c1, c2;
@@ -86,7 +94,7 @@ initial begin
 	// more bloom, a dark grey is not touched
 	kern = 2; lutp = 2; gw = 1 << 20; gi = 0;
 	for (i = 0; i < 256; i = i + 1) begin
-		vph = i; repeat (3) @(posedge clk);
+		vph = i; repeat (4) @(posedge clk);
 		if (dut.lw0 + dut.lw1 < gw) begin gw = dut.lw0 + dut.lw1; gi = i; end
 	end
 	vph = gi;

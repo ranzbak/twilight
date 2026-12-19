@@ -10,9 +10,13 @@ crt_sdec.mem   256 x 18: 8-bit code -> linear light, L = round(LMAX (c/255)^2.4)
 crt_senc.mem  4096 x 8:  linear -> code.  Index idx(y) = y for y < 2048, else
                2032 + (y >> 7) (2048 + (y - 2048) / 128: buckets of 128 above
                2048); the entry is the code of the bucket's centre.
-crt_swrom.mem 2048 x 36: address {hz60, kernel[1:0], phase[7:0]}, entry
-               {wq[3:0], w1[15:0], w0[15:0]}, weights in LINEAR light,
-               32768 = 1.0.
+crt_swrom.mem  512 x 36: the beam kernels' table, address {kernel[0],
+               phase[7:0]} (kernels 2 / 3), entry {wq[3:0], w1[15:0],
+               w0[15:0]}, weights in LINEAR light, 32768 = 1.0.  Kernels
+               0 / 1 are computed per HD line in pal_to_hd_upsample.sv
+               (rtl_vweights below: the same entries bit for bit at 2.5x /
+               3x, native-scaler-plan.md S3); qweights() keeps all four
+               for the checks.
                phase = the HD line's centre below the centre of source line
                a (the "cur" line), in 1/256 line; the table holds the weights
                at the bucket centre d0 = (phase + 0.5) / 256.  hz60 0: 2.5x
@@ -100,6 +104,28 @@ def wq_of(q0, q1):
     return 0 if W < 128 else 15 if W >= 248 else (W & 127) >> 3
 
 
+def rtl_vweights(ph17, gy):
+    """pal_to_hd_upsample.sv's run-time kernel 0 / 1 weights: d0 Q17
+    (ph17 = 2 phase + 1 at 16 bits, the chipset's 8-bit bucket centre
+    (2 phase + 1) << 8), Gy = 1 / (k dy) Q16: w1 = (d0 - 1/2) Gy + 1/2 in
+    0..1, Q15"""
+    q1 = (((ph17 - 65536) * gy + (1 << 17)) >> 18) + 16384
+    q1 = min(max(q1, 0), WONE)
+    return WONE - q1, q1
+
+
+GY = {(0, 0): 5 << 16, (0, 1): 5 << 15, (1, 0): 6 << 16, (1, 1): 3 << 16}   # the chipset's Gy, Q16
+
+
+def check_vweights():
+    """the run-time weights = the table's kernels 0 / 1 at 2.5x / 3x, every phase"""
+    bad = [(h, k, p) for h in (0, 1) for k in (0, 1) for p in range(256)
+           if rtl_vweights(((2 * p + 1) << 8), GY[h, k]) != qweights(h, k, p)]
+    print('run-time vertical weights (kernels 0 / 1, 2.5x / 3x, 256 phases): %s' %
+          ('= the table bit for bit' if not bad else '%d differ, first %s' % (len(bad), bad[0])))
+    return not bad
+
+
 def rtl_blend(c0, c1, q0, q1):
     """bit-exact: crt_post's linear path for one channel (numpy arrays ok)"""
     y = (np.asarray(DEC)[c0] * q0 + np.asarray(DEC)[c1] * q1 + (WONE >> 1)) >> WSH
@@ -143,14 +169,15 @@ def check():
 
 if __name__ == '__main__':
     if sys.argv[1:2] == ['check']:
-        sys.exit(0 if check() else 1)
+        ok = check_vweights()
+        sys.exit(0 if check() and ok else 1)
     out = sys.argv[1] if len(sys.argv) > 1 else '.'
     with open(os.path.join(out, 'crt_sdec.mem'), 'w') as f:
         f.writelines('%05x\n' % v for v in DEC)
     with open(os.path.join(out, 'crt_senc.mem'), 'w') as f:
         f.writelines('%02x\n' % v for v in ENC)
     with open(os.path.join(out, 'crt_swrom.mem'), 'w') as f:
-        for a in range(2048):
-            hz60, kern, ph = a >> 10, (a >> 8) & 3, a & 255
-            q0, q1 = qweights(hz60, kern, ph)
+        for a in range(512):
+            kern, ph = 2 | (a >> 8), a & 255
+            q0, q1 = qweights(0, kern, ph)
             f.write('%09x\n' % ((wq_of(q0, q1) << 32) | (q1 << 16) | q0))

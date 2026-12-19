@@ -25,6 +25,15 @@ findings/hdmi/native-scaler-plan.md).
       the window fills the height (Paul 2026-12-18): row 0's centre lies in
       source line FIRST and row 719's in line LAST, and the picture
       HEX's lit rows are LIT0..LIT1 (the source's own blank lines only).
+  scl_check.py switch LOG MAXODD
+      a mode switch (tb_crt_frame +swrtg / +rtgsw, "swrtg:" / "rtgsw:"
+      lines): from the HD frame the switch falls in up to the next switch
+      (or the run's end), at most MAXODD frames of another length than the
+      segment's last (the switch's own and one jump, Paul's Q6: no glide),
+      all within its first four frames (the jump follows the first whole
+      frame measured), and every frame after them shows its 720 rows (ring
+      N: 720 lines; the frames before may be black while the sequencer
+      settles).  Prints per switch the frame lengths and the black frames.
   scl_check.py lin UNITLOG
       tb_crt_post_unit's "lin" lines (the linear-light blend, every kernel
       of both tables, 16 phases, 6 value pairs each): the output equals
@@ -101,6 +110,42 @@ def ring(log, frm, lo=2, hi=15, timed=True):
           % (rows[0][0], rows[-1][0], lines, lmin, lmax, lo, hi, fmin, fmax, rw, ow, wl, ratio, top))
     return ok
 
+def switch(log, maxodd):
+    frames, rows, marks = {}, {}, []
+    for l in open(log):
+        m = re.match(r'hd frame (\d+): (\d+) lines', l)
+        if m:
+            frames[int(m[1])] = int(m[2])
+        m = re.match(r'ring (\d+): (\d+) lines', l)
+        if m:
+            rows[int(m[1]) - 1] = int(m[2])   # "ring N" closes HD frame N - 1
+        if l.startswith(('swrtg:', 'rtgsw:')):
+            marks.append(max(frames) + 1 if frames else 0)
+    if not marks:
+        print('no switch in the log'); return False
+    ok = True
+    for i, f0 in enumerate(marks):
+        f1 = marks[i + 1] - 1 if i + 1 < len(marks) else max(frames)
+        seg = [f for f in range(f0, f1 + 1) if f in frames]
+        if len(seg) < 4:
+            print('switch at HD frame %d: only %d frames after it' % (f0, len(seg))); ok = False; continue
+        last = frames[seg[-1]]
+        odd = [f for f in seg if frames[f] != last]
+        nodd = len(odd)
+        early = not odd or odd[-1] <= seg[0] + 3
+        steady = [f for f in seg if f > (odd[-1] if odd else seg[0] - 1)]
+        # steady frames show the settled picture's rows (720; 640x480's row 0 sits
+        # at y -0.17, a blend with the black line above: 719)
+        rl = [rows[f] for f in steady if f in rows]
+        good = nodd <= maxodd and early and bool(rl) and rl[-1] >= 719 and all(r == rl[-1] for r in rl)
+        black = [f for f in seg if rows.get(f, -1) == 0]
+        ok &= good
+        print('switch at HD frame %d: frames %d..%d %s lines; %d of another length (allowed %d)%s; black frames %s; %s'
+              % (f0, seg[0], seg[-1], ' '.join(str(frames[f]) for f in seg), nodd, maxodd,
+                 '' if early else ' NOT within the first four', black or 'none', 'ok' if good else 'FAIL'))
+    return ok
+
+
 def lin(log):
     import scl_mkroms as R
     n = bad = 0
@@ -139,6 +184,8 @@ if __name__ == '__main__':
     if sys.argv[1] == 'window':
         a = sys.argv[2:]
         sys.exit(0 if window(a[0], a[1], *(int(x) for x in a[2:7])) else 1)
+    if sys.argv[1] == 'switch':
+        sys.exit(0 if switch(sys.argv[2], int(sys.argv[3])) else 1)
     if sys.argv[1] == 'ring':
         a = sys.argv[2:]
         ok = ring(a[0], int(a[1]), *(int(x) for x in a[2:4]), timed=(a[4:5] != ['notime']))

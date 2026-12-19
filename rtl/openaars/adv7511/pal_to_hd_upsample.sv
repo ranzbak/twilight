@@ -2,38 +2,24 @@
 // pal_to_hd_upsample: the line-buffer ring between the Amiga picture (clk_in,
 // clk_114, 15 / 31 kHz lines, or RTG) and the 720p raster (clk_out,
 // clk_148): the native-pixel scaler (findings/hdmi/native-scaler-plan.md,
-// stages S1 + S2; constant geometry until the sequencer, S3).
+// stages S1..S3).
 //
 // The write side stores the input's own samples, two to a ring word: the
 // chipset one per CLK_28 (4 clk_in, phase-locked to the hsync), RTG one per
 // pixel strobe; every input line advances the ring.  It measures each
 // frame's W (samples of the widest line), and RTG's first line and lines.
+// The sequencer turns RTG's measurements into the next frame's geometry
+// (square pixels filling the height, centred, inside the genlock band) and
+// the restart move that keeps the ring's lag 2..; the chipset has constants.
 // The read side steps a fractional source x per HD pixel (dx samples) and a
 // fractional source y per HD line (dy lines), and hands crt_post the three
 // samples around x on the two lines around y with the horizontal box
-// weights; crt_post blends them in linear light.  Both sides restart at the
-// input vsync, or at the virtual one VPOS moves; o_frame_end restarts the
-// HD raster with them.  Benches: sim/hdmi_upsample (scaler_run.sh,
-// crt_run.sh, run.sh; nat_model.py is the reference).
+// weights and the vertical ones; crt_post blends them in linear light.
+// Both sides restart at the input vsync, or at the virtual one VPOS (and
+// the geometry's move) sets; o_frame_end restarts the HD raster with them.
+// Benches: sim/hdmi_upsample (scaler_run.sh, crt_run.sh, run.sh;
+// nat_model.py / nat_seq.py are the reference).
 module pal_to_hd_upsample #(
-  // The chipset's vertical (findings/scaler/plan.md step 4): source lines
-  // per HD line and the y of HD line 0 (YB, see "Vertical stepping"), in
-  // 1/2^20 line, and the restart's move (VPOS units, input lines; negative =
-  // later).  YB and VB put the whole window, lines 24..311 (PAL) / 22..261
-  // (NTSC) with the overscan, on the 720 rows that DE shows (frame lines
-  // 15.., signal_generator PAL_VT_TOP), every line its full 2.5 / 3 rows:
-  // row 0's centre at source line 24.2 / 22.1667 (nat_model.py; Paul
-  // 2026-12-18).  YB is set inside the phase bucket nat_model.py's y falls
-  // in (scaler_run.sh nat*: the RTL = the model), the lag kept 2..15.
-  parameter [29:0] RATIO_STEP50 = 30'd419430,   // 2/5: 288 -> 720 (2.5x)
-  parameter [29:0] RATIO_STEP60 = 30'd349525,   // 1/3: 240 -> 720 (3x)
-  parameter signed [29:0] RATIO_YB50 = -30'sd1811793,   // -1.7279 lines
-  parameter signed [29:0] RATIO_YB60 = -30'sd2894938,   // -2.7608
-  parameter signed [7:0]  RATIO_VB50 = -8'sd14,
-  parameter signed [7:0]  RATIO_VB60 = -8'sd14,
-  // clk_out per input line, as 2^24 / T_line: T = 7264 clk_in (227 CCK,
-  // PAL and NTSC alike on this core) = 9509.3 clk_out
-  parameter [23:0] RATIO_TPH = 24'd1764,
   // The X origin: HD pixel ticks from the HD hsync's end to the one whose
   // read becomes the window's first pixel at the pins (crt_post's latency
   // and the generator's window in it; 60 Hz: adv_ddr's hsync).  Calibrated
@@ -48,13 +34,7 @@ module pal_to_hd_upsample #(
   // one clock later (akiko.vhd's CLUT register), 2 after its strobe: at the
   // tap of 1 the CLUT modes land one HD pixel right (the first column black,
   // the line's last pixel lost; scaler_run.sh rtg720c pins it)
-  parameter int unsigned RTG_STB_LAT = 1,
-  // RTG's restart move, in input lines (negative: later, the picture up),
-  // so the ring's lag stays 2.. at the picture's first row for the
-  // 720-line modes (vsync 12 lines after the last active line, Picasso96
-  // vert. sync position 12).  The sequencer (S3) computes it per frame.
-  parameter signed [7:0] RTG_VB50 = 8'sd0,
-  parameter signed [7:0] RTG_VB60 = 8'sd0
+  parameter int unsigned RTG_STB_LAT = 1
 )(
   // clocks
   input  logic        clk_in,        // the input picture (clk_114)
@@ -99,9 +79,41 @@ module pal_to_hd_upsample #(
   output logic        o_frame_end,   // restart the HD raster (signal_generator)
   output logic        o_pix_stb,     // o_cur .. o_w2 hold a new pixel this clock
   output logic        o_line_start,  // one clock at the start of each HD line
-  // the HD line's centre below the centre of line a, in 1/256 line
-  output logic [7:0]  o_vphase
+  // the HD line's centre below the centre of line a, in 1/256 line (the
+  // beam kernels' SWROM address)
+  output logic [7:0]  o_vphase,
+  // the HD line's vertical box weights of lines a and a + 1 (kernels 0 / 1,
+  // Q15, 32768 = 1.0; static per HD line)
+  output logic [15:0] o_lw0,
+  output logic [15:0] o_lw1
 );
+
+// The chipset's vertical (findings/scaler/plan.md step 4): source lines per
+// HD line and the y of HD line 0 (YB, see "Vertical stepping"), in 1/2^20
+// line, and the restart's move (VPOS units, input lines; negative = later).
+// YB and VB put the whole window, lines 24..311 (PAL) / 22..261 (NTSC) with
+// the overscan, on the 720 rows that DE shows (frame lines 15..,
+// signal_generator PAL_VT_TOP), every line its full 2.5 / 3 rows: row 0's
+// centre at source line 24.2 / 22.1667 (nat_model.py; Paul 2026-12-18).  YB
+// is set inside the phase bucket nat_model.py's y falls in (scaler_run.sh
+// nat*: the RTL = the model).  The sequencer's formulas give the same VB
+// and YB on the chipset's inputs (nat_seq.py consistency).  RTG takes all
+// of it from the sequencer.
+localparam logic [29:0] RATIO_STEP50 = 30'd419430;   // 2/5: 288 -> 720 (2.5x)
+localparam logic [29:0] RATIO_STEP60 = 30'd349525;   // 1/3: 240 -> 720 (3x)
+localparam logic signed [29:0] RATIO_YB50 = -30'sd1811793;   // -1.7279 lines
+localparam logic signed [29:0] RATIO_YB60 = -30'sd1846362;   // -1.7608
+localparam logic signed [7:0]  RATIO_VB50 = -8'sd14;
+// NTSC: -14 / YB -2.7608 until S3; the sequencer's rule (the lag's minimum
+// 2..3 lines) takes the restart a line earlier, YB a line on: the same
+// lines and phases, the lag 2..12 (was 3..13)
+localparam logic signed [7:0]  RATIO_VB60 = -8'sd13;
+// clk_out per input line, as 2^24 / T_line: T = 7264 clk_in (227 CCK, PAL
+// and NTSC alike on this core) = 9509.3 clk_out (the chipset's y only)
+localparam logic [23:0] RATIO_TPH = 24'd1764;
+// the chipset's vertical box gains Gy = 1 / (k dy), Q16 (sharp k 1/2, area 1)
+localparam logic [19:0] GY50S = 20'd327680, GY50A = 20'd163840;   // 5, 2.5
+localparam logic [19:0] GY60S = 20'd393216, GY60A = 20'd196608;   // 6, 3
 
 // ---------------------------------------------------------------------------
 // The ring (bram_tdp, 16k words of two 24-bit samples: 24 RAMB36, as the old
@@ -253,6 +265,10 @@ always_ff @(posedge clk_in) begin
     if (r_n != 12'hFFF) r_n <= r_n + 12'd1;
   end
   if (w_vp_wr_reset) begin
+    // the restart's line (-1, never shown) starts its count again: at a
+    // switch to RTG the chipset samples counted so far would be flushed as
+    // an RTG word at the line's end (S2's "wr check: 1 bad")
+    r_n      <= 12'd0;
     r_rtg_on <= i_rtg;
     r_ws     <= stride_of(r_lmax);
     r_wnext  <= 14'd4 << (8 + stride_of(r_lmax));
@@ -276,19 +292,27 @@ end
 // deferred there, none waits past N + M, and one under N / 2 is ignored (N:
 // the last field's lines, M = VP_M, 2M at 31 kHz); bigger moves glide M
 // lines a frame.  VPOS 0 is the real negedge (r_vp_real) unless the last
-// restart was virtual; the first three fields use it (nothing measured).
+// restart was virtual; the first three fields use it (nothing measured; RTG
+// two, its moves predicted from the last field, not interlaced).
 // Decisions are taken at input hsyncs, never near a vsync edge, so clk_out
 // sees a settled r_vp_real; other restarts toggle r_vp_tgl into clk_out.
+// A geometry move (the chipset's RATIO_VB, RTG's sequencer move) jumps
+// (Paul's Q6): when it changes, at a mode change and from power-up, the
+// next restart ignores the window rules (r_vp_jump; only one under N / 2
+// lines is still ignored), so the HD raster has one frame of another
+// length, not a glide.  VPOS changes still glide.
 // ---------------------------------------------------------------------------
 localparam signed [11:0] VP_M = 12'sd5;
 // the chipset adds its centring move to VPOS (RATIO_VB*)
 logic [7:0]  r_vp_bias  = 8'd0;
 always_ff @(posedge clk_in)
   r_vp_bias <= r_rtg_on ? 8'd0 : w_hz60_in ? RATIO_VB60 : RATIO_VB50;
-// RTG adds its move in input lines, after VPOS's 31 kHz doubling
+// RTG adds the sequencer's move in input lines (RTG's VPOS moves its y
+// instead, see the sequencer)
+logic [7:0]  r_sl       = 8'd0;     // the sequencer's move
 logic [7:0]  r_vp_lb    = 8'd0;
 always_ff @(posedge clk_in)
-  r_vp_lb <= !r_rtg_on ? 8'd0 : w_hz60_in ? RTG_VB60 : RTG_VB50;
+  r_vp_lb <= !r_rtg_on ? 8'd0 : r_sl;
 logic [7:0]  r_vp_s     = 8'd0;     // VPOS, taken at each input hsync
 logic [1:0]  r_vp_seen  = 2'd0;     // real vsync negedges seen (to 3)
 logic [1:0]  r_vp_seenl = 2'd0;     // ... taken at each input hsync
@@ -310,19 +334,22 @@ logic signed [11:0] r_vp_tgt = 12'sd0;  // target: input hsyncs since the negedg
 logic [12:0] r_vp_ph    = 13'd0;    // ... and clk_in after that hsync
 logic        r_vp_lvl   = 1'b0;     // at or past the target
 logic        r_vp_fire  = 1'b0;     // a restart other than the real negedge
+logic        r_vp_nf    = 1'b0;     // ... at an RTG field-length change's negedge (move 0)
 logic        r_vp_tgl   = 1'b0;     // toggles with r_vp_fire, to clk_out
 logic signed [11:0] r_vp_lo = 12'sd0, r_vp_hi = 12'sd0, r_vp_half = 12'sd0;
 
 logic signed [10:0] w_vp_su;   // the move in input lines
 logic               w_vp_zero, w_vp_free, w_vp_ok, w_vp_wd, w_vp_lvl, w_vp_x, w_vp_realf;
 logic signed [11:0] w_vp_g;
+logic               r_vp_jump = 1'b1;   // the next restart jumps (above)
+logic [15:0]        r_vp_gq   = 16'd0;  // the geometry moves, a clock ago
 assign w_vp_su    = (r_vp_dbl ? {{2{r_vp_s[7]}}, r_vp_s, 1'b0} : {{3{r_vp_s[7]}}, r_vp_s}) +
                     {{3{r_vp_lb[7]}}, r_vp_lb};
-assign w_vp_zero  = (w_vp_su == 11'sd0) || (r_vp_seenl != 2'd3);
+assign w_vp_zero  = (w_vp_su == 11'sd0) || (r_vp_seenl < (r_rtg_on ? 2'd2 : 2'd3));
 assign w_vp_free  = w_vp_zero && !r_vp_vlast;   // the real negedge, no rules
 assign w_vp_g     = {1'b0, r_vp_since};
-assign w_vp_ok    = w_vp_g >= r_vp_lo;                                          // late enough
-assign w_vp_wd    = (w_vp_g >= r_vp_hi) && (r_vp_seenl >= 2'd2) && !w_vp_free;  // waited too long
+assign w_vp_ok    = (w_vp_g >= r_vp_lo) || (r_vp_jump && w_vp_g >= r_vp_half);   // late enough
+assign w_vp_wd    = (w_vp_g >= r_vp_hi) && (r_vp_seenl >= 2'd2) && !w_vp_free && !r_vp_jump;  // waited too long
 assign w_vp_lvl   = ($signed({1'b0, r_vp_cnt}) > r_vp_tgt) ||
                     ($signed({1'b0, r_vp_cnt}) == r_vp_tgt && r_vp_cyc >= r_vp_ph);
 // this field's target: the real negedge (VPOS 0), or the virtual one
@@ -334,12 +361,29 @@ assign w_vp_wr_reset = w_vp_realf || r_vp_fire;
 // the window rules would still use the old field length (PAL -> RTG 720p:
 // 314-line HD frames, then a 9-line-a-frame glide, ~15 frames the monitor
 // drops), so the next fields restart at the real negedge, no rules, as at
-// power-up (r_vp_seen 0, r_vp_vlast 0), and VPOS / RTG_VB move from there.
+// power-up (r_vp_seen 0, r_vp_vlast 0), and VPOS / the geometry move from
+// there (one jump, r_vp_jump).  RTG has no 31 kHz rules (r_vp_dbl 0).
+// An RTG mode switch keeps i_rtg: there a field more than VP_M lines off the
+// last one (w_vp_nchg, at its negedge) is a mode change too: it restarts
+// there and counts as the first field seen.  Else the cut field's N drives
+// the watchdog (a restart every N + M lines) and the sequencer's first move
+// comes from a frame spanning the switch (two pictures, a move to the clamp,
+// then a slow swing).  RTG only: the chipset's
+// interlaced fields differ by one line and stay as in S2.
 logic r_vp_rtgd = 1'b0, r_vp_dbld = 1'b0;
 wire  w_vp_mchg = (i_rtg != r_vp_rtgd) || (r_vp_dbl != r_vp_dbld);
+wire  [10:0] w_vp_dn = (r_vp_cnt > r_vp_n1) ? r_vp_cnt - r_vp_n1 : r_vp_n1 - r_vp_cnt;
+wire  w_vp_nchg = r_pal_vneg_in && r_rtg_on && (r_vp_seen >= 2'd2) && (w_vp_dn > 11'(VP_M));   // n1 a whole field
 always_ff @(posedge clk_in) begin
   r_vp_rtgd <= i_rtg;
   r_vp_dbld <= r_vp_dbl;
+  // the jump: armed by a geometry move's change or a mode change, used by
+  // the first restart decided with the fields measured
+  r_vp_gq   <= {r_vp_bias, r_vp_lb};
+  if (w_vp_mchg || w_vp_nchg || r_vp_gq != {r_vp_bias, r_vp_lb})
+    r_vp_jump <= 1'b1;
+  else if (w_vp_wr_reset && r_vp_seenl >= (r_rtg_on ? 2'd2 : 2'd3))
+    r_vp_jump <= 1'b0;
 end
 
 // Measure: where the input is (hsyncs since the real negedge, clk_in since
@@ -359,6 +403,7 @@ always_ff @(posedge clk_in) begin
     if (r_vp_seen != 2'd3) r_vp_seen <= r_vp_seen + 2'd1;
   end
   if (w_vp_mchg) r_vp_seen <= 2'd0;
+  else if (w_vp_nchg) r_vp_seen <= 2'd1;   // it restarts here (Fire): the next frame is a whole field
 end
 
 // Decide: the decision inputs, taken at each input hsync; the window, the
@@ -366,10 +411,10 @@ end
 always_ff @(posedge clk_in) begin
   r_vp_hsd <= r_pal_hneg_in;
   if (r_pal_hneg_in) begin
-    r_vp_s     <= (i_rtg ? i_hd_voffset_rtg : i_hd_voffset) + r_vp_bias;
+    r_vp_s     <= (i_rtg ? 8'd0 : i_hd_voffset) + r_vp_bias;
     r_vp_seenl <= r_vp_seen;
     r_vp_n     <= r_vp_n1;
-    r_vp_dbl   <= (r_vp_n1 > 11'd400);
+    r_vp_dbl   <= (r_vp_n1 > 11'd400) && !i_rtg;   // RTG: no 31 kHz rules (its long fields are no mode change)
     r_vp_fline <= 1'b0;
     r_vp_since <= r_vp_fline ? 11'd0 : (r_vp_since != 11'h7FF) ? r_vp_since + 11'd1 : r_vp_since;
   end
@@ -381,13 +426,14 @@ always_ff @(posedge clk_in) begin
   if (r_vp_hsd)
     r_vp_real <= w_vp_free || (w_vp_zero && w_vp_ok && !w_vp_wd);
 
-  // the target
+  // the target (RTG, never interlaced: the next field is the last one's
+  // length, so a move needs two fields, not three)
   if (w_vp_su[10]) begin
     r_vp_tgt <= -$signed({w_vp_su[10], w_vp_su});
     r_vp_ph  <= r_vp_p0;
   end else begin
-    r_vp_tgt <= $signed({1'b0, r_vp_n2}) - $signed({w_vp_su[10], w_vp_su});
-    r_vp_ph  <= r_vp_p1;
+    r_vp_tgt <= $signed({1'b0, r_rtg_on ? r_vp_n1 : r_vp_n2}) - $signed({w_vp_su[10], w_vp_su});
+    r_vp_ph  <= r_rtg_on ? r_vp_p0 : r_vp_p1;
   end
   r_vp_lvl <= w_vp_lvl;
 
@@ -406,17 +452,206 @@ always_ff @(posedge clk_in) begin
       ((w_vp_x && !w_vp_zero && w_vp_ok) ||
        ((r_vp_pend && w_vp_ok || w_vp_wd) && r_vp_cyc >= r_vp_ph)))
     r_vp_fire <= 1'b1;
+  // an RTG field-length change restarts at its negedge (the window would
+  // ignore a cut field under N / 2: two HD frames without a restart); a
+  // virtual one, so clk_out gets it by r_vp_tgl
+  r_vp_nf <= w_vp_nchg && !w_vp_realf;
+  if (w_vp_nchg && !w_vp_realf)
+    r_vp_fire <= 1'b1;
   if (w_vp_x && !w_vp_ok && w_vp_g >= r_vp_half && !w_vp_free)
     r_vp_pend <= 1'b1;
   if (w_vp_realf || r_vp_fire) begin
     r_vp_pend  <= 1'b0;
     r_vp_vlast <= r_vp_fire;
   end
-  if (w_vp_mchg) begin
+  if (w_vp_mchg || w_vp_nchg) begin
     r_vp_pend  <= 1'b0;
     r_vp_vlast <= 1'b0;
   end
   if (r_vp_fire) r_vp_tgl <= ~r_vp_tgl;
+end
+
+// ---------------------------------------------------------------------------
+// The sequencer (native-scaler-plan.md 2.3; sim/hdmi_upsample/nat_seq.py
+// rtg() is the definition, bit for bit).  At each write-side restart it
+// takes the frame that ended -- W, H, its first line TOP (from that frame's
+// restart), the line time T, the restart's place in its line P0 -- and
+// gives RTG's geometry, Q24 (2^24 = one sample / line):
+//   q  = T_HD / T, input lines per HD line; p = 1 - P0 / T, the restart's
+//        time to its line's end
+//   d  = max(W / 1280, H / 720) (square pixels, the picture fills the
+//        height or the width), kept in the genlock band q -+ (D - 6) / 720
+//        (the ring's lag drifts 720 (q - d) lines down a frame and must stay
+//        inside its D lines) and in 0.25 .. 2 (G's range; the reader's
+//        window); dx = dy = d
+//   G  = 1 / b, b = d / 2 (Sharp) or d (Area), Q16: horizontal and vertical
+//   V  = c0 - b / 2 - XP d, c0 = floor(W / 2) - 639.5 d: lo at the HD
+//        hsync's end (the picture centred on whole samples)
+//   y  of row 0 = floor(H / 2) - 359.5 d - 1/2 - VPOS (lines of the
+//        picture, centred; RTG's Video Pos moves it); of HD line 0: - 15 d
+//   L  the restart move (input lines, earlier > 0): the largest that keeps
+//        the lag >= 2 at rows 0 and 719, lag(r) = (15 + r) q + LAGC - p -
+//        (y_r + the picture's line after the restart); |L| <= 100
+//   TOP the picture's first line after this frame's restart: TOP - L of
+//        the measured frame's restart + L of this one
+// It runs ~330 clk_in (six divisions) from the restart; the reader takes
+// its outputs from HD line 8 of the frame (the r_rtg_w pattern: static
+// registers, wizard.xdc's clk_114 -> clk_148 bound).  Until a whole RTG
+// frame is measured and the restart sits at its move (r_sval) the RTG
+// picture is black: one or two black frames at a mode change.  One
+// sequential divider (48 steps) and one multiplier.
+// ---------------------------------------------------------------------------
+localparam logic [47:0] QHD50 = 48'd50702838051;   // 3960 clk_148 in clk_in, Q24 (nat_seq.py QHD)
+localparam logic [47:0] QHD60 = 48'd42252365043;   // 3300
+localparam logic [10:0] KM50 = 11'(1279 + 2 * XP50);
+localparam logic [10:0] KM60 = 11'(1279 + 2 * XP60);
+localparam logic signed [37:0] LAGC = 38'sd5872026;   // 0.35 line, calibrated (scaler_run.sh rtg*)
+localparam logic signed [37:0] LMAX = 38'sd100;
+localparam logic [25:0] DMIN = 26'd4194304, DMAX = 26'd33554432;   // 0.25, 2.0
+
+// T: clk_in per input line, the last one
+logic [12:0] r_tlen = 13'd0;
+always_ff @(posedge clk_in)
+  if (r_pal_hneg_in) r_tlen <= (r_vp_cyc == 13'h1FFF) ? r_vp_cyc : r_vp_cyc + 13'd1;
+
+// outputs (static between commits)
+logic [25:0]        r_sd   = 26'd16777216;   // d
+logic signed [37:0] r_svs  = 38'sd0, r_sva = 38'sd0;   // V, Sharp / Area
+logic [19:0]        r_sgs  = 20'd131072, r_sga = 20'd65536;   // G, Sharp / Area
+logic signed [35:0] r_sy   = 36'sd0;         // y of HD line 0, lines of the picture
+logic signed [12:0] r_stop = 13'sd0;         // the picture's first line after the restart
+logic               r_sval = 1'b0;           // the RTG geometry holds for this frame
+
+logic [4:0]         r_st   = 5'd0;           // step
+logic [1:0]         r_sgo  = 2'd0;           // the restart, two clocks on (P0 taken)
+logic               r_qmrtg = 1'b0;          // the measured frame was RTG
+logic signed [10:0] r_qlc  = 11'sd0, r_qlp = 11'sd0;   // this restart's move, the last one's
+// the divider: r_dvn the numerator, shifted out as the quotient shifts in
+logic [47:0]        r_dvn  = 48'd0;
+logic [26:0]        r_dvd  = 27'd1;
+logic [26:0]        r_dvr  = 27'd0;
+logic [5:0]         r_dvi  = 6'd0;
+logic               r_dvb  = 1'b0;           // a division of this step started
+logic [27:0]        w_dvt;
+logic               w_dvge;
+assign w_dvt  = {r_dvr, r_dvn[47]};
+assign w_dvge = w_dvt >= {1'b0, r_dvd};
+// the multiplier (a constant 11-bit factor)
+logic signed [27:0] r_ma   = 28'sd0;
+logic [10:0]        r_mb   = 11'd0;
+(* use_dsp = "yes" *) logic signed [39:0] r_mp = 40'sd0;
+// the working values
+logic [25:0]        r_q = 26'd0, r_dw = 26'd0, r_dh = 26'd0, r_d = 26'd0;
+logic signed [27:0] r_p = 28'sd0, r_dc = 28'sd0, r_blo = 28'sd0, r_bhi = 28'sd0;
+logic signed [39:0] r_sm1 = 40'sd0, r_sm2 = 40'sd0, r_sm3 = 40'sd0;
+logic [19:0]        r_gs = 20'd0, r_ga = 20'd0;
+logic signed [37:0] r_ypic = 38'sd0, r_yng = 38'sd0, r_lagb = 38'sd0;
+logic signed [12:0] r_tdisp = 13'sd0;
+logic [25:0]        w_qsat;   // the quotient, saturated to 26 bits
+assign w_qsat = (r_dvn[47:26] != 22'd0) ? 26'h3FFFFFF : r_dvn[25:0];
+logic signed [37:0] w_sl;     // L: floor(lagb), within +-LMAX
+assign w_sl = (r_lagb >>> 24 < -LMAX) ? -LMAX : (r_lagb >>> 24 > LMAX) ? LMAX : r_lagb >>> 24;
+logic signed [7:0]  w_vprtg;
+assign w_vprtg = i_hd_voffset_rtg;
+
+always_ff @(posedge clk_in) begin
+  r_sgo <= {r_sgo[0], w_vp_wr_reset};
+  if (w_vp_wr_reset) begin
+    r_qmrtg <= r_rtg_on;
+    r_qlp   <= r_qlc;
+    r_qlc   <= (r_vp_fire && !r_vp_nf) ? w_vp_su : 11'sd0;   // a field-length restart is at the negedge
+  end
+  r_mp <= r_ma * $signed({1'b0, r_mb});
+  if (r_dvi != 6'd0) begin
+    r_dvr <= w_dvge ? 27'(w_dvt - {1'b0, r_dvd}) : w_dvt[26:0];
+    r_dvn <= {r_dvn[46:0], w_dvge};
+    r_dvi <= r_dvi - 6'd1;
+  end
+  // a division step: start it (numerator, denominator), then wait for it
+  // and go on; the quotient is r_dvn / w_qsat in the step after
+  `define SEQ_DIV(N, D) \
+    if (!r_dvb) begin r_dvn <= (N); r_dvd <= (D); r_dvr <= 27'd0; r_dvi <= 6'd48; r_dvb <= 1'b1; end \
+    else if (r_dvi == 6'd0) begin r_dvb <= 1'b0; r_st <= r_st + 5'd1; end
+  case (r_st)
+    5'd0:  if (r_sgo[1]) r_st <= 5'd1;
+    5'd1:  begin `SEQ_DIV(w_hz60_in ? QHD60 : QHD50, 27'(r_tlen)) end
+    5'd2:  begin
+             if (!r_dvb) r_q <= w_qsat;
+             `SEQ_DIV({11'd0, r_vp_p0, 24'd0}, 27'(r_tlen))
+           end
+    5'd3:  begin
+             if (!r_dvb) r_p <= (r_dvn[47:24] != 24'd0) ? 28'sd0 : 28'sd16777216 - $signed({4'd0, r_dvn[23:0]});
+             `SEQ_DIV({12'd0, r_wm, 24'd0}, 27'd1280)
+           end
+    5'd4:  begin
+             if (!r_dvb) r_dw <= w_qsat;
+             `SEQ_DIV({12'd0, r_hm, 24'd0}, 27'd720)
+           end
+    5'd5:  begin
+             r_dh  <= w_qsat;
+             // the band: D = 64 >> stride code, (D - 6) / 720
+             r_blo <= $signed({2'b0, r_q}) - ((r_ws == 2'd0) ? 28'sd1351497 : (r_ws == 2'd1) ? 28'sd605843 : 28'sd233016);
+             r_bhi <= $signed({2'b0, r_q}) + ((r_ws == 2'd0) ? 28'sd1351497 : (r_ws == 2'd1) ? 28'sd605843 : 28'sd233016);
+             r_st  <= 5'd6;
+           end
+    5'd6:  begin
+             r_dc <= $signed({2'b0, (r_dw > r_dh) ? r_dw : r_dh});
+             r_st <= 5'd7;
+           end
+    5'd7:  begin
+             r_dc <= (r_dc < r_blo) ? r_blo : (r_dc > r_bhi) ? r_bhi : r_dc;
+             r_st <= 5'd8;
+           end
+    5'd8:  begin
+             r_d  <= (r_dc < $signed({2'b0, DMIN})) ? DMIN : (r_dc > $signed({2'b0, DMAX})) ? DMAX : r_dc[25:0];
+             r_st <= 5'd9;
+           end
+    5'd9:  begin r_ma <= $signed({2'b0, r_d}); r_mb <= w_hz60_in ? KM60 : KM50; r_st <= 5'd10; end
+    5'd10: begin r_ma <= $signed({2'b0, r_d}); r_mb <= 11'd719; r_st <= 5'd11; end
+    5'd11: begin r_ma <= $signed({2'b0, r_q}) - $signed({2'b0, r_d}); r_st <= 5'd12; r_sm1 <= r_mp; end
+    5'd12: begin r_sm2 <= r_mp; r_st <= 5'd13; end
+    5'd13: begin r_sm3 <= r_mp; r_st <= 5'd14; end
+    5'd14: begin `SEQ_DIV({6'd1, 16'd0, r_d[25:1]}, {r_d[25:1], 1'b0}) end   // 2^41 + b, 2 b
+    5'd15: begin
+             if (!r_dvb) r_gs <= w_qsat[19:0];
+             `SEQ_DIV({6'd1, 15'd0, r_d}, {r_d, 1'b0})
+           end
+    5'd16: begin
+             r_ga   <= w_qsat[19:0];
+             r_ypic <= $signed({2'b0, 11'(r_hm >> 1), 24'd0}) - $signed({{6{w_vprtg[7]}}, w_vprtg, 24'd0}) -
+                       38'(r_sm2 >>> 1) - 38'sd8388608;
+             r_st   <= 5'd17;
+           end
+    5'd17: begin
+             r_yng   <= r_ypic + $signed({$signed({1'b0, r_topm}) - 13'(r_qlp), 24'd0});
+             r_tdisp <= $signed({1'b0, r_topm}) - 13'(r_qlp) + 13'(r_qlc);
+             r_st    <= 5'd18;
+           end
+    5'd18: begin
+             // the lag's base, in two adds (clk_in timing)
+             r_lagb <= $signed({8'd0, r_q, 4'd0}) - $signed({12'd0, r_q}) + ((r_sm3 < 0) ? 38'(r_sm3) : 38'sd0);
+             r_st   <= 5'd19;
+           end
+    5'd19: begin
+             r_lagb <= r_lagb + LAGC - 38'(r_p) - r_yng - 38'sd33554432;
+             r_st   <= 5'd20;
+           end
+    5'd20: begin
+             // commit
+             r_sd   <= r_d;
+             r_svs  <= $signed({2'b0, 11'(r_wm >> 1), 24'd0}) - 38'(r_sm1 >>> 1) - $signed({14'd0, r_d[25:2]});
+             r_sva  <= $signed({2'b0, 11'(r_wm >> 1), 24'd0}) - 38'(r_sm1 >>> 1) - $signed({13'd0, r_d[25:1]});
+             r_sgs  <= r_gs;
+             r_sga  <= r_ga;
+             r_sy   <= 36'(r_ypic - $signed({8'd0, r_d, 4'd0}) + $signed({12'd0, r_d}));
+             r_stop <= r_tdisp;
+             r_sl   <= r_qmrtg ? 8'(w_sl) : 8'd0;
+             r_sval <= r_qmrtg && w_sl == 38'(r_qlc);
+             r_st   <= 5'd0;
+           end
+    default: r_st <= 5'd0;
+  endcase
+  `undef SEQ_DIV
 end
 
 
@@ -460,71 +695,87 @@ logic w_toggle;
 assign w_toggle = (s_nb_o[2] != s_nb_o[1]);
 always_ff @(posedge clk_out) s_nb_o <= {s_nb_o[1:0], r_nb_tgl};
 
-// The frame's measurements and stride, read as they are at the HD line
-// starts: they change only at the write side's restart, which the read side
-// sees a synchroniser later (in the HD vertical blank), so wherever they are
-// shown they have long settled (wizard.xdc bounds the clk_114 -> clk_148
-// path).  RTG on through a synchroniser.
+// The frame's measurements and stride, and the sequencer's geometry, read
+// as they are at the HD line starts: they change only at the write side's
+// restart (the sequencer ~330 clk_in later), in the first HD lines, so
+// wherever they are shown they have long settled (wizard.xdc bounds the
+// clk_114 -> clk_148 path).  RTG on through a synchroniser.
 (* ASYNC_REG = "TRUE" *) logic [1:0] s_rtg_o = 2'b00;
 logic        r_rtg_o = 1'b0;
 logic [1:0]  r_ws_o  = 2'd2;
-logic [11:0] r_w_o = 12'd0, r_top_o = 12'd0, r_h_o = 12'd0;
+logic [11:0] r_w_o = 12'd0, r_h_o = 12'd0;
+logic signed [12:0] r_top_o = 13'sd0;
+logic        r_val_o = 1'b0;
 always_ff @(posedge clk_out) begin
   s_rtg_o <= {s_rtg_o[0], r_rtg_on};
   r_rtg_o <= s_rtg_o[1];
   if (hd_hsync_negedge) begin
     r_ws_o  <= r_ws;
     r_w_o   <= r_wm;
-    r_top_o <= r_topm;
+    r_top_o <= r_stop;
     r_h_o   <= r_hm;
+    r_val_o <= !r_rtg_o || r_sval;
   end
 end
 
 // ---------------------------------------------------------------------------
-// Vertical stepping (findings/scaler/plan.md step 4).  y, in input lines
-// since the restart's first written line, steps dy per HD line (chipset
-// 2/5 PAL, 1/3 NTSC; RTG 1); the line shows a = floor(y) (o_cur) and a + 1
-// (o_nxt) at phase frac(y) (o_vphase).  Down a frame the chipset reader
-// falls ~12 lines behind (60 Hz ~10) and must keep 2 <= lag <= 15: y0 = YB
-// - p, p = 1 - r_tph the restart's time to the next line, keeps the lag the
-// same in every field and interleaves them.  RTG: row 0 of the window (frame
-// line VT_TOP) shows the frame's first line with samples (r_top_o), and only
-// its r_h_o lines are shown.
+// Vertical stepping (findings/scaler/plan.md step 4).  y (Q24) steps dy per
+// HD line; the line shows a = floor(y) (o_cur) and a + 1 (o_nxt) at phase
+// frac(y).  The chipset: y in input lines since the restart's first written
+// line, dy 2/5 PAL, 1/3 NTSC.  Down a frame its reader falls ~12 lines
+// behind (60 Hz ~10) and must keep 2 <= lag <= 15: y0 = YB - p, p = 1 - r_tph
+// the restart's time to the next line, keeps the lag the same in every
+// field and interleaves them; its y keeps 2^-20 steps and an 8-bit phase
+// (today's weights, bit for bit).  RTG: y in lines of the picture (line 0
+// is r_top_o lines after the restart's), dy = d from the sequencer, only
+// its r_h_o lines are shown, a 16-bit phase.  y is loaded at HD line 8,
+// once the sequencer is done (rows start at line VT_TOP).
 // ---------------------------------------------------------------------------
 localparam int VT_TOP = 15;   // pal_to_ddr's PAL_VT_TOP: the window's first frame line
 logic [23:0]        r_tph = 24'd0;    // input-line fraction since the last toggle
-logic signed [31:0] r_y0  = 32'sd0;   // y of HD line 0 if the restart were now
-logic signed [31:0] r_yn  = 32'sd0;   // y of the next HD line
+logic signed [35:0] r_y0  = 36'sd0;   // the chipset: y of HD line 0 if the restart were now
+logic signed [35:0] r_y0l = 36'sd0;   // ... at the restart
+logic signed [35:0] r_yn  = 36'sd0;   // y of the next HD line
+logic [25:0]        r_dy  = 26'd0;    // dy
+logic signed [35:0] r_y8  = 36'sd0;   // y of HD line 8 (the chipset: less its y0)
 logic [4:0]         r_ryg = 5'd0;     // clocks since a restart, to 31
-logic [7:0]         r_vph = 8'd0;     // this HD line's phase
+logic [3:0]         r_hdl  = 4'd0;     // HD lines since a restart, to 15
+logic [7:0]         r_vph = 8'd0;     // this HD line's phase (8 bits)
+logic [15:0]        r_vp16 = 16'd0;   // ... 16 bits
 `ifndef SYNTHESIS
-// this HD line's y, for sim/hdmi_upsample/tb_crt_frame only (a = r_yl[31:20])
+// this HD line's y, for sim/hdmi_upsample/tb_crt_frame only (a = r_yl[35:24])
 /* verilator lint_off UNUSEDSIGNAL */
-logic [31:0]        r_yl  = 32'd0;
+logic [35:0]        r_yl  = 36'd0;
 /* verilator lint_on UNUSEDSIGNAL */
 `endif
 always_ff @(posedge clk_out) begin
   r_tph <= w_toggle ? 24'd0 : r_tph + RATIO_TPH;
-  r_y0  <= r_rtg_o ? -(32'sd1 <<< 20) * VT_TOP
-                   : 32'((i_hz60 ? RATIO_YB60 : RATIO_YB50) - (30'sd1 <<< 20)) + $signed({12'd0, r_tph[23:4]});
+  r_y0  <= $signed({32'((i_hz60 ? RATIO_YB60 : RATIO_YB50) - (30'sd1 <<< 20)) + $signed({12'd0, r_tph[23:4]}), 4'd0});
+  r_dy  <= r_rtg_o ? r_sd : {(i_hz60 ? RATIO_STEP60[21:0] : RATIO_STEP50[21:0]), 4'd0};
+  r_y8  <= (r_rtg_o ? r_sy : 36'sd0) + $signed({7'd0, r_dy, 3'd0});
   if (r_ryg != 5'd31) r_ryg <= r_ryg + 5'd1;
   // The restart's first HD hsync falling edge belongs to line 0 -- except a
   // spurious one a few clocks after the restart (the generator restarts mid
   // hsync), which must not use up line 0's y: none counts within 31 clocks.
   if (w_vp_ev_o) begin
-    r_yn  <= r_y0;
+    r_y0l <= r_y0;
     r_ryg <= 5'd0;
-  end else if (hd_hsync_negedge && r_ryg == 5'd31)
-    r_yn  <= r_yn + (r_rtg_o ? 32'sd1 <<< 20 : 32'(i_hz60 ? RATIO_STEP60 : RATIO_STEP50));
+    r_hdl  <= 4'd0;
+  end else if (hd_hsync_negedge && r_ryg == 5'd31) begin
+    if (r_hdl != 4'd15) r_hdl <= r_hdl + 4'd1;
+    r_yn <= (r_hdl == 4'd7) ? r_y8 + (r_rtg_o ? 36'sd0 : r_y0l) : r_yn + $signed({10'd0, r_dy});
+  end
 end
 assign o_vphase = r_vph;
 
 // The row's two lines: their strides (line k after the restart at 4 + k)
-// and whether the picture has them (chipset: a >= 0; RTG: 0 <= a < H).
+// and whether the picture has them (chipset: a >= 0; RTG: 0 <= a < H and
+// the sequencer's geometry holds, r_val_o; neither before y is loaded at HD
+// line 8, r_hdl[3]: lines 0..7 still step the last frame's y, all blanking).
 // r_lc .. r_nv follow r_yn (the next HD line's y) and are taken at the HD
 // line's start.
 logic signed [11:0] w_a;
-assign w_a = r_yn[31:20];
+assign w_a = r_yn[35:24];
 logic signed [12:0] r_lc   = 13'sd0;
 logic [13:0]        r_cb   = 14'd0;
 logic               r_cv   = 1'b0, r_nv = 1'b0;
@@ -532,17 +783,18 @@ logic [13:0]        r_bcur = 14'd0, r_bnxt = 14'd0;   // this HD line's strides,
 logic               r_rowc = 1'b0, r_rown = 1'b0;     // ... shown
 logic               r_line_start = 1'b0;
 always_ff @(posedge clk_out) begin
-  r_lc <= w_a + (r_rtg_o ? $signed({1'b0, r_top_o}) : 13'sd0);
+  r_lc <= w_a + (r_rtg_o ? r_top_o : 13'sd0);
   r_cb <= 14'(r_lc + 13'sd4) << (8 + r_ws_o);
-  r_cv <= (w_a >= 0) && (!r_rtg_o || w_a < $signed({1'b0, r_h_o}));
-  r_nv <= (w_a >= -1) && (!r_rtg_o || w_a + 12'sd1 < $signed({1'b0, r_h_o}));
+  r_cv <= r_hdl[3] && (w_a >= 0) && (!r_rtg_o || w_a < $signed({1'b0, r_h_o})) && r_val_o;
+  r_nv <= r_hdl[3] && (w_a >= -1) && (!r_rtg_o || w_a + 12'sd1 < $signed({1'b0, r_h_o})) && r_val_o;
   r_line_start <= hd_hsync_negedge;
   if (hd_hsync_negedge) begin
     r_bcur <= r_cb;
     r_bnxt <= r_cb + (14'd256 << r_ws_o);
     r_rowc <= r_cv;
     r_rown <= r_nv;
-    r_vph  <= r_yn[19:12];
+    r_vph  <= r_yn[23:16];
+    r_vp16 <= r_yn[23:8];
 `ifndef SYNTHESIS
     r_yl   <= r_yn;
 `endif
@@ -550,34 +802,65 @@ always_ff @(posedge clk_out) begin
 end
 assign o_line_start = r_line_start;
 
+// The vertical box weights (kernels 0 / 1; native-scaler-plan.md 2.5): the
+// box k dy high around the HD line's centre, d0 below line a's centre, on
+// line a + 1 (which covers 0.5 .. 1.5): w1 = (d0 - 1/2) Gy + 1/2 within
+// 0..1, Gy = 1 / (k dy); w0 = 1 - w1.  d0 is the 16-bit phase's centre,
+// the chipset's 8-bit bucket centre, so its weights are crt_swrom.mem's
+// bit for bit (scl_mkroms.py check).  For k dy > 1 (RTG 1024x768 Area) the
+// third line's sliver is dropped and the two renormalised (the formula is
+// the same, the min against 1.5 left out).  Four registers after the line
+// start; the line's first pixel is ~260 HD px later.
+logic signed [17:0] r_ve = 18'sd0;   // d0 - 1/2, Q17
+logic [19:0]        r_vg = 20'd0;    // Gy, Q16
+(* use_dsp = "yes" *) logic signed [38:0] r_vm = 39'sd0;
+logic signed [21:0] r_vq = 22'sd0;
+logic [15:0]        r_lw1 = 16'd0;
+always_ff @(posedge clk_out) begin
+  r_ve  <= $signed({1'b0, r_rtg_o ? {r_vp16, 1'b1} : {r_vph, 1'b1, 8'd0}}) - 18'sd65536;
+  r_vg  <= r_rtg_o ? (i_area ? r_sga : r_sgs) :
+           i_hz60  ? (i_area ? GY60A : GY60S) : (i_area ? GY50A : GY50S);
+  r_vm  <= r_ve * $signed({1'b0, r_vg});
+  r_vq  <= 22'((r_vm + 39'sd131072) >>> 18) + 22'sd16384;
+  r_lw1 <= r_vq[21] ? 16'd0 : (r_vq > 22'sd32768) ? 16'd32768 : r_vq[15:0];
+end
+assign o_lw1 = r_lw1;
+assign o_lw0 = 16'd32768 - r_lw1;
+
 // ---------------------------------------------------------------------------
 // Horizontal (native-scaler-plan.md 2.4; nat_model.py hweights is the
 // definition).  Per HD pixel n the left edge of its box, lo = c0 + n dx -
 // b / 2 in Q24 samples (b = dx / 2 Sharp, dx Area), taps i0 = floor(lo),
 // i0 + 1, i0 + 2, weights w0 = min(1, (i0 + 1 - lo) G), w2 = min(1 - w0,
-// max(0, lo + b - (i0 + 2)) G), G = 1 / b in Q16, Q15 out.  Constant
-// geometry (S2): the chipset at the true PAR, dx 20/13 PAL (2.6 HD px per
-// lowres pixel) and 14/9 NTSC (2.571), its standard window (DIW lowres
-// 129..448) centred; RTG 1:1, W centred.
+// max(0, lo + b - (i0 + 2)) G), G = 1 / b in Q16, Q15 out.  The chipset at
+// the true PAR, dx 20/13 PAL (2.6 HD px per lowres pixel) and 14/9 NTSC
+// (2.571), its standard window (DIW lowres 129..448) centred (CX below);
+// RTG from the sequencer.
 // ---------------------------------------------------------------------------
 localparam logic [63:0] Q = 64'd1 << 24;
 localparam logic [25:0] DX50 = 26'((40 * Q + 13) / 26);
 localparam logic [25:0] DX60 = 26'((28 * Q + 9) / 18);
-localparam logic [25:0] DXR  = 26'(Q);
-// G = 1 / b, Q16, rounded: chipset {PAL, NTSC} x {Sharp, Area}; RTG
-// Sharp 2^17, Area 2^16
+// G = 1 / b, Q16, rounded: chipset {PAL, NTSC} x {Sharp, Area}
 localparam logic [19:0] G50S = 20'(((64'd1 << 41) + (DX50 >> 1)) / (2 * (DX50 >> 1)));
 localparam logic [19:0] G50A = 20'(((64'd1 << 41) + DX50) / (2 * DX50));
 localparam logic [19:0] G60S = 20'(((64'd1 << 41) + (DX60 >> 1)) / (2 * (DX60 >> 1)));
 localparam logic [19:0] G60A = 20'(((64'd1 << 41) + DX60) / (2 * DX60));
-// The chipset's c0, HD pixel 0's centre in samples: nat_model.py's (PAL
+// CX: the chipset's horizontal centre, the sample (bench line samples,
+// 4 per lowres pixel) at HD x 639.5: DIW lowres 129..448 = samples
+// 516..1795, centre 1156 (nat_model.py's chip modes).  On the bench the PAL
+// frame's centre lands at HD x ~611 (the bench's picture is not centred in
+// its DIW); the V5 board shows the PAL Workbench ~45 HD px further left than
+// the bench.  Awaiting a board calibration: Paul nudges the OSD horizontal
+// Video Pos and reports the value; then CX moves by -(that) x dx samples.
+localparam logic [63:0] CX = 64'd1156;
+// The chipset's c0, HD pixel 0's centre in samples (CX - 639.5 dx: PAL
 // 2238/13, NTSC 1451/9 in the bench line's samples), less the 282 samples
 // from the bench line's start to this writer's sample 0 (the hsync's end,
 // sim/hdmi_upsample/tb_crt_frame.v: hsync hpos 37..69, the syncs 6 clk_in
 // behind the RGB here).  The accumulator starts at the HD hsync's end, XP
 // pixels before HD pixel 0: V = c0 - b / 2 - XP dx.
-localparam logic [63:0] C050 = (2238 * 2 * Q + 13) / 26 - 282 * Q;
-localparam logic [63:0] C060 = (1451 * 2 * Q + 9) / 18 - 282 * Q;
+localparam logic [63:0] C050 = (CX * 26 * Q - 1279 * 20 * Q + 13) / 26 - 282 * Q;
+localparam logic [63:0] C060 = (CX * 18 * Q - 1279 * 14 * Q + 9) / 18 - 282 * Q;
 localparam logic [63:0] V50S = C050 - 64'(DX50 >> 2) - 64'(XP50) * 64'(DX50);
 localparam logic [63:0] V50A = C050 - 64'(DX50 >> 1) - 64'(XP50) * 64'(DX50);
 localparam logic [63:0] V60S = C060 - 64'(DX60 >> 2) - 64'(XP60) * 64'(DX60);
@@ -589,17 +872,12 @@ logic [25:0]        r_bq = DX50;   // b, Q24
 logic [19:0]        r_g  = G50S;
 logic signed [37:0] r_v  = 38'sd0; // lo at the HD hsync's end
 logic [13:0]        r_mask = 14'h3FF;   // a word's bits in the stride
-logic signed [12:0] w_rx0;   // RTG: x0 = (1280 - W) / 2, the picture's first HD pixel
-logic signed [13:0] w_rxs;   // ... -(x0 + XP): the sample at the HD hsync's end
-assign w_rx0 = $signed(13'd1280 - {1'b0, r_w_o}) >>> 1;
-assign w_rxs = -($signed({w_rx0[12], w_rx0}) + 14'(i_hz60 ? XP60 : XP50));
 always_ff @(posedge clk_out) begin
-  r_dx   <= r_rtg_o ? DXR : i_hz60 ? DX60 : DX50;
+  r_dx   <= r_rtg_o ? r_sd : i_hz60 ? DX60 : DX50;
   r_bq   <= i_area ? r_dx : r_dx >> 1;
-  r_g    <= r_rtg_o ? (i_area ? 20'd65536 : 20'd131072) :
+  r_g    <= r_rtg_o ? (i_area ? r_sga : r_sgs) :
             i_hz60  ? (i_area ? G60A : G60S) : (i_area ? G50A : G50S);
-  // RTG: c0 = 0.5 - x0, b / 2 = 1/4 (Sharp) or 1/2 (Area)
-  r_v    <= r_rtg_o ? {w_rxs, 24'd0} + (i_area ? 38'd0 : 38'd4194304) :
+  r_v    <= r_rtg_o ? (i_area ? r_sva : r_svs) :
             38'(i_hz60 ? (i_area ? V60A : V60S) : (i_area ? V50A : V50S));
   r_mask <= (14'd256 << r_ws_o) - 14'd1;
 end

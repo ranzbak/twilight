@@ -12,8 +12,9 @@
 //       the cur line and of the next (three dual-port copies)
 //   H   horizontal: h = s1 + (w0 (s0 - s1) + w2 (s2 - s1) + 16384) >> 15,
 //       clipped to 18 bits (pal_to_hd_upsample's box weights, 32768 = 1.0)
-//   L2  vertical: multiply by the line's linear weights lw0 / lw1 from SWROM
-//       {hz60, kernel, phase}, + 16384 (rounding)
+//   L2  vertical: multiply by the line's linear weights lw0 / lw1 (kernels
+//       0 / 1: i_lw0 / i_lw1, pal_to_hd_upsample's box weights; the beams:
+//       SWROM {kernel[0], phase}), + 16384 (rounding)
 //   L3  y = (sum) >> 15, saturated to 18 bits
 //   L4  encode index: y < 2048 ? y : 2032 + (y >> 7)
 //   L5  SENC[index] -> 8-bit code
@@ -58,7 +59,6 @@ module crt_post #(
   input      [15:0] i_w0,           // horizontal weights of taps i0 and i0+2 (32768 = 1.0)
   input      [15:0] i_w2,
   // controls (OSD), static
-  input             i_hz60,         // 60 Hz path (the 3x table)
   input      [1:0]  i_hblur,        // 0 off, 1 [1 6 1]/8, 2/3 [1 2 1]/4
   input      [1:0]  i_mask,         // 0 off, 1 grille (R G B stripes, 3 px), 2 grille strong,
                                     // 3 shadow (magenta / green, 2 px)
@@ -66,7 +66,9 @@ module crt_post #(
   input      [1:0]  i_lut,          // LUT page: 0 identity, 1..3 compensation
   // the vertical blend (static per HD line)
   input      [1:0]  i_kern,         // 0 sharp, 1 area, 2 beam dim, 3 beam black
-  input      [7:0]  i_vphase,       // the line's phase, 1/256 line
+  input      [7:0]  i_vphase,       // the line's phase, 1/256 line (the beams)
+  input      [15:0] i_lw0,          // kernels 0 / 1: the line's weights of cur / next (32768 = 1.0)
+  input      [15:0] i_lw1,
   output     [23:0] o_rgb
 );
 
@@ -80,17 +82,19 @@ always @(posedge clk) if (i_stb) begin
   a_w2  <= i_w2;
 end
 
-// ---- linear weights table, block RAM 2048 x 36 -----------------------------------
-// address {hz60, kernel, phase}, entry {wq[3:0], lw1[15:0], lw0[15:0]}; static
-// per HD line (two registers, the second kept apart from the DSPs so Vivado
-// cannot fold the BRAM's output register into them, and the BRAM -> DSP
-// route gets a whole clock)
-(* ram_style = "block" *) reg [35:0] swrom [0:2047];
+// ---- the beams' linear weights table, block RAM 512 x 36 -------------------------
+// address {kernel[0], phase} (kernels 2 / 3: the beam does not depend on the
+// ratio), entry {wq[3:0], lw1[15:0], lw0[15:0]}; static per HD line (two
+// registers, the second kept apart from the DSPs so Vivado cannot fold the
+// BRAM's output register into them, and the BRAM -> DSP route gets a whole
+// clock).  Kernels 0 / 1 take i_lw0 / i_lw1 there.
+(* ram_style = "block" *) reg [35:0] swrom [0:511];
 initial $readmemh(SWROM_FILE, swrom);
-reg [35:0] s_q = 0;
+reg [35:0] s_b = 0, s_q = 0;
 (* keep = "true" *) reg [35:0] s_r = 0;
 always @(posedge clk) begin
-  s_q <= swrom[{i_hz60, i_kern, i_vphase}];
+  s_b <= swrom[{i_kern[0], i_vphase}];
+  s_q <= i_kern[1] ? s_b : {4'd0, i_lw1, i_lw0};
   s_r <= s_q;
 end
 wire [15:0] lw0 = s_r[15:0];
