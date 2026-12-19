@@ -474,6 +474,21 @@ wire [7:0] rtg_clut_b;
 assign rtg_pixel=(rtg_ena && (!rtg_blank || (!rtg_blank_d && rtg_ext)) &&
         rtg_pixelctr==rtg_pixelwidth) ? 1'b1 : 1'b0;
 
+// R10 / R12 (findings/rtg-review/r10-r12-stride-format.md): 1 = the scan-out
+// is rtg_linegen + rtg_fetch_sdram + rtg_fifo (stride, word-exact start,
+// split line, per-line restart); 0 = VideoStream as before.  RTG_32BIT (needs
+// RTG_STRIDE): A8R8G8B8, two words per pixel, the first read one clock
+// before the pixel strobe.
+localparam RTG_STRIDE = 1;
+localparam RTG_32BIT  = 1;
+wire rtg_fmt32;
+wire [2:0]  rtg_spr_we; // akiko.vhd: sprite registers / image write / RTG registers (rtg_linegen)
+wire rtg_32  = RTG_32BIT && RTG_STRIDE && rtg_fmt32;
+wire rtg_pre = rtg_ena && !rtg_blank && rtg_pixelctr + 4'd1 == rtg_pixelwidth;
+wire [23:0] rtg_rgb32;
+// the end of a displayed line, one clock after the extend clock's strobe
+wire rtg_line_end = rtg_blank_d && !rtg_blank_d2 && !rtg_vblank;
+
 wire rtg_clut_pixel;
 assign rtg_clut_pixel = rtg_clut_in_sel & !rtg_clut_in_sel_d; // Detect rising edge;
 reg rtg_pixel_d;
@@ -532,9 +547,9 @@ wire [25:0] rtg_addr;
 wire [15:0] rtg_dat;
 
 assign rtg_clut_idx = rtg_clut_in_sel_d ? rtg_dat[7:0] : rtg_dat[15:8];
-assign rtg_r=rtg_16bit ? {rtg_dat[15:11],rtg_dat[15:13]} : {rtg_dat[14:10],rtg_dat[14:12]};
-assign rtg_g=rtg_16bit ? {rtg_dat[10:5],rtg_dat[10:9]} : {rtg_dat[9:5],rtg_dat[9:7]};
-assign rtg_b={rtg_dat[4:0],rtg_dat[4:2]};
+assign rtg_r=rtg_32 ? rtg_rgb32[23:16] : rtg_16bit ? {rtg_dat[15:11],rtg_dat[15:13]} : {rtg_dat[14:10],rtg_dat[14:12]};
+assign rtg_g=rtg_32 ? rtg_rgb32[15:8] : rtg_16bit ? {rtg_dat[10:5],rtg_dat[10:9]} : {rtg_dat[9:5],rtg_dat[9:7]};
+assign rtg_b=rtg_32 ? rtg_rgb32[7:0] : {rtg_dat[4:0],rtg_dat[4:2]};
 
 wire rtg_ramreq;
 wire [15:0] rtg_fromram;
@@ -557,6 +572,59 @@ assign rtg_addr_mangled[23]=rtg_stripe ? rtg_addr[RTG_STRIPE] : rtg_bank;
 assign rtg_addr_mangled[22:0]=rtg_stripe ? (rtg_addr[22:0] & ~(23'd1 << RTG_STRIPE)) | ({22'd0, rtg_bank} << RTG_STRIPE)
                                          : rtg_addr[22:0];
 
+generate if (RTG_STRIDE) begin : rtg_fetch
+wire [25:1] ln_addr;
+wire [11:0] ln_words;
+wire        ln_next, f_we;
+wire [15:0] f_wd;
+wire [10:0] f_level;
+rtg_linegen mylg
+(
+    .clk(CLK_114),
+    .reg_rst_n(tg68_rst_114),   // low = reset (as rtg_sprite's reset_n)
+    .reset_n((!vblank_out) & rtg_ena),
+    .we(rtg_spr_we[2]),
+    .a(tg68_host_addr[7:1]),
+    .d(tg68_host_d),
+    .fmt32(rtg_fmt32),
+    .ln_addr(ln_addr),
+    .ln_words(ln_words),
+    .ln_next(ln_next)
+);
+rtg_fetch_sdram myfetch
+(
+    .clk(CLK_114),
+    .reset_n((!vblank_out) & rtg_ena),
+    .enable(rtg_ena),
+    .ln_addr(ln_addr),
+    .ln_words(ln_words),
+    .ln_next(ln_next),
+    .a(rtg_addr),
+    .req(rtg_ramreq),
+    .d(rtg_fromram),
+    .fill(rtg_fill & havertg),
+    .we(f_we),
+    .wd(f_wd),
+    .level(f_level)
+);
+rtg_fifo myfifo
+(
+    .clk(CLK_114),
+    .reset_n((!vblank_out) & rtg_ena),
+    .we(f_we),
+    .wd(f_wd),
+    .level(f_level),
+    .words(ln_words),
+    .line_end(rtg_line_end),
+    .rdreq(rtg_pixel & havertg),
+    .pre(rtg_pre & havertg),
+    .fmt32(rtg_32),
+    .q(rtg_dat),
+    .rgb32(rtg_rgb32)
+);
+end else begin : rtg_vs
+assign rtg_fmt32 = 1'b0;
+assign rtg_rgb32 = 24'd0;
 VideoStream myvs
 (
     .clk(CLK_114),
@@ -572,9 +640,9 @@ VideoStream myvs
     .rdreq(rtg_pixel & havertg),
     .q(rtg_dat)
 );
+end endgenerate
 
 // The RTG mouse sprite (R7), aligned with the picture's colour below.
-wire [1:0]  rtg_spr_we; // akiko.vhd: sprite registers / image write
 wire        spr_on;
 wire [23:0] spr_rgb;
 
@@ -728,7 +796,7 @@ assign tg68_ddr_wdat = 32'd0;
 assign tg68_host_addr = 8'd0;
 assign tg68_host_d    = 16'd0;
 assign tg68_host_wr   = 1'b0;
-assign rtg_spr_we     = 2'b00;
+assign rtg_spr_we     = 3'b000;
 `else
 
 TG68K #(

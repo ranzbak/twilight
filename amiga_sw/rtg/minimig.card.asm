@@ -41,6 +41,8 @@
 ;HasBlitter
 ;blitterhistory
 HasSprite
+; The split line for screen dragging (R10, BIF_VGASCREENSPLIT, SetSplitPosition)
+HasSplit
 
 beacon:
         move.l  #8191,d0
@@ -579,6 +581,7 @@ InitCard:
         ori.w   #2,PSSO_BoardInfo_RGBFormats(a2) ; CLUT
         ori.w   #2048,PSSO_BoardInfo_RGBFormats(a2) ; R5G5B5
         ori.w   #1024,PSSO_BoardInfo_RGBFormats(a2) ; R5G6B5
+        ori.w   #64,PSSO_BoardInfo_RGBFormats(a2) ; A8R8G8B8 (R12)
 
         move.w  #8,PSSO_BoardInfo_BitsPerCannon(a2)
         move.l  #MEMORY_SIZE-$40000,PSSO_BoardInfo_MemorySpaceSize(a2)
@@ -641,7 +644,7 @@ InitCard:
         move.l  #13,(PSSO_BoardInfo_PixelClockCount+4,a2)
         move.l  #6,(PSSO_BoardInfo_PixelClockCount+8,a2)
         move.l  #0,(PSSO_BoardInfo_PixelClockCount+12,a2)
-        move.l  #0,(PSSO_BoardInfo_PixelClockCount+16,a2)
+        move.l  #5,(PSSO_BoardInfo_PixelClockCount+16,a2)        ; PixelClocks_32bit
 ;- Planar
 ;- Chunky
 ;- HiColor
@@ -691,6 +694,12 @@ InitCard:
         move.l  a1,PSSO_BoardInfo_BlitRect(a2)
         lea     WaitBlitter(pc),a1
         move.l  a1,PSSO_BoardInfo_WaitBlitter(a2)
+        ENDC
+
+        ifd     HasSplit
+        ori.l   #(1<<6),PSSO_BoardInfo_Flags(a2)        ; BIF_VGASCREENSPLIT
+        lea     SetSplitPosition(pc),a1                 ; WinUAE's PSSO_SetSplitPosition:
+        move.l  a1,PSSO_BoardInfo_Reserved1Default(a2)  ; the slot after Reserved1
         ENDC
 
         ifd     HasSprite
@@ -775,6 +784,9 @@ SetDAC:
 ;        BUG "RGBFormat %ld",d7
         moveq   #1,d0
         cmp.l   #10,d7
+        beq     .16bit
+        moveq   #4,d0           ; bit 2: A8R8G8B8 (R12)
+        cmp.l   #6,d7
         beq     .16bit
         moveq   #2,d0
 .16bit
@@ -916,39 +928,77 @@ SetPanning:
 ;  these values you will have to calculate the LinearStartingAddress
 ;  fields of the CRTC registers.
 
-;  On Minimig we set the start address of the first visible pixel. The
-;  fetch has no stride, so this is exact for YOffset; XOffset is rounded
-;  down to 16 bytes by the hardware.
+;  On Minimig (R10, findings/rtg-review/r10-r12-stride-format.md) the fetch
+;  restarts every line: start address (word-exact), stride and words per
+;  line. CLUT pans in two-pixel steps. The start takes effect at the next
+;  frame; stride and words per line at once.
+        movem.l d2-d4/a2,-(sp)
         move.w  d1,PSSO_BoardInfo_XOffset(a0)
         move.w  d2,PSSO_BoardInfo_YOffset(a0)
-        move.l  d2,-(sp)
-        mulu.w  d0,d2           ; YOffset * Width
-        moveq   #0,d0
-        move.w  d1,d0
-        add.l   d0,d2           ; + XOffset, in pixels
-        moveq   #1,d0           ; RGBFB_CLUT; the other formats offered are 2 bytes
-        cmp.l   d0,d7
-        beq.b   .clut
-        add.l   d2,d2
-.clut
+        moveq   #2,d3                   ; bytes per pixel: HiColor
+        cmpi.l  #1,d7                   ; RGBFB_CLUT
+        bne.b   .notclut
+        moveq   #1,d3
+        bclr    #0,d1                   ; word-exact start
+.notclut
+        cmpi.l  #6,d7                   ; RGBFB_A8R8G8B8
+        bne.b   .not32
+        moveq   #4,d3
+.not32
+        mulu.w  d3,d0                   ; stride: Width x bytes per pixel
+        mulu.w  d0,d2                   ; YOffset x stride
+        mulu.w  d3,d1                   ; + XOffset x bytes per pixel
+        add.l   d1,d2
         adda.l  d2,a1
-        move.l  (sp)+,d2
 
+        moveq   #0,d4                   ; words per line; 0 = no restart
+        move.l  PSSO_BoardInfo_ModeInfo(a0),d1
+        beq.b   .nomode
+        movea.l d1,a2
+        move.w  PSSO_ModeInfo_Width(a2),d4
+        mulu.w  d3,d4
+        lsr.l   #1,d4
+.nomode
+        movea.l PSSO_BoardInfo_RegisterBase(a0),a2
+        move.w  d0,($08,a2)             ; stride
+        move.w  d4,($0A,a2)             ; words per line
         move.l  a1,d0
+        bsr     CardAddress
+        BUG "Start address: %lx",d0
+        move.l  d0,(a2)                 ; start address
+        movem.l (sp)+,d2-d4/a2
+        rts
+
+; d0: an Amiga address in the video memory -> the scan-out's address (the
+; SDRAM Zorro III board at $40000000 is SDRAM $1000000)
+CardAddress:
         move.l  d0,d1
         and.l   #$00ffffff,d1
         and.l   #$ff000000,d0
-        beq     .skip
+        beq.b   .z2
         or.l    #$1000000,d1
-.skip
-        move.l  d1,a1
-
-        BUG "Start address: %lx",a1
-
-        movea.l PSSO_BoardInfo_RegisterBase(a0),a0
-        move.l  a1,(a0)
-
+.z2
+        move.l  d1,d0
         rts
+
+        ifd     HasSplit
+;------------------------------------------------------------------------------
+SetSplitPosition:
+;------------------------------------------------------------------------------
+;  a0: struct BoardInfo
+;  d0.w: split position: from display line d0 - 1 on (counted from 0) the
+;        picture comes from the start of the board memory, same stride
+;        (WinUAE's uaegfx); 0 = no split
+        move.w  d0,-(sp)
+        move.l  PSSO_BoardInfo_MemoryBase(a0),d0
+        bsr     CardAddress
+        movea.l PSSO_BoardInfo_RegisterBase(a0),a1
+        move.l  d0,($0E,a1)             ; split address
+        move.w  (sp)+,d0
+        subq.w  #1,d0                   ; 0 -> $FFFF: off
+        move.w  d0,($0C,a1)             ; split line
+        rts
+        ENDC
 
 
 ;------------------------------------------------------------------------------
@@ -1254,7 +1304,7 @@ ControlWordsByFormat:
         dc.l    ControlWords_invalid    ; RGBFB_B8G8R8
         dc.l    ControlWords_invalid    ; RGBFB_R5G6B5PC
         dc.l    ControlWords_invalid    ; RGBFB_R5G5B5PC
-        dc.l    ControlWords_invalid    ; RGBFB_A8R8G8B8
+        dc.l    ControlWords_32bit      ; RGBFB_A8R8G8B8
         dc.l    ControlWords_invalid    ; RGBFB_A8B8G8R8
         dc.l    ControlWords_invalid    ; RGBFB_R8G8B8A8
         dc.l    ControlWords_invalid    ; RGBFB_B8G8R8A8
@@ -1297,6 +1347,15 @@ ControlWords_16bit:
 
         dc.w    0
 
+; A8R8G8B8 (R12): two words per pixel, so at least 2 clk_114 a pixel
+ControlWords_32bit:
+        dc.w    $0006           ; clk/7
+        dc.w    $0005           ; clk/6
+        dc.w    $0004           ; clk/5
+        dc.w    $0003           ; clk/4
+        dc.w    $0002           ; clk/3
+        dc.w    0
+
 
 PixelClocks_invalid equ 0
 PixelClocksByFormat:
@@ -1306,7 +1365,7 @@ PixelClocksByFormat:
         dc.l    PixelClocks_invalid     ; RGBFB_B8G8R8
         dc.l    PixelClocks_invalid     ; RGBFB_R5G6B5PC
         dc.l    PixelClocks_invalid     ; RGBFB_R5G5B5PC
-        dc.l    PixelClocks_invalid     ; RGBFB_A8R8G8B8
+        dc.l    PixelClocks_32bit       ; RGBFB_A8R8G8B8
         dc.l    PixelClocks_invalid     ; RGBFB_A8B8G8R8
         dc.l    PixelClocks_invalid     ; RGBFB_R8G8B8A8
         dc.l    PixelClocks_invalid     ; RGBFB_B8G8R8A8
@@ -1346,6 +1405,14 @@ PixelClocks_16bit:
         dc.l    37810000        ; clk/3
         dc.l    56720000        ; clk/2
 
+        dc.l    0
+
+PixelClocks_32bit:
+        dc.l    16205000        ; clk/7
+        dc.l    18906667        ; clk/6
+        dc.l    22688000        ; clk/5
+        dc.l    28360000        ; clk/4
+        dc.l    37810000        ; clk/3
         dc.l    0
 
 

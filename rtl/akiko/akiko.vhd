@@ -33,8 +33,9 @@ entity akiko is
         rtg_clut_g     : out std_logic_vector(7 downto 0);
         rtg_clut_b     : out std_logic_vector(7 downto 0);
         -- RTG mouse sprite writes (rtl/rtg/rtg_sprite.v): bit 0 its registers
-        -- at 0xb80180-1ff, bit 1 its image at 0xb80300-3ff; level while req
-        rtg_spr_we     : out std_logic_vector(1 downto 0);
+        -- at 0xb80180-1ff, bit 1 its image at 0xb80300-3ff; bit 2 the RTG
+        -- registers at 0xb80100-17f (rtl/rtg/rtg_linegen.v); level while req
+        rtg_spr_we     : out std_logic_vector(2 downto 0);
         -- Audio signals
         audio_buf      : in  std_logic;
         audio_ena      : out std_logic;
@@ -156,6 +157,7 @@ begin
 
     rtg_spr_we(0) <= req and wr and spr_sel when havertg else '0';
     rtg_spr_we(1) <= req and wr and img_sel when havertg else '0';
+    rtg_spr_we(2) <= req and wr and rtg_sel when havertg else '0';
 
     rtg_clut_r <= clut_rgb(23 downto 16);
     rtg_clut_g <= clut_rgb(15 downto 8);
