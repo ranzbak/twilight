@@ -1,6 +1,8 @@
 #!/bin/bash
-# sim/hdmi_upsample: the golden frames of the HDMI path before the scaler
-# work (findings/scaler/plan.md step 1; RTL as of 3987b84).
+# sim/hdmi_upsample: the golden frames of the HDMI path (findings/scaler/
+# plan.md step 1; first recorded on RTL 3987b84, re-recorded at the native
+# scaler's S5 on its pictures: findings/hdmi/native-scaler-s5/comparison.md
+# compares the scanline + mask look against the old RTL).
 #
 #   golden.sh record [leg ...]   run the legs, write golden/<leg>.txt
 #   golden.sh check  [leg ...]   run the legs, compare with golden/<leg>.txt
@@ -22,8 +24,8 @@
 #
 # Legs: 50 Hz (PAL), 60 Hz (NTSC, and PAL forced onto the 60 Hz path), CRT
 # off / scanlines dim / every effect (a7d: beam medium, bloom high, mask
-# grille, both filters H+V, scanlines dim) / black + shadow + bloom low
-# (1c2), interlace, 31 kHz, Video Pos HPOS/VPOS, a VPOS change, and PAL ->
+# grille, Edges Full + Aspect Fill (bits 3:2, the old filter bits),
+# scanlines dim) / black + shadow + bloom low (1c2), interlace, 31 kHz, Video Pos HPOS/VPOS, a VPOS change, and PAL ->
 # NTSC -> PAL (input fields 8..15 NTSC) with CRT off and on.  RTG has no
 # leg here (the RTG-on legs r50, r60, r60crt fed the chipset picture with
 # RTG on, a state the hardware never has; crt_run.sh rtg / rtg0 cover the

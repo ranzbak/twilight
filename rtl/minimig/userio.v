@@ -78,6 +78,7 @@ module userio #(
   output wire [  2-1:0] scanline,
   output wire [  2-1:0] dither,
   output wire [  8-1:0] crt_fx,             // HDMI CRT emulation {scaling, beam, bloom, mask} (userio_osd.v)
+  output wire [  2-1:0] hdmi_geo,           // HDMI {Edges Full, Aspect Fill} (userio_osd.v)
   output wire [  5-1:0] ide_config0,
   output wire [  5-1:0] ide_config1,
   output wire [  5-1:0] cpu_config,         // [4] Chip slots Fast (findings/fastslot)
@@ -596,6 +597,7 @@ userio_osd #(.CORE_CAPS(CORE_CAPS)) osd1
   .scanline         (scanline),
   .dither           (dither),
   .crt_fx           (crt_fx),
+  .hdmi_geo         (hdmi_geo),
   .ide_config0      (ide_config0),
   .ide_config1      (ide_config1),
   .cpu_config       (cpu_config),

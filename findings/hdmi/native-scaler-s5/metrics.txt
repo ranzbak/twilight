@@ -1,0 +1,7 @@
+alignment: new = old moved (-41 px, +1 rows)
+dim    scanline profile over 5 rows (2 source lines), linear light of white: old 0.230 0.424 0.343 0.343 0.424 (min/max 0.542, mean 0.353), new 0.346 0.343 0.429 0.228 0.429 (min/max 0.531, mean 0.355)
+black  scanline profile over 5 rows (2 source lines), linear light of white: old 0.134 0.437 0.299 0.299 0.437 (min/max 0.306, mean 0.321), new 0.302 0.299 0.444 0.132 0.444 (min/max 0.298, mean 0.324)
+crt    scanline profile over 5 rows (2 source lines), linear light of white: old 0.356 0.480 0.413 0.409 0.476 (min/max 0.742, mean 0.427), new 0.414 0.413 0.480 0.355 0.476 (min/max 0.740, mean 0.427)
+grille mask period 3, per phase (R G B) linear: old (0.27 0.28 0.53) (0.32 0.29 0.41) (0.27 0.34 0.41) | new (0.32 0.28 0.41) (0.27 0.35 0.42) (0.27 0.29 0.53)
+shadow mask period 2, per phase (R G B) linear: old (0.25 0.36 0.38) (0.35 0.27 0.55) | new (0.34 0.26 0.56) (0.26 0.37 0.38)
+crt    mask period 3, per phase (R G B) linear: old (0.33 0.34 0.64) (0.41 0.34 0.51) (0.33 0.43 0.51) | new (0.41 0.35 0.51) (0.33 0.43 0.51) (0.33 0.34 0.64)

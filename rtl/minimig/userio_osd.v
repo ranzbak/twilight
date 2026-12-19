@@ -44,6 +44,10 @@ module userio_osd #(
 	output	reg [3:0] floppy_config = 0,
 	output	reg [1:0] scanline = 0,
   output  reg [1:0] dither = 0,
+  // HDMI geometry {Edges Full, Aspect Fill}: the video config's first data
+  // byte, bits 3:2 (the Lores Filter's once; older firmware sends 0 there:
+  // Edges CRT, Aspect 4:3)
+  output  reg [1:0] hdmi_geo = 0,
   // HDMI CRT emulation {scaling[1:0], beam[1:0], bloom[1:0], mask[1:0]}:
   // the video config's second data byte.  A firmware that sends one byte
   // leaves them 0 (off; scaling 0 = line rate, the picture of before).
@@ -179,7 +183,7 @@ end
 // 8'b0_000_0100 | XXXXEANT || chipset config  | E - ECS, A - OCS A1000, N - NTSC, T - turbo
 // 8'b0_001_0100 | XXXXXSTT || cpu config      | S - CPU speed, TT - CPU type (00=68k, 01=68k10, 10=68k20)
 // 8'b0_010_0100 | XXFFSSCC || memory config   | FF - fast, CC - chip, SS - slow
-// 8'b0_011_0100 | XXrrrrSS || video config    | rrrr - reserved (were HHLL, the interp. filters; ignored), SS - scanline mode
+// 8'b0_011_0100 | XXrrEFSS || video config    | rr - reserved (were HH), E - HDMI Edges Full, F - HDMI Aspect Fill, SS - scanline mode
 // 8'b0_100_0100 | XXXXXFFS || floppy config   | FF - drive number, S - floppy speed
 // 8'b0_101_0100 | XXXBASMC || harddisk config | B/A - slave/master is ATAPI, S - enable slave HDD, M - enable master HDD, C - enable HDD controler
 // 8'b0_101_1000 | XXXBASMC || harddisk config, IDE port 2 (same layout)
@@ -310,8 +314,9 @@ end
 // 8'b0_000_0100 | XXXGEANT || chipset config  | G - AGA, E - ECS, A - OCS A1000, N - NTSC, T - turbo
 // 8'b0_001_0100 | XXXXKCTT || cpu config      | K - fast kickstart enable, C - CPU cache enable, TT - CPU type (00=68k, 01=68k10, 10=68k20)
 // 8'b0_010_0100 | XHFFSSCC || memory config   | H - HRTmon, FF - fast, SS - slow, CC - chip
-// 8'b0_011_0100 | DDrrrrSS || video config    | DD - dither, rrrr - reserved (were HH LL, the hires / lowres interp.
-//                |          ||                 | filters, removed 2026-10-26; ignored, firmware sends 0), SS - scanline mode
+// 8'b0_011_0100 | DDrrEFSS || video config    | DD - dither, rr - reserved (were HH, the hires interp. filter,
+//                |          ||                 | removed 2026-10-26; firmware sends 0), E - HDMI Edges Full (else CRT),
+//                |          ||                 | F - HDMI Aspect Fill (else 4:3) (were LL, the lowres filter), SS - scanline mode
 //               | XXWWBBMM    (optional second byte) WW - HDMI beam width (0 off, 1 sharp, 2 medium, 3 soft), BB - HDMI bloom (0 off, 1 low, 2 high), MM - HDMI CRT mask (0 off, 1 grille, 2 grille strong, 3 shadow)
 // 8'b0_100_0100 | XXXXXFFS || floppy config   | FF - drive number, S - floppy speed
 // 8'b0_101_0100 | XXXXXSMC || harddisk config | S - enable slave HDD, M - enable master HDD, C - enable HDD controler
@@ -331,7 +336,7 @@ always @ (posedge clk) begin
       if (spi_chip_cfg_sel)     begin if (dat_cnt == 0) t_chipset_config <= #1 wrdat[4:0]; end
       if (spi_cpu_cfg_sel)      begin if (dat_cnt == 0) t_cpu_config <= #1 wrdat[4:0]; end
       if (spi_memory_cfg_sel)   begin if (dat_cnt == 0) t_memory_config <= #1 wrdat[7:0]; end
-      if (spi_video_cfg_sel)    begin if (dat_cnt == 0) {dither, scanline} <= #1 {wrdat[7:6], wrdat[1:0]};
+      if (spi_video_cfg_sel)    begin if (dat_cnt == 0) {dither, hdmi_geo, scanline} <= #1 {wrdat[7:6], wrdat[3:0]};
                                       if (dat_cnt == 1) crt_fx <= #1 wrdat[7:0]; end
       if (spi_floppy_cfg_sel)   begin if (dat_cnt == 0) floppy_config <= #1 wrdat[3:0]; end
       if (spi_harddisk0_cfg_sel)begin if (dat_cnt == 0) t_ide_config0 <= #1 wrdat[4:0]; end

@@ -112,20 +112,24 @@ These worked on Paul's display (enter them in Picasso96Mode):
 | 720x480    | HiColor | 720   | 480    | 28.36 |     |     | hor  | 940       | 0          | 72  | 64       |         | 30kHz |
 |            |         |       |        |       |     |     | vert | 588       | 0          | 98  | 8        |         | 51hz  |
 
-Since October 2026 an RTG mode whose frame has 736 to 775 lines (the
-1280x720 modes below: 754 lines at 50 Hz, 757 at 60 Hz) is shown 1:1 (one
-HD pixel per RTG pixel) and centred automatically; the core picks this
-from the frame length by itself. Narrower 1:1 modes show centred with a
-black border, wider ones lose their left and right edges. Every other RTG
-mode is shown as before: the line's width by time and one RTG line per HD
-line. So 640x480 shows tall and narrow, and 1024x768 is cut at 720 rows
-(its bottom lines lost) and sits to the left (about 35 columns cut at
-1280-pixel lines). Two details of the 1:1 picture: 256-colour (CLUT) modes
-sit one pixel further right than HiColor ones (the first column black, the
-last pixel lost), and modes with the active area one clock longer
-(`rtg_ext`) show one extra column. The RTG picture has its own Video Pos
-pair (its OSD items come with a later firmware), on either path: the OSD's
-chipset Video Pos items do not move it.
+Since the native scaler (December 2026) every RTG mode is scaled to the HD
+screen with square pixels and centred: it fills the 720 rows (a mode wider
+than 16:9 fills the 1280 columns instead), with black bars where it does
+not fill. A 1280x720 mode (the ones below: 754 lines at 50 Hz, 757 at
+60 Hz) is shown 1:1, one HD pixel per RTG pixel.
+
+**Give every RTG mode a frame rate near 50 or 60 Hz** (the freq column of
+the Picasso96 settings). The HDMI frame is locked to the RTG frame (one
+750-line HD frame per RTG frame), so the TV sees the RTG mode's frame rate:
+50 Hz takes the PAL path, 60 Hz the NTSC one, and a mode at, say, 72 Hz
+gives a 720p72 signal most TVs reject. With the rate right, any resolution
+fills the screen.
+
+Two details of the picture: 256-colour (CLUT) modes sit one RTG pixel
+further right than HiColor ones, and modes with the active area one clock
+longer (`rtg_ext`) show one extra column. The RTG picture has its own Video
+Pos pair (0 = centred): the OSD's Video Pos items move the screen that is
+on, so the Amiga picture's position stays as it was.
 
 **To be tried: 1280x720 modes that fill the screen 1:1.** These come from
 the simulation bench (sim/hdmi_upsample, scaler_run.sh rtg legs), not yet

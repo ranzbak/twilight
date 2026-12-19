@@ -275,6 +275,9 @@ static const struct { unsigned char off, shift, bits, apply; } fields[MMF_FIELDS
     // applies them (the window), nothing goes to the core
     [MMF_OSDSIZE]     = { offsetof(configTYPE, autofire),    3, 1, F_NONE },
     [MMF_OSDPOS]      = { offsetof(configTYPE, autofire),    4, 2, F_NONE },
+    // HDMI Aspect (0 4:3, 1 Fill) and Edges (0 CRT, 1 Full): config.h CONFIG_FILL / CONFIG_EDGES_FULL
+    [MMF_ASPECT]      = { offsetof(configTYPE, scanlines),   6, 1, F_VIDEO },
+    [MMF_EDGES]       = { offsetof(configTYPE, scanlines),   7, 1, F_VIDEO },
 };
 
 unsigned char mm_get_field(unsigned char f)
@@ -399,12 +402,6 @@ void mm_set_bloom(unsigned char arg, unsigned char v)
     (void)arg;
     config.crt_bloom = v > 2 ? 2 : v;
     video();
-}
-
-unsigned char mm_bloom_avail(unsigned char arg)
-{
-    (void)arg;
-    return (config.scanlines & 3) || (config.crt_beam & 3) || CONFIG_SCALING(config.scanlines) != SCALING_LINE;
 }
 
 unsigned char mm_get_ide(unsigned char arg)

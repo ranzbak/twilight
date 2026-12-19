@@ -6,6 +6,16 @@ a win ... @2.5 | linear light").  Background: findings/scaler/scaling-survey.md
 scaler_png/out, sheet_pal_colour.png row 4 = the 2.5x tiles, judged the most
 evenly spaced).
 
+**Superseded in part (2026-12-19) by findings/hdmi/native-scaler-plan.md**
+(stages S1..S5 on branch video-scaler): the ring now holds native samples
+(D 16 / 32 / 64 lines by stride), the horizontal is resampled too (true PAR,
+OSD Aspect 4:3 / Fill, Edges CRT / Full), the vertical weights for Sharp /
+Area are computed at run time (the phase table keeps only the beams), RTG
+and the chipset's 31 kHz modes get their geometry from a sequencer, and the
+"line rate" fallback is gone (an old saved value loads as Sharp).  Still
+true here: one chain for 50 and 60 Hz, no frame buffer, the genlocked lag
+in the ring, linear light, the CRT beam at the fractional position.
+
 ## Decisions
 
 - No frame buffer, no external memory.  A ring of line buffers in BRAM only.

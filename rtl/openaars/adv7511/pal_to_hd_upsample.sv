@@ -2,7 +2,7 @@
 // pal_to_hd_upsample: the line-buffer ring between the Amiga picture (clk_in,
 // clk_114, 15 / 31 kHz lines, or RTG) and the 720p raster (clk_out,
 // clk_148): the native-pixel scaler (findings/hdmi/native-scaler-plan.md,
-// stages S1..S3).
+// stages S1..S5).
 //
 // The write side stores the input's own samples, two to a ring word: the
 // chipset one per CLK_28 (4 clk_in, phase-locked to the hsync), RTG one per
@@ -10,7 +10,12 @@
 // frame's W (samples of the widest line), and RTG's first line and lines.
 // The sequencer turns RTG's measurements into the next frame's geometry
 // (square pixels filling the height, centred, inside the genlock band) and
-// the restart move that keeps the ring's lag 2..; the chipset has constants.
+// the restart move that keeps the ring's lag 2..; so it does for the
+// chipset's native 31 kHz modes (dy = q: the whole field, no drift; on
+// openaars the scandoubler is always off, minimig.v); the chipset at 15 kHz
+// has constants: Aspect 4:3 (true PAR) or Fill (the old width), Edges CRT
+// (352 lowres pixels around the standard window) or Full.  Use Area for
+// superhires (Sharp's box is narrower than its sample; see "Horizontal").
 // The read side steps a fractional source x per HD pixel (dx samples) and a
 // fractional source y per HD line (dy lines), and hands crt_post the three
 // samples around x on the two lines around y with the horizontal box
@@ -59,6 +64,12 @@ module pal_to_hd_upsample #(
   // clk_out domain, inputs (static; i_hz60 synchronised into clk_in)
   input  logic        i_hz60,        // 60 Hz HD timing (and the chipset's NTSC geometry)
   input  logic        i_area,        // horizontal box one HD pixel wide (Area), else half (Sharp)
+  // OSD Aspect Fill: the chipset's 15 kHz picture at the old width (3.2 /
+  // 3.56 HD px per lowres pixel), else 4:3 (its true PAR, 2.6 / 2.571)
+  input  logic        i_fill,
+  // OSD Edges Full: the chipset's 15 kHz line shown whole, else CRT (the
+  // 352 lowres pixels around the standard window, black outside)
+  input  logic        i_edge_full,
   input  logic        i_hd_hsync,
   input  logic        i_hd_vsync,
   input  logic        i_hd_clk,      // the HD pixel clock (one pixel = two clk_out)
@@ -209,6 +220,7 @@ always_ff @(posedge clk_in)
   r_stb_d <= RTG_STB_LAT'({r_stb_d, i_pix_stb});
 
 logic w_vp_wr_reset;   // the write side's restart (Video Pos VPOS, below)
+logic r_vp_dbl = 1'b0; // the chipset at 31 kHz (> 400 lines a field; ibid.)
 logic w_line_end;      // an input line ends: every hsync, vsync lines too
 assign w_line_end = r_pal_hneg_in;
 
@@ -222,6 +234,8 @@ assign w_line_end = r_pal_hneg_in;
 // (r_hn): the reader blacks the rest, and its rows start there (old fault
 // A3: no back porch assumed).
 logic        r_rtg_on = 1'b0;            // this frame is RTG
+logic        r_c31_on = 1'b0;            // ... the chipset at 31 kHz (S4: its geometry from the sequencer)
+logic        r_seq_on = 1'b0;            // ... either: the sequencer's geometry
 logic [1:0]  r_ws     = 2'd2;            // this frame's stride code
 logic [11:0] r_n      = 12'd0;           // samples so far in this line
 logic [23:0] r_even   = 24'd0;           // the pending even sample
@@ -270,6 +284,8 @@ always_ff @(posedge clk_in) begin
     // an RTG word at the line's end (S2's "wr check: 1 bad")
     r_n      <= 12'd0;
     r_rtg_on <= i_rtg;
+    r_c31_on <= r_vp_dbl;
+    r_seq_on <= i_rtg || r_vp_dbl;
     r_ws     <= stride_of(r_lmax);
     r_wnext  <= 14'd4 << (8 + stride_of(r_lmax));
     r_lno    <= 12'hFFF;
@@ -284,7 +300,7 @@ end
 
 // ---------------------------------------------------------------------------
 // Video Pos VPOS (bench crt_run.sh legs vpos*; golden.sh vp*, vm*, vchg).
-// VPOS s moves the restart by s input lines (2s at 31 kHz): s < 0 |s| lines
+// VPOS s moves the restart by s input lines: s < 0 |s| lines
 // after the real negedge at its offset in the line (r_vp_p0), s > 0 s lines
 // before the next one, predicted from two fields back (r_vp_n2, r_vp_p1), so
 // interlaced fields still interleave.  The HD frame (~749 lines) must still
@@ -296,23 +312,27 @@ end
 // two, its moves predicted from the last field, not interlaced).
 // Decisions are taken at input hsyncs, never near a vsync edge, so clk_out
 // sees a settled r_vp_real; other restarts toggle r_vp_tgl into clk_out.
-// A geometry move (the chipset's RATIO_VB, RTG's sequencer move) jumps
+// The chipset at 31 kHz (S4) is placed like RTG: the sequencer's move, its
+// VPOS moving y by s 31 kHz lines (half the 15 kHz step: the move must fit
+// LMAX), not the restart; it keeps the chipset's window rules (2M) and
+// predicts from two fields back.
+// A geometry move (the chipset's RATIO_VB, the sequencer's move) jumps
 // (Paul's Q6): when it changes, at a mode change and from power-up, the
 // next restart ignores the window rules (r_vp_jump; only one under N / 2
 // lines is still ignored), so the HD raster has one frame of another
 // length, not a glide.  VPOS changes still glide.
 // ---------------------------------------------------------------------------
 localparam signed [11:0] VP_M = 12'sd5;
-// the chipset adds its centring move to VPOS (RATIO_VB*)
+// the chipset at 15 kHz adds its centring move to VPOS (RATIO_VB*)
 logic [7:0]  r_vp_bias  = 8'd0;
 always_ff @(posedge clk_in)
-  r_vp_bias <= r_rtg_on ? 8'd0 : w_hz60_in ? RATIO_VB60 : RATIO_VB50;
-// RTG adds the sequencer's move in input lines (RTG's VPOS moves its y
-// instead, see the sequencer)
+  r_vp_bias <= r_seq_on ? 8'd0 : w_hz60_in ? RATIO_VB60 : RATIO_VB50;
+// RTG and the chipset at 31 kHz add the sequencer's move in input lines
+// (their VPOS moves y instead, see the sequencer)
 logic [7:0]  r_sl       = 8'd0;     // the sequencer's move
 logic [7:0]  r_vp_lb    = 8'd0;
 always_ff @(posedge clk_in)
-  r_vp_lb <= !r_rtg_on ? 8'd0 : r_sl;
+  r_vp_lb <= !r_seq_on ? 8'd0 : r_sl;
 logic [7:0]  r_vp_s     = 8'd0;     // VPOS, taken at each input hsync
 logic [1:0]  r_vp_seen  = 2'd0;     // real vsync negedges seen (to 3)
 logic [1:0]  r_vp_seenl = 2'd0;     // ... taken at each input hsync
@@ -323,7 +343,6 @@ logic [10:0] r_vp_n2    = 11'd0;    // ... in the one before
 logic [12:0] r_vp_p0    = 13'd0;    // this field's negedge, clk_in after its line's hsync
 logic [12:0] r_vp_p1    = 13'd0;    // ... the last field's
 logic [10:0] r_vp_n     = 11'd0;    // r_vp_n1 taken at each input hsync
-logic        r_vp_dbl   = 1'b0;     // 31 kHz input (> 400 lines a field)
 logic [10:0] r_vp_since = 11'h7FF;  // input hsyncs since the restart's line
 logic        r_vp_fline = 1'b0;     // a restart happened in this input line
 logic        r_vp_pend  = 1'b0;     // a restart deferred (frame too short)
@@ -343,8 +362,7 @@ logic               w_vp_zero, w_vp_free, w_vp_ok, w_vp_wd, w_vp_lvl, w_vp_x, w_
 logic signed [11:0] w_vp_g;
 logic               r_vp_jump = 1'b1;   // the next restart jumps (above)
 logic [15:0]        r_vp_gq   = 16'd0;  // the geometry moves, a clock ago
-assign w_vp_su    = (r_vp_dbl ? {{2{r_vp_s[7]}}, r_vp_s, 1'b0} : {{3{r_vp_s[7]}}, r_vp_s}) +
-                    {{3{r_vp_lb[7]}}, r_vp_lb};
+assign w_vp_su    = {{3{r_vp_s[7]}}, r_vp_s} + {{3{r_vp_lb[7]}}, r_vp_lb};
 assign w_vp_zero  = (w_vp_su == 11'sd0) || (r_vp_seenl < (r_rtg_on ? 2'd2 : 2'd3));
 assign w_vp_free  = w_vp_zero && !r_vp_vlast;   // the real negedge, no rules
 assign w_vp_g     = {1'b0, r_vp_since};
@@ -411,7 +429,7 @@ end
 always_ff @(posedge clk_in) begin
   r_vp_hsd <= r_pal_hneg_in;
   if (r_pal_hneg_in) begin
-    r_vp_s     <= (i_rtg ? 8'd0 : i_hd_voffset) + r_vp_bias;
+    r_vp_s     <= ((i_rtg || r_vp_dbl) ? 8'd0 : i_hd_voffset) + r_vp_bias;
     r_vp_seenl <= r_vp_seen;
     r_vp_n     <= r_vp_n1;
     r_vp_dbl   <= (r_vp_n1 > 11'd400) && !i_rtg;   // RTG: no 31 kHz rules (its long fields are no mode change)
@@ -476,11 +494,14 @@ end
 // rtg() is the definition, bit for bit).  At each write-side restart it
 // takes the frame that ended -- W, H, its first line TOP (from that frame's
 // restart), the line time T, the restart's place in its line P0 -- and
-// gives RTG's geometry, Q24 (2^24 = one sample / line):
+// gives RTG's geometry, and the chipset's at 31 kHz (S4), Q24 (2^24 = one
+// sample / line):
 //   q  = T_HD / T, input lines per HD line; p = 1 - P0 / T, the restart's
 //        time to its line's end
 //   d  = max(W / 1280, H / 720) (square pixels, the picture fills the
-//        height or the width), kept in the genlock band q -+ (D - 6) / 720
+//        height or the width; the chipset at 31 kHz: d = q, the whole field
+//        on the HD frame without drift, square samples -- productivity
+//        640x480 914x686, DblPAL 640x512 768x614), kept in the genlock band q -+ (D - 6) / 720
 //        (the ring's lag drifts 720 (q - d) lines down a frame and must stay
 //        inside its D lines) and in 0.25 .. 2 (G's range; the reader's
 //        window); dx = dy = d
@@ -488,12 +509,16 @@ end
 //   V  = c0 - b / 2 - XP d, c0 = floor(W / 2) - 639.5 d: lo at the HD
 //        hsync's end (the picture centred on whole samples)
 //   y  of row 0 = floor(H / 2) - 359.5 d - 1/2 - VPOS (lines of the
-//        picture, centred; RTG's Video Pos moves it); of HD line 0: - 15 d
+//        picture, centred; its Video Pos moves it -- the chipset's at 31
+//        kHz: its lines are all the field's, every line has samples, so the
+//        field is centred: H / 2 = (N1 + N2) / 4, the last two fields'
+//        lines); of HD line 0: - 15 d
 //   L  the restart move (input lines, earlier > 0): the largest that keeps
 //        the lag >= 2 at rows 0 and 719, lag(r) = (15 + r) q + LAGC - p -
 //        (y_r + the picture's line after the restart); |L| <= 100
 //   TOP the picture's first line after this frame's restart: TOP - L of
-//        the measured frame's restart + L of this one
+//        the measured frame's restart + L of this one (the chipset at 31
+//        kHz: the field from the vsync's line, L)
 // It runs ~330 clk_in (six divisions) from the restart; the reader takes
 // its outputs from HD line 8 of the frame (the r_rtg_w pattern: static
 // registers, wizard.xdc's clk_114 -> clk_148 bound).  Until a whole RTG
@@ -525,6 +550,7 @@ logic               r_sval = 1'b0;           // the RTG geometry holds for this 
 logic [4:0]         r_st   = 5'd0;           // step
 logic [1:0]         r_sgo  = 2'd0;           // the restart, two clocks on (P0 taken)
 logic               r_qmrtg = 1'b0;          // the measured frame was RTG
+logic               r_qm31  = 1'b0;          // ... the chipset at 31 kHz
 logic signed [10:0] r_qlc  = 11'sd0, r_qlp = 11'sd0;   // this restart's move, the last one's
 // the divider: r_dvn the numerator, shifted out as the quotient shifts in
 logic [47:0]        r_dvn  = 48'd0;
@@ -552,12 +578,18 @@ assign w_qsat = (r_dvn[47:26] != 22'd0) ? 26'h3FFFFFF : r_dvn[25:0];
 logic signed [37:0] w_sl;     // L: floor(lagb), within +-LMAX
 assign w_sl = (r_lagb >>> 24 < -LMAX) ? -LMAX : (r_lagb >>> 24 > LMAX) ? LMAX : r_lagb >>> 24;
 logic signed [7:0]  w_vprtg;
-assign w_vprtg = i_hd_voffset_rtg;
+assign w_vprtg = r_qm31 ? i_hd_voffset : i_hd_voffset_rtg;
+// floor(H / 2), the picture's centre line; the chipset at 31 kHz: its
+// field's, (N1 + N2) / 4 -- the measured H counts the lines between
+// restarts, which a move of the restart changes (and with it the move)
+logic [10:0]        w_hh;
+assign w_hh = r_qm31 ? 11'(({1'b0, r_vp_n1} + {1'b0, r_vp_n2}) >> 2) : 11'(r_hm >> 1);
 
 always_ff @(posedge clk_in) begin
   r_sgo <= {r_sgo[0], w_vp_wr_reset};
   if (w_vp_wr_reset) begin
     r_qmrtg <= r_rtg_on;
+    r_qm31  <= r_c31_on;
     r_qlp   <= r_qlc;
     r_qlc   <= (r_vp_fire && !r_vp_nf) ? w_vp_su : 11'sd0;   // a field-length restart is at the negedge
   end
@@ -595,7 +627,7 @@ always_ff @(posedge clk_in) begin
              r_st  <= 5'd6;
            end
     5'd6:  begin
-             r_dc <= $signed({2'b0, (r_dw > r_dh) ? r_dw : r_dh});
+             r_dc <= $signed({2'b0, r_qm31 ? r_q : (r_dw > r_dh) ? r_dw : r_dh});
              r_st <= 5'd7;
            end
     5'd7:  begin
@@ -618,13 +650,17 @@ always_ff @(posedge clk_in) begin
            end
     5'd16: begin
              r_ga   <= w_qsat[19:0];
-             r_ypic <= $signed({2'b0, 11'(r_hm >> 1), 24'd0}) - $signed({{6{w_vprtg[7]}}, w_vprtg, 24'd0}) -
+             r_ypic <= $signed({2'b0, w_hh, 24'd0}) - $signed({{6{w_vprtg[7]}}, w_vprtg, 24'd0}) -
                        38'(r_sm2 >>> 1) - 38'sd8388608;
              r_st   <= 5'd17;
            end
     5'd17: begin
-             r_yng   <= r_ypic + $signed({$signed({1'b0, r_topm}) - 13'(r_qlp), 24'd0});
-             r_tdisp <= $signed({1'b0, r_topm}) - 13'(r_qlp) + 13'(r_qlc);
+             // the picture's first line from the real vsync's line: RTG's
+             // measured TOP less the measured frame's move; the chipset at
+             // 31 kHz has samples on every line, its picture is the field
+             // from the vsync (a TOP from its own restart would chase L)
+             r_yng   <= r_ypic + (r_qm31 ? 38'sd0 : $signed({$signed({1'b0, r_topm}) - 13'(r_qlp), 24'd0}));
+             r_tdisp <= (r_qm31 ? 13'sd0 : $signed({1'b0, r_topm}) - 13'(r_qlp)) + 13'(r_qlc);
              r_st    <= 5'd18;
            end
     5'd18: begin
@@ -645,8 +681,8 @@ always_ff @(posedge clk_in) begin
              r_sga  <= r_ga;
              r_sy   <= 36'(r_ypic - $signed({8'd0, r_d, 4'd0}) + $signed({12'd0, r_d}));
              r_stop <= r_tdisp;
-             r_sl   <= r_qmrtg ? 8'(w_sl) : 8'd0;
-             r_sval <= r_qmrtg && w_sl == 38'(r_qlc);
+             r_sl   <= (r_qmrtg || r_qm31) ? 8'(w_sl) : 8'd0;
+             r_sval <= (r_qmrtg || r_qm31) && w_sl == 38'(r_qlc);
              r_st   <= 5'd0;
            end
     default: r_st <= 5'd0;
@@ -699,9 +735,12 @@ always_ff @(posedge clk_out) s_nb_o <= {s_nb_o[1:0], r_nb_tgl};
 // as they are at the HD line starts: they change only at the write side's
 // restart (the sequencer ~330 clk_in later), in the first HD lines, so
 // wherever they are shown they have long settled (wizard.xdc bounds the
-// clk_114 -> clk_148 path).  RTG on through a synchroniser.
+// clk_114 -> clk_148 path).  RTG on, and the sequencer's geometry on (RTG
+// or the chipset at 31 kHz), through synchronisers.
 (* ASYNC_REG = "TRUE" *) logic [1:0] s_rtg_o = 2'b00;
+(* ASYNC_REG = "TRUE" *) logic [1:0] s_seq_o = 2'b00;
 logic        r_rtg_o = 1'b0;
+logic        r_seq_o = 1'b0;
 logic [1:0]  r_ws_o  = 2'd2;
 logic [11:0] r_w_o = 12'd0, r_h_o = 12'd0;
 logic signed [12:0] r_top_o = 13'sd0;
@@ -709,12 +748,14 @@ logic        r_val_o = 1'b0;
 always_ff @(posedge clk_out) begin
   s_rtg_o <= {s_rtg_o[0], r_rtg_on};
   r_rtg_o <= s_rtg_o[1];
+  s_seq_o <= {s_seq_o[0], r_seq_on};
+  r_seq_o <= s_seq_o[1];
   if (hd_hsync_negedge) begin
     r_ws_o  <= r_ws;
     r_w_o   <= r_wm;
     r_top_o <= r_stop;
     r_h_o   <= r_hm;
-    r_val_o <= !r_rtg_o || r_sval;
+    r_val_o <= !r_seq_o || r_sval;
   end
 end
 
@@ -726,9 +767,10 @@ end
 // behind (60 Hz ~10) and must keep 2 <= lag <= 15: y0 = YB - p, p = 1 - r_tph
 // the restart's time to the next line, keeps the lag the same in every
 // field and interleaves them; its y keeps 2^-20 steps and an 8-bit phase
-// (today's weights, bit for bit).  RTG: y in lines of the picture (line 0
-// is r_top_o lines after the restart's), dy = d from the sequencer, only
-// its r_h_o lines are shown, a 16-bit phase.  y is loaded at HD line 8,
+// (today's weights, bit for bit).  RTG and the chipset at 31 kHz (the
+// sequencer's geometry, r_seq_o): y in lines of the picture (line 0 is
+// r_top_o lines after the restart's), dy = d from the sequencer, only its
+// r_h_o lines are shown, a 16-bit phase.  y is loaded at HD line 8,
 // once the sequencer is done (rows start at line VT_TOP).
 // ---------------------------------------------------------------------------
 localparam int VT_TOP = 15;   // pal_to_ddr's PAL_VT_TOP: the window's first frame line
@@ -751,8 +793,8 @@ logic [35:0]        r_yl  = 36'd0;
 always_ff @(posedge clk_out) begin
   r_tph <= w_toggle ? 24'd0 : r_tph + RATIO_TPH;
   r_y0  <= $signed({32'((i_hz60 ? RATIO_YB60 : RATIO_YB50) - (30'sd1 <<< 20)) + $signed({12'd0, r_tph[23:4]}), 4'd0});
-  r_dy  <= r_rtg_o ? r_sd : {(i_hz60 ? RATIO_STEP60[21:0] : RATIO_STEP50[21:0]), 4'd0};
-  r_y8  <= (r_rtg_o ? r_sy : 36'sd0) + $signed({7'd0, r_dy, 3'd0});
+  r_dy  <= r_seq_o ? r_sd : {(i_hz60 ? RATIO_STEP60[21:0] : RATIO_STEP50[21:0]), 4'd0};
+  r_y8  <= (r_seq_o ? r_sy : 36'sd0) + $signed({7'd0, r_dy, 3'd0});
   if (r_ryg != 5'd31) r_ryg <= r_ryg + 5'd1;
   // The restart's first HD hsync falling edge belongs to line 0 -- except a
   // spurious one a few clocks after the restart (the generator restarts mid
@@ -763,13 +805,14 @@ always_ff @(posedge clk_out) begin
     r_hdl  <= 4'd0;
   end else if (hd_hsync_negedge && r_ryg == 5'd31) begin
     if (r_hdl != 4'd15) r_hdl <= r_hdl + 4'd1;
-    r_yn <= (r_hdl == 4'd7) ? r_y8 + (r_rtg_o ? 36'sd0 : r_y0l) : r_yn + $signed({10'd0, r_dy});
+    r_yn <= (r_hdl == 4'd7) ? r_y8 + (r_seq_o ? 36'sd0 : r_y0l) : r_yn + $signed({10'd0, r_dy});
   end
 end
 assign o_vphase = r_vph;
 
 // The row's two lines: their strides (line k after the restart at 4 + k)
-// and whether the picture has them (chipset: a >= 0; RTG: 0 <= a < H and
+// and whether the picture has them (chipset 15 kHz: a >= 0; the
+// sequencer's: 0 <= a < H and
 // the sequencer's geometry holds, r_val_o; neither before y is loaded at HD
 // line 8, r_hdl[3]: lines 0..7 still step the last frame's y, all blanking).
 // r_lc .. r_nv follow r_yn (the next HD line's y) and are taken at the HD
@@ -783,10 +826,10 @@ logic [13:0]        r_bcur = 14'd0, r_bnxt = 14'd0;   // this HD line's strides,
 logic               r_rowc = 1'b0, r_rown = 1'b0;     // ... shown
 logic               r_line_start = 1'b0;
 always_ff @(posedge clk_out) begin
-  r_lc <= w_a + (r_rtg_o ? r_top_o : 13'sd0);
+  r_lc <= w_a + (r_seq_o ? r_top_o : 13'sd0);
   r_cb <= 14'(r_lc + 13'sd4) << (8 + r_ws_o);
-  r_cv <= r_hdl[3] && (w_a >= 0) && (!r_rtg_o || w_a < $signed({1'b0, r_h_o})) && r_val_o;
-  r_nv <= r_hdl[3] && (w_a >= -1) && (!r_rtg_o || w_a + 12'sd1 < $signed({1'b0, r_h_o})) && r_val_o;
+  r_cv <= r_hdl[3] && (w_a >= 0) && (!r_seq_o || w_a < $signed({1'b0, r_h_o})) && r_val_o;
+  r_nv <= r_hdl[3] && (w_a >= -1) && (!r_seq_o || w_a + 12'sd1 < $signed({1'b0, r_h_o})) && r_val_o;
   r_line_start <= hd_hsync_negedge;
   if (hd_hsync_negedge) begin
     r_bcur <= r_cb;
@@ -817,8 +860,8 @@ logic [19:0]        r_vg = 20'd0;    // Gy, Q16
 logic signed [21:0] r_vq = 22'sd0;
 logic [15:0]        r_lw1 = 16'd0;
 always_ff @(posedge clk_out) begin
-  r_ve  <= $signed({1'b0, r_rtg_o ? {r_vp16, 1'b1} : {r_vph, 1'b1, 8'd0}}) - 18'sd65536;
-  r_vg  <= r_rtg_o ? (i_area ? r_sga : r_sgs) :
+  r_ve  <= $signed({1'b0, r_seq_o ? {r_vp16, 1'b1} : {r_vph, 1'b1, 8'd0}}) - 18'sd65536;
+  r_vg  <= r_seq_o ? (i_area ? r_sga : r_sgs) :
            i_hz60  ? (i_area ? GY60A : GY60S) : (i_area ? GY50A : GY50S);
   r_vm  <= r_ve * $signed({1'b0, r_vg});
   r_vq  <= 22'((r_vm + 39'sd131072) >>> 18) + 22'sd16384;
@@ -833,18 +876,28 @@ assign o_lw0 = 16'd32768 - r_lw1;
 // b / 2 in Q24 samples (b = dx / 2 Sharp, dx Area), taps i0 = floor(lo),
 // i0 + 1, i0 + 2, weights w0 = min(1, (i0 + 1 - lo) G), w2 = min(1 - w0,
 // max(0, lo + b - (i0 + 2)) G), G = 1 / b in Q16, Q15 out.  The chipset at
-// the true PAR, dx 20/13 PAL (2.6 HD px per lowres pixel) and 14/9 NTSC
-// (2.571), its standard window (DIW lowres 129..448) centred (CX below);
-// RTG from the sequencer.
+// 15 kHz: Aspect 4:3 at the true PAR, dx 20/13 PAL (2.6 HD px per lowres
+// pixel) and 14/9 NTSC (2.571); Aspect Fill the old scaler's width, dx 5/4
+// PAL (3.2) and 9/8 NTSC (3.56; the 60 Hz time path stepped 4.5 clk_in a
+// pixel); its standard window (DIW lowres 129..448) centred (CX below).
+// Superhires is one sample a pixel: Sharp's box (dx / 2) is narrower than a
+// sample, so its dithers alias -- use Area for superhires (Paul's Q3).
+// RTG and the chipset at 31 kHz from the sequencer.
 // ---------------------------------------------------------------------------
 localparam logic [63:0] Q = 64'd1 << 24;
 localparam logic [25:0] DX50 = 26'((40 * Q + 13) / 26);
 localparam logic [25:0] DX60 = 26'((28 * Q + 9) / 18);
+localparam logic [25:0] DXF50 = 26'(5 * Q / 4);   // Fill, exact
+localparam logic [25:0] DXF60 = 26'(9 * Q / 8);
 // G = 1 / b, Q16, rounded: chipset {PAL, NTSC} x {Sharp, Area}
 localparam logic [19:0] G50S = 20'(((64'd1 << 41) + (DX50 >> 1)) / (2 * (DX50 >> 1)));
 localparam logic [19:0] G50A = 20'(((64'd1 << 41) + DX50) / (2 * DX50));
 localparam logic [19:0] G60S = 20'(((64'd1 << 41) + (DX60 >> 1)) / (2 * (DX60 >> 1)));
 localparam logic [19:0] G60A = 20'(((64'd1 << 41) + DX60) / (2 * DX60));
+localparam logic [19:0] GF50S = 20'(((64'd1 << 41) + (DXF50 >> 1)) / (2 * (DXF50 >> 1)));
+localparam logic [19:0] GF50A = 20'(((64'd1 << 41) + DXF50) / (2 * DXF50));
+localparam logic [19:0] GF60S = 20'(((64'd1 << 41) + (DXF60 >> 1)) / (2 * (DXF60 >> 1)));
+localparam logic [19:0] GF60A = 20'(((64'd1 << 41) + DXF60) / (2 * DXF60));
 // CX: the chipset's horizontal centre, the sample (bench line samples,
 // 4 per lowres pixel) at HD x 639.5: DIW lowres 129..448 = samples
 // 516..1795, centre 1156 (nat_model.py's chip modes).  On the bench the PAL
@@ -865,6 +918,19 @@ localparam logic [63:0] V50S = C050 - 64'(DX50 >> 2) - 64'(XP50) * 64'(DX50);
 localparam logic [63:0] V50A = C050 - 64'(DX50 >> 1) - 64'(XP50) * 64'(DX50);
 localparam logic [63:0] V60S = C060 - 64'(DX60 >> 2) - 64'(XP60) * 64'(DX60);
 localparam logic [63:0] V60A = C060 - 64'(DX60 >> 1) - 64'(XP60) * 64'(DX60);
+// Fill: c0 = CX - 639.5 dx - 282, exact (dx a multiple of 2^-3)
+localparam logic [63:0] CF50 = (CX - 64'd282) * Q - 64'd1279 * 64'(DXF50) / 64'd2;
+localparam logic [63:0] CF60 = (CX - 64'd282) * Q - 64'd1279 * 64'(DXF60) / 64'd2;
+localparam logic [63:0] VF50S = CF50 - 64'(DXF50 >> 2) - 64'(XP50) * 64'(DXF50);
+localparam logic [63:0] VF50A = CF50 - 64'(DXF50 >> 1) - 64'(XP50) * 64'(DXF50);
+localparam logic [63:0] VF60S = CF60 - 64'(DXF60 >> 2) - 64'(XP60) * 64'(DXF60);
+localparam logic [63:0] VF60A = CF60 - 64'(DXF60 >> 1) - 64'(XP60) * 64'(DXF60);
+// Edges CRT (Paul 2026-12-18): what a CRT showed of the 15 kHz line, 352
+// lowres pixels (1408 samples) centred on the standard window's centre CX;
+// the taps outside are black.  Writer samples (sample 0 = the bench line's
+// 282); Edges Full: the whole line, [0, W).  Vertical is not cropped.
+localparam logic signed [13:0] EC0 = 14'(CX - 64'd704 - 64'd282);
+localparam logic signed [13:0] EC1 = 14'(CX + 64'd704 - 64'd282);
 
 // the geometry registers (static per frame)
 logic [25:0]        r_dx = DX50;   // dx, Q24
@@ -872,14 +938,20 @@ logic [25:0]        r_bq = DX50;   // b, Q24
 logic [19:0]        r_g  = G50S;
 logic signed [37:0] r_v  = 38'sd0; // lo at the HD hsync's end
 logic [13:0]        r_mask = 14'h3FF;   // a word's bits in the stride
+logic signed [13:0] r_e0 = 14'sd0, r_e1 = 14'sd0;   // the samples shown, [r_e0, r_e1)
 always_ff @(posedge clk_out) begin
-  r_dx   <= r_rtg_o ? r_sd : i_hz60 ? DX60 : DX50;
+  r_dx   <= r_seq_o ? r_sd :
+            i_hz60  ? (i_fill ? DXF60 : DX60) : (i_fill ? DXF50 : DX50);
   r_bq   <= i_area ? r_dx : r_dx >> 1;
-  r_g    <= r_rtg_o ? (i_area ? r_sga : r_sgs) :
-            i_hz60  ? (i_area ? G60A : G60S) : (i_area ? G50A : G50S);
-  r_v    <= r_rtg_o ? (i_area ? r_sva : r_svs) :
-            38'(i_hz60 ? (i_area ? V60A : V60S) : (i_area ? V50A : V50S));
+  r_g    <= r_seq_o ? (i_area ? r_sga : r_sgs) :
+            i_hz60  ? (i_fill ? (i_area ? GF60A : GF60S) : (i_area ? G60A : G60S)) :
+                      (i_fill ? (i_area ? GF50A : GF50S) : (i_area ? G50A : G50S));
+  r_v    <= r_seq_o ? (i_area ? r_sva : r_svs) :
+            38'(i_hz60 ? (i_fill ? (i_area ? VF60A : VF60S) : (i_area ? V60A : V60S)) :
+                         (i_fill ? (i_area ? VF50A : VF50S) : (i_area ? V50A : V50S)));
   r_mask <= (14'd256 << r_ws_o) - 14'd1;
+  r_e0   <= (r_seq_o || i_edge_full) ? 14'sd0 : EC0;
+  r_e1   <= (r_seq_o || i_edge_full) ? $signed({2'b0, r_w_o}) : EC1;
 end
 
 // The pixel pipeline, one step per HD pixel (w_upd, the update clock outside
@@ -969,11 +1041,11 @@ always_ff @(posedge clk_out) begin
     r_wl   <= w_wd;
     r_adv1 <= (w_wd != r_wl);
     r_i0b1 <= w_i0[0];
-    // the taps inside the line's samples, [0, W) (S5 adds the chipset's
-    // side window here: Edges CRT / Full, two sample constants)
-    r_tv1  <= {w_i0 >= -14'sd2 && w_i0 + 14'sd2 < $signed({2'b0, r_w_o}),
-               w_i0 >= -14'sd1 && w_i0 + 14'sd1 < $signed({2'b0, r_w_o}),
-               w_i0 >=  14'sd0 && w_i0          < $signed({2'b0, r_w_o})};
+    // the taps inside the samples shown, [r_e0, r_e1): the line's [0, W),
+    // or the chipset's Edges CRT window
+    r_tv1  <= {w_i0 + 14'sd2 >= r_e0 && w_i0 + 14'sd2 < r_e1,
+               w_i0 + 14'sd1 >= r_e0 && w_i0 + 14'sd1 < r_e1,
+               w_i0          >= r_e0 && w_i0          < r_e1};
     r_ov0  <= 25'h1000000 - {1'b0, r_lo[23:0]};
     r_ov2  <= w_ov2[26] ? 24'd0 : w_ov2[23:0];
     // E2

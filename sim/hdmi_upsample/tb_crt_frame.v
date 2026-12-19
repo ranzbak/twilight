@@ -13,9 +13,10 @@
 // high and two clk_114 after RGB, as pal_to_ddr gets them.
 //
 // plusargs
-//   +cfg=H       OSD video config {scaling, beam, bloom, mask, hr_filter,
-//                lr_filter, scanline}, 14 bits, hex (default 0; scaling,
-//                bits 13:12: 0 line rate, 1 sharp, 2 area)
+//   +cfg=H       OSD video config {scaling, beam, bloom, mask, 2 reserved
+//                bits, edges full, aspect fill, scanline}, 14 bits, hex
+//                (default 0; scaling, bits 13:12: 2 area, else sharp; bit 3
+//                Edges Full (else CRT), bit 2 Aspect Fill (else 4:3))
 //   +frame=F     the Amiga picture from F instead of build/amiga_frame.hex
 //                (312 x 1816 words, crt_mkdither.py's format)
 //   +hires=F     Denise's HIRES per line from F (312 words 0/1; default 0)
@@ -28,7 +29,9 @@
 //   +cfg2=H +cfgframe=N +cfgline=L   change the config to cfg2 during HD
 //                frame N, line L of the new path (the OSD-change leg; 3.1 ns
 //                after that line's start, off the clk_148 grid)
-//   +dbl         31 kHz input (amber's scandoubler: each line twice in 32 us)
+//   +dbl         31 kHz input (amber's scandoubler: each line twice in 32 us;
+//                since S4 the upsampler takes it as a native 31 kHz field of
+//                624 lines, the chipset's 31 kHz geometry)
 //   +lace        interlaced: long and short fields alternate
 //   +split       a generated lowres/hires split screen instead of the picture
 //                (see below), with Denise's HIRES driven to match
@@ -76,6 +79,12 @@
 //                mode-switch leg, golden.sh: PAL -> NTSC -> PAL); a field
 //                is one vcnt wrap, the first (partial) one is field 0
 //   +first=N +frames=M   compare (and dump) HD frames N .. N+M-1 (default 3, 1)
+//   +wrdump=F    the writer's view of one frame: every ring write from the
+//                first write-side restart in HD frame 4 or later to the
+//                next, "LINE WORD DATA" (LINE: of the picture, from the
+//                sequencer's first line r_stop after the restart's line 0,
+//                WORD in the stride, DATA the 48-bit word, two samples
+//                {b,g,r}); scaler_run.sh nat31 makes the model's source of it
 //   +out=PREFIX  dump the new path's frames as PREFIX_<n>.hex (RRGGBB per
 //                line, raster order) and its line phases as PREFIX_phase.txt:
 //                per HD line "frame line phase hires vphase ratio y cur next"
@@ -767,7 +776,7 @@ always @(posedge clk_148) begin
 		rg_ns = dut.myupsample.r_bnxt[13:8];
 		rg_cl = rg_line[rg_cs]; rg_nl = rg_line[rg_ns];
 		rg_a  = $signed(dut.myupsample.r_yl[35:24]);
-		rg_lc = rg_a + (dut.myupsample.r_rtg_o ? dut.myupsample.r_top_o : 0);
+		rg_lc = rg_a + (dut.myupsample.r_seq_o ? dut.myupsample.r_top_o : 0);
 		rg_act = 1'b0;
 		rg_cnt = dut.myupsample.r_rowc;
 		if (rg_cnt && hdl < 750 && rg_cl != rg_first + rg_lc) begin
@@ -847,6 +856,17 @@ always @(posedge clk_114) begin
 	if (wr_le_q) wr_x = 0;   // after the line's last (lone) sample
 end
 final if (rtgsrc && !rt_useimg) $display("wr check: %0d writes, %0d bad", wr_n, wr_bad);
+// +wrdump (see the header)
+integer wd_f = 0, wd_st = 0;
+reg [8*300-1:0] wd_fn;
+initial if ($value$plusargs("wrdump=%s", wd_fn)) wd_f = $fopen(wd_fn, "w");
+always @(posedge clk_114) if (wd_f != 0) begin
+	if (wr_rst_q && (wd_st == 1 || fno_n >= 4)) wd_st = wd_st + 1;
+	if (wd_st == 1 && dut.myupsample.r_wea)
+		$fwrite(wd_f, "%0d %0d %012h\n", rg_line[(dut.myupsample.r_addra & rg_wmask) >> 8] - rg_first - $signed(dut.myupsample.r_stop),
+		        dut.myupsample.r_addra & ~rg_wmask, dut.myupsample.r_dina);
+	if (wd_st == 2) begin $fclose(wd_f); wd_f = 0; end
+end
 
 initial begin
 	wait (done_n >= frames && done_r >= frames);

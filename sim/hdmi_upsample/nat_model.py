@@ -2,8 +2,9 @@
 """The native-pixel scaler's reference model and its test patterns
 (findings/hdmi/native-scaler-plan.md 2.3-2.5, stage S0).
 
-  nat_model.py pattern MODE OUT.hex [desktop]   the cols pattern of MODE
-                     (or rtg*: the Workbench desktop, frames.rtg_frame) as
+  nat_model.py pattern MODE OUT.hex [desktop|wide]   the cols pattern of MODE
+                     (or rtg*: the Workbench desktop, frames.rtg_frame; wide:
+                     every sample of the pattern's lines white) as
                      bench input: chip*: tb_crt_frame +frame= (312 x 1816
                      superhires samples), rtg*: +rtgimg= (W x H pixels)
   nat_model.py render MODE KERNEL SRC OUT.png   the model's HD frame of SRC
@@ -28,6 +29,12 @@
 Source coordinates: sample k covers [k, k+1), line l covers [l, l+1).
 Chipset samples are superhires (4 clk_114, the bench frame's words); an RTG
 sample is one pixel.  HD pixel n covers [n, n+1).
+
+Modes: chip50 / chip60 (PAL / NTSC 15 kHz, Aspect 4:3, Edges CRT), with
+f: Aspect Fill (dx 5/4 PAL, 9/8 NTSC: the old scaler's 3.2 / 3.56 HD px
+per lowres pixel), w: Edges Full (chip50f, chip60fw, ...); rtgWxH[_tT];
+c31_WxH_nN_tT[_vV] the chipset at 31 kHz (S4, the sequencer's d = q; its
+source the writer's view, tb_crt_frame +wrdump).
 
 Geometry (2.3), per mode: dx samples per HD px, c0 = the sample position of
 HD pixel 0's centre, dy lines per HD row, yc0 = the line position of HD row
@@ -90,10 +97,17 @@ WONE, OW, OH = R.WONE, 1280, 720
 K = {'sharp': 0.5, 'area': 1.0}
 
 
+CX = 1156                       # pal_to_hd_upsample.sv CX: the standard window's centre (bench samples)
+WR0, WLINE = 282, 1684          # the writer's sample 0 (bench samples), the 15 kHz line's samples
+
+
 def mode(name):
     """the geometry and source layout of a mode (see the docstring)"""
-    if name in ('chip50', 'chip60'):
-        ntsc = name == 'chip60'
+    import re
+    c = re.fullmatch(r'chip(50|60)(f?)(w?)', name)
+    if c:
+        ntsc = c[1] == '60'
+        fill, full = c[2] == 'f', c[3] == 'w'
         m = dict(chip=True, W=1816, H=312, dx=F(14, 9) if ntsc else F(20, 13),
                  dy=F(1, 3) if ntsc else F(2, 5), yc0=F(133, 6) if ntsc else F(121, 5),
                  px=4, x0=516, npx=320, res=(1, 2, 4), top=22 if ntsc else 24,
@@ -101,13 +115,32 @@ def mode(name):
                  # lines: the pattern's; the window's first lines are Agnus' blank (PAL)
                  centre=(640, 360),
                  yb=20, pb=8)                # today's y and crt_swrom.mem phase
+        m['nlines'] = 262 if ntsc else 312   # the field's lines: line 262 of NTSC is the next field's 0, black here
+        if fill:                             # Aspect Fill: the old width, 3.2 / 3.56 HD px per lowres px
+            m['dx'] = F(9, 8) if ntsc else F(5, 4)
+        # the samples shown: Edges CRT, 1408 around CX; Full, the writer's line
+        m['win'] = (WR0, WR0 + WLINE) if full else (CX - 704, CX + 704)
         m['c0'] = m['x0'] + F(m['npx'] * m['px'], 2) - F(1279, 2) * m['dx']
         return m
+    # the chipset at 31 kHz (S4): c31_WxH_nN_tT[_vV], its source the
+    # writer's view (lines from the field's vsync line, samples from the
+    # hsync's end; tb_crt_frame +wrdump), W x H as measured, N lines a
+    # field, T clk_114 per line, V its Video Pos; the sequencer's geometry
+    # (d = q)
+    c = re.fullmatch(r'c31_(\d+)x(\d+)_n(\d+)_t(\d+)(?:_v(-?\d+))?', name)
+    if c:
+        W, H, N, T, v = int(c[1]), int(c[2]), int(c[3]), int(c[4]), int(c[5] or 0)
+        g = S.rtg(W, H, 0, T, 0, vpos=v, c31=(N, N))
+        return seqmode(W, H, g)
     # RTG: rtgWxH (rtg640 / rtg800: 640x480 / 800x600), optionally _tT: the
     # source line's clk_114 (the genlock band; without, the square fit)
     name, _, t = {'rtg640': 'rtg640x480', 'rtg800': 'rtg800x600'}.get(name, name).partition('_t')
     W, H = (int(v) for v in name[3:].split('x'))
-    g = S.rtg(W, H, 0, int(t) if t else None, 0)
+    return seqmode(W, H, S.rtg(W, H, 0, int(t) if t else None, 0))
+
+
+def seqmode(W, H, g):
+    """a mode with the sequencer's geometry g (RTG, the chipset at 31 kHz)"""
     d = F(g['d'], S.Q)
     c0q = ((W >> 1) << 24) - ((1279 * g['d']) >> 1)
     # the sequencer's integers (the RTL's, bit for bit): dq, c0q, y0q (row
@@ -220,13 +253,20 @@ def render(src, m, kern):
     DEC, ENC = np.array(R.DEC, np.int64), np.array(R.ENC)
     L = DEC[src]
     i0, w0, w1, w2 = hweights(m, kern)
-    tap = lambda k: np.where(((k >= 0) & (k < m['W']))[None, :, None], L[:, np.clip(k, 0, m['W'] - 1)], 0)
+    e0, e1 = m.get('win', (0, m['W']))
+    if e1 > m['W']:
+        # the writer's line runs past the bench line's end into the next
+        # line's first samples (the bench line wraps before the next hsync;
+        # the field's last line into the next field's line 0)
+        nxt = L[(np.arange(m['H']) + 1) % m.get('nlines', m['H'])]
+        L = np.concatenate([L, nxt[:, :e1 - m['W']]], 1)
+    tap = lambda k: np.where(((k >= e0) & (k < e1))[None, :, None], L[:, np.clip(k, 0, L.shape[1] - 1)], 0)
     s0, s1, s2 = tap(i0), tap(i0 + 1), tap(i0 + 2)
     h = s1 + ((w0[None, :, None] * (s0 - s1) + w2[None, :, None] * (s2 - s1) + (1 << 14)) >> 15)
     h = np.clip(h, 0, R.LMAX)
     h = np.concatenate([h, np.zeros((1,) + h.shape[1:], np.int64)])   # line H: black
     a, ph = rows(m)
-    line = lambda k: np.where((k >= 0) & (k < m['H']), k, m['H'])
+    line = lambda k: np.where((k >= 0) & (k < m.get('nlines', m['H'])), k, m['H'])
     q = np.array([vweights(m, kern, p) for p in ph], np.int64)
     y = (h[line(a)] * q[:, 0, None, None] + h[line(a + 1)] * q[:, 1, None, None] + (1 << 14)) >> 15
     y = np.clip(y, 0, R.LMAX)
@@ -245,6 +285,11 @@ def render_float(src, m, kern, space='linear'):
 def source(m, fn):
     if fn == 'cols':
         return pattern(m)
+    if fn == 'wide':
+        # every sample of the pattern's lines lit (white): the Edges legs
+        a = np.zeros((m['H'], m['W'], 3), np.uint8)
+        a[m['lines'][0]:m['lines'][1]] = 255
+        return a
     if fn == 'desktop':
         import frames
         return frames.rtg_frame(m['W'], m['H'])[0]
@@ -332,6 +377,7 @@ if __name__ == '__main__':
     elif cmd == 'compare':
         m = mode(sys.argv[2])
         want = render(source(m, sys.argv[4]), m, sys.argv[3]).astype(int)
+        want[:, 0] = 0                       # HD column 0: the generator's, black
         got = load_hex(sys.argv[5], OH, OW).astype(int)
         tol = int(sys.argv[6]) if len(sys.argv) > 6 else 1
         d = np.abs(got - want)
@@ -340,6 +386,23 @@ if __name__ == '__main__':
               '' if not len(bad) else ', first at row %d col %d: RTL %s model %s'
               % (bad[0][0], bad[0][1], got[tuple(bad[0])].tolist(), want[tuple(bad[0])].tolist())))
         sys.exit(0 if not len(bad) else 1)
+    elif cmd == 'fromwr':
+        # nat_model.py fromwr DUMP LOG T OUT.hex: the writer's view (tb_crt_frame
+        # +wrdump) as a W x H source (W, H the frame's measurements in LOG,
+        # its last "wr frame"; N its fields' lines, "vp ... n1"); prints the
+        # c31 mode name for compare
+        import re
+        W, H = [(int(m[1]), int(m[2])) for m in re.finditer(r'wr frame: W (\d+) top \d+ H (\d+)', open(sys.argv[3]).read())][-1]
+        a = np.zeros((H, W, 3), np.uint8)
+        for l in open(sys.argv[2]):
+            ln, wd, d = l.split()
+            ln, wd, d = int(ln), int(wd), int(d, 16)
+            for k, v in ((2 * wd, d & 0xFFFFFF), (2 * wd + 1, d >> 24)):
+                if 0 <= ln < H and k < W:
+                    a[ln, k] = (v & 255, (v >> 8) & 255, v >> 16)   # {b, g, r}
+        write_hex(a, sys.argv[5])
+        N = [int(m[1]) for m in re.finditer(r' n1 (\d+) ', open(sys.argv[3]).read())][-1]
+        print('c31_%dx%d_n%d_t%s' % (W, H, N, sys.argv[4]))
     elif cmd == 'selftest':
         sys.exit(0 if selftest() else 1)
     elif cmd == 'pngs':

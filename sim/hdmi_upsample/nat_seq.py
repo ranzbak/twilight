@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The native-pixel scaler's sequencer (findings/hdmi/native-scaler-plan.md
 2.3, stage S3), bit for bit as pal_to_hd_upsample.sv "The sequencer" computes
-it at each write-side restart from the frame that ended.  nat_model.py's RTG
+it at each write-side restart from the frame that ended -- for RTG, and since
+S4 for the chipset's native 31 kHz modes (c31: d = q, the zero-drift rule).  nat_model.py's RTG
 modes take their geometry from here, so the model and the RTL share one
 definition.
 
@@ -51,8 +52,10 @@ def floor_div(a, b):
     return a // b
 
 
-def rtg(W, H, top, T, p0, hz60=0, Lp=0, Lc=0, vpos=0, mrtg=True):
-    """T None: no genlock band (the square fit as is; L meaningless)"""
+def rtg(W, H, top, T, p0, hz60=0, Lp=0, Lc=0, vpos=0, mrtg=True, c31=None):
+    """T None: no genlock band (the square fit as is; L meaningless); c31:
+    the chipset at 31 kHz, (N1, N2) its last two fields' lines: d = q (the
+    whole field, no drift; needs T), the centre line (N1 + N2) / 4"""
     dW = (W << 24) // 1280
     dH = (H << 24) // 720
     if T is None:
@@ -61,15 +64,18 @@ def rtg(W, H, top, T, p0, hz60=0, Lp=0, Lc=0, vpos=0, mrtg=True):
         q = QHD[hz60] // T
         p = max(Q - (p0 << 24) // T, 0)
         B = band(stride_of(W))
-    d = min(max(max(dW, dH), q - B), q + B)
+    d = min(max(q if c31 else max(dW, dH), q - B), q + B)
     d = min(max(d, DMIN), DMAX)
     gs, ga = gain(d >> 1), gain(d)
     m1 = (1279 + 2 * XP[hz60]) * d
     vs = ((W >> 1) << 24) - (m1 >> 1) - (d >> 2)
     va = ((W >> 1) << 24) - (m1 >> 1) - (d >> 1)
     # row 0's y (its centre - 0.5), in lines of the picture
-    ypic = (((H >> 1) - vpos) << 24) - ((719 * d) >> 1) - (Q >> 1)
+    hh = (c31[0] + c31[1]) >> 2 if c31 else H >> 1
+    ypic = ((hh - vpos) << 24) - ((719 * d) >> 1) - (Q >> 1)
     y0 = ypic - 15 * d                        # HD line 0
+    if c31:
+        top = Lp                              # the field from the real vsync's line (RTL step 17)
     yng = ypic + ((top - Lp) << 24)           # row 0, lines after the real vsync's line
     tdisp = top - Lp + Lc                     # the picture's first line, this frame's restart
     m3 = 719 * (q - d)

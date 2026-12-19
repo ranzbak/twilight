@@ -1,10 +1,11 @@
 // tb_osd_video.v -- userio_osd's video config command (OSD_CMD_VID, 0x34)
 // over SPI as the OSD firmware sends it: the first data byte
-// {dither, 4 reserved bits (were hr_filter, lr_filter: ignored), scanline}, the optional second byte
+// {dither, 2 reserved bits (were hr_filter: ignored), Edges Full, Aspect Fill
+// (hdmi_geo, since S5 of native-scaler-plan.md; were lr_filter), scanline}, the optional second byte
 // {scaling, beam, bloom, mask} for the HDMI CRT emulation and scaler
 // (crt_fx, 8 bits; scaling since 2026-10-13: 0 line rate, 1 sharp, 2 area).
-//   1. one data byte (an older firmware): filter bits and scanlines set, crt_fx
-//      stays 0 (mask and bloom off, scaling line rate)
+//   1. one data byte (an older firmware): the bits 5:2 set, scanlines,
+//      hdmi_geo = bits 3:2, crt_fx stays 0 (mask and bloom off)
 //   2. two data bytes: crt_fx = the second byte, all 8 bits (the scaling
 //      in bits 7:6), the first byte as before
 //   3. a third byte in the same transfer does not change crt_fx
@@ -19,7 +20,7 @@ always @(posedge clk) ph <= ph + 2'd1;
 wire clk7_en = (ph == 2'd0), clk7n_en = (ph == 2'd2);
 reg _scs = 1'b1, sdi = 1'b0, sck = 1'b1;
 wire sdo;
-wire [1:0] scan, dith;
+wire [1:0] scan, dith, geo;
 wire [7:0] fx;
 userio_osd dut (
 	.clk(clk), .clk7_en(clk7_en), .clk7n_en(clk7n_en), .reset(1'b0),
@@ -28,7 +29,7 @@ userio_osd dut (
 	._scs(_scs), .sdi(sdi), .sdo(sdo), .sck(sck),
 	.key_disable(),
 	.memory_config(), .chipset_config(), .floppy_config(),
-	.scanline(scan), .dither(dith), .crt_fx(fx),
+	.scanline(scan), .dither(dith), .hdmi_geo(geo), .crt_fx(fx),
 	.ide_config0(), .ide_config1(), .cpu_config(), .autofire_config(), .cd32pad(),
 	.usrrst(), .cpurst(), .cpuhlt(), .fifo_full(),
 	.host_cs(), .host_adr(), .host_we(), .host_bs(), .host_wdat(),
@@ -65,6 +66,11 @@ initial begin
 	xfer(1, 8'h34, 8'hDD, 8'h00, 8'h00);                 // dither 3, the old filter bits, dim
 	check("1 byte: {dither, scan}", {dith, scan}, 10'hD);
 	check("1 byte: crt_fx", fx, 10'h0);
+	check("1 byte: hdmi_geo (Edges Full, Fill)", geo, 10'h3);
+	xfer(1, 8'h34, 8'h35, 8'h00, 8'h00);                 // bit 2 (Fill) alone, bits 5:4 ignored
+	check("1 byte: hdmi_geo Fill", geo, 10'h1);
+	xfer(1, 8'h34, 8'h09, 8'h00, 8'h00);                 // bit 3 (Edges Full) alone
+	check("1 byte: hdmi_geo Edges Full", geo, 10'h2);
 	xfer(2, 8'h34, 8'h01, 8'h0B, 8'h00);                 // dim; 0x0B: bloom 2 (high), mask 3 (shadow)
 	check("2 bytes: {dither, scan}", {dith, scan}, 10'h01);
 	check("2 bytes: crt_fx", fx, 10'hB);
@@ -78,6 +84,7 @@ initial begin
 	xfer(3, 8'h34, 8'h00, 8'h06, 8'h0F);                 // the third byte is not the second
 	check("3 bytes: crt_fx", fx, 10'h6);
 	check("3 bytes: {dither, scan}", {dith, scan}, 10'h0);
+	check("3 bytes: hdmi_geo", geo, 10'h0);
 	xfer(2, 8'h44, 8'h01, 8'h0F, 8'h00);                 // another command (0x44, floppy config)
 	check("other command: crt_fx", fx, 10'h6);
 	check("other command: {dither, scan}", {dith, scan}, 10'h0);

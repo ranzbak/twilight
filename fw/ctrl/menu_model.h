@@ -99,7 +99,7 @@ enum {
 	MMF_NTSC, MMF_CHIP, MMF_SLOW, MMF_FAST, MMF_HRTMON, MMF_BOARDS,
 	MMF_CD32PAD, MMF_AUTOFIRE, MMF_TURBO, MMF_CHIPSLOTS, MMF_SCANLINES,
 	MMF_MASK, MMF_BEAM, MMF_FLOPPYTURBO, MMF_IDE, MMF_DRIVES,
-	MMF_OSDSIZE, MMF_OSDPOS,
+	MMF_OSDSIZE, MMF_OSDPOS, MMF_ASPECT, MMF_EDGES,
 	MMF_FIELDS
 };
 unsigned char mm_get_field(unsigned char f);
@@ -120,14 +120,9 @@ unsigned char mm_get_sound(unsigned char arg);
 void mm_set_sound(unsigned char arg, unsigned char v);
 /* the set: 68000, 68010, 68020 (config.cpu 0, 1, 3; Turbo and Chip slots kept) */
 void mm_set_cpu(unsigned char arg, unsigned char v);
-/* SCALING_*: 0 sharp, 1 area, 2 line rate (the classic cycle line rate ->
-   sharp -> area is the index + 1) */
+/* SCALING_*: 0 sharp, 1 area */
 void mm_set_scaling(unsigned char arg, unsigned char v);
 void mm_set_bloom(unsigned char arg, unsigned char v);
-/* Bloom shows only where there is a gap between the lines to fill:
-   Scanlines on, Beam width on, or Scaling sharp / area (crt_post.v f_en,
-   crt_beamh.v); otherwise it does nothing and the item is greyed */
-unsigned char mm_bloom_avail(unsigned char arg);
 /* the IDE on/off being edited (mm_ide_on): off, on */
 unsigned char mm_get_ide(unsigned char arg);
 void mm_set_ide(unsigned char arg, unsigned char v);

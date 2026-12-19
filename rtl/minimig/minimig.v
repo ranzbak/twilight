@@ -297,7 +297,7 @@ module minimig #(
   output  hd_frd,
   output  hblank_out,
   output  vblank_out,
-  output  [13:0] crt_cfg, // OSD video config {scaling, beam, bloom, mask, 4'b0 (reserved: were hr/lr_filter), scanline} for the HDMI CRT emulation and scaler
+  output  [13:0] crt_cfg, // OSD video config {scaling, beam, bloom, mask, 2'b0 (reserved: was hr_filter), edges full, aspect fill, scanline} for the HDMI CRT emulation and scaler
   output  vid_hires,     // Denise BPLCON0 HIRES / SHRES (HDMI CRT emulation; carried with the picture)
   output  vid_shres,
   output  rtg_ena,
@@ -464,24 +464,28 @@ wire  usrrst; //user reset from osd interface
 wire  [1:0] scanline; //scanline effect configuration
 wire  [1:0] dither; // video output dither
 wire  [7:0] crt_fx; // HDMI CRT emulation {scaling, beam, bloom, mask}
+wire  [1:0] hdmi_geo; // HDMI scaler {Edges Full, Aspect Fill} (pal_to_hd_upsample.sv)
 wire  hires; //hires signal from Denise (HDMI CRT emulation)
 wire  shres; //superhires signal from Denise (HDMI CRT emulation)
 
 // HDMI CRT emulation (rtl/openaars/adv7511/pal_to_ddr.sv, crt_post.v): the
-// OSD's scanline, mask, bloom and beam width items drive it, and the
-// HDMI Scaling item (sharp / area: exact 2.5x / 3x; findings/scaler/plan.md).
-// They need the 15 kHz picture, so
-// on openaars amber's scandoubler is off while any of them is selected (the
-// firmware's scandoubler setting stays as it is), and amber's own scanlines
-// are tied off so no effect applies twice.  The Lores/Hires interpolation
+// OSD's scanline, mask, bloom and beam width items drive it, and the HDMI
+// scaler's Scaling (sharp / area), Aspect (4:3 / Fill) and Edges (CRT /
+// Full) items (findings/hdmi/native-scaler-plan.md).  The scaler takes the
+// chipset's native line rate, so on openaars amber's scandoubler is always
+// off (S4 of that plan): HDMI gets 15 kHz, or the chipset's own 31 kHz
+// modes (productivity, DblPAL ...), whatever the firmware's scandoubler
+// bit (it stays saved for the other boards).  amber's own scanlines are
+// tied off so no effect applies twice.  The Lores/Hires interpolation
 // filters (amber, and their HDMI blur/blend) were removed 2026-10-26
-// (findings/osd-redesign/plan.md 3.13); their bits 5:2 of crt_cfg stay,
-// reserved and driven 0, so the layout does not move.
-assign crt_cfg   = {crt_fx, 4'b0000, scanline};
+// (findings/osd-redesign/plan.md 3.13); bits 5:4 of crt_cfg stay reserved
+// and driven 0, bits 3:2 (the Lores Filter's) are {Edges Full, Aspect
+// Fill} since S5, so the layout does not move.
+assign crt_cfg   = {crt_fx, 2'b00, hdmi_geo, scanline};
 assign vid_hires = hires;
 assign vid_shres = shres;
 `ifdef MINIMIG_OPENAARS
-wire  crt_any = |{crt_fx, scanline};
+wire  crt_any = 1'b1;   // the scandoubler always off (above)
 wire  [1:0] amber_scanline = 2'b00;
 `else
 wire  crt_any = 1'b0;
@@ -804,6 +808,7 @@ userio #(.CORE_CAPS(CORE_CAPS | CAPS_IDE2)) USERIO1
   .scanline(scanline),
   .dither(dither),
   .crt_fx(crt_fx),
+  .hdmi_geo(hdmi_geo),
   .ide_config0(userio_ide_config0),
   .ide_config1(userio_ide_config1),
   .cpu_config(userio_cpu_config),

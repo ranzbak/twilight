@@ -28,7 +28,31 @@
 #              on its cols pattern, HD frame 8: every pixel and channel
 #              within +-1 code, and nat_check.py (a)..(d) on the RTL's
 #              frame.  nat50s nat50a nat60s nat60a: chipset PAL / NTSC,
-#              Scaling sharp / area
+#              Scaling sharp / area (Aspect 4:3, Edges CRT, the defaults);
+#              nat50f nat60f: Aspect Fill (S5: dx 5/4 PAL, 9/8 NTSC, the old
+#              scaler's 3.2 / 3.56 HD px per lowres pixel)
+#   edge*      Edges (S5): the wide pattern (every sample of lines 26..310 /
+#              22..260 white) = the model's within +-1 code, and its lit
+#              width on row 360 within 2 px of the window's samples / dx:
+#              edge50 CRT (1408 / (20/13) = 915), edge50w Full (the line's
+#              1684 samples: 1095), edge50f Fill + CRT (1126), edge60f NTSC
+#              Fill + CRT (1252)
+#   fillold50  Aspect Fill + Edges Full on the CRT bench's frame
+#              (build/amiga_frame.hex) = the model's, its lit width within 2
+#              px of the old scaler's (7599d193: x 41..1249, 1209 px, S5
+#              measured; Fill shows it at x 1..1209, CX's centring);
+#              fillold60 NTSC: the old one cropped it at both sides (x
+#              1..1279), Fill (1343 px wide) from x 1 on
+#   nat31*     the chipset at 31 kHz (S4; +dbl: the doubled cols frame as a
+#              native 624-line field): the sequencer's geometry, d = q (the
+#              whole field, no drift), from the vsync's line: HD frame 8 =
+#              nat_model.py's (mode c31_*, its source the writer's view of
+#              the frame, tb_crt_frame +wrdump) within +-1 code, the ring
+#              (lag 2..31, D 32), no vsync fault.  nat31 Sharp, nat31a Area,
+#              nat31vp VPOS +8 (31 kHz lines: y moves, the restart follows)
+#   rtgpos     RTG Video Pos (Paul's Q5, a nudge on the centring): rtg640
+#              with HPOS +8, VPOS +4: rtg640's frame moved 8 px right and
+#              4 / d = 6 rows down, within +-1 code
 #   rtg*       RTG (tb_crt_frame +rtg720*: the Picasso96 mode 1280x720 at
 #              56.72 MHz, 1504 x 754, vsync position 12; the source's pixel
 #              timed as the RTL's, see tb_crt_frame "RTG source"; rtg_check.py
@@ -100,6 +124,7 @@
 #              the right positions, (d) centred.  Pictures in $B/nat_*.png
 #
 # Renamed in S3: wrrtgvs -> rtgvsin.
+# Added in S4 + S5: nat50f nat60f, edge*, fillold50/60, nat31*, rtgpos.
 # Retired in S2 (plan S2): ring* (the line-rate ring), ratrows, lr*, lin_*
 # (the line-rate picture they compare against is gone; nat* compare the RTL
 # with the model instead), natold* (became nat*), rtg768 (an RTG mode not
@@ -125,10 +150,30 @@ ARGS[ratvp50]="$FP +cfg=1000 +voff=64 +first=24 +frames=3 +out=$B/ratvp50"
 ARGS[ratvm50]="$FP +cfg=1000 +voff=-64 +first=24 +frames=3 +out=$B/ratvm50"
 ARGS[ratvp60]="$FN +cfg=1000 +voff=64 +first=24 +frames=3 +out=$B/ratvp60"
 ARGS[ratvm60]="$FN +cfg=1000 +voff=-64 +first=24 +frames=3 +out=$B/ratvm60"
-for k in nat50s:chip50:1000 nat50a:chip50:2000 nat60s:chip60:1000 nat60a:chip60:2000; do
-	IFS=: read l md c <<< "$k"
-	n=""; [ $md = chip60 ] && n="+ntsc "
-	ARGS[$l]="$n+frame=build/nat_$md.hex +cfg=$c +first=8 +frames=1 +out=$B/$l"
+# the chipset 15 kHz legs: leg -> "model mode, kernel, cfg, source (cols /
+# wide: nat_model.py pattern; else a bench frame), expected lit width (wide)"
+declare -A NCHIP=(
+	[nat50s]="chip50 sharp 1000 cols"
+	[nat50a]="chip50 area 2000 cols"
+	[nat60s]="chip60 sharp 1000 cols"
+	[nat60a]="chip60 area 2000 cols"
+	[nat50f]="chip50f sharp 1004 cols"
+	[nat60f]="chip60f sharp 1004 cols"
+	[edge50]="chip50 sharp 1000 wide 915.2"
+	[edge50w]="chip50w sharp 1008 wide 1094.6"
+	[edge50f]="chip50f sharp 1004 wide 1126.4"
+	[edge60f]="chip60f sharp 1004 wide 1251.6"
+	[fillold50]="chip50fw sharp 100c build/amiga_frame.hex 1209"
+	[fillold60]="chip60fw sharp 100c build/amiga_frame.hex crop"
+)
+for l in "${!NCHIP[@]}"; do
+	read md k c src w <<< "${NCHIP[$l]}"
+	n=""; [ ${md:4:2} = 60 ] && n="+ntsc "
+	f=$src; [ $src = cols ] && f=build/nat_${md:0:6}.hex; [ $src = wide ] && f=build/nat_${md:0:6}_wide.hex
+	ARGS[$l]="$n+frame=$f +cfg=$c +first=8 +frames=1 +out=$B/$l"
+done
+for k in nat31:1000 nat31a:2000 nat31vp:"1000 +voff=8"; do
+	ARGS[${k%%:*}]="+dbl +frame=build/nat_chip50.hex +cfg=${k#*:} +vpdebug +first=8 +frames=1 +out=$B/${k%%:*} +wrdump=$B/${k%%:*}.wr"
 done
 for k in rtg720:+rtg720 rtg1024:"+rtg720 +rtgw=1024" rtg720c:+rtg720c rtgvsin:"+rtg720 +rtgvbp=-10"; do
 	ARGS[${k%%:*}]="${k#*:} +first=8 +frames=2 +out=$B/${k%%:*}"
@@ -155,16 +200,21 @@ for l in "${!NRTG[@]}"; do
 	c=""; [ $k = area ] && c="+cfg=2000 "
 	ARGS[$l]="+rtg720 $t +rtgimg=build/nat_${md%_t*}.hex $c+first=8 +frames=1 +out=$B/$l"
 done
+ARGS[rtgpos]="+rtg720 $R640 +rtgimg=build/nat_rtg640x480.hex +hoffrtg=8 +voffrtg=4 +first=8 +frames=1 +out=$B/rtgpos"
 ARGS[rtgsw]="+rtg720 $R640 +rtgimg=build/nat_rtg640x480.hex +rtgsw=8 +first=26 +frames=1 +out=$B/rtgsw"
 ARGS[sw720]="+swrtg=6 +rtghs=22 +rtgha0=224 +rtgvs=4 +rtgfp=16 +first=12 +frames=2 +out=$B/sw720"
 ARGS[sw720b]="+swrtg=6 +rtghs=22 +rtgha0=224 +rtgvs=5 +rtgfp=15 +first=12 +frames=2 +out=$B/sw720b"
 ALL="rat50 rat60 ratarea50 ratlace50 ratlace60 ratf60 ratvp50 ratvm50 ratvp60 ratvm60"
-ALL="$ALL nat50s nat50a nat60s nat60a rtg720 rtg1024 rtg720c rtgvsin"
+ALL="$ALL nat50s nat50a nat60s nat60a nat50f nat60f edge50 edge50w edge50f edge60f fillold50 fillold60"
+ALL="$ALL nat31 nat31a nat31vp rtg720 rtg1024 rtg720c rtgvsin"
 ALL="$ALL rtg640 rtg640a rtg640v rtg720x480 rtg800 rtg800a rtg768 rtg768a rtg320 rtgclamp rtgbp13 rtgbp17 rtgbp25"
-ALL="$ALL rtgsw sw720 sw720b seqcons tables unitlin natmodel"
+ALL="$ALL rtgpos rtgsw sw720 sw720b seqcons tables unitlin natmodel"
 legs=("$@"); [ ${#legs[@]} -eq 0 ] && legs=($ALL)
+# rtgpos compares against rtg640's frame
+[[ " ${legs[*]} " == *" rtgpos "* && " ${legs[*]} " != *" rtg640 "* ]] && legs+=(rtg640)
 [ -f build/nat_chip50.hex ] || python3 nat_model.py pattern chip50 build/nat_chip50.hex
 [ -f build/nat_chip60.hex ] || python3 nat_model.py pattern chip60 build/nat_chip60.hex
+for md in chip50 chip60; do [ -f build/nat_${md}_wide.hex ] || python3 nat_model.py pattern $md build/nat_${md}_wide.hex wide; done
 for md in rtg640x480 rtg720x480 rtg800x600 rtg1024x768 rtg320x256; do
 	[ -f build/nat_$md.hex ] || python3 nat_model.py pattern $md build/nat_$md.hex
 done
@@ -194,6 +244,26 @@ for l in "${legs[@]}"; do
 		;;
 	seqcons)
 		m=$(python3 nat_seq.py consistency | tr '\n' ' ') && pass "$l: $m" || bad "$l: $m"
+		;;
+	rtgpos)
+		# rtg640's frame (run with it) moved 8 px right, 6 rows down
+		m=$(python3 -c "
+import sys, numpy as np, nat_check as C
+a, b = C.load(sys.argv[1]).astype(int), C.load(sys.argv[2]).astype(int)
+d = np.abs(b[6:, 8:] - a[:-6, :-8]).max()
+print('rtg640 moved (8, 6): max difference %d code(s)' % d); sys.exit(int(d > 1))" $B/rtg640_8.hex $B/rtgpos_8.hex) \
+			&& pass "$l: $m" || bad "$l: $m"
+		grep -q '^vsync FAIL' $B/$l.log && bad "$l: $(grep -c '^vsync FAIL' $B/$l.log) vsync faults"
+		;;
+	nat31*)
+		md=$(python3 nat_model.py fromwr $B/$l.wr $B/$l.log 3632 $B/${l}_src.hex)
+		[ $l = nat31vp ] && md=${md}_v8
+		k=sharp; [ $l = nat31a ] && k=area
+		m=$(python3 nat_model.py compare $md $k $B/${l}_src.hex $B/${l}_8.hex) && pass "$l: $m" || bad "$l: $m"
+		m=$(python3 scl_check.py ring $B/$l.log 8 2 31) && pass "$l: ring $m" || bad "$l: ring $m"
+		grep -q '^vsync FAIL' $B/$l.log && bad "$l: $(grep -c '^vsync FAIL' $B/$l.log) vsync faults"
+		python3 -c "import nat_check as C, sys; from PIL import Image; Image.fromarray(C.load(sys.argv[1])).save(sys.argv[2])" \
+			$B/${l}_8.hex $B/$l.png
 		;;
 	rtg*)
 		if [ -n "${NRTG[$l]}" ]; then
@@ -227,11 +297,26 @@ for l in "${legs[@]}"; do
 		# the vsync check at the pins (tb_crt_frame.v): one 5-line pulse per HD frame
 		grep -q '^vsync FAIL' $B/$l.log && bad "$l: $(grep -c '^vsync FAIL' $B/$l.log) vsync faults, first: $(grep -m1 '^vsync FAIL' $B/$l.log)"
 		;;
-	nat5*|nat6*)
-		md=chip${l:3:2}; k=sharp; [ ${l: -1} = a ] && k=area
-		m=$(python3 nat_model.py compare $md $k cols $B/${l}_8.hex) && pass "$l: $m" || bad "$l: $m"
-		m=$(python3 nat_check.py $md $k $B/${l}_8.hex) && pass "$l: nat_check $(echo "$m" | tail -1 | sed 's/^ *//')" \
-			|| bad "$l: nat_check $m"
+	nat5*|nat6*|edge*|fillold*)
+		read md k c src w <<< "${NCHIP[$l]}"
+		f=$src; [ $src = cols ] && f=build/nat_${md:0:6}.hex; [ $src = wide ] && f=build/nat_${md:0:6}_wide.hex
+		m=$(python3 nat_model.py compare $md $k $f $B/${l}_8.hex) && pass "$l: $m" || bad "$l: $m"
+		if [ $src = cols ]; then
+			m=$(python3 nat_check.py $md $k $B/${l}_8.hex) && pass "$l: nat_check $(echo "$m" | tail -1 | sed 's/^ *//')" \
+				|| bad "$l: nat_check $m"
+		fi
+		# the lit width within 2 px: wide, of row 360; the old scaler's frame,
+		# of every row (crop: wider than the screen, from x 1 on, as the old)
+		if [ $src != cols ]; then
+			m=$(python3 -c "
+import sys, numpy as np, nat_check as C
+a = C.load(sys.argv[1]).max(2)
+r = a[360] if sys.argv[2] == 'wide' else a.max(0)
+c = np.nonzero(r)[0]; w = c[-1] - c[0] + 1
+ok = c[0] <= 1 and w >= 1270 if sys.argv[3] == 'crop' else abs(w - float(sys.argv[3])) <= 2
+print('lit x %d..%d, %d px (want %s)' % (c[0], c[-1], w, sys.argv[3])); sys.exit(int(not ok))" $B/${l}_8.hex $src $w) \
+				&& pass "$l: $m" || bad "$l: $m"
+		fi
 		python3 -c "import nat_check as C, sys; from PIL import Image; Image.fromarray(C.load(sys.argv[1])).save(sys.argv[2])" \
 			$B/${l}_8.hex $B/$l.png
 		;;

@@ -3,18 +3,18 @@ chars
                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
                  ^  Scanlines                             dim   
  ^^ Main         ^  Scaling                              area   
-                 ^  CRT mask                           grille   
+                 ^  Aspect                                4:3   
+                 ^  Edges                                 CRT   
+ ^^ Storage      ^  CRT mask                           grille   
                  ^  Bloom                                 off   
- ^^ Storage      ^  Beam width                            off   
-                 ^                                              
+                 ^  Beam width                            off   
+ ^^ System       ^                                              
                  ^  Position (PAL) horizontal           -8 px   
- ^^ System       ^  Position (PAL) vertical          +4 lines   
-                 ^  HDMI clock delay                  +0.4 ns   
+                 ^  Position (PAL) vertical          +4 lines   
+ ^^ Video        ^  HDMI clock delay                  +0.4 ns   
                  ^                                              
- ^^ Video        ^  OSD size                            large   
-                 ^  OSD position                       centre   
-                 ^                                              
- ^^ Acceleration ^                                              
+                 ^  OSD size                            large   
+ ^^ Acceleration ^  OSD position                       centre   
                  ^                                              
                  ^                                              
  Up/Down move  Right/Enter edit  Left back  F6 see-through      

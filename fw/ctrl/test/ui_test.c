@@ -1912,11 +1912,24 @@ int main(int argc, char **argv)
 	key(KEY_DOWN);                  /* dim again; Scaling */
 	key(KEY_RIGHT);
 	key(KEY_RIGHT);
-	check("Scaling Right: area -> line rate", CONFIG_SCALING(config.scanlines), SCALING_LINE);
+	check("Scaling Right: area -> sharp (2 values: line rate gone)", CONFIG_SCALING(config.scanlines), SCALING_SHARP);
 	key(KEY_RIGHT);
-	check("Scaling Right: line rate -> sharp (the classic cycle)", CONFIG_SCALING(config.scanlines), SCALING_SHARP);
+	check("Scaling Right: sharp -> area", CONFIG_SCALING(config.scanlines), SCALING_AREA);
+	key(KEY_DOWN);                  /* Aspect */
+	calls_clear();
 	key(KEY_RIGHT);
-	key(KEY_DOWN);                  /* area again; CRT mask */
+	key(KEY_RIGHT);
+	check("Aspect Right: fill (scanlines bit 6)", config.scanlines, 1 | (SCALING_AREA << SCALING_SHIFT) | CONFIG_FILL);
+	check_has("Aspect fill: ConfigVideo", calls, "ConfigVideo(81,1,0,0);", 1);
+	key(KEY_RIGHT);
+	check("Aspect Right: 4:3 (2 values)", config.scanlines & CONFIG_FILL, 0);
+	key(KEY_DOWN);                  /* Edges */
+	key(KEY_RIGHT);
+	key(KEY_RIGHT);
+	check("Edges Right: full (scanlines bit 7)", config.scanlines, 1 | (SCALING_AREA << SCALING_SHIFT) | CONFIG_EDGES_FULL);
+	key(KEY_RIGHT);
+	check("Edges Right: CRT (2 values)", config.scanlines & CONFIG_EDGES_FULL, 0);
+	key(KEY_DOWN);                  /* CRT mask */
 	key(KEY_RIGHT);
 	key(KEY_LEFT);
 	check("CRT mask Left: off", config.crt_mask, 0);
@@ -1927,21 +1940,14 @@ int main(int argc, char **argv)
 	check("Bloom Right: low", config.crt_bloom, 1);
 	key(KEY_LEFT);
 	key(KEY_ENTER);
-	/* Bloom needs a gap to fill: scanlines off, beam off, line rate -> greyed */
-	config.scanlines = (unsigned char)(SCALING_LINE << SCALING_SHIFT);
-	key(KEY_UP);
-	check("no scanlines, no beam, line rate: Bloom greyed", osd2_atr[5][20], A_GREY);
-	key(KEY_DOWN);
-	check("Down from CRT mask: over Bloom", sel_row(), 6);
-	config.scanlines = 1 | (SCALING_AREA << SCALING_SHIFT);
 	/* the position: the PAL pair on a version-1 layer (no byte 14 asked) */
 	calls_clear();
 	ver_reads = 0;
-	check("Position (PAL) horizontal", go("Position (PAL) horizontal"), 8);
+	check("Position (PAL) horizontal", go("Position (PAL) horizontal"), 10);
 	key(KEY_RIGHT);
 	key(KEY_RIGHT);
 	check("H Right: -8 -> 0", (signed char)config.videopos.hpos, 0);
-	check_str("H: 0 px", cells(8, 57, 4), "0 px");
+	check_str("H: 0 px", cells(10, 57, 4), "0 px");
 	key(KEY_LEFT);
 	key(KEY_LEFT);
 	check("H Left twice: -16", (signed char)config.videopos.hpos, -16);
@@ -1950,7 +1956,7 @@ int main(int argc, char **argv)
 	key(KEY_RIGHT);
 	key(KEY_RIGHT);
 	check("V Right: 4 -> 6 (VPOS_STEP)", config.videopos.vpos, 4 + VPOS_STEP);
-	check_str("V: +6 lines", cells(9, 53, 8), "+6 lines");
+	check_str("V: +6 lines", cells(11, 53, 8), "+6 lines");
 	check("version-1 layer: byte 14 never asked", ver_reads, 0);
 	config.videopos.vpos = VPOS_MAX;
 	key(KEY_RIGHT);
@@ -1963,7 +1969,7 @@ int main(int argc, char **argv)
 	key(KEY_F1);
 	key(KEY_F4);
 	check("Video shown: byte 14 asked", ver_reads, 1);
-	check_str("RTG on: the label says RTG", cells(8, 20, 25), "Position (RTG) horizontal");
+	check_str("RTG on: the label says RTG", cells(10, 20, 25), "Position (RTG) horizontal");
 	go("Position (RTG) horizontal");
 	calls_clear();
 	key(KEY_RIGHT);
@@ -1976,11 +1982,11 @@ int main(int argc, char **argv)
 	key(KEY_RIGHT);
 	check("RTG off: H Right edits PAL", (signed char)config.videopos.hpos, -8);
 	check("RTG off: the RTG pair kept", (signed char)config.videopos_rtg.hpos, 8);
-	check_str("RTG off: the label says PAL", cells(8, 20, 25), "Position (PAL) horizontal");
+	check_str("RTG off: the label says PAL", cells(10, 20, 25), "Position (PAL) horizontal");
 	key(KEY_ENTER);
 	layer_version(1);
 	/* the HDMI clock delay: the readback in the help field */
-	check("HDMI clock delay", go("HDMI clock delay"), 10);
+	check("HDMI clock delay", go("HDMI clock delay"), 12);
 	check_str("HDMI: the CEC line", cells(18, 1, 53), "Sampling point. CEC la 4 pa 2.0.0.0 rx 3 tx 2/0 op 8c");
 	check_str("HDMI: the readback (ff: no answer)", cells(19, 1, 62), "BA ff/80 INT 0 srv 12 VIC 19 st 00000080e0a080e0 kp ----------");
 	calls_clear();
@@ -1988,7 +1994,7 @@ int main(int argc, char **argv)
 	key(KEY_RIGHT);
 	check("HDMI Right: 5", adv_clkdelay, 5);
 	check("HDMI: saved + 1", config.hdmi_clkdelay, 6);
-	check_str("HDMI: +0.8 ns", cells(10, 54, 7), "+0.8 ns");
+	check_str("HDMI: +0.8 ns", cells(12, 54, 7), "+0.8 ns");
 	check_str("HDMI: the help in EDIT is EDIT's hint", cells(18, 1, 17), "Left/Right change");
 	key(KEY_ENTER);
 	key(KEY_UP);
@@ -2017,9 +2023,9 @@ int main(int argc, char **argv)
 	   config (saved with it); bits 0, a config file of older firmware:
 	   Large, Centre ---- */
 	config.autofire = 0x05;         /* CD32 pad on, autofire fast: kept */
-	check("OSD size", go("OSD size"), 12);
-	check_str("OSD size: large (the bits 0)", cells(12, 56, 5), "large");
-	check_str("OSD position: centre (the bits 0)", cells(13, 55, 6), "centre");
+	check("OSD size", go("OSD size"), 14);
+	check_str("OSD size: large (the bits 0)", cells(14, 56, 5), "large");
+	check_str("OSD position: centre (the bits 0)", cells(15, 55, 6), "centre");
 	key(KEY_RIGHT);                 /* EDIT */
 	trace_reset();
 	key(KEY_RIGHT);
@@ -2027,9 +2033,9 @@ int main(int argc, char **argv)
 	check("OSD size: autofire and CD32 pad kept", config.autofire & 0x07, 0x05);
 	check_has("OSD size small: the window at once, scale 1, (48, 25)", mock_trace(), "20 5c 01 30 19 40 14 /", 1);
 	check_has("OSD size: nothing to the core", calls, "ConfigAutofire", 0);
-	check_str("OSD size: small shown", cells(12, 56, 5), "small");
+	check_str("OSD size: small shown", cells(14, 56, 5), "small");
 	key(KEY_DOWN);                  /* done; OSD position */
-	check("OSD position", sel_row(), 13);
+	check("OSD position", sel_row(), 15);
 	key(KEY_RIGHT);
 	trace_reset();
 	key(KEY_RIGHT);
@@ -2081,8 +2087,8 @@ int main(int argc, char **argv)
 	key(KEY_MENU);
 	check_has("position bits 3: large, centred", mock_trace(), WIN_MENU_ON, 1);
 	key(KEY_F4);
-	check("position bits 3", go("OSD position"), 13);
-	check_str("position bits 3: shown as centre", cells(13, 55, 6), "centre");
+	check("position bits 3", go("OSD position"), 15);
+	check_str("position bits 3: shown as centre", cells(15, 55, 6), "centre");
 	config.autofire = 0;            /* the same window: large, centred */
 
 	/* ---- Acceleration ---- */

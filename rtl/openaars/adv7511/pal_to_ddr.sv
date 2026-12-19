@@ -66,8 +66,9 @@ module pal_to_ddr #(
     logic [1:0] beam;     // beam width off / sharp / medium / soft
     logic [1:0] bloom;    // off / low / high
     logic [1:0] mask;     // off / grille / grille strong / shadow
-    logic [1:0] hr_filt;  // Hires Filter {V, H}
-    logic [1:0] lr_filt;  // Lores Filter {V, H}
+    logic [1:0] rsvd;     // reserved, 0 (was the Hires Filter, removed 2026-10-26)
+    logic       edge_full; // Edges: 0 CRT, 1 Full (was the Lores Filter's V bit)
+    logic       fill;     // Aspect: 0 4:3, 1 Fill (was the Lores Filter's H bit)
     logic [1:0] scan;     // scanlines off / dim / black
   } osd_cfg_t;
   // Its clk_148 part (the beam goes to crt_beamh in clk_114), 12 bits
@@ -75,8 +76,9 @@ module pal_to_ddr #(
     logic [1:0] scaling;
     logic [1:0] bloom;
     logic [1:0] mask;
-    logic [1:0] hr_filt;
-    logic [1:0] lr_filt;
+    logic [1:0] rsvd;
+    logic       edge_full;
+    logic       fill;
     logic [1:0] scan;
   } crt_cfg_t;
 
@@ -117,8 +119,9 @@ module pal_to_ddr #(
   // is off:
   //   Scaling      sharp / area -> the box half / one HD pixel wide, both axes
   //                (pal_to_hd_upsample i_area, crt_post kernel 0 / 1)
+  //   Aspect       4:3 / Fill, Edges CRT / Full: the chipset's 15 kHz
+  //                geometry (pal_to_hd_upsample i_fill, i_edge_full), always
   //   Scanlines    off / dim / black -> crt_post kernel (the two-line beam) and LUT page 0 / 2 / 3
-  //   Lores/Hires Filter: reserved (below)
   //   CRT mask     off / grille / grille strong / shadow -> crt_post i_mask
   //   Bloom        off / low / high -> crt_post i_bloom (+ crt_beamh's, beam on)
   //   Beam width   off / sharp / medium / soft -> crt_beamh (clk_114, before the upsampler)
@@ -178,7 +181,7 @@ module pal_to_ddr #(
   assign w_crt_fend = w_frame_end;
   always_ff @(posedge clk_148) begin
     s_crt_cfg0 <= {w_osd_cfg.scaling, w_osd_cfg.bloom, w_osd_cfg.mask,   // crt_cfg_t order
-                   w_osd_cfg.hr_filt, w_osd_cfg.lr_filt, w_osd_cfg.scan};
+                   w_osd_cfg.rsvd, w_osd_cfg.edge_full, w_osd_cfg.fill, w_osd_cfg.scan};
     s_crt_cfg1 <= s_crt_cfg0;
     s_crt_rtg  <= {s_crt_rtg[0], i_rtg_enable};
     s_crt_hs   <= {s_crt_hs[1:0], w_pal_hsync};
@@ -193,8 +196,9 @@ module pal_to_ddr #(
 
   // controls: static per frame (OSD) and per HD line (resolution, latched
   // by the upsampler at the HD hsync); registered, they change in hblank
-  // r_crt_cfg[5:2] (the Lores/Hires Filter: H blur, V blend) are reserved
-  // since 2026-10-26 (findings/osd-redesign/plan.md 3.13): ignored
+  // r_crt_cfg[5:4] (the Hires Filter: H blur, V blend) are reserved since
+  // 2026-10-26 (findings/osd-redesign/plan.md 3.13): ignored; [3:2] were the
+  // Lores Filter's, Edges and Aspect since S5 of native-scaler-plan.md
   wire [1:0] w_crt_scan = (r_crt_cfg[1:0] == 2'd0) ? 2'd0 :
                           (r_crt_cfg[1:0] == 2'd1) ? 2'd2 : 2'd3;
   reg  [1:0] r_ctl_scan  = 2'd0;
@@ -276,6 +280,8 @@ module pal_to_ddr #(
     .i_rtg(s_rtg_114[1]),
     .i_hz60(w_hz60),
     .i_area(r_ctl_area),
+    .i_fill(r_crt_cfg.fill),
+    .i_edge_full(r_crt_cfg.edge_full),
     .o_hd_vsync(w_vsync),
     .o_frame_end(w_frame_end),
     .i_hd_hsync(r_50hz ? w_hd_gen_hsync : w_adv_hsync),

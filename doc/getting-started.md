@@ -155,8 +155,12 @@ The pages, left to right:
   - **Memory**: CHIP (0.5-2.0 MB), SLOW (none-1.5 MB), FAST (none, 2 MB,
     4 MB, Maximum), ROM (choose the Kickstart; it asks "Reload Kickstart?"),
     HRTmon (enabled, disabled), Boards (all, DDR3 only).
-  - **Video**: blur filters for low and high resolution, scanlines. **Video
-    Pos**: move the picture.
+  - **Video**: Scanlines (off, dim, black); Scaling (sharp, area: use area
+    for superhires); Aspect (4:3, the Amiga's true pixel shape, or fill,
+    wider, as the scaler before December 2026); Edges (CRT: black beyond what
+    a CRT showed of the line, or full); CRT mask, Bloom, Beam width. Aspect
+    and Edges act on the Amiga picture only, not on RTG. **Video Pos**: move
+    the picture; the RTG screen keeps its own position (0 = centred).
   - **Audio**: volume, 0 to 31.
 - **Misc**: **Reset** (resets the Amiga), **Reboot** (reloads the settings
   and Kickstart from the card, then restarts), About, Supporters.

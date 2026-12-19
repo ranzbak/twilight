@@ -625,8 +625,18 @@ int main(int argc, char **argv)
 	NEW_BEGIN(KEY_F4); go("Scanlines"); NEWK(R1, KEY_MENU); NEW_END();
 	CASE("Scanlines dim -> black");
 
-	NEW_BEGIN(KEY_F4); go("Scaling"); NEWK(R2, KEY_MENU); NEW_END();
-	CASE("Scaling area -> line rate -> sharp");
+	/* (the classic menu cycled area -> line rate -> sharp; line rate is
+	   gone with the native-pixel scaler, S5: one step, area -> sharp) */
+	NEW_BEGIN(KEY_F4); go("Scaling"); NEWK(R1, KEY_MENU); NEW_END();
+	CASE("Scaling area -> sharp");
+
+	/* Aspect and Edges (S5; the classic menu had neither: recorded from
+	   the new menu) */
+	NEW_BEGIN(KEY_F4); go("Aspect"); NEWK(R1, KEY_MENU); NEW_END();
+	CASE("Aspect 4:3 -> fill");
+
+	NEW_BEGIN(KEY_F4); go("Edges"); NEWK(R1, KEY_MENU); NEW_END();
+	CASE("Edges CRT -> full");
 
 	/* (the classic page only steps forward: three steps, each sent) */
 	NEW_BEGIN(KEY_F4); go("CRT mask"); NEWK(KEY_RIGHT, KEY_RIGHT, KEY_RIGHT, KEY_RIGHT, KEY_ENTER, KEY_MENU); NEW_END();

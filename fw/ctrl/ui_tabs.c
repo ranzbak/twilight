@@ -412,7 +412,9 @@ static const struct ui_item storage_items[] = {
 /* ---- Video ---- */
 
 static const char *const v_scanlines[] = { "off", "dim", "black" };
-static const char *const v_scaling[] = { "sharp", "area", "line rate" };
+static const char *const v_scaling[] = { "sharp", "area" };
+static const char *const v_aspect[] = { "4:3", "fill" };
+static const char *const v_edges[] = { "CRT", "full" };
 static const char *const v_mask[] = { "off", "grille", "grille+", "shadow" };
 static const char *const v_bloom[] = { "off", "low", "high" };
 static const char *const v_beam[] = { "off", "sharp", "medium", "soft" };
@@ -481,12 +483,16 @@ static void osd_set(unsigned char arg, unsigned char v)
 static const struct ui_item video_items[] = {
 	{ "Scanlines", "Dark lines between the picture's lines, as on a CRT.",
 	  .values = v_scanlines, .get = mm_get_field, .set = mm_set_field, .kind = UI_CYCLE, .arg = MMF_SCANLINES, .nvalues = 3 },
-	{ "Scaling", "How the picture is scaled to 720p: sharp or area (exactly 2.5x / 3x), or line rate.",
-	  .values = v_scaling, .get = mm_get_scaling, .set = mm_set_scaling, .kind = UI_CYCLE, .nvalues = 3 },
+	{ "Scaling", "How the picture is scaled to 720p: sharp (crisp pixel edges) or area (softer). Use area for superhires.",
+	  .values = v_scaling, .get = mm_get_scaling, .set = mm_set_scaling, .kind = UI_CYCLE, .nvalues = 2 },
+	{ "Aspect", "The Amiga picture's width: 4:3 (its true pixel shape) or fill (wider, as the old scaler). Not RTG.",
+	  .values = v_aspect, .get = mm_get_field, .set = mm_set_field, .kind = UI_CYCLE, .arg = MMF_ASPECT, .nvalues = 2 },
+	{ "Edges", "CRT: black beyond what a CRT showed of the line (hides garbage at the sides); full: the whole line. Not RTG.",
+	  .values = v_edges, .get = mm_get_field, .set = mm_set_field, .kind = UI_CYCLE, .arg = MMF_EDGES, .nvalues = 2 },
 	{ "CRT mask", "The phosphor mask of a CRT.",
 	  .values = v_mask, .get = mm_get_field, .set = mm_set_field, .kind = UI_CYCLE, .arg = MMF_MASK, .nvalues = 4 },
-	{ "Bloom", "Bright parts glow into the gaps between the lines (needs Scanlines, Beam width, or Scaling sharp or area).",
-	  .values = v_bloom, .get = mm_get_bloom, .set = mm_set_bloom, .avail = mm_bloom_avail, .kind = UI_CYCLE, .nvalues = 3 },
+	{ "Bloom", "Bright parts glow into the gaps between the lines.",
+	  .values = v_bloom, .get = mm_get_bloom, .set = mm_set_bloom, .kind = UI_CYCLE, .nvalues = 3 },
 	{ "Beam width", "The width of the CRT beam spot.",
 	  .values = v_beam, .get = mm_get_field, .set = mm_set_field, .kind = UI_CYCLE, .arg = MMF_BEAM, .nvalues = 4 },
 	SEP,

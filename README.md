@@ -27,8 +27,10 @@ their EightThirtyTwo OSD host CPU ([fpga/README.md](fpga/README.md)).
 - **Chipset:** OCS, ECS or AGA, PAL or NTSC.
 - **Memory:** up to 2 MB chip RAM, 1.5 MB slow RAM, 8 MB Zorro II fast RAM,
   and Zorro III fast RAM on the SDRAM and, 256 MB, on the core board's DDR3.
-- **Video:** HDMI at 1280x720, 50 or 60 Hz, scaled from the Amiga picture,
-  plus a Picasso96 RTG screen.
+- **Video:** HDMI at 1280x720, 50 or 60 Hz, the Amiga picture scaled with
+  its true pixel shape (or wider, OSD Aspect: fill; use Scaling: area for
+  superhires) and CRT effects, plus a Picasso96 RTG screen scaled to fill
+  the height; RTG modes need a ~50 or 60 Hz frame rate ([doc/workbench-setup.md](doc/workbench-setup.md)).
 - **Sound:** Paula, a Toccata-compatible Zorro II sound card, floppy drive
   sounds.
 - **Storage:** hard disk images (HDF) and floppy images (ADF) on a FAT32 SD card.

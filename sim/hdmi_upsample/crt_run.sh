@@ -15,7 +15,9 @@
 #              of white (more on high), not of a dark grey
 #   bypass15   OSD config 0, 15 kHz input, 2 frames: a picture, and the beam
 #              filter's output = its input every clk_114 (beam bypass);
-#              bypass31 the same at 31 kHz (the scandoubler on), bypass60
+#              bypass31 the same at 31 kHz (+dbl: since S4 a native 31 kHz
+#              field, the sequencer's geometry, shown from HD frame 6: the
+#              legs take frames 7..8), bypass60
 #              on the 60 Hz upsampler.  (Bit-identical to the committed
 #              path ref/ until S2 of findings/hdmi/native-scaler-plan.md:
 #              the native-pixel scaler changes every picture by design)
@@ -31,6 +33,8 @@
 #   beamfx15   every other CRT effect on, beam off: the beam filter's output
 #              = its input every clk_114 (15 kHz); beamfx31, beamfx60 the
 #              same at 31 kHz and on the 60 Hz upsampler
+#   (dim, mask*, bloom*, beam_w*: Edges Full (cfg bit 3, S5), since their
+#   regions lie in the left border, which Edges CRT blacks out)
 #   dim        Scanlines dim (beam profile 2 + LUT page 2), HD frame 6:
 #              flat-field beat <= 2 %, light within 2 % of the source (the
 #              regions in source coordinates, crt_check.py)
@@ -42,7 +46,8 @@
 #   osdfx      the same for the new bits: 0 -> mask shadow + bloom high
 #   osdspi     userio_osd over SPI: the video command's optional second byte
 #              sets {scaling, beam, bloom, mask}; one byte (an older
-#              firmware) leaves them 0
+#              firmware) leaves them 0; the first byte's bits 3:2 set
+#              hdmi_geo {Edges Full, Aspect Fill} (S5)
 #   mask       mask grille (3-px R G B), scanlines off: period 3 in the
 #              border, lit > dimmed, light within 3 % (LUT compensation)
 #   mask2      mask grille strong: the same
@@ -107,9 +112,9 @@
 #              and 0x0C untouched; the two mutants (commit, lane) must fail
 #   osd2off    the OSD text layer (osd_text.v) loaded, committed disabled:
 #              the pictures = bypass15's (pic hashes of the frames both
-#              ran).  (Its golden p50 check is retired until S5 re-records
-#              the golden set: pictures, pin signatures and, with the
-#              start-up glide, the frame lengths of frames 3..5 changed)
+#              ran), and every record of golden.sh's p50 (pictures, frame
+#              lengths, pin signatures; back on since S5 re-recorded the
+#              golden set)
 #   osd2win    the layer on, scale 2, 64 x 20 at (128, 40): adv_ddr's
 #              picture = osd_text model.py over the generator's picture
 #              (osd2_check.py, no stored golden); and at the pins, both
@@ -129,12 +134,16 @@
 #
 # Retired in S2 (native-scaler-plan.md): ripple (crt_wrom.mem, the
 # time-based weights, is gone; the vertical weights are crt_swrom.mem's,
-# scaler_run.sh tables / nat*), vposdbl (31 kHz has no geometry until S4).
+# scaler_run.sh tables / nat*), vposdbl (31 kHz had no geometry until S4;
+# S4's VPOS at 31 kHz is scaler_run.sh nat31vp: RTL = model, exactly).
 # Re-baselined in S3: rtg / rtg0 take +rtg720 (a real RTG source), not +rtg.
+# S5: +cfg's bits 3:2 are Edges Full / Aspect Fill (the legs with fff and 3ff
+# run Fill + Full: only beam-bypass and CRT-gating checks look at them).
 #
 # The Lores/Hires Filter legs (dim_hv, bloom_hv, split, the unit's [1 6 1]/8
 # and [1 2 1]/4 steps) went with the filters on 2026-10-26
-# (findings/osd-redesign/plan.md 3.13); cfg bits 5:2 are reserved since.
+# (findings/osd-redesign/plan.md 3.13); cfg bits 5:4 are reserved since
+# (3:2: Edges, Aspect since S5).
 #
 # Usage: crt_run.sh [leg ...] (default: all).  Needs iverilog, verilator,
 # python3 with numpy and PIL.  Pictures and logs: build/img/.  CRT_JOBS=N for
@@ -147,8 +156,8 @@ V=build/tb_crt_frame/Vtb
 I=build/img
 declare -A ARGS=(
 	[bypass15]="+frames=2"
-	[bypass31]="+dbl +frames=2"
-	[gate31]="+dbl +cfg=fff +frames=2"
+	[bypass31]="+dbl +first=7 +frames=2"
+	[gate31]="+dbl +cfg=fff +first=7 +frames=2"
 	[bypass60]="+force60 +frames=2"
 	[rtg]="+rtg720 +cfg=fff +out=$I/rtg"
 	[rtg0]="+rtg720 +cfg=0 +out=$I/rtg0"
@@ -178,16 +187,16 @@ declare -A ARGS=(
 	[vposglide]="+voff=-8 +voff2=8 +vofframe=10 +voffline=300 +first=9 +frames=8 +out=$I/vposglide"
 	[osdbeam]="+cfg=000 +cfg2=800 +cfgframe=3 +cfgline=300 +frames=2"
 	[nosync]="+nosync=4 +first=2 +frames=12"
-	[dim]="+cfg=01 +first=6 +out=$I/dim"
+	[dim]="+cfg=09 +first=6 +out=$I/dim"
 	[lace]="+cfg=01 +lace +frames=2 +out=$I/lace"
 	[osd]="+cfg=00 +cfg2=01 +cfgframe=3 +cfgline=300 +frames=2"
 	[osdfx]="+cfg=000 +cfg2=2c0 +cfgframe=3 +cfgline=300 +frames=2"
-	[mask]="+cfg=040 +first=6 +out=$I/mask"
-	[mask2]="+cfg=080 +first=6 +out=$I/mask2"
-	[maskmg]="+cfg=0c0 +first=6 +out=$I/maskmg"
-	[mask_dim]="+cfg=041 +first=6 +out=$I/mask_dim"
-	[bloom]="+cfg=201 +first=6 +out=$I/bloom"
-	[bloom_lo]="+cfg=101 +first=6 +out=$I/bloom_lo"
+	[mask]="+cfg=048 +first=6 +out=$I/mask"
+	[mask2]="+cfg=088 +first=6 +out=$I/mask2"
+	[maskmg]="+cfg=0c8 +first=6 +out=$I/maskmg"
+	[mask_dim]="+cfg=049 +first=6 +out=$I/mask_dim"
+	[bloom]="+cfg=209 +first=6 +out=$I/bloom"
+	[bloom_lo]="+cfg=109 +first=6 +out=$I/bloom_lo"
 	[osd2off]="+osd2=$I/osd2off.d +first=6"
 	[osd2win]="+osd2=$I/osd2win.d +out=$I/osd2win +osd2gen=$I/osd2win_gen +pins=2 +pinsfile=$I/osd2win_pins.txt"
 	[osd2win60]="+force60 +osd2=$I/osd2win.d +out=$I/osd2win60 +osd2gen=$I/osd2win60_gen +pins=2 +pinsfile=$I/osd2win60_pins.txt"
@@ -196,7 +205,7 @@ DITHER="+frame=build/dither.hex +hires=build/dither_hires.hex"
 BEAMS=""
 for w in 1 2 3; do for b in 0 1 2; do
 	BEAMS="$BEAMS beam_w${w}b${b}"
-	ARGS[beam_w${w}b${b}]="$DITHER +cfg=$(printf %03x $(( (w << 10) | (b << 8) ))) +first=6 +out=$I/beam_w${w}b${b} +sdump=$I/beam_w${w}b${b}.sd"
+	ARGS[beam_w${w}b${b}]="$DITHER +cfg=$(printf %03x $(( (w << 10) | (b << 8) | 8 ))) +first=6 +out=$I/beam_w${w}b${b} +sdump=$I/beam_w${w}b${b}.sd"
 done; done
 ALL="unit osdspi bypass15 bypass31 gate31 bypass60 rtg beamfx15 beamfx31 beamfx60 dim lace osd osdfx osdbeam mask mask2 maskmg mask_dim bloom bloom_lo $BEAMS beamalign beammetric hposm hposp hposv hposm60 hposp60 vposp vposm vposp60 vposm60 vposlace vposlacem vposchg vposchg0 vposchgz vposchgzm vposglide nosync osd2spi osd2off osd2win osd2win60"
 legs=("$@"); [ ${#legs[@]} -eq 0 ] && legs=($ALL)
@@ -382,6 +391,7 @@ for l in "${legs[@]}"; do
 		;;
 	osd2off)
 		samepics $l bypass15 2 && pass "$l: layer loaded, off: the pictures of bypass15" || bad "$l: pictures differ from bypass15's"
+		m=$(python3 golden.py check $I/$l.log golden/p50.txt) && pass "$l: golden p50 $m" || bad "$l: golden p50 $m"
 		;;
 	osd2win|osd2win60)
 		grep -m1 '^osd2 pins' $I/$l.log | sed 's/^/        /'

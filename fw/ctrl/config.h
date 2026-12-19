@@ -54,20 +54,30 @@ typedef struct
 #define VPOS_MAX  64
 #define VPOS_STEP 2
 
-// HDMI Scaling (rtl/openaars/adv7511, findings/scaler/plan.md): the Video
-// page's "Scaling", bits 5:4 of config.scanlines.  Sharp and Area scale the
-// 15 kHz picture by exactly 2.5x (PAL 288 -> 720 lines) / 3x (NTSC 240 ->
-// 720) in linear light; Line rate is the picture of before (~2.4x / 2.9x,
-// one input line per 2 or 3 HD lines).  Sharp is 0: fresh configs (memset 0)
-// and config files from older firmware -- which never wrote these bits,
-// kept them through their menu and sent only bits 1:0 -- get it.  The
-// struct stays 212 bytes, CONFIG_VERSION 4.  3 loads as Sharp.
+// HDMI Scaling (rtl/openaars/adv7511, findings/hdmi/native-scaler-plan.md):
+// the Video page's "Scaling", bits 5:4 of config.scanlines.  Sharp and Area
+// scale the picture in linear light, the box half / one HD pixel wide (the
+// chipset's 15 kHz picture by exactly 2.5x PAL / 3x NTSC vertically).  Sharp
+// is 0: fresh configs (memset 0) and config files from older firmware --
+// which never wrote these bits, kept them through their menu and sent only
+// bits 1:0 -- get it.  The struct stays 212 bytes, CONFIG_VERSION 4.  2 (the
+// old "line rate", gone with the native-pixel scaler, Paul's Q4) and 3 load
+// as Sharp.
 #define SCALING_SHIFT 4
 #define SCALING_MASK  (3 << SCALING_SHIFT)
 #define SCALING_SHARP 0
 #define SCALING_AREA  1
-#define SCALING_LINE  2
 #define CONFIG_SCALING(scanlines) (((scanlines) & SCALING_MASK) >> SCALING_SHIFT)
+// HDMI Aspect and Edges (native-scaler-plan.md S5, the chipset's 15 kHz
+// picture): the Video page's "Aspect" (bit 6 of config.scanlines: 0 4:3,
+// the true pixel aspect; 1 Fill, the old wider picture) and "Edges" (bit 7:
+// 0 CRT, the 352 lowres pixels a CRT showed, the rest black; 1 Full, the
+// whole line).  Older firmware never set these bits and kept them through
+// its menu (it masked bits 1:0, 3:2, 5:4), so its config files load as 4:3,
+// CRT.  ConfigVideo sends them as bits 2 (Fill) and 3 (Edges Full) of the
+// video command's first byte.
+#define CONFIG_FILL       0x40
+#define CONFIG_EDGES_FULL 0x80
 
 // The OSD menu's size and position on the 720p text layer (the Video page's
 // "OSD size" and "OSD position", ui.c; findings/osd-redesign Phase 5), in
@@ -107,7 +117,8 @@ typedef struct
   // bits 1:0 the Video page's Scanlines (0 off, 1 dim, 2 black); bits 3:2
   // its old "(laced)" item, which no core here ever got (ConfigVideo sends
   // bits 1:0 only) and which left the menu for Scaling -- the bits stay as
-  // they were; bits 5:4 the HDMI Scaling (SCALING_* below)
+  // they were; bits 5:4 the HDMI Scaling (SCALING_* above), bit 6 Aspect
+  // Fill, bit 7 Edges Full (CONFIG_FILL, CONFIG_EDGES_FULL above)
   unsigned char scanlines;
 	unsigned char misc; // Contains extra settings, such as scandoubler
   hardfileTYPE  hardfile[2];

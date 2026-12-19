@@ -87,20 +87,22 @@ void OsdReset()
 
 // The second data byte is the HDMI CRT emulation's {scaling, beam, bloom,
 // mask} (rtl/minimig/userio_osd.v); a core without it ignores the byte, an
-// older core the beam or scaling bits.  The core's scaling code: 0 line
-// rate, 1 sharp, 2 area (0 = the picture of before, for older firmware);
-// config.scanlines bits 5:4 hold SCALING_* (config.h), Sharp = 0.  Bits 5:2
-// of the first byte were the Hires and Lores Filter (removed 2026-10-26,
-// findings/osd-redesign/plan.md 3.13): always 0, so an older core keeps
-// its filters off too.
+// older core the beam or scaling bits.  The core's scaling code: 2 area,
+// else sharp (1 is sent; 0 was the old line rate, which the native-pixel
+// scaler shows as sharp); config.scanlines bits 5:4 hold SCALING_*
+// (config.h), Sharp = 0.  The first byte: bits 1:0 the scanlines, bit 2
+// Aspect Fill, bit 3 Edges Full (config.scanlines bits 6, 7; the HDMI
+// scaler's, native-scaler-plan.md S5); bits 5:4 were the Hires Filter, 3:2
+// the Lores Filter (removed 2026-10-26, findings/osd-redesign/plan.md
+// 3.13): 5:4 always 0, and a core of before 2026-10-26 would take Fill /
+// Full as its Lores Filter.
 void ConfigVideo(unsigned char scanlines, unsigned char crt_mask, unsigned char crt_bloom, unsigned char crt_beam)
 {
     EnableOsd();
     SPI(OSD_CMD_VID);
-    SPI(scanlines & 0x03);
+    SPI((scanlines & 0x03) | ((scanlines & CONFIG_FILL) ? 0x04 : 0) | ((scanlines & CONFIG_EDGES_FULL) ? 0x08 : 0));
     {
-        unsigned char sc = CONFIG_SCALING(scanlines);
-        unsigned char hw = (sc == SCALING_LINE) ? 0 : (sc == SCALING_AREA) ? 2 : 1;
+        unsigned char hw = (CONFIG_SCALING(scanlines) == SCALING_AREA) ? 2 : 1;
         SPI((hw << 6) | ((crt_beam & 0x03) << 4) | ((crt_bloom & 0x03) << 2) | (crt_mask & 0x03));
     }
     DisableOsd();

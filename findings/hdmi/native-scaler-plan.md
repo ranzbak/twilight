@@ -519,7 +519,7 @@ Machine-load rules for every stage:
 - PNGs: findings/hdmi/native-scaler-s3/ (desktop 640x480, 720x480 square,
   800x600, and Paul's 720p after the switch).
 
-### S4: one input rate on openaars
+### S4: one input rate on openaars -- done 2026-12-19 (with S5, one commit)
 - minimig.v:482-487: crt_any = 1 under MINIMIG_OPENAARS, so dblscan is always
   off and HDMI always gets 15 kHz, except the chipset's native 31 kHz modes.
 - The chip31 rule (dy = q) goes through the sequencer.
@@ -528,7 +528,7 @@ Machine-load rules for every stage:
 - The bench feeds +dbl's doubled lines as a native 625-line field; the
   amber gating needs no sim.
 
-### S5: tests and docs re-baselined, OSD
+### S5: tests and docs re-baselined, OSD -- done 2026-12-19 (with S4)
 - **golden.sh.** Re-record all 22 legs after Paul has seen the S2/S3 PNGs.
   Every pic/sig/fsig record changes: horizontal everywhere, plus the
   vertical of the former line-rate legs. Then check that hd records are
@@ -547,6 +547,86 @@ Machine-load rules for every stage:
   borders-aspect-plan.md marked superseded where this plan replaces them.
   README: RTG modes must be ~50/60 Hz frames; any resolution then fills the
   screen.
+
+#### S4 + S5 as done (2026-12-19, one commit)
+- **S4, minimig.v**: `crt_any = 1` under MINIMIG_OPENAARS (other boards keep
+  0), so `dblscan = _15khz && !varbeamen && !crt_any` is always 0 there:
+  HDMI gets 15 kHz, or the chipset's own 31 kHz modes. Other readers of
+  dblscan / crt_any: amber's scanline input was already tied 0 on openaars;
+  amber's selcsync goes to 1 at 15 kHz but vga_selcs is not used by
+  minimig_openaars_top.v (no VGA connector; amber's output is the HDMI
+  input); VGA_PIXEL / vga_strobe still follow the 15 kHz setting and feed
+  only pal_to_ddr's RTG strobe, which the chipset path ignores. The boot
+  F1/F2 scandoubler choice changes nothing for HDMI on openaars.
+- **S4, chip31 through the sequencer**: the writer latches "31 kHz" (r_vp_dbl)
+  at each restart (r_c31_on; r_seq_on = RTG or chip31, synchronised to the
+  reader as r_seq_o, which now selects every run-time geometry register in
+  place of r_rtg_o). Sequencer for chip31: d = q (dx = dy), the picture
+  anchored at the real vsync line (top = the restart move, no measured
+  TOP), centre (N1 + N2) / 4 lines; VPOS = the chipset's i_hd_voffset in
+  31 kHz lines through the sequencer (r_vp_s no longer doubles it; the 2M
+  window rules and the n2 prediction stay). nat_seq.py rtg(c31 = (N1, N2))
+  is the definition.
+- **S5 Aspect**: Fill = PAL dx 5/4, NTSC dx 9/8 (the old 60 Hz scale was
+  9/8 too). Measured (lit width, Edges Full, the CRT bench frame): PAL
+  1209 px (old RTL 7599d193: x 41..1249 = 1209; new x 1..1209, the 40 px
+  left of the old is the centring on the DIW centre, CX unchanged), NTSC
+  1272 px (x 1..1272; the old one cropped at both sides). With Edges CRT:
+  PAL Fill 1126 px, NTSC Fill 1252 px; 4:3 PAL 916 (CRT) / 1095 (Full).
+- **S5 Edges**: samples outside [EC0, EC1) = [CX - 704 - 282, CX + 704 -
+  282) = [170, 1578) of the write are black at the reader's r_tv1 (chipset
+  only; Full and RTG compare against [0, W)). Vertical not cropped.
+- **S5 config bits**: crt_cfg[3:2] = {Edges Full, Aspect Fill} (were the
+  Lores Filter's, reserved since 10-26; [5:4] stay reserved); OSD command
+  0x34 first byte DDrrEFSS (userio_osd.v hdmi_geo); firmware
+  config.scanlines bit 6 Fill (CONFIG_FILL), bit 7 Edges Full
+  (CONFIG_EDGES_FULL); old configs never set them: 4:3, CRT. Scaling's
+  "line rate" is gone (an old 2 or 3 loads as Sharp).
+- **S5 RTG Video Pos**: 0 = centred (cfide pos_rtg resets to 0), reached by
+  the firmware's VIDEOSCALE_SET_RTG on cores with OSD2_V_STATUS; the
+  Video Pos items edit the pair of the screen that is on. Leg rtgpos.
+- **Scanline + mask against the old RTL**: findings/hdmi/native-scaler-s5/
+  (comparison.md, PNG pairs): same strength and shape; the scanline grid
+  sits half an HD row later against the picture, the mask stays on HD
+  columns.
+- **Legs.** New in scaler_run.sh: nat50f / nat60f (Fill, RTL = model 0
+  codes), edge50 / edge50w / edge50f / edge60f (widths), fillold50 /
+  fillold60 (the CRT bench's frame, width / crop against the old), nat31 /
+  nat31a / nat31vp (31 kHz source: the model renders from the bench's own
+  ring writes, +wrdump, nat_model.py fromwr; RTL = model 0 codes, ring lag
+  2..3 of D 32, no vsync fault), rtgpos (RTG HPOS +8 / VPOS +4 = rtg640
+  moved). Retired: crt_run.sh vposdbl (nat31vp). Back on: crt_run.sh
+  osd2off's golden p50 check. golden.sh: all 22 legs re-recorded.
+- **Re-baselined in crt_run.sh**: dim, mask, mask2, maskmg, mask_dim,
+  bloom, bloom_lo and beam_w* run with Edges Full (cfg bit 3): their
+  regions lie in the left border, which Edges CRT blacks (beammetric's
+  numbers are S2's again: 23.4 / 13.8 / 3.4 / 13.0). bypass31 / gate31
+  take HD frames 7..8: chip31 shows from frame 6 (r_sval), so frames 3..4
+  were black and gate31's "same pictures" compared black with black.
+- **golden hd records** (HD frame lengths) against the old set: equal in
+  every steady frame. Differences only at start-up and VPOS jumps, all
+  known: HD frame 3 is S3's one start-up jump (PAL 784, NTSC 794, f60 938;
+  old: steady from frame 2); the VPOS legs jump in frame 3 and are steady
+  from 4 (vp50 / vm50 / vp60 / vm60: 765 / 803 / 771 / 817; old glided over
+  frames 3..4, vp50 with a frame of no vsync and one of two); vchg's change
+  at frame 4 glides 762 / 762 / 755 (old 762 / 760 / 750; 0 vsync faults,
+  lag 2..14); dbl / dblcrt frame 5 754 (chip31's first sequencer move; old
+  750). No old leg was exact-ratio (all used
+  Scaling 0), so none had to stay equal.
+- **Deviations.**
+  - chip31's top is not measured: measured from its own restart, the move
+    chased it (L -2, -3, -5, ...). Its centre uses (N1 + N2) / 4, not H / 2
+    (H changed with each move and L oscillated -2 / -3).
+  - chip31 is centred horizontally on W / 2 (the bench's +dbl cols frame:
+    x 274..1043, 20 px right of the DIW centre), not on CX.
+  - Fill NTSC is 9/8 (not "the old width" exactly: the old 60 Hz picture
+    was wider than the screen and cropped; 9/8 is its scale).
+  - borders-aspect-plan.md is not in this worktree (untracked in the main
+    checkout); it is superseded by this plan's S5 and section 8 and was
+    not edited. findings/scaler/plan.md has a "superseded in part" note.
+- **Open (not fixed)**: QHD assumes the exact 148.5 / 113.x clock ratio
+  (S6 board check); an RTG switch between modes whose field lengths differ
+  by 5 lines or less is not detected as a mode change.
 
 ### S6: one image, board (Paul)
 - Build on Paul's go (build-at-the-end). Timing and utilisation against 5.

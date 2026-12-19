@@ -117,8 +117,10 @@ Without it, "Maximum, all" gives only the 8 MB Zorro II board. This is what
   `rtl/openaars/adv7511/adv_ddr.v`. The firmware and the bitstream have to
   come from the same version: an old firmware with a new bitstream (or the
   reverse) can give colour errors or a picture that drops out.
-- **OSD video options:** blur filters for low and high resolution, scanlines
-  (off, dim, black) for normal and interlaced modes, picture position.
+- **OSD video options:** scanlines (off, dim, black), scaling (sharp or area;
+  area for superhires), aspect (4:3 or fill), edges (CRT or full), CRT mask,
+  bloom and beam width, picture position (the Amiga picture and the RTG
+  screen each keep their own).
 - **RTG:** a Picasso96 display (`minimig.card`, `amiga_sw/rtg`). The frame
   buffer is in Zorro II fast RAM; 16-bit HiColor and 8-bit 256-colour modes.
   The Akiko chunky-to-planar converter is not built into this board's image
