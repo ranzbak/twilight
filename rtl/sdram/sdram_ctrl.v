@@ -22,7 +22,12 @@
 //////////////////////////////////////////////////////////////////////////////
 
 
-module sdram_ctrl (
+module sdram_ctrl #(
+    // R11 write combining (findings/rtg-review/r11-write-combining.md): CPU
+    // writes to SDRAM banks 1-3 are combined into 16-byte lines and written
+    // up to a whole line per slot.  0 = the controller as before.
+    parameter WCOMB = 1
+) (
     // system
     input  wire           sysclk,
     input  wire           clk7_en,
@@ -228,6 +233,34 @@ wire [16-1:0] writebufferWR2;
 reg  [16-1:0] writebufferWR2_reg;
 wire [ 2-1:0] writebuffer_dqm2;
 reg           writebuffer_hold;
+// R11: combined line from cpu_cache_new, and the drain buffer that writes it
+wire          wc_req;
+wire [26-1:4] wc_adr;
+wire [128-1:0] wc_dat;
+wire [ 16-1:0] wc_dqm;
+reg           wc_ack;
+reg           slot1_line;     // this slot writes the drain buffer (until the next allocation)
+reg           slot2_line;
+reg           slot1_dr;       // ... and still has free cycles and words to write
+reg           slot2_dr;
+// The drain buffer: one line {address, 8 words, dqm per word}, from
+// cpu_cache_new's combining buffer (R8: from anything that makes lines).  It
+// is written in slot 1 or slot 2, as many words as the slot's free command
+// and DQ cycles allow (the table at the end of this file), skipping words
+// with no byte enabled, auto precharge on the slot's last word.  A line that
+// does not fit keeps its request and takes another slot.
+reg           dr_pend;        // words left to write
+reg           dr_req;         // dr_pend, but rising a clock later: the registered
+                              // bank checks have seen dr_adr before the arbiter does
+reg  [26-1:4] dr_adr;
+reg  [16-1:0] dr_d [0:7];
+reg  [ 2-1:0] dr_m [0:7];     // dqm per word, 1 = byte not written
+reg  [ 8-1:0] dr_left;        // words not yet written
+reg  [ 3-1:0] dr_sel;         // the lowest of them
+reg           dr_multi;       // more than one left
+reg           dr_few;         // four or fewer left: fits a slot 2
+reg  [16-1:0] dr_word;        // dr_d[dr_sel], registered for the DQ IOB flops
+reg  [ 2-1:0] dr_wm;          // dr_m[dr_sel]
 
 // Registered CPU address.  With the unit port the request is a level held
 // until the acknowledge, so this is simply one cycle behind cpu_req rising.
@@ -298,7 +331,7 @@ end
 ////////////////////////////////////////
 
 //// cpu cache ////
-cpu_cache_new cpu_cache (
+cpu_cache_new #(.WCOMB(WCOMB)) cpu_cache (
     .clk              (sysclk), // clock
     .rst              (!reset || !cache_rst), // cache reset
     .cache_en         (1'b1), // cache enable
@@ -322,6 +355,12 @@ cpu_cache_new cpu_cache (
     .sdr_dqm_w        ({writebuffer_dqm2, writebuffer_dqm}),
     .sdr_write_req    (writebuffer_req),
     .sdr_write_ack    (writebuffer_hold),
+    .wc_rst           (!reset),
+    .wc_req           (wc_req),
+    .wc_adr           (wc_adr),
+    .wc_dat           (wc_dat),
+    .wc_dqm           (wc_dqm),
+    .wc_ack           (wc_ack),
     .snoop_act        (snoop_act), // snoop act (write only - just update existing data in cache)
     .snoop_adr        ({1'b0, chipAddr, 1'b0}), // snoop address (unregistered, as before)
     .snoop_dat_w      ({chipWR2, chipWR}), // snoop write data
@@ -453,6 +492,9 @@ reg rtg_slot2ok;
 // crosses into the other bank (the R4 stripe, or a 2 MB boundary) a stale
 // check let slot 2 activate the bank slot 1 still had open (sim/rtg_vram).
 wire rtg_slot2bank_ok = slot1_type == IDLE || slot1_bank != rtgAddr[24:23];
+reg dr_reservertg;
+reg dr_slot1ok;
+reg dr_slot2ok;
 reg aud_slot1req;
 
 always @(posedge sysclk) begin
@@ -467,12 +509,87 @@ always @(posedge sysclk) begin
     wb_slot2ok <= !refresh_pending && (|writebufferAddr[24:23] // Reserve bank 0 for slot 1
         && (slot1_type == IDLE || slot1_bank != writebufferAddr[24:23])) ? 1'b1 : 1'b0;
 
+    dr_reservertg <= rtgce && dr_adr[24:23]==rtgAddr[24:23] ? 1'b1 : 1'b0;
+    dr_slot1ok <= !zatn && (slot2_type == IDLE || slot2_bank != dr_adr[24:23]) ? 1'b1 : 1'b0;
+    // Slot 2 writes at most 4 words, and once it has the bank the next slot 1
+    // cannot: a line would then drain 4 words a round for good.  So slot 2
+    // takes a line only when slot 1 is busy this round, or when it fits.
+    dr_slot2ok <= !refresh_pending && (|dr_adr[24:23]
+        && (slot1_type == IDLE ? dr_few : slot1_bank != dr_adr[24:23])) ? 1'b1 : 1'b0;
+
     rtg_slot2ok <= !refresh_pending;   // and rtg_slot2bank_ok, at ph9
 
     //  zatn <= !(|hostslot_cnt) && hostce && (slot2_type==IDLE || slot2_bank!=2'b00);
     // Don't bother throttling the host CPU - it's already lowest priority.
     zatn <= hostce && (slot2_type==IDLE || slot2_bank!=2'b00);
     aud_slot1req <= slot1_type!=AUDIO && audce && !zatn && (slot2_type==IDLE || slot2_bank!=2'b00);
+end
+
+//// R11 drain buffer ////
+// Free command and DQ cycles for a line write (pins = the cycle after the
+// state named here; the full table is in the design note):
+//   slot 1 (ACT ph2): ph4* ph5 ph6 ph7 if the previous slot 2 is not a read
+//                     (its data is on ph0..ph7), ph8 ph10 ph11 always, ph12 if
+//                     this round's slot 2 is not a read (its READ is on ph13).
+//                     * not for the last word: a WRA on ph5 would start the
+//                     precharge before tRAS.  Last WRA on ph13: the next ACT of
+//                     the bank (ph18) is 44 ns later, tWR + tRP is 35-39 ns.
+//   slot 2 (ACT ph10): ph15 if this round's slot 1 is not a read (its data runs
+//                     to ph15), ph0 ph2 ph3 of the next round (ph2 is slot 1's
+//                     ACT/REFRESH, ph5 its READ).  Last WRA on ph4: slot 2's
+//                     next ACT (ph10) is 53 ns later.
+wire slot1_rd = slot1_type != IDLE && slot1_type != REFRESH && !slot1_write;
+wire slot2_rd = slot2_type != IDLE && !slot2_write;
+wire dr_s1 = slot1_dr && (
+       (sdram_state == ph4 && !slot2_rd && dr_multi)
+    || ((sdram_state == ph5 || sdram_state == ph6 || sdram_state == ph7) && !slot2_rd)
+    ||  sdram_state == ph8 || sdram_state == ph10 || sdram_state == ph11
+    || (sdram_state == ph12 && !slot2_rd));
+wire dr_s1_fin = sdram_state == ph12 || (sdram_state == ph11 && slot2_rd);
+wire dr_s2 = slot2_dr && (
+       (sdram_state == ph15 && !slot1_rd)
+    ||  sdram_state == ph0 || sdram_state == ph2 || sdram_state == ph3);
+wire dr_s2_fin = sdram_state == ph3;
+wire dr_issue = dr_s1 || dr_s2;
+// auto precharge: the line's last word, or the slot's last free cycle
+wire dr_last = !dr_multi || (dr_s1 && dr_s1_fin) || (dr_s2 && dr_s2_fin);
+
+wire       dr_load = WCOMB != 0 && wc_req && !dr_pend && !wc_ack;
+wire [7:0] dr_newleft;
+genvar dri;
+generate for (dri = 0; dri < 8; dri = dri + 1) begin : g_dr
+    assign dr_newleft[dri] = !(&wc_dqm[2*dri+1:2*dri]);
+    always @(posedge sysclk) if (dr_load) begin
+        dr_d[dri] <= #1 wc_dat[16*dri+15:16*dri];
+        dr_m[dri] <= #1 wc_dqm[2*dri+1:2*dri];
+    end
+end endgenerate
+
+function [2:0] lsb8(input [7:0] v);
+    lsb8 = v[0] ? 3'd0 : v[1] ? 3'd1 : v[2] ? 3'd2 : v[3] ? 3'd3 :
+           v[4] ? 3'd4 : v[5] ? 3'd5 : v[6] ? 3'd6 : 3'd7;
+endfunction
+
+wire [7:0] dr_left_nx = dr_issue ? dr_left & ~(8'd1 << dr_sel) : dr_left;
+wire [7:0] dr_nx = dr_load ? dr_newleft : dr_left_nx;
+
+always @(posedge sysclk) begin
+    wc_ack      <= #1 dr_load;
+    if (dr_load) dr_adr <= #1 wc_adr;
+    dr_left     <= #1 dr_nx;
+    dr_sel      <= #1 lsb8(dr_nx);
+    dr_multi    <= #1 |(dr_nx & (dr_nx - 8'd1));
+    dr_few      <= #1 ({1'b0, dr_nx[0]} + dr_nx[1] + dr_nx[2] + dr_nx[3] + dr_nx[4] + dr_nx[5] + dr_nx[6] + dr_nx[7]) <= 4'd4;
+    // (stale for the clock after a load, when no slot can have the line yet)
+    dr_word     <= #1 dr_d[lsb8(dr_nx)];
+    dr_wm       <= #1 dr_m[lsb8(dr_nx)];
+    if (!reset) begin
+        dr_pend <= #1 1'b0;
+        dr_req  <= #1 1'b0;
+    end else begin
+        dr_pend <= #1 dr_load ? |dr_newleft : (dr_issue && !dr_multi) ? 1'b0 : dr_pend;
+        dr_req  <= #1 (dr_issue && !dr_multi) ? 1'b0 : dr_pend;
+    end
 end
 
 //// sdram control ////
@@ -491,6 +608,10 @@ always @ (posedge sysclk) begin
         refresh_pending           <= #1 1'b0;
         slot1_type                <= #1 IDLE;
         slot2_type                <= #1 IDLE;
+        slot1_line                <= #1 1'b0;
+        slot2_line                <= #1 1'b0;
+        slot1_dr                  <= #1 1'b0;
+        slot2_dr                  <= #1 1'b0;
         refreshcnt                <= #1 REFRESHSCHEDULE;
     end
     sdata_oe_n                  <= #1 16'hFFFF;
@@ -537,7 +658,7 @@ always @ (posedge sysclk) begin
         case(sdram_state)
             ph0 : begin
                 cache_fill_2          <= #1 1'b1; // slot 2
-                if(slot2_write) begin // Write cycle
+                if(slot2_write && !slot2_line) begin // Write cycle
                     sdaddr[12:3]        <= #1 {1'b0, 1'b0, 1'b0, slot2_addr[25], slot2_addr[9:4]}; // Can't auto-precharge, since we need to interrupt the burst
                     sdaddr[2:0]         <= #1 slot2_addr[3:1];
                     sdata_out           <= #1 writebufferWR_reg;
@@ -563,6 +684,7 @@ always @ (posedge sysclk) begin
             ph1 : begin
                 cache_fill_2          <= #1 1'b1; // slot 2
                 slot1_write           <= #1 1'b0;
+                slot1_line            <= #1 1'b0;
                 slot1_type            <= #1 IDLE;
                 //              if(|hostslot_cnt) begin
                 //                  hostslot_cnt        <= #1 hostslot_cnt - 8'd1;
@@ -604,6 +726,19 @@ always @ (posedge sysclk) begin
                     writebufferWR2_reg  <= #1 writebufferWR2;
                     writebuffer_hold    <= #1 1'b1; // let the write buffer know we're about to write
                 end
+                // a combined line (R11), before the CPU's read: for the same bank the
+                // conditions are the read's, so a line is written before it is read
+                else if(dr_req && dr_slot1ok && !dr_reservertg) begin
+                    slot1_type          <= #1 CPU_WRITECACHE;
+                    sdaddr              <= #1 dr_adr[22:10];
+                    ba                  <= #1 dr_adr[24:23];
+                    slot1_bank          <= #1 dr_adr[24:23];
+                    sd_cmd              <= #1 CMD_ACTIVE;
+                    slot1_addr          <= #1 {dr_adr, 4'b0000};
+                    slot1_write         <= #1 1'b1;
+                    slot1_line          <= #1 1'b1;
+                    slot1_dr            <= #1 1'b1;
+                end
                 // request from read cache
                 else if(cache_req && cpu_slot1ok && !cpu_reservertg) begin
                     // we only yield to the OSD CPU if it's both cycle-starved and ready to go
@@ -643,7 +778,7 @@ always @ (posedge sysclk) begin
             ph2 : begin
                 if(slot1_type == CHIP && slot1_write) snoop_act <= #1 1'b1;
 
-                if(slot2_write) begin // Write cycle (2nd word)
+                if(slot2_write && !slot2_line) begin // Write cycle (2nd word)
                     sdaddr[12:3]        <= #1 {1'b0, 1'b0, 1'b1, slot2_addr[25], slot2_addr[9:4]}; // auto-precharge
                     sdaddr[2:0]         <= #1 slot2_addr[3:1] + 1'd1;
                     sdata_out           <= #1 writebufferWR2_reg;
@@ -683,7 +818,7 @@ always @ (posedge sysclk) begin
             end
 
             ph8 : begin
-                if(slot1_write) begin // Write cycle
+                if(slot1_write && !slot1_line) begin // Write cycle
                     sdaddr[12:3]        <= #1 {1'b0, 1'b0, 1'b0, slot1_addr[25], slot1_addr[9:4]}; // Can't auto-precharge, since we need to interrupt the burst
                     sdaddr[2:0]         <= #1 slot1_addr[3:1];
                     ba                  <= #1 slot1_bank;
@@ -706,6 +841,7 @@ always @ (posedge sysclk) begin
                 // Access slot 2, RAS
                 slot2_type            <= #1 IDLE;
                 slot2_write           <= #1 1'b0;
+                slot2_line            <= #1 1'b0;
 
                 if(rtgce && rtg_slot2ok && rtg_slot2bank_ok) begin
                     slot2_type        <= #1 RTG;
@@ -716,7 +852,8 @@ always @ (posedge sysclk) begin
                     sd_cmd            <= #1 CMD_ACTIVE;
                     slot2_addr        <= #1 rtgAddr[25:0];
                 end
-                else if(writebuffer_req && wb_slot2ok) begin
+                // (with WCOMB the write buffer holds bank 0 only, which slot 2 never takes)
+                else if(writebuffer_req && wb_slot2ok && WCOMB == 0) begin
                     // We only yield to the OSD CPU if it's both cycle-starved and ready to go.
                     slot2_type        <= #1 CPU_WRITECACHE;
                     sdaddr            <= #1 writebufferAddr[22:10];
@@ -730,6 +867,17 @@ always @ (posedge sysclk) begin
                     writebufferWR_reg <= #1 writebufferWR;
                     writebufferWR2_reg <= #1 writebufferWR2;
                     writebuffer_hold  <= #1 1'b1; // let the write buffer know we're about to write
+                end
+                else if(dr_req && dr_slot2ok) begin
+                    slot2_type        <= #1 CPU_WRITECACHE;
+                    sdaddr            <= #1 dr_adr[22:10];
+                    ba                <= #1 dr_adr[24:23];
+                    slot2_bank        <= #1 dr_adr[24:23];
+                    sd_cmd            <= #1 CMD_ACTIVE;
+                    slot2_addr        <= #1 {dr_adr, 4'b0000};
+                    slot2_write       <= #1 1'b1;
+                    slot2_line        <= #1 1'b1;
+                    slot2_dr          <= #1 1'b1;
                 end
                 // request from read cache
                 else if(cache_req && cpu_slot2ok) begin
@@ -745,7 +893,7 @@ always @ (posedge sysclk) begin
             end
 
             ph10 : begin
-                if(slot1_write) begin // Write cycle (2nd word)
+                if(slot1_write && !slot1_line) begin // Write cycle (2nd word)
                     sdaddr[12:3]    <= #1 {1'b0, 1'b0, 1'b1, slot1_addr[25], slot1_addr[9:4]}; // auto-precharge
                     sdaddr[2:0]     <= #1 slot1_addr[3:1] + 1'd1;
                     ba              <= #1 slot1_bank;
@@ -791,6 +939,19 @@ always @ (posedge sysclk) begin
             end
 
         endcase
+
+        // R11: one word of the drain buffer.  dr_s1/dr_s2 only name cycles in
+        // which no other command and no other data is on the bus.
+        if(dr_issue) begin
+            sd_cmd              <= #1 CMD_WRITE;
+            ba                  <= #1 dr_adr[24:23];
+            sdaddr              <= #1 {2'b00, dr_last, dr_adr[25], dr_adr[9:4], dr_sel};
+            sdata_out           <= #1 dr_word;
+            sdata_oe_n          <= #1 16'h0000;
+            dqm                 <= #1 dr_wm;
+        end
+        if((dr_issue && !dr_multi) || sdram_state == ph12) slot1_dr <= #1 1'b0;
+        if((dr_issue && !dr_multi) || sdram_state == ph3)  slot2_dr <= #1 1'b0;
     end
 end
 

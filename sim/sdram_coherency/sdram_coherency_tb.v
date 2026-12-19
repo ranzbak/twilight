@@ -48,6 +48,9 @@
 
 `timescale 1ps / 1ps
 `define SOC_SIM
+`ifndef WCOMB
+`define WCOMB 1
+`endif
 
 module sdram_coherency_tb;
 
@@ -98,6 +101,7 @@ wire [47:0]  chip48;
 // The unit port (Stage E2 Task 3): cpu_req is a level, cpu_bs is
 // {A hi, A lo, A+2 hi, A+2 lo}, cpu_wdat/cpu_rdat are {word A, word A+2}.
 reg  [25:1]  cpuAddr  = 25'd0;        // word address of word A
+reg  [ 2:0]  cpu_hi   = 3'd0;         // cpuAddr[25:23]: 0 = chip RAM (bank 0); R11 sets 3'b010 (bank 2)
 reg          cpu_req  = 1'b0;
 reg          cpu_we   = 1'b0;
 reg          cpu_ir   = 1'b0;
@@ -124,8 +128,9 @@ wire         cpu_ack;
 // simulated.
 reg ci_now  = 1'b0;
 reg clr_now = 1'b0;
-sdram_ctrl dut (
-  .sysclk(clk), .clk7_en(clk7_en), .reset_in(reset_in), .cache_rst(reset_in),
+reg crst_now = 1'b0;   // R11 F5: a CPU (cache) reset with a combined line open
+sdram_ctrl #(.WCOMB(`WCOMB)) dut (
+  .sysclk(clk), .clk7_en(clk7_en), .reset_in(reset_in), .cache_rst(reset_in && !crst_now),
   .cache_inhibit(ci_now), .cacheline_clr(clr_now), .cpu_cache_ctrl(4'b0011), .reset_out(reset_out),
   .sdaddr(sdaddr), .sd_cs(sd_cs), .ba(ba), .sd_we(sd_we), .sd_ras(sd_ras), .sd_cas(sd_cas),
   .dqm(dqm), .sdata(sdata_fpga),
@@ -314,7 +319,7 @@ task cpu_unit;
   output [31:0] rdat;
   integer c;
   begin
-    @(posedge clk); cpuAddr = {3'b000, a}; cpu_we = we; cpu_ir = ir;
+    @(posedge clk); cpuAddr = {cpu_hi, a}; cpu_we = we; cpu_ir = ir;
                     cpu_bs = bs; cpu_wdat = wdat;
                     ci_now = (a[22:12] == W_KICK[22:12]);   // sel_kickram
     @(posedge clk); cpu_req = 1'b1;
@@ -388,6 +393,7 @@ integer   SWEEP    = 0;
 integer   SWEEPMUT = 0;
 reg [7:0] swp_gold [0:63];              // the window's bytes as last written
 reg       p_req_sw = 1'b0;               // mailbox: main asks cpu_seq to sweep
+reg       p_req_ft = 1'b0;               // mailbox: main asks cpu_seq for the R11 fast-RAM checks
 
 // One word cycle with explicit byte selects (active low).
 task cpu_write_bs;                       // one word, explicit byte selects
@@ -503,6 +509,97 @@ task port_sweep;
   end
 endtask
 
+// ---------------------------------------------------------------- R11: fast RAM
+// CPU writes to SDRAM bank 2 (a Zorro III board) go through the combining
+// buffer (findings/rtg-review/r11-write-combining.md).  Each case uses lines
+// the CPU has never read, so the read after the write misses the line buffer
+// and both ways and goes to the SDRAM, where only the combining order can
+// make it right.  They run after the rounds, with the chipset background
+// still on, so slot 1 is often taken and lines drain through slot 2 as well;
+// the rounds' own counts are untouched.  +nofast skips them.
+//   F1 word write, read it back
+//   F2 a whole line by four longwords (MOVE16, a copyback push), read it back
+//   F3 write line X, write line Y (closes X), read X
+//   F4 one word, then nothing: in the SDRAM within F_BOUND clocks (timeout)
+//   F5 one word, then a CPU reset (cache_rst): read back after it (flushed, not dropped)
+localparam [22:1] W_F = 22'h020000;
+localparam integer F_N = 40;
+localparam integer F_BOUND = 400;
+integer f_err = 0, f_chk = 0;
+reg [31:0] f_cu;
+
+function [15:0] bd_bank2(input [22:1] a);
+  bd_bank2 = sdram.Bank2[a[22:1]];
+endfunction
+
+task f_fail(input [8*16:1] what, input [22:1] a, input [15:0] got, input [15:0] want);
+  begin
+    f_err = f_err + 1;
+    errors = errors + 1;
+    if (f_err <= 20)
+      $display("FAIL %0s addr %07h  got %04h  want %04h   at %t", what, {cpu_hi, a, 1'b0}, got, want, $time);
+  end
+endtask
+
+task fast_tests;
+  integer j, k, w;
+  reg [22:1] a, b;
+  reg [15:0] v, w0, w1;
+  begin
+    cpu_hi = 3'b010;
+    for (j = 0; j < F_N; j = j + 1) begin
+      // F1
+      a = W_F + 64 * j;
+      v = 16'h1100 + j;
+      cpu_unit(1'b1, 1'b0, a, 4'b1100, {v, 16'd0}, f_cu);
+      cpu_unit(1'b0, 1'b0, a, 4'b1100, 32'd0, f_cu);
+      f_chk = f_chk + 1; checks = checks + 1;
+      if (f_cu[31:16] !== v) f_fail("F1 write-read   ", a, f_cu[31:16], v);
+      // F2
+      b = W_F + 22'h4000 + 64 * j;
+      v = 16'h2000 + 16'h10 * j;
+      for (k = 0; k < 4; k = k + 1) begin
+        w0 = v + 2 * k; w1 = w0 + 16'd1;
+        cpu_unit(1'b1, 1'b0, b + 2 * k, 4'b1111, {w0, w1}, f_cu);
+      end
+      cpu_unit(1'b0, 1'b0, b + 5, 4'b1100, 32'd0, f_cu);
+      f_chk = f_chk + 1; checks = checks + 1;
+      if (f_cu[31:16] !== v + 16'd5) f_fail("F2 line word 5  ", b + 5, f_cu[31:16], v + 16'd5);
+      cpu_unit(1'b0, 1'b0, b, 4'b1111, 32'd0, f_cu);
+      f_chk = f_chk + 1; checks = checks + 1;
+      if (f_cu !== {v, v + 16'd1}) f_fail("F2 line word 0  ", b, f_cu[31:16], v);
+      // F3
+      a = W_F + 22'h8000 + 64 * j;
+      b = W_F + 22'hA000 + 64 * j;
+      v = 16'h3300 + j;
+      cpu_unit(1'b1, 1'b0, a + 3, 4'b0011, {16'd0, v}, f_cu);   // word a+4, as word B of a unit at a+3
+      cpu_unit(1'b1, 1'b0, b, 4'b1100, {~v, 16'd0}, f_cu);
+      cpu_unit(1'b0, 1'b0, a + 4, 4'b1100, 32'd0, f_cu);
+      f_chk = f_chk + 1; checks = checks + 1;
+      if (f_cu[31:16] !== v) f_fail("F3 closed line  ", a + 4, f_cu[31:16], v);
+      // F4
+      a = W_F + 22'hC000 + 64 * j;
+      v = 16'h4400 + j;
+      cpu_unit(1'b1, 1'b0, a, 4'b1100, {v, 16'd0}, f_cu);
+      w = 0;
+      while (bd_bank2(a) !== v && w < 4 * F_BOUND) begin @(posedge clk); w = w + 1; end
+      f_chk = f_chk + 1; checks = checks + 1;
+      if (w > F_BOUND) f_fail("F4 timeout      ", a, bd_bank2(a), v);
+      // F5
+      a = W_F + 22'hE000 + 64 * j;
+      v = 16'h5500 + j;
+      cpu_unit(1'b1, 1'b0, a, 4'b1100, {v, 16'd0}, f_cu);
+      crst_now = 1'b1;
+      repeat (4) @(posedge clk);
+      crst_now = 1'b0;
+      cpu_unit(1'b0, 1'b0, a, 4'b1100, 32'd0, f_cu);
+      f_chk = f_chk + 1; checks = checks + 1;
+      if (f_cu[31:16] !== v) f_fail("F5 cpu reset    ", a, f_cu[31:16], v);
+    end
+    cpu_hi = 3'b000;
+  end
+endtask
+
 integer    bi;
 reg [22:1] ba_bg;   // the background address, kept so fail() can print it
 integer    cseed = 32'h1234_5678;
@@ -515,6 +612,12 @@ initial begin : cpu_seq
     if (p_req_wr) begin
       p_req_wr = 1'b0;
       cpu_write(p_adr, p_val);
+      p_done = 1'b1;
+      while (p_done) @(posedge clk);
+    end
+    else if (p_req_ft) begin
+      p_req_ft = 1'b0;
+      fast_tests;
       p_done = 1'b1;
       while (p_done) @(posedge clk);
     end
@@ -772,6 +875,12 @@ initial begin
     end
   end
 
+  if (!$test$plusargs("nofast")) begin
+    p_req_ft = 1'b1;
+    while (!p_done) @(posedge clk);
+    p_done = 1'b0;
+  end
+
   run_bg = 1'b0;
   repeat (400) @(posedge clk);
   $display("");
@@ -785,6 +894,7 @@ initial begin
   $display("  cache-inhibited (Kickstart) read   %0d checked, %0d FAILED", ci_chk, ci_err);
   $display("  read across a cacheline_clr pulse  %0d checked, %0d FAILED", clr_chk, clr_err);
   $display("  background CPU reads              %0d checked, %0d FAILED", bg_chk, bg_err);
+  $display("  R11 fast RAM, WCOMB=%0d (F1-F5)     %0d checked, %0d FAILED", `WCOMB, f_chk, f_err);
   $display("  port timeouts                     %0d", timeouts);
   if (errors == 0 && timeouts == 0) $display("=== PASS ===");
   else                              $display("=== FAIL: %0d errors, %0d timeouts ===", errors, timeouts);

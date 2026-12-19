@@ -4,6 +4,10 @@
 #
 #   ./run.sh                 STRIPE 0 (before) and the built stripe, 720p16, one frame each
 #   ./run.sh 8 12 +rd        these stripe bits, extra plusargs (see rtg_vram_tb.v)
+#   WCOMB=0 ./run.sh 8       without R11 write combining (default WCOMB=1)
+#   MUT=notmo ./run.sh 8 +lat  R11 mutation: no combining timeout; MUST FAIL
+#   LEGS=r11 ./run.sh        the R11 set: built stripe, WCOMB 0 and 1, legs
+#                            fb, +z2, +noscan, +lat (eight runs, two at a time)
 #
 # The stripe bit of the build is RTG_STRIPE in rtl/soc/minimig_virtual_top.v.
 # VideoStream_sim.v is VideoStream.vhd in Verilog, checked against its
@@ -23,21 +27,41 @@ grep -q "RAS_clk = #100 " build/AS4C16M16SA_fast.v
 # VideoStream_sim.v against the ghdl netlist of the real VideoStream.vhd
 iverilog -g2012 -o build/vs_equiv vs_equiv_tb.v VideoStream_sim.v build/VideoStream.v
 nice -n 19 vvp -n build/vs_equiv | grep "^VS_EQUIV" | tee /dev/stderr | grep -q PASS
+CC=$R/sdram/cpu_cache_new.v
+if [ "$MUT" = notmo ]; then      # the combining buffer never closes on its timeout
+  sed 's/ || &wc_tmo$//' $CC > build/cpu_cache_new_mut.v
+  ! cmp -s $CC build/cpu_cache_new_mut.v
+  CC=build/cpu_cache_new_mut.v
+fi
 BUILT=$(sed -n 's/^localparam RTG_STRIPE *= *\([0-9]*\).*/\1/p' $R/soc/minimig_virtual_top.v)
 BITS=""
 while [ $# -gt 0 ] && [[ $1 =~ ^[0-9]+$ ]]; do BITS="$BITS $1"; shift; done
 BITS=${BITS:-"0 ${BUILT:-0}"}
-for b in $BITS; do
-  iverilog -g2012 -gspecify -DSOC_SIM -Dsg7 -DFAST -DSTRIPE=$b -o build/tb_$b -s rtg_vram_tb \
+comp() {   # stripe bit, WCOMB
+  iverilog -g2012 -gspecify -DSOC_SIM -Dsg7 -DFAST -DSTRIPE=$1 -DWCOMB=$2 -o build/tb_$1_w$2${MUT:+_$MUT} -s rtg_vram_tb \
     rtg_vram_tb.v VideoStream_sim.v build/AS4C16M16SA_fast.v \
-    $R/sdram/sdram_ctrl.v $R/sdram/cpu_enable_cadence.v $R/sdram/cpu_cache_new.v \
+    $R/sdram/sdram_ctrl.v $R/sdram/cpu_enable_cadence.v $CC \
     $R/sdram/dpram_inf_256x32.v $R/sdram/dpram_inf_be_1024x32.v $R/sdram/dpram_inf_generic.v
-done
-echo $BITS | tr ' ' '\n' | xargs -P 2 -I{} sh -c "nice -n 19 vvp -n build/tb_{} $* > build/stripe_{}.log 2>&1"
+}
+if [ "$LEGS" = r11 ]; then
+  comp ${BUILT:-0} 0; comp ${BUILT:-0} 1
+  RUNS=""
+  for w in 0 1; do for l in fb z2 noscan lat; do RUNS="$RUNS ${BUILT:-0}_w$w:$l"; done; done
+else
+  W=${WCOMB:-1}
+  RUNS=""
+  for b in $BITS; do comp $b $W; RUNS="$RUNS ${b}_w$W${MUT:+_$MUT}:x"; done
+fi
+# each run: <tb suffix>:<leg>; leg x = the plusargs given, else +<leg> (fb = none)
+echo $RUNS | tr ' ' '\n' | xargs -P 2 -I{} bash -c 'IFS=: read -r t l <<< "{}"; \
+  case $l in x) p="'"$*"'";; fb) p="";; *) p="+$l";; esac; \
+  nice -n 19 vvp -n build/tb_$t $p > build/run_${t}_$l.log 2>&1'
 rc=0
-for b in $BITS; do
-  grep -h "^RTG_VRAM\|^FAIL\|ERROR" build/stripe_$b.log | head -20
-  grep -q "^RTG_VRAM TB: PASS" build/stripe_$b.log || rc=1
-  ! grep -q "ERROR" build/stripe_$b.log || rc=1    # the SDRAM model's timing checks
+for r in $RUNS; do
+  f=build/run_${r%%:*}_${r##*:}.log
+  echo "== ${r%%:*} ${r##*:}"
+  grep -h "^RTG_VRAM\|^FAIL\|ERROR" $f | head -20
+  grep -q "^RTG_VRAM TB: PASS" $f || rc=1
+  ! grep -q "ERROR" $f || rc=1    # the SDRAM model's timing checks
 done
 exit $rc

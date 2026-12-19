@@ -15,7 +15,11 @@ module cpu_cache_new #(
   // board).  The tag is address bits AW-1..12, and the tag RAM word is
   // {lru, valid0, valid1, spare, tag1, tag0}, so it is 2*(AW-12)+4 bits wide:
   // 32 at the default.
-  parameter AW = 26
+  parameter AW = 26,
+  // R11 write combining (findings/rtg-review/r11-write-combining.md): CPU
+  // writes to SDRAM banks 1-3 merge into one open 16-byte line, handed to
+  // sdram_ctrl as a whole (wc_*).  0 = every write through sdr_* as before.
+  parameter WCOMB = 0
 ) (
   // system
   input  wire           clk, // clock
@@ -67,6 +71,13 @@ module cpu_cache_new #(
   output reg  [  4-1:0] sdr_dqm_w, // sdram write byte selects (active low)
   output reg            sdr_write_req, // sdram write request from cache
   input  wire           sdr_write_ack, // sdram write acknowledge to cache
+  // combined line to sdram_ctrl (WCOMB): level request, one-clock ack when taken
+  input  wire           wc_rst,        // power-on reset only: cpu_cache rst flushes the line, never drops it
+  output reg            wc_req,
+  output reg  [ AW-1:4] wc_adr,
+  output wire [128-1:0] wc_dat,        // word k at [16k+15:16k]
+  output wire [ 16-1:0] wc_dqm,        // word k {U,L} at [2k+1:2k], active low
+  input  wire           wc_ack,
   // snoop
   input  wire           snoop_act, // snoop act (write only - just update existing data in cache)
   input  wire [ AW-1:0] snoop_adr, // chip address
@@ -394,14 +405,17 @@ module cpu_cache_new #(
               if (cpu_bs[1]) cpu_cacheline_hi[cpu_blk_b] <= #1 cpu_wdat[15: 8];
               if (cpu_bs[0]) cpu_cacheline_lo[cpu_blk_b] <= #1 cpu_wdat[ 7: 0];
 
-              if (write_ena) begin
+              if (cpu_wc ? wc_ok : write_ena) begin
                 // ONE write-buffer request for the whole unit.  sdram_ctrl
                 // writes sdr_dat_w[15:0] at sdr_adr and [31:16] at sdr_adr+1,
-                // so the low half carries word A; dqm is active low.
-                sdr_adr   <= #1 cpu_wadr[AW-1:1];
-                sdr_dqm_w <= #1 ~{cpu_bs[1:0], cpu_bs[3:2]};
-                sdr_dat_w <= #1 {cpu_wdat[15:0], cpu_wdat[31:16]};
-                sdr_write_req <= #1 1'b1;
+                // so the low half carries word A; dqm is active low.  A
+                // combinable unit goes into the open line instead (wc_take).
+                if (!cpu_wc) begin
+                  sdr_adr   <= #1 cpu_wadr[AW-1:1];
+                  sdr_dqm_w <= #1 ~{cpu_bs[1:0], cpu_bs[3:2]};
+                  sdr_dat_w <= #1 {cpu_wdat[15:0], cpu_wdat[31:16]};
+                  sdr_write_req <= #1 1'b1;
+                end
                 cpu_sm_state <= #1 CPU_SM_WRITE;
               end
             end else if (!cpu_cacheline_valid) begin
@@ -508,12 +522,13 @@ module cpu_cache_new #(
             // on miss fetch data from SDRAM
             cpu_acked <= #1 1'b0;
             cpu_adr_blk_ptr <= #1 cpu_adr_blk;
-            if (!sdr_read_ack) begin
+            if (!sdr_read_ack && !wc_alias) begin
               sdr_read_req <= #1 1'b1;
               cpu_sm_state <= #1 CPU_SM_FILL1;
             end else begin
               // wait if the previous request is still going
-              // (when the cache is inhibited, we don't wait until the burst is finished)
+              // (when the cache is inhibited, we don't wait until the burst is finished),
+              // or until the open combined line of this address is in sdram_ctrl
               cpu_sm_state <= #1 CPU_SM_SDWAI;
             end
           end
@@ -523,7 +538,7 @@ module cpu_cache_new #(
           if (!cpu_req) cpu_sm_state <= #1 CPU_SM_IDLE;
         end
         CPU_SM_SDWAI : begin
-          if (!sdr_read_ack) begin
+          if (!sdr_read_ack && !wc_alias) begin
             sdr_read_req <= #1 1'b1;
             cpu_sm_state <= #1 CPU_SM_FILL1;
           end
@@ -657,6 +672,69 @@ module cpu_cache_new #(
       // Whether the line buffer stays at all is decided in Stage E4;
       // sim/sdram_coherency counts the hole as "C2P line buffer primed".
 
+    end
+  end
+
+
+  //// R11 write combining: the open line ////
+  //
+  // One 16-byte line of CPU writes to SDRAM banks 1-3 (bank 0 -- chip, slow
+  // RAM, Kickstart -- never: chipset DMA reads it on its own schedule).  The
+  // state machine above still updates the line buffer and the ways and
+  // acknowledges as before; only the SDRAM side is deferred.  The line is
+  // CLOSED (wc_req) when full, when a combinable write wants another line,
+  // when a read to SDRAM wants this line (it waits in CPU_SM_SDWAI until the
+  // line is in sdram_ctrl, whose arbiter then writes before it reads), after
+  // 32 clocks without a write (the scan-out sees every pixel), and on rst (a
+  // CPU reset flushes it).  A closed line takes no more bytes; sdram_ctrl
+  // copies it and acks in one clock.  Only wc_rst, the controller's power-on
+  // reset, drops it.
+  reg  [ 8-1:0] wc_hi [0:7];
+  reg  [ 8-1:0] wc_lo [0:7];
+  reg  [16-1:0] wc_be;          // word k {hi,lo} at [2k+1:2k], active high
+  reg           wc_valid;
+  reg           wc_same;        // cpu_wadr's line is wc_adr (registered: the fields lead cpu_req by a clock)
+  reg  [ 5-1:0] wc_tmo;
+  wire          cpu_wc   = (WCOMB != 0) && (cpu_wadr[24:23] != 2'b00);
+  wire          wc_ok    = !wc_valid || (wc_same && !wc_req);
+  wire          wc_take  = !rst && (cpu_sm_state == CPU_SM_IDLE) && cpu_req && cpu_we && cpu_wc && wc_ok;
+  wire          wc_alias = (WCOMB != 0) && wc_valid && wc_same;
+  wire          wc_close = rst || &wc_be || &wc_tmo
+                        || ((cpu_sm_state == CPU_SM_IDLE) && cpu_req && cpu_we && cpu_wc && !wc_same)
+                        || ((cpu_sm_state == CPU_SM_SDWAI) && wc_same);
+  wire [16-1:0] wc_unit_be;
+  genvar wcg;
+  generate for (wcg = 0; wcg < 8; wcg = wcg + 1) begin : g_wc
+    assign wc_unit_be[2*wcg+1] = (cpu_blk_a == wcg && cpu_bs[3]) || (cpu_blk_b == wcg && cpu_bs[1]);
+    assign wc_unit_be[2*wcg]   = (cpu_blk_a == wcg && cpu_bs[2]) || (cpu_blk_b == wcg && cpu_bs[0]);
+    assign wc_dat[16*wcg+15:16*wcg] = {wc_hi[wcg], wc_lo[wcg]};
+    assign wc_dqm[2*wcg+1:2*wcg]    = ~wc_be[2*wcg+1:2*wcg];
+    always @(posedge clk) if (wc_take) begin
+      if (cpu_blk_a == wcg && cpu_bs[3]) wc_hi[wcg] <= #1 cpu_wdat[31:24];
+      if (cpu_blk_a == wcg && cpu_bs[2]) wc_lo[wcg] <= #1 cpu_wdat[23:16];
+      if (cpu_blk_b == wcg && cpu_bs[1]) wc_hi[wcg] <= #1 cpu_wdat[15: 8];
+      if (cpu_blk_b == wcg && cpu_bs[0]) wc_lo[wcg] <= #1 cpu_wdat[ 7: 0];
+    end
+  end endgenerate
+
+  always @(posedge clk) begin
+    wc_same <= #1 wc_adr == cpu_wadr[AW-1:4];
+    if (wc_take && !wc_valid) wc_adr <= #1 cpu_wadr[AW-1:4];
+    if (wc_rst) begin
+      wc_valid <= #1 1'b0;
+      wc_req   <= #1 1'b0;
+      wc_be    <= #1 16'd0;
+      wc_tmo   <= #1 5'd0;
+    end else begin
+      if (wc_ack) begin
+        wc_valid <= #1 1'b0;
+        wc_req   <= #1 1'b0;
+      end else if (wc_take) begin
+        wc_valid <= #1 1'b1;
+        wc_be    <= #1 (wc_valid ? wc_be : 16'd0) | wc_unit_be;
+      end
+      if (wc_valid && !wc_req && !wc_ack && !wc_take && wc_close) wc_req <= #1 1'b1;
+      wc_tmo <= #1 (wc_take || !wc_valid || wc_req) ? 5'd0 : wc_tmo + 5'd1;
     end
   end
 

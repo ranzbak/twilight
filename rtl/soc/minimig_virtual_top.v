@@ -886,8 +886,13 @@ wire           hostreq;
 wire           hostack;
 wire           hostce;
 
+// R11 write combining (findings/rtg-review/r11-write-combining.md): CPU writes
+// to SDRAM banks 1-3 (Zorro II RAM, the SDRAM Zorro III board = RTG memory)
+// go to the SDRAM as 16-byte lines.  0 = the controller as before (board A/B).
+localparam WCOMB = 1;
+
 //sdram sdram (
-sdram_ctrl sdram (
+sdram_ctrl #(.WCOMB(WCOMB)) sdram (
     .cache_rst    (tg68_rst_114     ),
     .cache_inhibit(cache_inhibit    ),
     .cacheline_clr(cacheline_clr    ),

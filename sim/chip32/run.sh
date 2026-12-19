@@ -21,7 +21,7 @@
 # files must be identical.  T10 has DMA read a word in the CCK after each CPU
 # write of it, and checks the DMA sees the write.
 #
-# vvp is single-core: at most four runs at once.  Exit status 0 only when
+# vvp is single-core: at most four runs at once (JOBS=n for fewer).  Exit status 0 only when
 # every leg did what it must.
 set -e
 cd "$(dirname "$0")"
@@ -58,7 +58,7 @@ mut_word2:mut_word2:+fast +stopfail +t9file=build/t9_mut_word2.txt
 mut_nowr2:mut_nowr2:+stopfail +t9file=build/t9_mut_nowr2.txt
 mut_steal:mut_steal:+fast +stopfail +t9file=build/t9_mut_steal.txt
 mut_early:mut_early:+fast +stopfail +t9file=build/t9_mut_early.txt"
-echo "$LEGS" | xargs -P 4 -I{} bash -c 'IFS=: read -r l b p <<< "{}"; vvp -n build/tb_$b $p '"$*"' > build/$l.log 2>&1'
+echo "$LEGS" | xargs -P ${JOBS:-4} -I{} bash -c 'IFS=: read -r l b p <<< "{}"; vvp -n build/tb_$b $p '"$*"' > build/$l.log 2>&1'
 rc=0
 for l in std fast; do
   grep -h "^CHIP32" build/$l.log | grep -v progress | sed "s/^/$l: /"

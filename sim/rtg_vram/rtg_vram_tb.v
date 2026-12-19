@@ -36,6 +36,17 @@
 // per line, clk_114 per word, lines; default 1280x720 16-bit at 56.72 MHz,
 // 1504x754) +frames=  +rd (CPU reads)  +nocpu  +fbofs= (byte offset in the
 // board, default 0)
+//
+// R11 (write combining, WCOMB define, default 1; findings/rtg-review/
+// r11-write-combining.md):
+//   +z2      the CPU writes Zorro II RAM (SDRAM bank 1) instead of the
+//            framebuffer, while the scan-out runs: fast RAM next to RTG
+//   +noscan  no scan-out (fast RAM with RTG off)
+//   +lat     one isolated longword at a time; each must be in the SDRAM within
+//            LAT_BOUND clocks (the combining timeout); reports the worst
+//   +notmo   (with -DMUT_NOTMO) see run.sh: the mutation leg
+// In write mode every longword the CPU wrote must read back EXACTLY (not just
+// "old or new") once the CPU has been idle for LAT_BOUND clocks.
 
 `timescale 1ps / 1ps
 `define SOC_SIM
@@ -46,6 +57,16 @@ module rtg_vram_tb;
 `define STRIPE 0
 `endif
 localparam integer STRIPE = `STRIPE;
+`ifndef WCOMB
+`define WCOMB 1
+`endif
+// +lat: an isolated write reaches the SDRAM within this many clocks of its
+// acknowledge: with WCOMB, 32 clocks of combining timeout plus the wait for a
+// slot in its bank (the scan-out holds a bank for 16 rounds of a 256-byte
+// stripe).  Measured 2026-12-19 at 720p16: WCOMB=0 307, WCOMB=1 340.  (In a
+// stream, a line can also wait behind the line before it in the drain buffer:
+// up to two bank waits.  The probe waits for each write, so it sees one.)
+localparam integer LAT_BOUND = 400;
 
 // FAST corner board delays, as sim/sdram_coherency
 localparam integer DLY_CLK_PIN = 6999;
@@ -73,6 +94,19 @@ function [25:0] cpu_map(input [23:0] x);   // x: byte offset in board 1
       cpu_map[STRIPE] = b23;
     end
   end
+endfunction
+// TG68K.vhd ramaddr for Zorro II RAM ($200000-$9FFFFF): bank 1,
+// bit 23 = A23 ^ (A22 | A21) = 1; x is the byte offset from $200000
+function [25:0] z2_map(input [23:0] x);
+  reg [23:0] a;
+  begin
+    a = 24'h200000 + x;
+    z2_map = {2'b00, a[23] ^ (a[22] | a[21]), a[22:0]};
+  end
+endfunction
+reg z2_mode;
+function [25:0] cpu_tgt(input [23:0] x);
+  cpu_tgt = z2_mode ? z2_map(x) : cpu_map(x);
 endfunction
 // minimig_virtual_top.v rtg_addr_mangled, from VideoStream's address
 function [25:0] rtg_map(input [25:0] a);
@@ -116,8 +150,9 @@ wire         rtgfill;
 reg          vs_rst_n = 1'b0;
 reg          rdreq = 1'b0;
 reg  [25:0]  fb_base;
+reg          noscan = 1'b0;
 
-sdram_ctrl sdc (
+sdram_ctrl #(.WCOMB(`WCOMB)) sdc (
   .sysclk(clk), .clk7_en(clk7_en), .reset_in(reset_in), .cache_rst(reset_in),
   .cache_inhibit(1'b0), .cacheline_clr(1'b0), .cpu_cache_ctrl(4'b0011), .reset_out(reset_out),
   .snoop_stb_out(), .snoop_addr_out(),
@@ -127,7 +162,7 @@ sdram_ctrl sdc (
   .hostRD(), .hostena(),
   .chipAddr(23'd0), .chipL(1'b1), .chipU(1'b1), .chipL2(1'b1), .chipU2(1'b1),
   .chipRW(1'b1), .chip_dma(1'b1), .chipWR(16'd0), .chipWR2(16'd0), .chipRD(), .chip48(),
-  .rtgAddr(rtg_map(vs_a)), .rtgce(vs_req), .rtgfill(rtgfill), .rtgRd(rtgRd),
+  .rtgAddr(rtg_map(vs_a)), .rtgce(vs_req && !noscan), .rtgfill(rtgfill), .rtgRd(rtgRd),
   .audAddr(23'd0), .audce(1'b0), .audfill(), .audRd(),
   .cpu_req(cpu_req), .cpu_we(cpu_we), .cpu_ir(1'b0), .cpu_wadr(cpu_wadr),
   .cpu_bs(cpu_bs), .cpu_wdat(cpu_wdat), .cpu_rdat(cpu_rdat),
@@ -199,7 +234,7 @@ integer pix = 0;   // words the scan-out has delivered this frame
 // driver's rtg_vbend gives it more).
 always @(posedge clk) if (reset_out && !done) begin
   rdreq <= 1'b0;
-  if (y < vact && x < act) begin
+  if (y < vact && x < act && !noscan) begin
     wc <= wc + 1;
     if (wc == cpw - 1) begin wc <= 0; rdreq <= 1'b1; end
   end else wc <= 0;
@@ -264,7 +299,7 @@ task cpu_unit(input we_, input [23:0] o);
   integer c;
   reg [25:0] p;
   begin
-    p = cpu_map(o);
+    p = cpu_tgt(o);
     @(posedge clk); cpu_wadr = p[25:1]; cpu_we = we_; cpu_bs = 4'b1111;
                     cpu_wdat = {pat(o, 1'b1), pat(o + 2, 1'b1)};
     @(posedge clk); cpu_req = 1'b1;
@@ -285,7 +320,8 @@ task cpu_unit(input we_, input [23:0] o);
   end
 endtask
 
-integer i, err_bd;
+integer i, err_bd, err_ex = 0, cpu_start, lat_mode, lat, lat_max = 0, n_lat = 0, err_lat = 0;
+reg [25:0] lp;
 real    rounds, rounds_act, us;
 initial begin
   if (!$value$plusargs("htot=%d", htot))   htot = 1504 * 2;
@@ -297,8 +333,13 @@ initial begin
   if (!$value$plusargs("fbofs=%h", fbofs)) fbofs = 0;
   rd_mode = $test$plusargs("rd");
   cpu_on  = !$test$plusargs("nocpu");
+  z2_mode = $test$plusargs("z2");
+  noscan  = $test$plusargs("noscan");
+  lat_mode = $test$plusargs("lat");
   fbbytes = vact * (act / cpw) * 2;
   fb_base = {2'b01, 24'd0} + fbofs;
+  $display("RTG_VRAM WCOMB=%0d target=%0s scan-out=%0s%0s", `WCOMB, z2_mode ? "Zorro II RAM (bank 1)" : "framebuffer",
+           noscan ? "off" : "on", lat_mode ? ", latency probe" : "");
   $display("RTG_VRAM STRIPE=%0d htot=%0d act=%0d cpw=%0d vact=%0d vtot=%0d frames=%0d fb +%06h (%0d bytes) cpu=%0s",
            STRIPE, htot, act, cpw, vact, vtot, frames, fbofs, fbbytes, !cpu_on ? "off" : rd_mode ? "read" : "write");
   // the framebuffer's first value, through the CPU's mapping
@@ -307,16 +348,46 @@ initial begin
   reset_in = 1'b1;
   @(posedge reset_out);
   cpu_ofs = fbbytes / 2;               // start mid-screen, away from the scan-out
+  cpu_start = cpu_ofs;
   while (!done) begin
-    if (cpu_on) begin
+    if (cpu_on && lat_mode) begin
+      // one longword on its own line, then nothing until it is in the SDRAM
+      // (the location goes back to its first value first: after a wrap it may
+      // already hold the CPU's, and the probe would see it at once)
+      bd_write(cpu_tgt(fbofs + (cpu_ofs & ~32'h3)), pat(fbofs + (cpu_ofs & ~32'h3), 1'b0));
+      cpu_unit(1'b1, fbofs + (cpu_ofs & ~32'h3));
+      lp = cpu_tgt(fbofs + (cpu_ofs & ~32'h3));
+      lat = 0;
+      while (bd_read(lp) !== pat(fbofs + (cpu_ofs & ~32'h3), 1'b1) && lat < 4 * LAT_BOUND) begin
+        @(posedge clk); lat = lat + 1;
+      end
+      n_lat = n_lat + 1;
+      if (lat > lat_max) lat_max = lat;
+      if (lat > LAT_BOUND) begin
+        err_lat = err_lat + 1;
+        if (err_lat <= 10) $display("FAIL latency: board +%06h reached the SDRAM after %0d clocks (bound %0d) at %0t ps, line %0d",
+                                    fbofs + (cpu_ofs & ~32'h3), lat, LAT_BOUND, $time, y);
+      end
+      cpu_ofs = cpu_ofs + 16 * (1 + ({$random} % 7));   // another line, another column
+      if (cpu_ofs >= fbbytes - 16) cpu_ofs = 0;
+    end else if (cpu_on) begin
       cpu_unit(!rd_mode, fbofs + (cpu_ofs & ~32'h3));
       cpu_ofs = cpu_ofs + (rd_mode ? 16 : 4);
       if (cpu_ofs >= fbbytes) cpu_ofs = 0;
     end else @(posedge clk);
   end
+  // the CPU is idle: whatever it wrote must be in the SDRAM within the bound
+  repeat (LAT_BOUND) @(posedge clk);
+  if (cpu_on && !rd_mode && !lat_mode)
+    for (i = cpu_start; i != cpu_ofs; i = (i + 2 >= fbbytes) ? 0 : i + 2)
+      if (bd_read(cpu_tgt(fbofs + i)) !== pat(fbofs + i, 1'b1)) begin
+        err_ex = err_ex + 1;
+        if (err_ex <= 10) $display("FAIL written board +%06h = %04h, the CPU wrote %04h",
+                                   fbofs + i, bd_read(cpu_tgt(fbofs + i)), pat(fbofs + i, 1'b1));
+      end
   // every longword the CPU wrote reads back where the scan-out fetches it
   err_bd = 0;
-  if (cpu_on && !rd_mode)
+  if (cpu_on && !rd_mode && !z2_mode)
     for (i = 0; i < fbbytes; i = i + 2)
       if (bd_read(rtg_map(fb_base + i)) !== pat(fbofs + i, 1'b0) &&
           bd_read(rtg_map(fb_base + i)) !== pat(fbofs + i, 1'b1)) begin
@@ -331,8 +402,12 @@ initial begin
            100.0 * n_cpu / rounds, 100.0 * n_cpu_act / rounds_act,
            n_units_m * (rd_mode ? 16.0 : 4.0) / us, n_units_act * (rd_mode ? 16.0 : 4.0) / (n_cyc_act / 7.09),
            n_cpu, n_units_m);
-  $display("RTG_VRAM data: %0d pixel errors, %0d CPU errors, %0d readback errors", n_bad, n_bad_cpu, err_bd);
-  if (n_under == 0 && n_bad == 0 && n_bad_cpu == 0 && err_bd == 0 && n_cyc > 0)
+  if (lat_mode)
+    $display("RTG_VRAM latency: %0d isolated longwords, worst %0d clocks to the SDRAM (bound %0d), %0d over",
+             n_lat, lat_max, LAT_BOUND, err_lat);
+  $display("RTG_VRAM data: %0d pixel errors, %0d CPU errors, %0d readback errors, %0d written words wrong",
+           n_bad, n_bad_cpu, err_bd, err_ex);
+  if (n_under == 0 && n_bad == 0 && n_bad_cpu == 0 && err_bd == 0 && err_ex == 0 && err_lat == 0 && n_cyc > 0)
     $display("RTG_VRAM TB: PASS");
   else
     $display("RTG_VRAM TB: FAIL");
