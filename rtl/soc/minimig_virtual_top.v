@@ -545,7 +545,10 @@ wire rtg_fill;
 // RTG_STRIPE and the bank bit 23 change places (TG68K.vhd z3ram_stripe).
 // The scan-out sweeps the two banks in turn and the CPU gets slot 1 for the
 // other one (findings/rtg-review/report.md R4, sim/rtg_vram).  0 = off.
-localparam RTG_STRIPE = 0;
+// Bit 8 (256-byte stripes): best in sim/rtg_vram at 1280x720 16-bit, CPU
+// writes 58.6% of the rounds (bits 10/12/14/16: 56.0/52.9/51.1/53.6%, no
+// stripe 14.9%), no underrun.  Below 64 bytes the stripe_model underruns.
+localparam RTG_STRIPE = 8;
 wire [25:0] rtg_addr_mangled;
 wire        rtg_bank   = rtg_addr[23]^(rtg_addr[22]|rtg_addr[21]);
 wire        rtg_stripe = RTG_STRIPE != 0 && rtg_addr[25:24] == 2'b01;
