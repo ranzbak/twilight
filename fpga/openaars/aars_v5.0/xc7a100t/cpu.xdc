@@ -242,6 +242,10 @@ set_multicycle_path -quiet -hold  0 -from $cpu_phase_src -to $cpu_phase_dst
 # Wrapper address registers feeding the memory side: same rule as the kernel address.
 set_multicycle_path -setup -start 2 -from [get_cells -quiet -hier -filter "NAME =~ $cpu_wrapper/addr* && ($tg68_seq)"] -to $tg68_mem
 set_multicycle_path -hold  -start 1 -from [get_cells -quiet -hier -filter "NAME =~ $cpu_wrapper/addr* && ($tg68_seq)"] -to $tg68_mem
+# ... and into every dll_28 cell, also those Vivado renames out of minimig/ (see cpu_r2.xdc;
+# findings/timing/cpu-chip-bplpt.md: measured 4 cycles, sim/chip32 -DBR_MON).
+set_multicycle_path -setup -start 2 -from [get_cells -quiet -hier -filter "NAME =~ $cpu_wrapper/addr* && ($tg68_seq)"] -to [get_clocks dll_28]
+set_multicycle_path -hold  -start 1 -from [get_cells -quiet -hier -filter "NAME =~ $cpu_wrapper/addr* && ($tg68_seq)"] -to [get_clocks dll_28]
 
 # Akiko C2P: no exception.  With the AP68040 the C2P result reaches the core
 # only through the wrapper's own datatg68_c register, so there is no C2P ->

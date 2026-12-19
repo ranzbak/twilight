@@ -45,3 +45,11 @@ set_multicycle_path -quiet -hold  0 -from $cpu_phase_src -to $cpu_phase_dst
 # cpu_cache failed at -0.48 ns.)
 set_multicycle_path -setup -start 2 -from [get_cells -quiet -hier -filter "NAME =~ $cpu_wrapper/addr* && ($tg68_seq)"] -to $tg68_mem
 set_multicycle_path -hold  -start 1 -from [get_cells -quiet -hier -filter "NAME =~ $cpu_wrapper/addr* && ($tg68_seq)"] -to $tg68_mem
+# The same two cycles into EVERY dll_28 cell, by clock: Vivado renames some chipset RAMs out
+# of openaars_virtual_top/minimig (bpd1/bplpt*_reg LUTRAMs, PORT0/g_port1.PORT1 SECBUF BRAMs),
+# so $tg68_mem missed them and 164 endpoints stayed at 8.815 ns (build scaler_s6hi: -0.173).
+# addr launches on the clk_114 edge after ena7WRreg (sdram ph14), which is a dll_28 edge:
+# MEASURED 4 cycles to the next dll_28 edge, 32 to the first clk7_en write strobe
+# (sim/chip32 -DBR_MON, std + fast; findings/timing/cpu-chip-bplpt.md).  2 <= 4.
+set_multicycle_path -setup -start 2 -from [get_cells -quiet -hier -filter "NAME =~ $cpu_wrapper/addr* && ($tg68_seq)"] -to [get_clocks dll_28]
+set_multicycle_path -hold  -start 1 -from [get_cells -quiet -hier -filter "NAME =~ $cpu_wrapper/addr* && ($tg68_seq)"] -to [get_clocks dll_28]

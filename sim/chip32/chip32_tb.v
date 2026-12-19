@@ -807,5 +807,8 @@ end
 `ifdef PH_MON
 `include "ph_mon.vh"
 `endif
+`ifdef BR_MON
+`include "br_mon.vh"
+`endif
 
 endmodule
