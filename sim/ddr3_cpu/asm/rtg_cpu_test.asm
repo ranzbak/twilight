@@ -17,6 +17,7 @@
 ;   phase 6  CPUSHA DC, then ADD.L loads from that fast RAM (timed, misses)
 ;   phase 7  MOVE16 fast RAM -> RTG window             (timed)
 ;   phase 8  read-back of the MOVE16 copy              code 41
+;   phase 12 4 KB straight-line code from DDR3 fast RAM (timed, I-cache misses)
 ;
 ; Mailbox as asm/ddr3_cpu_test.asm: $1000 status, $1004 address, $1008
 ; expected, $100C got, $1010 phase.
@@ -141,7 +142,8 @@ p8:       move.l    (a2)+,d3
           dbf       d1,p8
 
 ; phase 10: a loop executing from DDR3 fast RAM (1000 x addq/dbra);
-; phase 11: the same loop from chip RAM; phase 12: end.  The bench prints
+; phase 11: the same loop from chip RAM; phase 12: straight-line code from
+; DDR3 (I-cache misses, timed); phase 13: end.  The bench prints
 ; the instruction-fetch transfer count at every phase marker: a cached
 ; loop makes one line fill, not 1000.
           move.l    #$528151C8,DDRBASE+$20000   ; addq.l #1,d1 ; dbra d0,*-2
@@ -155,7 +157,19 @@ p8:       move.l    (a2)+,d3
           move.l    d7,MBOX+16
           move.w    #999,d0
           bsr       cloop
+; phase 12: 4 KB of straight-line code (addq.l #1,d1) in DDR3 fast RAM, run
+; once after CPUSHA BC: every line is an instruction-cache miss (line fills)
+          movea.l   #DDRBASE+$30000,a0
+          move.l    #$52815281,d2
+          move.w    #1023,d1
+p12w:     move.l    d2,(a0)+
+          dbf       d1,p12w
+          move.w    #$4E75,(a0)
+          cpusha    bc
           moveq     #12,d7
+          move.l    d7,MBOX+16
+          jsr       DDRBASE+$30000
+          moveq     #13,d7
           move.l    d7,MBOX+16
           moveq     #1,d7
           move.l    d7,MBOX

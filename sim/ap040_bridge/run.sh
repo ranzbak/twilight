@@ -27,8 +27,14 @@ MUTANT=${MUTANT:-}
 PROG=${PROG:-t_ichip}
 Z3BLK=${Z3BLK:-0}
 DDRLAT=${DDRLAT:-2}
+# BURSTM=0: the port answers no line burst (TBI); BGAP: clocks between beats;
+# BMUT=1: beats unwrapped, t_ddr3's test 5 must fail (sim/ap040_bridge/tb_bridge.sv)
+BURSTM=${BURSTM:-1}
+BGAP=${BGAP:-2}
+BMUT=${BMUT:-0}
 B="$D/build_ichip${ICHIP}${MUTANT:+_$MUTANT}"
 [ "$PROG$Z3BLK$DDRLAT" = "t_ichip02" ] || B="${B}_${PROG}_${Z3BLK}_${DDRLAT}"
+[ "$BURSTM$BGAP$BMUT" = "120" ] || B="${B}_b${BURSTM}${BGAP}${BMUT}"
 mkdir -p "$B"
 $VASM -quiet -Fbin -m68040 -no-opt -L "$B/$PROG.lst" -o "$B/$PROG.bin" "$D/asm/$PROG.s"
 python3 "$R/lib/AP68040-faster/tb/bin2hex.py" "$B/$PROG.bin" "$B/$PROG.hex"
@@ -45,6 +51,7 @@ verilator --binary --timing -j 8 --build-jobs 8 -O3 \
 	-Wno-fatal -Werror-PINMISSING -Werror-IMPLICIT -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-UNUSEDSIGNAL -Wno-PINCONNECTEMPTY \
 	--top-module tb_bridge --Mdir "$B/obj" -o tb_bridge \
 	-I"$C" -I"$C/fpu" -CFLAGS "-O2" +define+ICHIP=$ICHIP +define+Z3BLK=$Z3BLK +define+DDRLAT=$DDRLAT \
+	+define+BURSTM=$BURSTM +define+BGAP=$BGAP +define+BMUT=$BMUT \
 	$C/ap68040_pkg.sv $C/gen/ap68040_upkg.sv $C/ap68040_alu.sv $C/ap68040_alu_slow.sv $C/ap68040_muldiv.sv \
 	$C/ap68040_biu.sv $C/ap68040_ram.sv $C/ap68040_atc.sv $C/ap68040_dmu.sv $C/ap68040_predec.sv $C/ap68040_fetch.sv \
 	$C/ap68040_decode.sv $C/ap68040_useq.sv $C/fpu/ap040_fpu.v $C/ap68040_fpif.sv $C/ap68040_backend.sv \

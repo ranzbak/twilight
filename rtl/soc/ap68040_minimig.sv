@@ -20,8 +20,13 @@
 // mem_req is low for at least one clk edge between two transfers and the   //
 // fields only move while it is low.                                        //
 //                                                                          //
-//  * TBI is held asserted: a line transfer runs as four long-word          //
-//    transfers (MC68040UM 7.4.4), each a request here.                    //
+//  * Line reads may burst (BURST): the request carries mem_line, and a   //
+//    wrapper that can answer the whole line (the DDR3: TG68K.vhd          //
+//    ddr_burst) acks four times with mem_burst, one long word a bus clock //
+//    in the core's wrapped order; TBI is negated with the first TA and    //
+//    the core takes the beats as a burst (MC68040UM 7.4.2).  Any other   //
+//    answer comes with TBI asserted, and the line runs as four long-word  //
+//    transfers (7.4.4), each a request here -- as every line write does. //
 //  * TCI (MC68040UM 4.3.2) is asserted for every transfer outside the     //
 //    configured Zorro II/III fast RAM, with one exception (ICHIP = 1):   //
 //    instruction fetches from chip RAM, slow RAM and the Kickstart ROM   //
@@ -82,7 +87,8 @@ module ap68040_minimig
 	parameter logic [3:0] S1_LDMASK    = 4'b1111, // ... the loads {TST, ALU, MOVEA.L, MOVE} (a debug switch)
 	parameter bit         S1_LDTK      = 1,      // ... a load companion at a BTB-taken target (a debug switch)
 	parameter bit         ICHIP        = 1,      // code from chip/slow RAM and the ROM into the I-cache (0: fast RAM only)
-	parameter bit         POSTWR       = 1       // fast RAM writes posted: TA at once (0: TA at mem_ack)
+	parameter bit         POSTWR       = 1,      // fast RAM writes posted: TA at once (0: TA at mem_ack)
+	parameter bit         BURST        = 1       // line reads offered as bursts (mem_line); 0: TBI always
 )
 (
 	input  logic        clk,            // the processor clock (clk_cpu)
@@ -116,10 +122,12 @@ module ap68040_minimig
 	output logic        mem_write,
 	output logic        mem_instr,
 	output logic  [1:0] mem_size,
+	output logic        mem_line,       // a line read: the wrapper may answer it as a burst
 	output logic [31:0] mem_addr,
 	output logic [31:0] mem_wdata,
 	output logic  [2:0] mem_fc,         // the transfer's TM2-TM0 (= FC for normal accesses)
 	input  logic        mem_ack,
+	input  logic        mem_burst,      // with mem_ack: a beat of a burst (four in all)
 	input  logic [31:0] mem_rdata,
 	input  logic        mem_berr,
 
@@ -140,7 +148,7 @@ module ap68040_minimig
 // the core
 //--------------------------------------------------------------------------
 logic [31:0] a_o, d_o, d_i;
-logic        ts_n, rw_n, ciout_n, ta_n, tea_n, tci_n, rsto_n;
+logic        ts_n, rw_n, ciout_n, ta_n, tea_n, tci_n, tbi_n, rsto_n;
 logic  [1:0] siz, tt;
 logic  [2:0] tm;
 logic  [2:0] ipl_r;
@@ -173,7 +181,7 @@ ap68040 #(
 	.rw_n(rw_n), .siz(siz), .tt(tt), .tm(tm), .tln(), .upa(),
 	.ciout_n(ciout_n), .lock_n(), .locke_n(),
 	.ts_n(ts_n), .tip_n(), .ta_n(ta_n), .tea_n(tea_n),
-	.tci_n(tci_n), .tbi_n(1'b0),
+	.tci_n(tci_n), .tbi_n(tbi_n),
 	.ipl_n(ipl_r), .avec_n(1'b0),
 	.br_n(), .bg_n(1'b0), .bb_n_i(1'b1), .bb_n_o(), .bb_oe(),
 	.rsto_n(rsto_n), .cdis_n(1'b1), .mdis_n(1'b1), .ipend_n(), .pst(),
@@ -256,6 +264,7 @@ logic       cach;       // the transfer's address is in the cacheable window
 logic       post;       // POSTWR: a write with the wrapper whose TA has gone
 logic       pq;         // a transfer's TS came while one was with the wrapper:
                         // it waits, the core holding its fields until its TA
+logic [1:0] bn;         // burst beats taken
 
 wire ts   = !ts_n;
 wire iack = (tt == 2'd3);   // interrupt or breakpoint acknowledge
@@ -322,6 +331,7 @@ always_ff @(posedge clk) begin
 	ta_n  <= 1'b1;
 	tea_n <= 1'b1;
 	tci_n <= 1'b1;
+	tbi_n <= mem_burst;   // (sampled with a line's first TA only)
 	if (!nreset) begin
 		st        <= C_IDLE;
 		pend      <= 1'b0;
@@ -330,6 +340,8 @@ always_ff @(posedge clk) begin
 		mem_write <= 1'b0;
 		mem_instr <= 1'b0;
 		mem_size  <= 2'd0;
+		mem_line  <= 1'b0;
+		bn        <= 2'd0;
 		mem_addr  <= '0;
 		mem_wdata <= '0;
 		mem_fc    <= '0;
@@ -348,6 +360,7 @@ always_ff @(posedge clk) begin
 			mem_write <= !rw_n;
 			mem_instr <= (tm == 3'd2) || (tm == 3'd6);   // user, supervisor code
 			mem_size  <= asz(siz);
+			mem_line  <= BURST && rw_n && (siz == 2'b11);
 			mem_addr  <= a_o;
 			mem_wdata <= wlane(siz, a_o[1:0], d_o);
 			mem_fc    <= tm;
@@ -384,9 +397,17 @@ always_ff @(posedge clk) begin
 		end
 
 		C_REQ: begin
-			if (mem_ack) begin
+			if (mem_ack && mem_burst && bn != 2'd3) begin
+				// a burst beat: TA, and the request stays up for the next
+				d_i   <= rlane(mem_size, mem_rdata);   // (a long word: as below)
+				ta_n  <= 1'b0;
+				tci_n <= cach;
+				bn    <= bn + 2'd1;
+			end
+			else if (mem_ack) begin
 				mem_req <= 1'b0;
 				post    <= 1'b0;
+				bn      <= 2'd0;
 				if (post) st <= C_IDLE;
 				else begin
 					d_i     <= rlane(mem_size, mem_rdata);

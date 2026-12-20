@@ -3,12 +3,13 @@
 # model, the CPU through ddr3_fastram, the scan-out through rtg_fetch_ddr3,
 # the blitter through rtg_blit_ddr3.  iverilog; one frame per leg.
 #
-#   ./run.sh                 legs 720p32 (default) and wide
+#   ./run.sh                 legs 720p32 (default), wide and line
 #   ./run.sh 720p16 noscan   these legs
 #   MUT=nol2 ./run.sh 720p32   ddr3_fastram caches the window: C1 MUST FAIL
 #   MUT=nofence ./run.sh 720p32  the blitter does not wait for CPU writes: C2 MUST FAIL
 #   MUT=norl ./run.sh 720p32     the held read line survives blitter writes: C1 MUST FAIL
 #   MUT=boff ./run.sh boards     the 16 MB DDR3 board's offset lands on the RTG window: MUST FAIL
+#   MUT=nolflush ./run.sh line   a line-port read does not flush the combine buffer first: C3 MUST FAIL
 #   JOBS=2 ./run.sh          two vvp at a time (machine cap: 2 sims)
 #   SIMWRAP="flock <lock>"   prefix for each vvp
 #
@@ -18,6 +19,7 @@
 #   wide    1920 words of 16 bit at one word a clock in a 2200-clock line
 #           (the load of a 1920-wide line at 113 MHz, 227 MB/s, 13 % blank)
 #   noscan  no scan-out
+#   line    720p32 with every CPU read through ddr3_fastram's line port (ddr_burst)
 #   boards  the DDR3 map instead (TG68K.vhd z3_ddr3_decode through ghdl --synth,
 #           128 MB board + 3 extra, a whole-256 MB model): the four fast RAM
 #           boards and the RTG window, no aliasing
@@ -34,6 +36,8 @@ case "$MUT" in
   boff) ;;
   norl)    sed 's/if (writebuffer_req || rtg_wr) begin/if (writebuffer_req) begin/' $FA > build/ddr3_fastram_mut.v
            ! cmp -s $FA build/ddr3_fastram_mut.v; FA=build/ddr3_fastram_mut.v ;;
+  nolflush) sed 's/(wb_new || cache_req || line_req || wc_age/(wb_new || cache_req || wc_age/' $FA > build/ddr3_fastram_mut.v
+           ! cmp -s $FA build/ddr3_fastram_mut.v; FA=build/ddr3_fastram_mut.v ;;
   *) echo "unknown MUT=$MUT"; exit 1 ;;
 esac
 T=build/tb${MUT:+_$MUT}
@@ -46,9 +50,10 @@ declare -A L=(
   [720p16]=""
   [wide]="+htot=2200 +act=1920 +cpw=1 +vact=720 +vtot=754"
   [noscan]="+noscan"
+  [line]="+bpp32 +lineport"
   [boards]="+boards +noscan"
 )
-LEGS=${*:-720p32 wide}
+LEGS=${*:-720p32 wide line}
 for l in $LEGS; do [ -n "${L[$l]+x}" ] || { echo "unknown leg $l"; exit 1; }; done
 if [[ " $LEGS " == *" boards "* ]]; then
   sed -n '/^-- BEGIN z3_ddr3_decode/,/^-- END z3_ddr3_decode/p' $R/soc/TG68K.vhd > build/z3_ddr3_decode.vhd

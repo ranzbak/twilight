@@ -43,7 +43,13 @@ ENTITY ap040_ram_seq IS
 		-- units are allowed to cross a line: sim/ram_seq's mutant mode sets
 		-- it and MUST fail.  A sweep that reports no failures either way is
 		-- a sweep with no teeth.
-		line_mutant : integer := 0
+		line_mutant : integer := 0;
+		-- 1: a line read (line = '1') is ONE request on the line port (l_*),
+		-- whose whole 16-byte line comes back at once; the four long words go
+		-- to the master as four done beats, critical word first and wrapping,
+		-- advanced by take (findings/rtg-review/cpu-path.md, line bursts).
+		-- 0: line is ignored, a line read is its first long word, as before.
+		line_burst : integer := 0
 	);
 	PORT (
 		clk      : IN  std_logic;                        -- memory clock
@@ -74,13 +80,27 @@ ENTITY ap040_ram_seq IS
 		u_bs     : OUT std_logic_vector(3 downto 0);
 		u_wdat   : OUT std_logic_vector(31 downto 0);
 		u_rdat   : IN  std_logic_vector(31 downto 0);
-		u_ack    : IN  std_logic
+		u_ack    : IN  std_logic;
+		-- line bursts (line_burst = 1).  line: this read is a line fill and
+		-- may be answered as a burst (with req; ignored for writes).  burst:
+		-- the done level is a beat of a burst, three more follow.  take: the
+		-- master consumed the done level (one clk pulse), so the next beat
+		-- goes out.  The line port: l_req a level until l_ack (a level, held
+		-- until l_req drops) with the line address on u_wadr; l_rdat the
+		-- line, word k at [16k+15:16k], valid from l_ack until the next line
+		-- or unit read (the backend holds it).
+		line     : IN  std_logic := '0';
+		take     : IN  std_logic := '0';
+		burst    : OUT std_logic;
+		l_req    : OUT std_logic;
+		l_ack    : IN  std_logic := '0';
+		l_rdat   : IN  std_logic_vector(127 downto 0) := (OTHERS => '0')
 	);
 END ap040_ram_seq;
 
 ARCHITECTURE rtl OF ap040_ram_seq IS
 
-	TYPE state_t IS (RS_IDLE, RS_LAUNCH, RS_WAIT, RS_GAP, RS_DONE);
+	TYPE state_t IS (RS_IDLE, RS_LAUNCH, RS_WAIT, RS_GAP, RS_DONE, RS_LREQ, RS_LBEAT);
 	SIGNAL st     : state_t;
 
 	SIGNAL cur    : unsigned(aw-1 downto 0);      -- byte address of the next byte
@@ -91,6 +111,9 @@ ARCHITECTURE rtl OF ap040_ram_seq IS
 	SIGNAL sz_r   : std_logic_vector(1 downto 0);
 	SIGNAL done_r : std_logic;
 	SIGNAL armed  : std_logic;                  -- this unit's fields are out
+	SIGNAL l_req_r : std_logic;
+	SIGNAL bidx   : unsigned(1 downto 0);       -- line burst: A3:A2 of the beat out
+	SIGNAL bcnt   : unsigned(1 downto 0);       -- line burst: beats taken
 
 	SIGNAL u_req_r  : std_logic;
 	SIGNAL u_we_r   : std_logic;
@@ -115,6 +138,15 @@ ARCHITECTURE rtl OF ap040_ram_seq IS
 
 	-- the write operand, left-aligned, so byte n of the operand is always
 	-- wsh(31-8n downto 24-8n) whatever its size
+	-- long word n (A3:A2) of a line as the line port carries it
+	FUNCTION lword(l : std_logic_vector(127 downto 0);
+	               n : unsigned(1 downto 0)) RETURN std_logic_vector IS
+		VARIABLE k : integer RANGE 0 TO 3;
+	BEGIN
+		k := to_integer(n);
+		RETURN l(32*k + 15 downto 32*k) & l(32*k + 31 downto 32*k + 16);
+	END FUNCTION;
+
 	FUNCTION left_align(d : std_logic_vector(31 downto 0);
 	                    s : std_logic_vector(1 downto 0)) RETURN std_logic_vector IS
 	BEGIN
@@ -174,6 +206,9 @@ BEGIN
 			sz_r     <= (OTHERS => '0');
 			done_r   <= '0';
 			armed    <= '0';
+			l_req_r  <= '0';
+			bidx     <= (OTHERS => '0');
+			bcnt     <= (OTHERS => '0');
 			u_req_r  <= '0';
 			u_we_r   <= '0';
 			u_ir_r   <= '0';
@@ -182,7 +217,8 @@ BEGIN
 			u_wdat_r <= (OTHERS => '0');
 		ELSIF rising_edge(clk) THEN
 			-- the completion level lasts exactly as long as the request does
-			IF req = '0' THEN
+			-- (a burst's beats ride over the router's q_req masks: take ends it)
+			IF req = '0' AND st /= RS_LBEAT THEN
 				done_r <= '0';
 			END IF;
 
@@ -226,6 +262,36 @@ BEGIN
 						u_wdat_r <= wd_v;
 						armed  <= '1';
 						st     <= RS_LAUNCH;
+						IF line_burst /= 0 AND line = '1' AND we = '0' THEN
+							-- the line port instead of the unit port (no gate: the
+							-- DDR3 sequencer runs ungated, ddr_gate_free)
+							bidx    <= a_v(3 downto 2);
+							bcnt    <= (OTHERS => '0');
+							l_req_r <= '1';
+							st      <= RS_LREQ;
+						END IF;
+					END IF;
+
+				WHEN RS_LREQ =>
+					IF l_ack = '1' THEN
+						l_req_r <= '0';
+						rbuf    <= lword(l_rdat, bidx);
+						done_r  <= '1';
+						st      <= RS_LBEAT;
+					END IF;
+
+				WHEN RS_LBEAT =>
+					-- done_r stays up: the router answers one beat per kernel
+					-- edge, and take moves rbuf on before the next one samples it
+					IF take = '1' THEN
+						IF bcnt = 3 THEN
+							done_r <= '0';
+							st     <= RS_IDLE;
+						ELSE
+							rbuf <= lword(l_rdat, bidx + 1);
+							bidx <= bidx + 1;
+						END IF;
+						bcnt <= bcnt + 1;
 					END IF;
 
 				WHEN RS_LAUNCH =>
@@ -304,6 +370,8 @@ BEGIN
 	END PROCESS;
 
 	u_req  <= u_req_r;
+	l_req  <= l_req_r;
+	burst  <= '1' WHEN st = RS_LBEAT ELSE '0';
 	u_we   <= u_we_r;
 	u_ir   <= u_ir_r;
 	u_wadr <= u_wadr_r;

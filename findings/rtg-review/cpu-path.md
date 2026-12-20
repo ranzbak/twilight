@@ -88,8 +88,8 @@ iterations; 56.4 us vs 55.2 us for the same loop in chip RAM).
 | 1 | **posted writes in the bridge** (POSTWR): TA as the bridge takes a write to fast RAM; the next transfer waits for its mem_ack | 34 -> 20 clk, **14.0 -> 21.6 MB/s** | - | ~10 LUT, 2 FF | done, default on |
 | 2 | **DDR3 sequencer without the SDRAM phase gate** (ddr_gate_free) | 34 -> 28 clk, 14.0 -> 15.7 | 12.9 -> 13.9 | ~0 | done, default on |
 | 3 | a store buffer for write-through stores in the core (the 16 clk the core spends per store, now the whole remaining cost) | 20 -> ~8-10 clk, ~45 MB/s | - | core change, 200+ LUT est. | **Paul**: core change |
-| 4 | line burst through the bridge (TBI off for fast RAM/RTG): one request, four TAs from the held line | - | ~130 -> ~80 clk/line, ~22 MB/s | port widening in TG68K/ram_seq/ddr3_fastram, ~150-300 LUT | not done (> small) |
-| 5 | held line delivered 32 bits a clock (B_DELIVER is 16 bits/clk, SDRAM-style) | - | -2 clk/long, +5% | ddr3_fastram + cpu_cache_new fill path | not done |
+| 4 | line burst through the bridge (TBI off for fast RAM/RTG): one request, four TAs from the held line | - | ~130 -> ~80 clk/line, ~22 MB/s | port widening in TG68K/ram_seq/ddr3_fastram, ~150-300 LUT | done (rtg-burst): 13.9 -> 23.8 MB/s, ~150 LUT |
+| 5 | held line delivered 32 bits a clock (B_DELIVER is 16 bits/clk, SDRAM-style) | - | -2 clk/long, +5% | ddr3_fastram + cpu_cache_new fill path | line reads: done with 4; unit reads unchanged |
 | 6 | RTG window cacheable copyback with invalidation | removes TA per store | - | changes the core's cache behaviour (display behind the cache) | **Paul**; not recommended |
 | 7 | combine buffer idle timeout 15 -> 31 clk | 0 for the CPU | 0 | 1 FF | see note |
 
@@ -156,10 +156,104 @@ same path as the RTG writes, so they get the same 34 -> 20 clk.
 - Fix 3 (a store buffer for write-through stores in the faster core) is the next
   big step for both the RTG window and WT-mapped DDR3 fast RAM: the core's 16 clk
   per store are now all that is left. Core change.
-- Fix 4 (bursts through the bridge) for reads: over the small-change budget.
+- Fix 4 (bursts through the bridge) for reads: done on rtg-burst, see "Line bursts
+  for reads" below.
 - The FASTER pattern leg's code 2 above: a byte read-back mismatch in DDR3 fast
   RAM with the faster core, pre-existing. Could be the 68020-era program (built
   -m68020, CACR/cache assumptions) or a real byte-path issue; worth one focused
   look before trusting byte stores to WT-mapped DDR3.
 - Board check of the image with both fixes (RtgBench write should go from 13.5 to
   about 20 MB/s; read 12.7 -> ~13.5).
+
+## Line bursts for reads (fix 4, with 5 folded in)
+
+Branch `rtg-burst` (from rtg-cpupath a47a20ff). Paul: "implement ... line bursts for
+reads". No core change: the faster core's BIU already runs a line as a 68040 burst
+when TBI is negated with the first TA (A3:A2 wrapped from the requested long word).
+
+### Design
+
+- **Bridge** (`ap68040_minimig.sv`, parameter `BURST`, default 1): a line read
+  (SIZ = line, read) carries `mem_line` with its request. If the answer comes with
+  `mem_burst`, the bridge gives TA with TBI negated and keeps `mem_req` up for three
+  more beats, one TA per `mem_ack`. Any answer without `mem_burst` gets TBI, as
+  before, and the core runs the line as four long-word transfers. Line writes
+  (pushes, MOVE16 stores) are unchanged.
+- **Wrapper** (`TG68K.vhd`, generic `ddr_burst`, default 1): `x_line` beside
+  `x_size` (size stays "10", so CHIP32, Akiko, the adapter and the SDRAM sequencer
+  see exactly what they saw); `x_burst_r` is registered with `x_ack_r` and goes to
+  the bridge as `mem_burst`. Only the DDR3 sequencer bursts; SDRAM fast RAM, chip
+  RAM (ICHIP code) and everything else answer the first long word and TBI follows.
+- **Sequencer** (`ap040_ram_seq.vhd`, generic `line_burst`, the DDR3 instance only):
+  a line read is one request on the line port (`l_req`/`l_ack`, line address on
+  `u_wadr`), no unit port. When the line is there the done level rises with the
+  critical long word and STAYS up (it ignores the router's q_req masks in
+  `RS_LBEAT`); every `take` (= `x_ack_r`, the kernel took the beat) moves `rbuf` to
+  the next long word, wrapping; the fourth take ends it. So the beats go out one a
+  kernel edge: four TAs on four consecutive clk_cpu edges.
+- **ddr3_fastram** (line port `line_req`/`line_ack`/`line_rdat`): one 128-bit DDR3
+  read, past cpu_cache_new; the line comes straight from the island's held p0
+  response (`port_rdata`, held until the next p0 read), 32 bits a clock through
+  the sequencer's mux -- fix 5 for free, no B_DELIVER and no 128-bit copy. Order:
+  writes before reads as always (the write buffer, then the RTG combine buffer,
+  which now flushes on `line_req` too, then the read). The L2 is not read but stays
+  correct: it is write-through and nothing but the CPU writes behind it outside
+  the RTG window (inhibited there). The RTG held-line rule (rl_v, cleared by any
+  write and by the blitter's rtg_wr) is updated by line reads as by unit reads.
+- Old behaviour: `ddr_burst => 0` (TG68K) or `BURST = 0` (bridge); the bench's
+  `XDEFS="-d DDRBURST0"` reproduces the before timings exactly (all phase stamps
+  equal to the baseline run).
+
+### Results (sim/ddr3_cpu `--rtg`, FASTER=1 CPU_RATIO=2, 1 KB phases)
+
+| phase                                 | before (POSTWR+gate free) | bursts | |
+| ------------------------------------- | ---------------- | ------------- | --- |
+| 2 RTG window write                    | 47.2 us, 21.7 MB/s | 47.2 us  | = |
+| 3 RTG window read (WT, every line a miss) | 73.5 us, **13.9 MB/s** | 43.0 us, **23.8 MB/s** | +71% |
+| 4 pattern write + read-back           | 140.6 us          | 110.3 us | |
+| 6 DDR3 fast RAM read (misses)         | 63.3 us, **16.2 MB/s** | 43.1 us, **23.7 MB/s** | +47% |
+| 7 MOVE16 fast RAM -> window           | 47.2 us           | 47.2 us  | = (write-bound) |
+| 12 4 KB straight-line code from DDR3 (new phase, every line an I-cache miss) | 201.0 us, 20.4 MB/s | 120.6 us, 34.0 MB/s | +67% |
+
+839 line bursts in the run; the bench's FC-2 monitor now allows four consecutive
+takes inside a burst (and fails a burst that ends early).
+
+### Tests
+
+- ddr3_cpu `--rtg` FASTER: PASS (codes 40/41 checked); `-d DDRBURST0`: PASS, phase
+  stamps identical to the baseline.
+- ddr3_cpu `BURSTMUT=1 ... --rtg` (the beat never advances: every beat is the
+  critical long word): fails code 40, as required.
+- ddr3_cpu `--ap040` (pipelined core, shared wrapper, no bursts): PASS.
+- sim/ap040_bridge (Verilator; the port model now answers lines above 16 MB as a
+  burst, `BURSTM`/`BGAP`/`BMUT`): t_ichip PASS; t_ddr3 Z3BLK=16 DDRLAT=20 PASS with
+  beats 2 apart and back to back, including the new test 5 (line reads entered at
+  each long word: wrapped order) and test 6 (64 lines in <= 64 requests). Controls:
+  `BURSTM=0` fails test 6 only; mutant `BMUT=1` (beats unwrapped) fails test 5.
+- sim/rtg_ddr3: legs 720p32, wide and the new `line` (every CPU read through the
+  line port) PASS; new check C3 (a CPU write, then at once a read of it); mutant
+  `MUT=nolflush` (the line read does not flush the combine buffer) fails C3 4/4;
+  nol2/norl fail C1 and nofence fails C2 as before.
+
+### Cost
+
+Vivado 2023.2 OOC synthesis (xc7a100t): ap040_ram_seq (aw 28) 291 -> 417 LUT,
+170 -> 176 FF with `line_burst` 1 (identical with 0); ddr3_fastram 1331 -> 1334 LUT,
+815 -> 817 FF. Bridge and TG68K: a beat counter, mem_line, tbi_n, x_burst_r (~5 FF,
+~10-20 LUT, not synthesised: the bridge OOC is the whole core). About **150 LUT,
+13 FF** in all.
+
+### The FASTER `--ap040` code 2 ($41000020: expected $00, got $C0)
+
+Not memory and not the byte path: the byte READ is right ($C0 is the pattern), the
+*expected* value is wrong. FT trace (`XPLUS="+FTRACE +FTPH=2"`): at the top of
+`rd_line` (`move.l d0,d1` at $476), two kernel clocks after the loop's DBRA, the
+core reads d0 as 0 -- d0 had just been written by `addq.l #1,d0` retired in the
+SECOND slot (WB1, $4D2, paired with the BNE before it). d1 = 0, so the program's
+expected byte is 0. The same instruction a line earlier, 6 clocks after the DBRA
+(fetch bubble), read d0 right. With dual issue off (`XDEFS="-d FASTSINGLE"`) the
+whole pattern program PASSES. So: a faster-core dual-issue bug -- a slot-2 result
+not forwarded (reads 0) to an instruction that issues two clocks later behind a
+taken DBRA. Same with and without bursts (the timing just has to line up). Not
+fixed here (core pipeline, not this path). Worth a focused core fix: it can
+corrupt any program on the board, not only DDR3 code.

@@ -142,6 +142,17 @@ module ddr3_fastram #(
   output wire [ 32-1:0] cpu_rdat,
   output wire           cpu_ack,
   output wire           cpu_hit,
+  // the LINE PORT (TG68K.vhd ddr_burst): one read of the whole 16-byte line at
+  // cpu_wadr[27:4], past cpu_cache_new (whose L2 the CPU's own writes keep
+  // current: write-through, and the write buffer goes to the DDR3 first).
+  //   line_req   level, cpu_wadr stable while it is high; never with cpu_req
+  //   line_ack   level, from the read's response until line_req drops
+  //   line_rdat  the line, word k at [16k+15:16k] (the island's held
+  //              response: valid until the next read, i.e. this port's or
+  //              cpu_cache_new's next one)
+  input  wire           line_req,
+  output reg            line_ack = 1'b0,
+  output wire [128-1:0] line_rdat,
 
   // ---- memory island port, clk_mem (100 MHz; = clk_114 locked with SYNC) --
   input  wire           clk_mem,
@@ -234,6 +245,7 @@ localparam [1:0]
 reg  [ 2-1:0] bstate;
 reg  [ 3-1:0] burst_cnt;
 reg  [ 3-1:0] burst_first;
+reg           ln_rd;          // the read in flight is the line port's
 
 
 
@@ -391,6 +403,7 @@ always @ (posedge sysclk) begin
     readcache_fill <= #1 1'b0;
     writebuffer_ack<= #1 1'b0;
     burst_cnt      <= #1 3'd0;
+    line_ack       <= #1 1'b0;
   end else begin
     cdc_req         <= #1 1'b0;
     writebuffer_ack <= #1 1'b0;
@@ -405,7 +418,7 @@ always @ (posedge sysclk) begin
           wc_be           <= #1 (wc_v ? wc_be : 16'h0000) | wr_be;
           wc_d            <= #1 wc_merged;
           writebuffer_ack <= #1 1'b1;
-        end else if (cdc_ready && wc_v && (wb_new || cache_req || wc_age == 4'hF)) begin
+        end else if (cdc_ready && wc_v && (wb_new || cache_req || line_req || wc_age == 4'hF)) begin
           // out with the combined line first: any other write, any read, or idle
           cdc_rd          <= #1 1'b0;
           cdc_be          <= #1 wc_be;
@@ -423,6 +436,16 @@ always @ (posedge sysclk) begin
             cdc_req         <= #1 1'b1;
             writebuffer_ack <= #1 1'b1;   // one-cycle ack: the write is posted
             bstate          <= #1 B_WRITE;
+          end else if (line_req && !line_ack) begin
+            // the line port: writes went first (above), so the read sees them
+            rl_ok           <= #1 1'b1;
+            cdc_rd          <= #1 1'b1;
+            cdc_be          <= #1 16'h0000;
+            cdc_addr        <= #1 {4'd0, cpu_wadr[27:4], 4'b0000};
+            cdc_wdata       <= #1 128'd0;
+            cdc_req         <= #1 1'b1;
+            ln_rd           <= #1 1'b1;
+            bstate          <= #1 B_READ;
           end else if (cache_req && rl_hit) begin
             burst_first     <= #1 cpuAddr_r[3:1];
             burst_cnt       <= #1 3'd0;
@@ -436,6 +459,7 @@ always @ (posedge sysclk) begin
             cdc_req         <= #1 1'b1;
             burst_first     <= #1 cpuAddr_r[3:1];
             burst_cnt       <= #1 3'd0;
+            ln_rd           <= #1 1'b0;
             bstate          <= #1 B_READ;
           end
         end
@@ -450,7 +474,8 @@ always @ (posedge sysclk) begin
           rl_v      <= #1 rl_ok && RTG_WIN != 4'h0 && cdc_addr[27:24] == RTG_WIN;
           rl_la     <= #1 cdc_addr[27:4];
           burst_cnt <= #1 3'd0;
-          bstate    <= #1 B_DELIVER;      // port_rdata is valid from next cycle
+          bstate    <= #1 ln_rd ? B_IDLE : B_DELIVER;  // port_rdata is valid from next cycle
+          if (ln_rd) line_ack <= #1 1'b1;
         end
       end
 
@@ -465,12 +490,16 @@ always @ (posedge sysclk) begin
 
       default : bstate <= #1 B_IDLE;
     endcase
+    if (!line_req) line_ack <= #1 1'b0;
     if (writebuffer_req || rtg_wr) begin   // over B_READ's set
       rl_v  <= #1 1'b0;
       rl_ok <= #1 1'b0;
     end
   end
 end
+
+
+assign line_rdat = port_rdata;
 
 
 //// debug taps ////

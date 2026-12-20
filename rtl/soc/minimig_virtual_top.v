@@ -356,6 +356,9 @@ wire [ 32-1:0] tg68_ddr_wdat;
 wire [ 32-1:0] tg68_ddr_rdat;
 wire           tg68_ddr_ack;
 wire           tg68_ddr_hit;
+wire           tg68_ddr_line_req;   // the line port (TG68K ddr_burst)
+wire           tg68_ddr_line_ack;
+wire [128-1:0] tg68_ddr_line_rdat;
 wire           tg68_ddrready;
 // The Akiko register cycle the host serves (cfide's amiga_* inputs)
 wire [  9-1:1] tg68_host_addr;
@@ -993,6 +996,7 @@ assign tg68_ram_wdat = 32'd0;
 assign tg68_ddr_req  = 1'b0;
 assign tg68_ddr_we   = 1'b0;
 assign tg68_ddr_ir   = 1'b0;
+assign tg68_ddr_line_req = 1'b0;
 assign tg68_ddr_wadr = 27'd0;
 assign tg68_ddr_bs   = 4'd0;
 assign tg68_ddr_wdat = 32'd0;
@@ -1085,6 +1089,9 @@ TG68K #(
     .ddr_rdat     (tg68_ddr_rdat    ),
     .ddr_ack      (tg68_ddr_ack     ),
     .ddr_hit      (tg68_ddr_hit     ),
+    .ddr_line_req (tg68_ddr_line_req),
+    .ddr_line_ack (tg68_ddr_line_ack),
+    .ddr_line_rdat(tg68_ddr_line_rdat),
     .ddr_ready    (tg68_ddrready    ),
     .turbochipram (turbochipram     ),
     .turbokick    (turbokick        ),
@@ -1288,6 +1295,9 @@ ddr3_fastram #(.SYNC(DDR3_CLK114), .RTG_WIN(RTG_DDR3 ? 4'hF : 4'h0)) ddr3_fastra
     .cpu_rdat       (tg68_ddr_rdat    ),
     .cpu_ack        (tg68_ddr_ack     ),
     .cpu_hit        (tg68_ddr_hit     ),
+    .line_req       (tg68_ddr_line_req),
+    .line_ack       (tg68_ddr_line_ack),
+    .line_rdat      (tg68_ddr_line_rdat),
 
     // DDR3 island, clk100 domain (113.4375 MHz locked to CLK_114 with DDR3_CLK114)
     .clk_mem        (DDR3_CLK_MEM     ),
@@ -1328,6 +1338,8 @@ else begin : g_no_ddr3_fastram
 assign tg68_ddr_rdat  = 32'd0;
 assign tg68_ddr_ack   = 1'b0;
 assign tg68_ddr_hit   = 1'b0;
+assign tg68_ddr_line_ack  = 1'b0;
+assign tg68_ddr_line_rdat = 128'd0;
 assign tg68_ddrready  = 1'b0;
 assign ddr3_wr_idle   = 1'b1;
 assign DDR3_REQ_VALID = 1'b0;
