@@ -1737,8 +1737,10 @@ BLT_MIN         EQU     256     ; smaller rectangles: the CPU is quicker
 ; Counters and a switch for RtgBench (amiga_sw/RtgBench/README.md), at the
 ; long CARD_BLTSTATS of the card base.  BltCtl bit 0 (CTL_SOFT): every hook
 ; goes to Picasso96's own routine (the engine idle first), as without the
-; engine.  Default 0.  Each counter is a long, in BltCnt's order.
+; engine; bit 1 (CTL_OLDPUSH): see PushDC.  Default 0.  Each counter is a long, in BltCnt's order.
 CTL_SOFT        EQU     0
+CTL_OLDPUSH     EQU     1               ; PushDC as in 0.2 (for an A/B)
+PUSH_ROWLINES   EQU     128             ; PushDC: CPUSHL up to this many lines
 COUNT   MACRO                           ; bump counter \1; changes no register
         move.l  a0,-(sp)
         lea     \1(pc),a0
@@ -2089,10 +2091,15 @@ InVram:
 ;------------------------------------------------------------------------------
 PushDC:
 ;------------------------------------------------------------------------------
-;  d0.l first byte, d6.l span.  The 68040's data cache keeps the video memory
-;  (write-through) and the engine cannot reach it (the core is snooped only
-;  through the instruction cache), so its lines of the destination go before
-;  the engine writes: CPUSHL per line up to 1 KB, else CPUSHA DC.
+;  d0.l first byte, d2.l bytes per row, d3.l rows, d4.l stride, d6.l span.
+;  The 68040's data cache keeps the video memory (write-through) and the
+;  engine cannot reach it (the core is snooped only through the instruction
+;  cache), so its lines of the destination go before the engine writes:
+;  CPUSHL per line of each row while that is at most PUSH_ROWLINES lines,
+;  else CPUSHA DC.  (CPUSHA scans all 512 lines and pushes every dirty
+;  copyback line of fast RAM too, and leaves the cache empty; a 16 x 16 fill
+;  needs 16-32 lines.)  CTL_OLDPUSH: the rule before, CPUSHL over the whole
+;  span up to 1 KB (one or two rows), else CPUSHA.
 ;  Picasso96 calls WaitBlitter before the CPU touches board memory again.
 ;  68020/030: CacheClearE.
         movem.l d0-d1/d6/a0-a1/a5-a6,-(sp)
@@ -2110,7 +2117,34 @@ PushDC:
 .x:     movem.l (sp)+,d0-d1/d6/a0-a1/a5-a6
         rts
         machine 68040
-.push:  cmpi.l  #1024,d6
+.push:  btst    #CTL_OLDPUSH,BltCtl+3(pc)
+        bne.s   .old
+        move.l  d2,d1
+        addi.l  #31,d1
+        lsr.l   #4,d1                   ; lines a row, at most
+        mulu.w  d3,d1
+        cmpi.l  #PUSH_ROWLINES,d1
+        bhi.s   .all
+        suba.l  a5,a5                   ; lines pushed
+        move.l  d3,d1
+        subq.l  #1,d1
+.row:   movea.l d0,a1
+        adda.l  d2,a1                   ; the row's end
+        move.l  d0,d6
+        andi.w  #$fff0,d6
+        movea.l d6,a0
+.rl:    cpushl  dc,(a0)
+        addq.l  #1,a5
+        lea     16(a0),a0
+        cmpa.l  a1,a0
+        blo.s   .rl
+        add.l   d4,d0
+        dbf     d1,.row
+        lea     BltCnt+4*11(pc),a1
+        move.l  a5,d6
+        add.l   d6,(a1)
+        rte
+.old:   cmpi.l  #1024,d6
         bhi.s   .all
         add.l   d0,d6                   ; the end
         andi.w  #$fff0,d0
@@ -2149,7 +2183,7 @@ BltStats:                               ; RtgBench's view (CARD_BLTSTATS)
         dc.w    1                       ; +4 layout version
 BltHooked:
         dc.w    0                       ; +6 1: the hooks are installed
-BltCtl: dc.l    0                       ; +8 switch bits (CTL_SOFT)
+BltCtl: dc.l    0                       ; +8 switch bits (CTL_SOFT, CTL_OLDPUSH)
         dc.l    18                      ; +12 counters that follow
 BltCnt: ; +16: 0 FillRect calls, 1 FillRect engine, 2 InvertRect calls,
         ; 3 InvertRect engine, 4 BlitRect calls, 5 BlitRect engine,
