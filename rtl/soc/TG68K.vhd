@@ -145,6 +145,12 @@ entity TG68K is
 		-- minimig_virtual_top.v's RTG_STRIPE, which passes it; 0 = off,
 		-- otherwise 4..20.
 		z3ram_stripe     : integer := 0;
+		-- 1: the RTG video memory is on the DDR3 (findings/rtg-review/rtg-ddr3.md).
+		-- Board 1 ($40000000, 16 MB, the RTG card) goes to the DDR3 port at
+		-- DDR3 $F000000 (z3ram3_size_log2 must then be 27 or less), and the
+		-- SDRAM Zorro III board is fast RAM in board 2's place, decoded
+		-- against the base the OS gave it (z3ram2_base).  0: as before.
+		rtg_ddr3         : integer := 0;
 		-- 1: with the AGA chipset, an aligned longword to chip RAM -- or a
 		-- longword READ of the Kickstart ROM with Turbo kick off -- is ONE 7 MHz
 		-- chipset cycle carrying both words, as on the A1200/A4000's 32-bit chip
@@ -226,6 +232,8 @@ entity TG68K is
 		-- ziiiram3_active is set; the decode below follows it rather than
 		-- assuming an address.
 		z3ram3_base     : in     std_logic_vector(7 downto 0)  := (others => '0');
+		-- rtg_ddr3: A31-A24 of the SDRAM Zorro III board (autoconfig board 2)
+		z3ram2_base     : in     std_logic_vector(7 downto 0)  := (others => '0');
 		-- Chipset DMA write snoop, for the AP68040's data cache: sdram_ctrl
 		-- already produces these for cpu_cache_new, and they are in this
 		-- clock domain.
@@ -465,6 +473,10 @@ ARCHITECTURE logic OF TG68K IS
 	SIGNAL cichip_ok       : std_logic := '0';
 	SIGNAL cslow_cfg       : std_logic_vector(1 downto 0) := "00";
 	SIGNAL cz3_rtg         : std_logic := '0';
+	SIGNAL cz3_base2       : std_logic_vector(7 downto 0) := (others => '0');
+	SIGNAL cz3_ena2        : std_logic := '0';
+	SIGNAL rtg_ddr         : std_logic; -- '1' with rtg_ddr3
+	SIGNAL sel_rtgddr      : std_logic; -- board 1, the RTG card, on the DDR3
 	-- SIGNAL eth_base         : std_logic_vector(7 downto 0);
 	-- SIGNAL eth_cfgd         : std_logic;
 	SIGNAL sel_z2ram       : std_logic;
@@ -777,6 +789,8 @@ ARCHITECTURE logic OF TG68K IS
 			z3ram_ena0   : in  std_logic;
 			z3ram_base1  : in  std_logic_vector(3 downto 0);
 			z3ram_ena1   : in  std_logic;
+			z3ram_base2  : in  std_logic_vector(7 downto 0);
+			z3ram_ena2   : in  std_logic;
 			ichip_ena    : in  std_logic;
 			slow_cfg     : in  std_logic_vector(1 downto 0);
 			z3ram_rtg    : in  std_logic;
@@ -863,6 +877,8 @@ BEGIN
 			cichip_ok <= ichip_ok;
 			cslow_cfg <= slow_config;
 			cz3_rtg   <= z3ram_rtg;
+			cz3_base2 <= z3ram2_base;
+			cz3_ena2  <= z3ram2_ena AND rtg_ddr;
 		END IF;
 	END PROCESS;
 
@@ -916,7 +932,9 @@ BEGIN
 	-- wins if the OS ever does place it inside one of these ranges, so that an
 	-- address can never select two backends at once.
 	sel_z3ram     <= '1' WHEN (x_addr(31 downto 30) = "01") and x_addr(26 downto 24) = "000" AND z3ram_ena = '1' AND sel_z3ram3 = '0' ELSE '0';
-	sel_z3ram2    <= '1' WHEN (x_addr(31 downto 30) = "01") and x_addr(25) = '1' AND z3ram2_ena = '1' AND sel_z3ram3 = '0' ELSE '0';
+	-- (rtg_ddr3: board 2 is the SDRAM Zorro III board, 16 MB, where the OS put it)
+	sel_z3ram2    <= '1' WHEN rtg_ddr = '0' AND (x_addr(31 downto 30) = "01") and x_addr(25) = '1' AND z3ram2_ena = '1' AND sel_z3ram3 = '0' ELSE
+	                 '1' WHEN rtg_ddr = '1' AND sel_32 = '1' AND x_addr(31 downto 24) = z3ram2_base AND z3ram2_ena = '1' AND sel_z3ram3 = '0' ELSE '0';
 	sel_z2ram     <= '1' WHEN (x_addr(31 downto 24) = X"00") AND ((x_addr(23 downto 21) = "001") OR (x_addr(23 downto 21) = "010") OR (x_addr(23 downto 21) = "011") OR (x_addr(23 downto 21) = "100")) AND z2ram_ena = '1' ELSE '0';
 	--sel_eth         <= '1' WHEN (x_addr(31 downto 24) = eth_base) AND eth_cfgd='1' ELSE '0';
 	sel_chip      <= '1' WHEN (x_addr(31 downto 24) = X"00") AND (x_addr(23 downto 21) = "000") ELSE '0'; --$000000 - $1FFFFF
@@ -936,8 +954,14 @@ BEGIN
 	-- DDR3 is fitted, and board 3 is the DDR3 board when it is (falling back to
 	-- the leftover SDRAM board when it is not).  See
 	-- findings/ddr3/z3ram3-on-ddr3-plan.md.
-	sel_ddr         <= sel_z3ram3 AND have_ddr;
-	sel_z3ram_sdram <= sel_z3ram OR sel_z3ram2 OR (sel_z3ram3 AND NOT have_ddr);
+	-- rtg_ddr3: board 1 (the RTG card) is on the DDR3 too.
+	rtg_ddr         <= '1' WHEN rtg_ddr3 /= 0 AND haveddr3 ELSE '0';
+	sel_rtgddr      <= sel_z3ram AND rtg_ddr;
+	ASSERT rtg_ddr3 = 0 OR z3ram3_size_log2 <= 27
+		REPORT "rtg_ddr3: the DDR3 fast RAM board must end below the RTG window at DDR3 $F000000 (z3ram3_size_log2 <= 27)"
+		SEVERITY failure;
+	sel_ddr         <= (sel_z3ram3 OR sel_rtgddr) AND have_ddr;
+	sel_z3ram_sdram <= (sel_z3ram AND NOT rtg_ddr) OR sel_z3ram2 OR (sel_z3ram3 AND NOT have_ddr);
 	sel_ram       <= '1' WHEN (sel_z2ram = '1' OR sel_z3ram_sdram = '1' OR sel_chipram = '1' OR sel_slowram = '1' OR sel_kickram = '1' OR sel_audio = '1') ELSE
 	'0';
 
@@ -1030,7 +1054,8 @@ BEGIN
 	-- (design.md D6, amended by findings/ddr3/z3ram3-on-ddr3-plan.md: identity
 	-- only when the board covers the whole 256 MB).  One assignment, so
 	-- ddraddr has one driver.
-	ddraddr <= ddr_zero_hi & x_addr(z3ram3_size_log2 - 1 downto 0);
+	-- (rtg_ddr3: board 1 is the 16 MB window at DDR3 $F000000)
+	ddraddr <= x"F" & x_addr(23 downto 0) WHEN sel_rtgddr = '1' ELSE ddr_zero_hi & x_addr(z3ram3_size_log2 - 1 downto 0);
 
 	g_ddr_seq : IF haveddr3 GENERATE
 		SIGNAL ddr_ack_q : std_logic;
@@ -1237,8 +1262,9 @@ BEGIN
 	-- addr(22) <= (addr(22) and not sel_ziii_3) or (addr(21) and sel_ziii_3);
 	-- addr(21) <= addr(21) xor sel_ziii_3;
 
-	ramaddr(25)           <= sel_z3ram2; -- Second block of 32 meg
-	ramaddr(24)           <= (x_addr(24) and sel_z3ram2) or sel_z3ram; -- Remap the first block of Zorro III RAM to 0x1000000
+	ramaddr(25)           <= sel_z3ram2 and not rtg_ddr; -- Second block of 32 meg
+	-- Remap the first block of Zorro III RAM to 0x1000000 (rtg_ddr3: board 2 is that block)
+	ramaddr(24)           <= (x_addr(24) and sel_z3ram2 and not rtg_ddr) or sel_z3ram or (sel_z3ram2 and rtg_ddr);
 	-- (z3ram_stripe: the first ZIII board's bank bit and bit z3ram_stripe
 	-- change places; minimig_virtual_top.v's rtg_addr_mangled does the same)
 	ramaddr(23)           <= x_addr(z3ram_stripe) when z3ram_stripe /= 0 and sel_z3ram = '1' else
@@ -1570,6 +1596,8 @@ BEGIN
 					z3ram_ena0   => cz3_ena0,
 					z3ram_base1  => cz3_base1,
 					z3ram_ena1   => cz3_ena1,
+					z3ram_base2  => cz3_base2,
+					z3ram_ena2   => cz3_ena2,
 					ichip_ena    => cichip_ok,
 					slow_cfg     => cslow_cfg,
 					z3ram_rtg    => cz3_rtg,
@@ -1857,7 +1885,8 @@ BEGIN
 		GENERIC MAP(
 			havertg   => havertg,
 			haveaudio => haveaudio,
-			havec2p   => havec2p
+			havec2p   => havec2p,
+			rtg_card_only => rtg_ddr3 /= 0 and haveddr3
 		)
 		PORT MAP(                       -- @suppress "The order of the associations is different from the declaration order"
 			clk            => clk,

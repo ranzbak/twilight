@@ -115,7 +115,11 @@
 //////////////////////////////////////////////////////////////////////////////
 
 module ddr3_fastram #(
-  parameter SYNC = 1               // 1: island clock = clk_114 locked, 0: via ddr3_cdc
+  parameter SYNC = 1,              // 1: island clock = clk_114 locked, 0: via ddr3_cdc
+  // RTG video memory in the DDR3 window {RTG_WIN, 24'h0} (0 = none;
+  // findings/rtg-review/rtg-ddr3.md): cache-inhibited here, because the RTG
+  // blitter writes it behind this cache.
+  parameter [3:0] RTG_WIN = 4'h0
 ) (
   // ---- system, clk_sys (113.4375 MHz) -------------------------------------
   input  wire           sysclk,
@@ -124,6 +128,8 @@ module ddr3_fastram #(
   input  wire           cacheline_clr,
   input  wire [  4-1:0] cpu_cache_ctrl,
   output wire           ddr_ready,       // init + reset done
+  output wire           wr_idle,         // no CPU write waiting to reach the controller
+  input  wire           rtg_wr,          // RTG_WIN: another port wrote the window (pulse)
 
   // ---- CPU port, identical to sdram_ctrl's --------------------------------
   // cpu -- the unit port (Stage E2 Task 3); see rtl/sdram/cpu_cache_new.v
@@ -241,6 +247,7 @@ always @ (posedge sysclk) cpuAddr_r <= #1 cpu_wadr;
 assign cpu_ack = ccachehit;
 
 
+
 //// reset and init ////
 // hold the cache in reset until the island reports calibration complete, then
 // run sdram_ctrl's style of settling counter before releasing the CPU.
@@ -271,7 +278,7 @@ cpu_cache_new #(.AW(28)) cpu_cache (
   .rst              (!reset || !cache_rst),       // cache reset
   .cache_en         (1'b1),                       // cache enable
   .cpu_cache_ctrl   (cpu_cache_ctrl),             // CPU cache control
-  .cache_inhibit    (1'b0),                       // cache inhibit
+  .cache_inhibit    (RTG_WIN != 4'h0 && cpu_wadr[27:24] == RTG_WIN), // the RTG window
   .cacheline_clr    (cacheline_clr),
   .cpu_req          (cpu_req),
   .cpu_we           (cpu_we),
@@ -329,10 +336,50 @@ end
 
 wire [3-1:0] deliver_idx = burst_first + burst_cnt;   // wraps in the line
 
+// RTG window write combining (RTG_WIN != 0): the window is cache-inhibited, so
+// every CPU store would be a DDR3 burst of its own, and a store stream would
+// take the bus from the scan-out.  Stores to one line gather here (posted,
+// acked at once) and go out as one masked write when a store to another line
+// or outside the window comes, on any read (program order), or after 15 idle
+// clocks.  wr_idle covers the buffer, so the blitter's fence waits for it.
+reg           wc_v = 1'b0;
+reg  [27:4]   wc_la;
+reg  [16-1:0] wc_be;
+reg  [128-1:0] wc_d;
+reg  [ 4-1:0] wc_age;
+// sdr_write_req is still up in the clock after an ack (the same store)
+wire          wb_new  = writebuffer_req && !writebuffer_ack;
+wire          wc_take = RTG_WIN != 4'h0 && wb_new &&
+                        writebufferAddr[27:24] == RTG_WIN &&
+                        (!wc_v || wc_la == writebufferAddr[27:4]);
+reg  [128-1:0] wc_merged;
+integer        wc_i;
+always @ (*)
+  for (wc_i = 0; wc_i < 16; wc_i = wc_i + 1)
+    wc_merged[8*wc_i +: 8] = wr_be[wc_i] ? wr_data[8*wc_i +: 8] : wc_d[8*wc_i +: 8];
+always @ (posedge sysclk)
+  if (!wc_v || wc_take) wc_age <= #1 4'd0;
+  else if (wc_age != 4'hF) wc_age <= #1 wc_age + 4'd1;
+
+// The RTG blitter's fence: every CPU write acknowledged so far is in the
+// controller, none in the combine buffer (cpu_cache_new raises sdr_write_req before it acknowledges, and
+// B_WRITE lasts until the controller's ack, the clock after its accept).
+assign wr_idle = !writebuffer_req && bstate != B_WRITE && !wc_v;
+
+// RTG window reads: the last line read is held by the controller (p0_rdata,
+// SYNC), so further units of it are delivered from there until a write to
+// the window (the CPU's, or rtg_wr: the blitter's) -- an L1 line fill is four
+// units, otherwise four DDR3 reads.
+reg           rl_v = 1'b0, rl_ok = 1'b0;   // rl_ok: no write since the read was issued
+reg  [27:4]   rl_la;
+wire          rl_hit = SYNC && RTG_WIN != 4'h0 && rl_v && rl_la == cpuAddr_r[27:4];
+
 always @ (posedge sysclk) begin
   if (!reset) begin
     bstate         <= #1 B_IDLE;
     cdc_req        <= #1 1'b0;
+    wc_v           <= #1 1'b0;
+    rl_v           <= #1 1'b0;
     if (SYNC) begin
       // ddr3_top's read calibration writes and reads back exactly what the
       // port shows while this backend is in reset (it is until init_done):
@@ -351,8 +398,24 @@ always @ (posedge sysclk) begin
 
     case (bstate)
       B_IDLE : begin
-        if (cdc_ready) begin
-          if (writebuffer_req) begin
+        if (wc_take) begin
+          // RTG window: into the combine buffer, posted
+          wc_v            <= #1 1'b1;
+          wc_la           <= #1 writebufferAddr[27:4];
+          wc_be           <= #1 (wc_v ? wc_be : 16'h0000) | wr_be;
+          wc_d            <= #1 wc_merged;
+          writebuffer_ack <= #1 1'b1;
+        end else if (cdc_ready && wc_v && (wb_new || cache_req || wc_age == 4'hF)) begin
+          // out with the combined line first: any other write, any read, or idle
+          cdc_rd          <= #1 1'b0;
+          cdc_be          <= #1 wc_be;
+          cdc_addr        <= #1 {4'd0, wc_la, 4'b0000};
+          cdc_wdata       <= #1 wc_d;
+          cdc_req         <= #1 1'b1;
+          wc_v            <= #1 1'b0;
+          bstate          <= #1 B_WRITE;
+        end else if (cdc_ready) begin
+          if (wb_new) begin
             cdc_rd          <= #1 1'b0;
             cdc_be          <= #1 wr_be;
             cdc_addr        <= #1 {4'd0, writebufferAddr[27:4], 4'b0000};
@@ -360,7 +423,12 @@ always @ (posedge sysclk) begin
             cdc_req         <= #1 1'b1;
             writebuffer_ack <= #1 1'b1;   // one-cycle ack: the write is posted
             bstate          <= #1 B_WRITE;
+          end else if (cache_req && rl_hit) begin
+            burst_first     <= #1 cpuAddr_r[3:1];
+            burst_cnt       <= #1 3'd0;
+            bstate          <= #1 B_DELIVER;
           end else if (cache_req) begin
+            rl_ok           <= #1 1'b1;
             cdc_rd          <= #1 1'b1;
             cdc_be          <= #1 16'h0000;
             cdc_addr        <= #1 {4'd0, cpuAddr_r[27:4], 4'b0000};
@@ -379,6 +447,8 @@ always @ (posedge sysclk) begin
 
       B_READ : begin
         if (port_done) begin
+          rl_v      <= #1 rl_ok && RTG_WIN != 4'h0 && cdc_addr[27:24] == RTG_WIN;
+          rl_la     <= #1 cdc_addr[27:4];
           burst_cnt <= #1 3'd0;
           bstate    <= #1 B_DELIVER;      // port_rdata is valid from next cycle
         end
@@ -395,6 +465,10 @@ always @ (posedge sysclk) begin
 
       default : bstate <= #1 B_IDLE;
     endcase
+    if (writebuffer_req || rtg_wr) begin   // over B_READ's set
+      rl_v  <= #1 1'b0;
+      rl_ok <= #1 1'b0;
+    end
   end
 end
 

@@ -378,8 +378,16 @@ FindCard:
         moveq   #0,d2                           ; nothing allocated
         bra.b   .check
 
-        ; Otherwise fast RAM (the board is fast RAM or absent).
+        ; Otherwise fast RAM (the board is fast RAM or absent), unless the
+        ; display reads only the board (ID bit 0: the video memory is on the
+        ; DDR3, findings/rtg-review/rtg-ddr3.md).
 .alloc
+        move.w  $b8010e,d1              ; (read as the ID check above)
+        btst    #0,d1
+        beq.b   .fastram
+        BUG     "minimig.card: no RTG board (FAST below Maximum?)"
+        bra     .fail
+.fastram
         move.l  $4.w,a6
         move.l  #MEMORY_SIZE,d0
         addi.l  #$00001FF,d0            ; add 512 bytes-1

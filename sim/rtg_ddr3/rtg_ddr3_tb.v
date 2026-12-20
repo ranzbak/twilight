@@ -1,0 +1,506 @@
+// RTG video memory on the DDR3 (findings/rtg-review/rtg-ddr3.md)
+//
+// The real rtl/ddr3/ddr3_sched.v behind a DFI-level memory model (below),
+// with its three clients as in the openaars image with RTG_DDR3 = 1:
+//   p0  the CPU: rtl/ddr3/ddr3_fastram.v (cpu_cache_new, RTG window
+//       cache-inhibited), driven through its unit port as ap040_ram_seq does
+//   p1  the scan-out: rtg_linegen + rtg_fetch_ddr3 + rtg_fifo, a pixel strobe
+//       per raster (one word every cpw clocks, +bpp32 two)
+//   p2  the blitter: rtg_blit + rtg_blit_ddr3
+// Everything is in the 16 MB window at DDR3 $F000000; the bench addresses
+// are byte offsets in it.  The scanned frame buffer (offset 0) is static and
+// every word the scan-out delivers must be its pattern; the CPU and the
+// blitter work at +800000 and up, in the same banks.
+//
+// The DFI model takes ACT / RD / WR from the scheduler's DFI flops, keeps the
+// data of every written line (unwritten lines read as their pattern), and
+// returns read data DLAT clocks after dfi_rddata_en (row-hit latency like the
+// island bench: run.sh prints it).  Timing rules are the scheduler's own; the
+// Micron model in sim/ddr3_island checks those.
+//
+// Legs (all in one run, scan-out on unless +noscan): CPU longword writes and
+// reads (MB/s), blitter fills and copies (MB/s, every byte checked against a
+// memmove model), coherency:
+//   C1  the CPU reads a line, the blitter fills it, the CPU reads it again:
+//       must see the fill (ddr3_fastram's L2 must not serve the old line)
+//   C2  the CPU writes a line, then at once a copy from it starts while the
+//       controller cannot take the CPU's write for 64 clocks (as with a full
+//       write queue): the copy must carry the CPU's data (the fence)
+// then +stress: fills and CPU writes at once to the end of the frame.
+// Underruns (a word read from an empty FIFO) and the FIFO's lowest level are
+// counted over the measured frame.
+//
+// Plusargs: +htot= +act= +cpw= +vact= +vtot= (clocks per line, active
+// clocks, clocks per word or pixel, lines; default 1280x720 at 56.72 MHz,
+// 1504x754) +bpp32 +noscan +nostress +stride= (bytes, default act/cpw*2,
+// x2 with bpp32)
+`timescale 1ps / 1ps
+
+module rtg_ddr3_tb;
+
+localparam integer T = 8815;
+`ifndef DLAT
+`define DLAT 4
+`endif
+`ifndef RTGWIN
+`define RTGWIN 4'hF
+`endif
+
+reg clk = 1'b0;
+always begin #4407 clk = 1'b1; #4408 clk = 1'b0; end
+reg rst = 1'b1;
+
+// ---------------------------------------------------------------- pattern
+function [15:0] pat(input [23:0] o);   // the word at window byte offset o (even)
+  pat = (o[16:1] * 16'h9E37) ^ {o[23:17], o[23:17], 2'b01};
+endfunction
+
+// ---------------------------------------------------------------- the controller
+wire         p0_valid, p0_accept, p0_ack, p1_valid, p1_accept, p1_ack, p2_valid, p2_accept, p2_ack;
+wire [15:0]  p0_wr, p2_wr;
+wire [31:0]  p0_addr, p1_addr, p2_addr;
+wire [127:0] p0_wdata, p0_rdata, p2_wdata, rdata;
+wire [14:0]  dfi_a;
+wire [2:0]   dfi_ba;
+wire         dfi_cas_n, dfi_cke, dfi_cs_n, dfi_odt, dfi_ras_n, dfi_rst_n, dfi_we_n;
+wire [31:0]  dfi_wd;
+wire         dfi_wd_en, dfi_rd_en;
+wire [3:0]   dfi_wm;
+reg  [31:0]  dfi_rd = 32'd0;
+reg          dfi_rd_valid = 1'b0;
+wire         init_done;
+reg          p0_hold = 1'b0;     // C2: the controller does not take p0
+wire         fr_valid, fr_accept;
+
+ddr3_sched sch (
+  .clk_i(clk), .rst_i(rst), .init_done_o(init_done),
+  .p0_valid_i(fr_valid && !p0_hold), .p0_wr_i(p0_wr), .p0_addr_i(p0_addr), .p0_wdata_i(p0_wdata),
+  .p0_accept_o(p0_accept), .p0_ack_o(p0_ack), .p0_rdata_o(p0_rdata),
+  .p1_valid_i(p1_valid), .p1_addr_i(p1_addr), .p1_accept_o(p1_accept), .p1_ack_o(p1_ack),
+  .p2_valid_i(p2_valid), .p2_wr_i(p2_wr), .p2_addr_i(p2_addr), .p2_wdata_i(p2_wdata),
+  .p2_accept_o(p2_accept), .p2_ack_o(p2_ack), .rdata_o(rdata),
+  .dfi_address_o(dfi_a), .dfi_bank_o(dfi_ba), .dfi_cas_n_o(dfi_cas_n), .dfi_cke_o(dfi_cke),
+  .dfi_cs_n_o(dfi_cs_n), .dfi_odt_o(dfi_odt), .dfi_ras_n_o(dfi_ras_n), .dfi_reset_n_o(dfi_rst_n),
+  .dfi_we_n_o(dfi_we_n), .dfi_wrdata_o(dfi_wd), .dfi_wrdata_en_o(dfi_wd_en),
+  .dfi_wrdata_mask_o(dfi_wm), .dfi_rddata_en_o(dfi_rd_en), .dfi_rddata_i(dfi_rd),
+  .dfi_rddata_valid_i(dfi_rd_valid), .dfi_rddata_dnv_i(2'b00)
+);
+assign fr_accept = p0_accept && !p0_hold;
+
+// ---------------------------------------------------------------- DFI memory model
+// line index = DDR3 address bits 23:4 = {row[9:0], bank, column[9:3]}
+reg [127:0] mem [0:(1 << 20) - 1];
+reg         wrt [0:(1 << 20) - 1];
+integer     li;
+initial for (li = 0; li < (1 << 20); li = li + 1) wrt[li] = 1'b0;
+function [127:0] dflt(input [19:0] l);
+  integer k;
+  for (k = 0; k < 8; k = k + 1) dflt[16 * k +: 16] = pat({l, 4'b0} + 2 * k);
+endfunction
+function [127:0] mrd(input [19:0] l);
+  mrd = wrt[l] ? mem[l] : dflt(l);
+endfunction
+reg  [13:0]  mrow [0:7];
+reg  [19:0]  wq [0:63];
+reg  [127:0] rq [0:63];
+integer      wq_w = 0, wq_r = 0, rq_w = 0, rq_r = 0, wbeat = 0, rbeat = 0;
+reg  [`DLAT:0] rd_en_d = 0;
+wire [3:0]   dcmd = {dfi_cs_n, dfi_ras_n, dfi_cas_n, dfi_we_n};
+wire [19:0]  dli  = {mrow[dfi_ba][9:0], dfi_ba, dfi_a[9:3]};
+always @(posedge clk) if (!rst) begin : model
+  reg [127:0] v;
+  integer b;
+  if (dcmd == 4'b0011) mrow[dfi_ba] <= dfi_a[13:0];
+  if (dcmd == 4'b0101) begin rq[rq_w % 64] = mrd(dli); rq_w = rq_w + 1; end   // the line as at the RD
+  if (dcmd == 4'b0100) begin wq[wq_w % 64] = dli; wq_w = wq_w + 1; end
+  if (dfi_wd_en) begin
+    v = mrd(wq[wq_r % 64]);
+    for (b = 0; b < 4; b = b + 1) if (!dfi_wm[b]) v[32 * wbeat + 8 * b +: 8] = dfi_wd[8 * b +: 8];
+    mem[wq[wq_r % 64]] = v; wrt[wq[wq_r % 64]] = 1'b1;
+    wbeat = (wbeat + 1) % 4; if (wbeat == 0) wq_r = wq_r + 1;
+  end
+  rd_en_d <= {rd_en_d[`DLAT-1:0], dfi_rd_en};
+  dfi_rd_valid <= rd_en_d[`DLAT-1];
+  if (rd_en_d[`DLAT-1]) begin
+    dfi_rd <= rq[rq_r % 64][32 * rbeat +: 32];
+    rbeat = (rbeat + 1) % 4; if (rbeat == 0) rq_r = rq_r + 1;
+  end
+end
+// window bytes (the bench's view: byte o is the Amiga byte at offset o)
+function [7:0] bd_rb(input [23:0] o);
+  reg [127:0] l;
+  begin
+    l = mrd(o[23:4]);
+    bd_rb = l[16 * o[3:1] + (o[0] ? 0 : 8) +: 8];
+  end
+endfunction
+task bd_wb(input [23:0] o, input [7:0] v);
+  reg [127:0] l;
+  begin
+    l = mrd(o[23:4]);
+    l[16 * o[3:1] + (o[0] ? 0 : 8) +: 8] = v;
+    mem[o[23:4]] = l; wrt[o[23:4]] = 1'b1;
+  end
+endtask
+
+// ---------------------------------------------------------------- p0: the CPU
+reg  [27:1] cpu_wadr = 27'd0;
+reg         cpu_req = 1'b0, cpu_we = 1'b0;
+reg  [3:0]  cpu_bs = 4'b0000;
+reg  [31:0] cpu_wdat = 32'd0;
+wire [31:0] cpu_rdat;
+wire        cpu_ack, ddr_ready, cpu_wr_idle;
+reg         sys_rst_n = 1'b0;
+ddr3_fastram #(.SYNC(1), .RTG_WIN(`RTGWIN)) fr (
+  .sysclk(clk), .reset_in(sys_rst_n), .cache_rst(sys_rst_n), .cacheline_clr(1'b0),
+  .cpu_cache_ctrl(4'b0001), .ddr_ready(ddr_ready), .wr_idle(cpu_wr_idle), .rtg_wr(p2_valid && p2_accept && p2_wr != 16'd0),
+  .cpu_req(cpu_req), .cpu_we(cpu_we), .cpu_ir(1'b0), .cpu_wadr(cpu_wadr), .cpu_bs(cpu_bs),
+  .cpu_wdat(cpu_wdat), .cpu_rdat(cpu_rdat), .cpu_ack(cpu_ack), .cpu_hit(),
+  .clk_mem(clk), .init_done(init_done),
+  .req_valid(fr_valid), .req_wr(p0_wr), .req_addr(p0_addr), .req_wdata(p0_wdata),
+  .req_accept(fr_accept), .resp_valid(p0_ack), .resp_rdata(p0_rdata),
+  .dbg_bstate(), .dbg_cdc_ready(), .dbg_cdc_req(), .dbg_cdc_done(), .dbg_req_rd(), .dbg_req_be(),
+  .dbg_req_addr(), .dbg_req_wdata(), .dbg_req_tgl(), .dbg_resp_rdata(), .dbg_ack_tgl(),
+  .dbg_sdr_read_req(), .dbg_sdr_read_ack(), .dbg_sdr_dat_r(), .dbg_sdr_write_req(),
+  .dbg_sdr_write_ack(), .dbg_sdr_adr(), .dbg_sdr_dat_w(), .dbg_sdr_dqm_w()
+);
+// one longword unit; the window is DDR3 {F, offset}.  #1: like a registered master
+integer n_bad_cpu = 0;
+task cpu_unit(input we_, input [23:0] o, input [31:0] wv, output [31:0] rv);
+  integer c;
+  begin
+    @(posedge clk); #1 cpu_wadr = {4'hF, o[23:1]}; cpu_we = we_; cpu_bs = 4'b1111; cpu_wdat = wv;
+    @(posedge clk); #1 cpu_req = 1'b1;
+    c = 0;
+    @(posedge clk);
+    while (cpu_ack !== 1'b1 && c < 4000) begin @(posedge clk); c = c + 1; end
+    if (c >= 4000) begin n_bad_cpu = n_bad_cpu + 1; $display("FAIL CPU timeout at +%06h", o); end
+    rv = cpu_rdat;
+    #1 cpu_req = 1'b0; cpu_we = 1'b0;
+  end
+endtask
+task cpu_wr(input [23:0] o, input [31:0] v); reg [31:0] d; cpu_unit(1'b1, o, v, d); endtask
+task cpu_rd(input [23:0] o, output [31:0] v); cpu_unit(1'b0, o, 32'd0, v); endtask
+
+// ---------------------------------------------------------------- p1: the scan-out
+reg          lg_rst_n = 1'b0, lg_we = 1'b0, pre = 1'b0, line_end = 1'b0, rdreq = 1'b0, vs_rst_n = 1'b0;
+reg  [7:1]   lg_a = 7'd0;
+reg  [15:0]  lg_d = 16'd0;
+wire [25:1]  ln_addr;
+wire [11:0]  ln_words;
+wire         ln_next, f_we, fmt32;
+wire [15:0]  f_wd, vs_q;
+wire [10:0]  f_level;
+wire [23:0]  rgb32;
+wire         vid_low;
+reg          noscan = 1'b0;
+rtg_linegen lg (.clk(clk), .reg_rst_n(lg_rst_n), .reset_n(vs_rst_n), .we(lg_we), .a(lg_a), .d(lg_d),
+                .fmt32(fmt32), .ln_addr(ln_addr), .ln_words(ln_words), .ln_next(ln_next));
+rtg_fetch_ddr3 #(.BASE(4'hF)) fetch (.clk(clk), .reset_n(vs_rst_n), .enable(!noscan),
+                .ln_addr(ln_addr), .ln_words(ln_words), .ln_next(ln_next),
+                .vreq(p1_valid), .vaddr(p1_addr), .vaccept(p1_accept), .vvalid(p1_ack), .vdata(rdata),
+                .we(f_we), .wd(f_wd), .level(f_level), .low(vid_low));
+rtg_fifo fifo (.clk(clk), .reset_n(vs_rst_n), .we(f_we), .wd(f_wd), .level(f_level), .words(ln_words),
+               .line_end(line_end), .rdreq(rdreq), .pre(pre), .fmt32(fmt32), .q(vs_q), .rgb32(rgb32));
+task lg_write(input [7:0] o, input [15:0] v);
+  begin
+    @(posedge clk); lg_a <= o[7:1]; lg_d <= v; lg_we <= 1'b1;
+    @(posedge clk); lg_we <= 1'b0;
+  end
+endtask
+
+// ---------------------------------------------------------------- p2: the blitter
+reg          bl_we = 1'b0;
+reg  [4:1]   bl_a = 4'd0;
+reg  [15:0]  bl_d = 16'd0;
+wire         bl_busy, rd_req, rd_ack, rd_valid, wr_req, wr_ack, fence, fence_ok, wr_idle;
+wire [23:4]  rd_adr, wr_adr;
+wire [15:0]  rd_dat, wr_be;
+wire [127:0] wr_dat;
+rtg_blit blt (
+  .clk(clk), .reset_n(sys_rst_n), .reg_we(bl_we), .a(bl_a), .d(bl_d), .busy(bl_busy), .status(),
+  .rd_req(rd_req), .rd_adr(rd_adr), .rd_ack(rd_ack), .rd_valid(rd_valid), .rd_dat(rd_dat),
+  .wr_req(wr_req), .wr_adr(wr_adr), .wr_dat(wr_dat), .wr_be(wr_be), .wr_ack(wr_ack),
+  .fence(fence), .fence_ok(fence_ok), .wr_idle(wr_idle)
+);
+rtg_blit_ddr3 #(.BASE(4'hF)) bad (
+  .clk(clk),
+  .rd_req(rd_req), .rd_adr(rd_adr), .rd_ack(rd_ack), .rd_valid(rd_valid), .rd_dat(rd_dat),
+  .wr_req(wr_req), .wr_adr(wr_adr), .wr_dat(wr_dat), .wr_be(wr_be), .wr_ack(wr_ack),
+  .fence(fence), .fence_ok(fence_ok), .wr_idle(wr_idle), .cpu_wr_idle(cpu_wr_idle), .hold(vid_low),
+  .req_valid(p2_valid), .req_wr(p2_wr), .req_addr(p2_addr), .req_wdata(p2_wdata),
+  .req_accept(p2_accept), .resp_valid(p2_ack), .resp_rdata(rdata)
+);
+
+// ---------------------------------------------------------------- raster and scan-out check
+integer htot, act, cpw, vact, vtot, stride, words;
+reg     bpp32, measuring = 1'b0, done = 1'b0, active = 1'b0;
+integer x = 0, y = 0, wc = 0, frame = 0;
+integer n_under = 0, n_bad = 0, minlvl = 1024, n_words = 0;
+always @(posedge clk) if (lg_rst_n && !done) begin
+  rdreq <= 1'b0; pre <= 1'b0;
+  line_end <= y < vact && x == act + 1;
+  if (y < vact && x < act && !noscan) begin
+    wc <= wc + 1;
+    if (bpp32 && wc == cpw - 2) pre <= 1'b1;
+    if (wc == cpw - 1) begin wc <= 0; rdreq <= 1'b1; end
+  end else wc <= 0;
+  vs_rst_n <= !(y >= vact && y < vtot - 1);
+  if (x == htot - 1) begin
+    x <= 0;
+    if (y == vtot - 1) begin
+      y <= 0;
+      if (measuring) frame = frame + 1;
+      measuring <= 1'b1;               // frame 0 warms up
+      if (measuring) done <= 1'b1;     // one measured frame
+    end else y <= y + 1;
+  end else x <= x + 1;
+  active <= y < vact;
+end
+integer ry = 0, k = 0;
+reg        rd_d = 1'b0, chk_d = 1'b0;
+reg [23:0] exp_o;
+wire       rd_any = rdreq || (bpp32 && pre);
+always @(posedge clk) begin
+  rd_d <= rd_any;
+  if (!vs_rst_n) begin ry = 0; k = 0; chk_d <= 1'b0; end
+  else begin
+    if (rd_d && chk_d && measuring && vs_q !== pat(exp_o)) begin
+      n_bad = n_bad + 1;
+      if (n_bad <= 10) $display("FAIL word: line %0d +%06h = %04h, expect %04h", ry, exp_o, vs_q, pat(exp_o));
+    end
+    if (rd_any) begin
+      if (measuring && k < words && (f_level == 0 || f_level[10])) n_under = n_under + 1;
+      if (measuring && f_level < minlvl && !f_level[10]) minlvl = f_level;
+      exp_o <= ry * stride + 2 * k;
+      chk_d <= k < words;
+      if (measuring) n_words = n_words + 1;
+      k = k + 1;
+    end
+    if (line_end) begin ry = ry + 1; k = 0; end
+  end
+end
+
+// posted writes still in the controller's write queue are not in the model's
+// memory yet (a read through the controller would see them: RAW): wait for
+// them before the bench looks at the memory directly
+task drain;
+  begin
+    while (sch.wq_n != 0 || sch.wd_n != 0) @(posedge clk);
+    repeat (4) @(posedge clk);
+  end
+endtask
+
+// ---------------------------------------------------------------- blits
+task bl_reg(input [3:0] a, input [15:0] v);
+  begin
+    @(posedge clk); bl_a = a; bl_d = v; bl_we = 1'b1;
+    @(posedge clk); bl_we = 1'b0;
+    @(posedge clk);
+  end
+endtask
+integer n_blit_err = 0, n_blits = 0;
+reg [7:0] exp_mem [0:24'h3FFFFF];   // targets in +800000..+BFFFFF
+task blit_setup(input integer op, input [23:0] dst, input [23:0] src, input integer w, input integer h,
+                input integer dstr, input integer sstr, input [31:0] pt);
+  integer r, c;
+  reg [23:0] d0, s0;
+  reg up;
+  begin
+    for (r = 0; r < h; r = r + 1)
+      for (c = -16; c < w + 16; c = c + 1)
+        exp_mem[(dst + r * dstr + c) & 24'h3FFFFF] = bd_rb(dst + r * dstr + c);
+    for (r = 0; r < h; r = r + 1)
+      for (c = 0; c < w; c = c + 1)
+        if (op == 0) exp_mem[(dst + r * dstr + c) & 24'h3FFFFF] = pt >> (8 * (3 - ((dst + r * dstr + c) & 3)));
+        else exp_mem[(dst + r * dstr + c) & 24'h3FFFFF] = bd_rb(src + r * sstr + c) ^ (op == 5 ? 8'hFF : 8'h00);
+    up = op != 0 && dst > src;
+    d0 = up ? dst + (h - 1) * dstr : dst;
+    s0 = up ? src + (h - 1) * sstr : src;
+    bl_reg(4'h0, d0[23:16]); bl_reg(4'h1, d0[15:0]);
+    bl_reg(4'h2, s0[23:16]); bl_reg(4'h3, s0[15:0]);
+    bl_reg(4'h4, dstr);      bl_reg(4'h5, sstr);
+    bl_reg(4'h6, w);         bl_reg(4'h7, h);
+    bl_reg(4'h8, pt[31:16]); bl_reg(4'h9, pt[15:0]);
+  end
+endtask
+task blit_check(input integer op, input [23:0] dst, input [23:0] src, input integer w, input integer h,
+                input integer dstr, input integer sstr, input real mbs);
+  integer r, c, e0;
+  begin
+    e0 = n_blit_err;
+    for (r = 0; r < h; r = r + 1)
+      for (c = -16; c < w + 16; c = c + 1)
+        if (bd_rb(dst + r * dstr + c) !== exp_mem[(dst + r * dstr + c) & 24'h3FFFFF]) begin
+          n_blit_err = n_blit_err + 1;
+          if (n_blit_err <= 10)
+            $display("FAIL blit %0d row %0d byte %0d (+%06h) = %02h, expect %02h",
+                     n_blits, r, c, dst + r * dstr + c, bd_rb(dst + r * dstr + c), exp_mem[(dst + r * dstr + c) & 24'h3FFFFF]);
+        end
+    $display("RTG_DDR3 blit %0d: %0s dst +%06h src +%06h %0d x %0d bytes, strides %0d/%0d: %0.1f MB/s, %0d wrong",
+             n_blits, op == 0 ? "fill" : op == 5 ? "invert" : "copy", dst, src, w, h, dstr, sstr, mbs, n_blit_err - e0);
+    n_blits = n_blits + 1;
+  end
+endtask
+task blit(input integer op, input [23:0] dst, input [23:0] src, input integer w, input integer h,
+          input integer dstr, input integer sstr, input [31:0] pt, output real mbs);
+  integer t0;
+  reg up;
+  begin
+    blit_setup(op, dst, src, w, h, dstr, sstr, pt);
+    up = op != 0 && dst > src;
+    t0 = $time / T;
+    bl_reg(4'hA, op | (up ? 2 : 0));
+    while (bl_busy !== 1'b0) @(posedge clk);
+    mbs = (1.0 * w * h) / (($time / T - t0) * T * 1.0e-6);
+    drain;
+    blit_check(op, dst, src, w, h, dstr, sstr, mbs);
+  end
+endtask
+
+// ---------------------------------------------------------------- legs
+real    mb_fill = 0, mb_copy = 0, mb_cwr = 0, mb_crd = 0, mbs;
+integer n_coh = 0, i, j, t0;
+reg [31:0] v;
+task cpu_stream(input we_, input [23:0] o, input integer n, output real mb);
+  integer q, t;
+  reg [31:0] r;
+  begin
+    t = $time / T;
+    for (q = 0; q < n; q = q + 4) begin
+      if (we_) cpu_wr(o + q, {pat(o + q) ^ 16'hFFFF, pat(o + q + 2) ^ 16'hFFFF});
+      else begin
+        cpu_rd(o + q, r);
+        if (r !== {bd_rb(o + q), bd_rb(o + q + 1), bd_rb(o + q + 2), bd_rb(o + q + 3)}) begin
+          n_bad_cpu = n_bad_cpu + 1;
+          if (n_bad_cpu <= 10) $display("FAIL CPU read +%06h = %08h", o + q, r);
+        end
+      end
+    end
+    mb = n / (($time / T - t) * T * 1.0e-6);
+    // writes: every longword in memory
+    if (we_) begin
+      repeat (40) @(posedge clk);   // the combine buffer's idle flush
+      drain;
+      for (q = 0; q < n; q = q + 2)
+        if ({bd_rb(o + q), bd_rb(o + q + 1)} !== (pat(o + q) ^ 16'hFFFF)) begin
+          n_bad_cpu = n_bad_cpu + 1;
+          if (n_bad_cpu <= 10) $display("FAIL CPU write +%06h", o + q);
+        end
+    end
+  end
+endtask
+// C1: read, fill, read: the second read must see the fill
+task c1(input [23:0] o);
+  integer q;
+  reg [31:0] r;
+  begin
+    for (q = 0; q < 16; q = q + 4) cpu_rd(o + q, r);
+    blit(0, o, 0, 16, 1, 16, 0, 32'hC1C1C1C1 ^ o, mbs);
+    for (q = 0; q < 16; q = q + 4) begin
+      cpu_rd(o + q, r);
+      if (r !== (32'hC1C1C1C1 ^ o)) begin
+        n_coh = n_coh + 1;
+        if (n_coh <= 10) $display("FAIL C1 stale CPU read +%06h = %08h, expect %08h", o + q, r, 32'hC1C1C1C1 ^ o);
+      end
+    end
+  end
+endtask
+// C2: CPU write, then at once a copy from it, the CPU's write held off p0
+task c2(input [23:0] o);
+  integer q;
+  begin
+    blit_setup(1, o + 24'h10000, o, 16, 1, 16, 16, 0);
+    for (q = 0; q < 16; q = q + 1) exp_mem[(o + 24'h10000 + q) & 24'h3FFFFF] = 8'hA0 + q[7:0];
+    // the four stores combine into one line, which the controller then cannot
+    // take (p0 held): the copy's fence must wait for it
+    for (q = 0; q < 16; q = q + 4) cpu_wr(o + q, {8'hA0 + q[7:0], 8'hA1 + q[7:0], 8'hA2 + q[7:0], 8'hA3 + q[7:0]});
+    p0_hold = 1'b1;
+    bl_reg(4'hA, 16'h0001);
+    repeat (64) @(posedge clk);
+    p0_hold = 1'b0;
+    while (bl_busy !== 1'b0) @(posedge clk);
+    drain;
+    for (q = 0; q < 16; q = q + 1)
+      if (bd_rb(o + 24'h10000 + q) !== 8'hA0 + q[7:0]) begin
+        n_coh = n_coh + 1;
+        if (n_coh <= 10) $display("FAIL C2 copy +%06h byte %0d = %02h, expect %02h (fence)", o, q, bd_rb(o + 24'h10000 + q), 8'hA0 + q[7:0]);
+      end
+  end
+endtask
+
+// row-hit latency of p0 (the bench's DLAT against the island's 18 clocks)
+integer lat_t0 = 0, lat = -1;
+always @(posedge clk) begin
+  if (p0_valid && p0_accept && p0_wr == 16'd0 && lat < 0) lat_t0 = $time / T;
+  if (p0_ack && lat_t0 != 0 && lat < 0) lat = $time / T - lat_t0;
+end
+assign p0_valid = fr_valid && !p0_hold;
+
+reg stress = 1'b0;
+integer n_stress_fill = 0, n_stress_cpu = 0;
+initial begin
+  if (!$value$plusargs("htot=%d", htot)) htot = 1504 * 2;
+  if (!$value$plusargs("act=%d", act))   act = 1280 * 2;
+  if (!$value$plusargs("cpw=%d", cpw))   cpw = 2;
+  if (!$value$plusargs("vact=%d", vact)) vact = 720;
+  if (!$value$plusargs("vtot=%d", vtot)) vtot = 754;
+  y = vact;   // start in the blank: the scan-out starts from a frame reset
+  bpp32  = $test$plusargs("bpp32");
+  noscan = $test$plusargs("noscan");
+  words  = act / cpw * (bpp32 ? 2 : 1);
+  if (!$value$plusargs("stride=%d", stride)) stride = words * 2;
+  $display("RTG_DDR3 raster %0d/%0d clocks x %0d/%0d lines, %0d clocks a word%0s, %0d words a line, stride %0d, DLAT %0d%0s",
+           act, htot, vact, vtot, cpw, bpp32 ? " (32 bit: two a pixel)" : "", words, stride, `DLAT, noscan ? ", NO scan-out" : "");
+  repeat (10) @(posedge clk);
+  rst = 1'b0;
+  while (!init_done) @(posedge clk);
+  sys_rst_n = 1'b1;
+  while (!ddr_ready) @(posedge clk);
+  lg_rst_n = 1'b1;
+  // the driver's registers: start $1000000 (bit 24 is dropped), stride, words
+  lg_write(8'h00, 16'h0100);
+  lg_write(8'h02, 16'h0000);
+  lg_write(8'h06, bpp32 ? 16'h0004 : 16'h0000);
+  lg_write(8'h08, stride);
+  lg_write(8'h0A, words);
+  while (!measuring) @(posedge clk);
+  // CPU, then the blitter, each alone (scan-out on)
+  cpu_stream(1'b1, 24'h800000, 16384, mb_cwr);
+  $display("RTG_DDR3 CPU longword writes, 16 KB: %0.1f MB/s", mb_cwr);
+  cpu_stream(1'b0, 24'h840000, 16384, mb_crd);
+  $display("RTG_DDR3 CPU longword reads, 16 KB: %0.1f MB/s", mb_crd);
+  $display("RTG_DDR3 p0 read latency (first, idle-ish): %0d clocks", lat);
+  blit(0, 24'h900000, 0, 2560, 48, 2560, 0, 32'h1234ABCD, mb_fill);
+  blit(0, 24'h940003, 0, 77, 5, 2560, 0, 32'h5A5A5A5A, mbs);
+  blit(0, 24'h950006, 0, 202, 7, 1000, 0, 32'hF00FF00F, mbs);
+  blit(0, 24'h97100F, 0, 1, 1, 16, 0, 32'h77777777, mbs);
+  blit(1, 24'h980000, 24'h840000, 2560, 48, 2560, 2560, 0, mb_copy);
+  blit(1, 24'h9C0007, 24'h840003, 1203, 9, 2560, 2560, 0, mbs);
+  blit(1, 24'h900000, 24'h900000 + 2560, 2560, 20, 2560, 2560, 0, mbs);           // scroll up
+  blit(1, 24'h900000 + 3 * 2560 + 2, 24'h900000 + 2, 500, 20, 2560, 2560, 0, mbs); // scroll down
+  blit(1, 24'h908005, 24'h908000, 1500, 4, 2560, 2560, 0, mbs);                   // right by 5
+  blit(5, 24'h90A001, 24'h90A001, 300, 5, 2560, 2560, 0, mbs);                    // invert
+  for (i = 0; i < 4; i = i + 1) c1(24'hA00000 + i * 24'h1230);
+  for (i = 0; i < 4; i = i + 1) c2(24'hA80000 + i * 24'h340);
+  // to the end of the frame: fills and CPU writes at once
+  if (!$test$plusargs("nostress")) begin
+    stress = 1'b1;
+    fork
+      while (!done) begin blit(0, 24'hB00000, 0, 2560, 16, 2560, 0, 32'h0F1E2D3C + n_stress_fill, mbs); n_stress_fill = n_stress_fill + 1; end
+      while (!done) begin cpu_stream(1'b1, 24'hB80000, 4096, mbs); n_stress_cpu = n_stress_cpu + 1; end
+    join
+  end
+  while (!done) @(posedge clk);
+  $display("RTG_DDR3 stress: %0d fills of 2560 x 16, %0d CPU runs of 4 KB, to the end of the frame", n_stress_fill, n_stress_cpu);
+  $display("RTG_DDR3 scan-out: %0d words, %0d underruns, FIFO lowest %0d, %0d wrong words", n_words, n_under, minlvl, n_bad);
+  $display("RTG_DDR3 SUMMARY fill %0.1f MB/s, copy %0.1f MB/s, CPU write %0.1f MB/s, CPU read %0.1f MB/s, blit errors %0d, CPU errors %0d, coherency errors %0d",
+           mb_fill, mb_copy, mb_cwr, mb_crd, n_blit_err, n_bad_cpu, n_coh);
+  if (n_under == 0 && n_bad == 0 && n_blit_err == 0 && n_bad_cpu == 0 && n_coh == 0 && (noscan || n_words > 0))
+    $display("RTG_DDR3 TB: PASS");
+  else
+    $display("RTG_DDR3 TB: FAIL");
+  $finish;
+end
+initial begin #(64'd400_000_000_000); $display("RTG_DDR3 TB: FAIL timeout"); $finish; end
+endmodule

@@ -1040,6 +1040,8 @@ ddr3_fastram #(.SYNC(ISL_CLK114)) u_fast (
     .cacheline_clr  (cacheline_clr    ),
     .cpu_cache_ctrl (tg68_CACR_out    ),
     .ddr_ready      (ddr_ready        ),
+    .wr_idle        (                 ),
+    .rtg_wr         (1'b0             ),
     .cpu_req        (ddr_req          ),
     .cpu_we         (ddr_we           ),
     .cpu_ir         (ddr_ir           ),

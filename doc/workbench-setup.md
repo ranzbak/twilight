@@ -85,47 +85,26 @@ Copy ENVARC:MMU-Configuration ENV:
 If `ENVARC:MMU-Configuration` already exists, add the line with an editor
 instead: the `Echo` above replaces the file. Then reboot.
 
-**Keep the RTG screen memory write-through.** The RTG display reads its
-picture straight from the Zorro II fast RAM (`$200000`-`$9FFFFF`), where the
-driver allocates it. The core has a copyback data cache (since October 2026,
-in the default build); in copyback it would hold the pixels the CPU draws in
-the cache, and the screen would show old ones.
-Mark the Zorro II board write-through by adding this line to
-`ENVARC:MMU-Configuration` with an editor:
+**Where the screen lives.** The RTG screen memory is 16 MB of the DDR3
+(since December 2026, `RTG_DDR3` in the openaars build). The core offers it
+as an RTG card: ShowConfig lists product `$12` (manufacturer `$139c`) at
+`$40000000`, 16 MB, which AmigaOS doesn't count as fast RAM. `minimig.card`
+finds the card and takes all 16 MB for the screens (tool type
+`VIDEOMEMORY=<MB>` on the `Minimig` monitor icon caps it). The DDR3 has its
+own controller, so drawing doesn't wait for the chipset, and the display's
+reads don't stop the CPU or the RTG blitter. The core keeps the card's
+memory write-through by itself, so no `SetCacheMode` line is needed for it.
 
-```
-SetCacheMode 0x00200000 0x00800000 Valid WriteThrough
-```
+The card is offered with FAST at Maximum, or with Boards at "DDR3 only".
+With less, there's no card, and the driver reports no board (the display
+can't read Zorro II RAM in this build). (From the RTL and simulation; not
+yet tried on the board.)
 
-Then copy the file to `ENV:` and reboot, as above. Programs mostly run from
-the DDR3 board (see [DDR3First](#let-programs-use-the-ddr3-board-first)), so
-this costs little. (The line's syntax follows MMULib's `MMU-Configuration`;
-not yet tried on the board.)
-
-**Faster: put the RTG screen on the SDRAM Zorro III board.** The Zorro II
-fast RAM is one SDRAM bank: while a large screen shows, the display's reads
-keep the CPU out of that bank for most of each frame, which slows drawing
-and everything else in that RAM. The 16 MB SDRAM Zorro III board at
-`$40000000` has two banks of its own, and the core spreads its memory over
-both, so the CPU can write one bank while the display reads the other
-(HiColor 1280x720 is the mode that gains most). To use it:
-
-1. On the OSD's System page set **SDRAM Z3 board** to **RTG**, keep FAST at
-   Maximum (or Boards at "DDR3 only"), save and reset.
-1. ShowConfig now lists the board as product `$12` (manufacturer `$139c`)
-   at `$40000000`, 16 MB, and AmigaOS no longer counts it as fast RAM:
-   16 MB less free memory.
-1. `minimig.card` finds the board itself and takes all 16 MB for the
-   screens. To use less, add a tool type `VIDEOMEMORY=<MB>` to the
-   `Minimig` monitor icon (`VIDEOMEMORY=8`); with the Zorro II fallback the
-   rest goes back to the free memory.
-
-The core keeps this board write-through by itself in RTG mode (the data
-cache treats copyback there as write-through), so no `SetCacheMode` line
-is needed for it. The Zorro II line above is then only needed when the
-board is in Fast RAM mode. With "DDR3 only" the board stays offered in RTG
-mode; only the Zorro II board is left out. (From the RTL and simulation;
-not yet tried on the board.)
+Images built with `RTG_DDR3 = 0` keep the older arrangement: the RTG screen
+in Zorro II fast RAM (mark `$200000`-`$9FFFFF` write-through with
+`SetCacheMode 0x00200000 0x00800000 Valid WriteThrough` in
+`ENVARC:MMU-Configuration`), or on the SDRAM Zorro III board with the OSD's
+**SDRAM Z3 board** set to **RTG**.
 
 **Screen modes.** The HDMI output limits which modes give a stable picture.
 The quickest start is the settings file
@@ -213,13 +192,10 @@ monitor icon (`DEVS:Monitors/Minimig`) and reboot.
 
 **Things to know:**
 
-- The frame buffer has to be in Zorro II fast RAM. The driver asks for 4 MB
-  of it and, when there isn't enough, silently takes Zorro III memory, which
-  the display can't reach. So keep FAST at Maximum (8 MB Zorro II) and Boards
-  at "all". (From the lab notes; unverified in isolation.) With the SDRAM Z3
-  board in RTG mode this does not apply: the driver uses that board. The
-  driver now refuses memory the display can't read, so Picasso96 reports no
-  board instead of showing a wrong picture.
+- Keep FAST at Maximum (or Boards at "DDR3 only"): only then is the RTG
+  card offered. The driver refuses memory the display can't read, so
+  without the card Picasso96 reports no board instead of showing a wrong
+  picture.
 - **Judge RTG only after a cold start.** Right after a bitstream is loaded
   over JTAG, the memory still holds the previous session and the result is
   unreliable: the same bitstream has both failed and worked, depending on
@@ -261,16 +237,19 @@ The OSD's Memory page sets it. **FAST**:
 | ---------- | ----------------------------------------------------------------------------------------------- |
 | none       | none                                                                                            |
 | 2 MB, 4 MB | a Zorro II board of that size                                                                   |
-| Maximum    | 8 MB Zorro II, 16 MB Zorro III on the SDRAM, 256 MB Zorro III on the DDR3, and the Toccata card |
+| Maximum    | 8 MB Zorro II, the RTG card, 128 MB Zorro III on the DDR3, 16 MB Zorro III on the SDRAM (last), and the Toccata card |
 
 **Boards: DDR3 only** leaves out the Zorro II board and the SDRAM Zorro III
 board, so all fast RAM is on the DDR3. It's there to measure the DDR3 memory
-on its own. It also removes the Zorro II memory RTG needs, unless **SDRAM Z3
-board** is set to RTG: then that board stays, as RTG video memory (section 3).
+on its own. The RTG card stays (section 3).
 
-**SDRAM Z3 board** (System page): **Fast RAM** (the default, and what older
-saved configurations load as) or **RTG**, which turns the 16 MB board into
-RTG video memory, not in AmigaOS's free memory. Takes effect at reset.
+The SDRAM Zorro III board comes after the DDR3 board, so AmigaOS hands out
+the faster DDR3 memory first.
+
+**SDRAM Z3 board** (System page) has no effect in this build: the RTG card
+is always on the DDR3, and the SDRAM board is always fast RAM. (In images
+built with `RTG_DDR3 = 0`: **Fast RAM**, the default, or **RTG**, which
+turns the 16 MB board into RTG video memory. Takes effect at reset.)
 
 The Zorro III boards and the Toccata card are offered only when the saved
 configuration's CPU field says 68020, which the 68040 build's OSD can't set.
@@ -300,7 +279,7 @@ priority. It keeps every board configured, which RTG needs.
    It prints nothing. It returns WARN (5) when there's no DDR3 board, for
    example with FAST below Maximum, and the Startup-Sequence carries on.
 
-1. Reboot. SysInfo's memory list should show the 256 MB DDR3 board at
+1. Reboot. SysInfo's memory list should show the 128 MB DDR3 board at
    priority 10, above the other fast RAM, and SPEED should come out near
    0.88x.
 
@@ -308,12 +287,7 @@ Things to know:
 
 - It only affects memory allocated after it runs, so keep it early in the
   Startup-Sequence.
-- RTG is not affected when its screen is on the SDRAM Z3 board in RTG mode.
-  Otherwise it is not affected when FAST is at Maximum: the RTG driver asks for Zorro
-  II memory first (`MEMF_24BITDMA`), and the DDR3 board isn't that. If the
-  Zorro II board is too small, the driver falls back to any fast RAM, and
-  that would now be the DDR3 board, which the display can't read. So keep
-  FAST at Maximum (see section 3).
+- RTG is not affected: its screen is on the RTG card, not in fast RAM.
 - The board is found by its autoconfig IDs: manufacturer $1399, product $11,
   serial 3.
 
@@ -335,7 +309,6 @@ Things to know:
 - [ ] MMULib's `68040.library` and `mmu.library` in `LIBS:`, SetPatch first in the Startup-Sequence
 - [ ] Picasso96 installed, `minimig.card` in `LIBS:Picasso96/`, monitor file `Minimig` with `BOARDTYPE=minimig`
 - [ ] `ENVARC:MMU-Configuration` has the `SetCacheMode 0x00b80000 ...` line
-- [ ] SDRAM Z3 board = RTG (System page), or else (copyback cores) `ENVARC:MMU-Configuration` has the `SetCacheMode 0x00200000 0x00800000 Valid WriteThrough` line
-- [ ] FAST = Maximum, Boards = all (or DDR3 only with SDRAM Z3 board = RTG)
+- [ ] FAST = Maximum, Boards = all (or DDR3 only): ShowConfig lists the RTG card ($139c/$12 at $40000000)
 - [ ] `C:DDR3First` right after SetPatch in the Startup-Sequence
 - [ ] RTG judged after a cold start

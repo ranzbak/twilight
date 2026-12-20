@@ -86,7 +86,8 @@ module autoconfig_tb;
 
   logic        sel_r = 1'b0;      // bus select, steered to one of the two DUTs
   // 0 -> Z3RAM3=0, 1 -> Z3RAM3=1 (leftover SDRAM board), 2 -> Z3RAM3=1 with
-  // Z3RAM3_DDR3=1 (that board is the 16 MB DDR3 fast RAM board instead).
+  // Z3RAM3_DDR3=1 (that board is the 16 MB DDR3 fast RAM board instead),
+  // 3 -> RTG_DDR3 (RTG card on the DDR3, 128 MB DDR3 board, SDRAM board last).
   logic  [1:0] dsel  = 2'd0;
 
   always #5 clk = ~clk;
@@ -98,14 +99,15 @@ module autoconfig_tb;
   end
 
   // ------------------------------------------------------------------- DUTs
-  wire [15:0] dout0, dout1, dout2;
-  wire  [4:0] bcfg0, bcfg1, bcfg2, bshut0, bshut1, bshut2;
-  wire  [7:0] tocc0, tocc1, tocc2;
-  wire  [7:0] z3b0, z3b1, z3b2;
-  wire        done0, done1, done2;
+  wire [15:0] dout0, dout1, dout2, dout3;
+  wire  [4:0] bcfg0, bcfg1, bcfg2, bshut0, bshut1, bshut2, bcfg3, bshut3;
+  wire  [7:0] tocc0, tocc1, tocc2, tocc3;
+  wire  [7:0] z3b0, z3b1, z3b2, z3b3, z3b2_3;
+  wire        done0, done1, done2, done3;
   wire        sel0 = sel_r & (dsel == 2'd0);
   wire        sel1 = sel_r & (dsel == 2'd1);
   wire        sel2 = sel_r & (dsel == 2'd2);
+  wire        sel3 = sel_r & (dsel == 2'd3);
 
   minimig_autoconfig #(.TOCCATA_SND(1'b1), .Z3RAM3(1'b0)) dut_z3ram3_0 (
     .clk(clk), .clk7_en(clk7_en), .reset(reset),
@@ -136,16 +138,28 @@ module autoconfig_tb;
     .board_configured(bcfg2), .board_shutup(bshut2),
     .toccata_base_addr(tocc2), .z3ram3_base(z3b2), .autoconfig_done(done2));
 
-  wire [15:0] dout  = (dsel == 2'd2) ? dout2  : dsel ? dout1  : dout0;
-  wire  [4:0] bcfg  = (dsel == 2'd2) ? bcfg2  : dsel ? bcfg1  : bcfg0;
-  wire  [4:0] bshut = (dsel == 2'd2) ? bshut2 : dsel ? bshut1 : bshut0;
+  // The openaars image with RTG_DDR3 (findings/rtg-review/rtg-ddr3.md): the
+  // RTG card, then the 128 MB DDR3 board, then the SDRAM board as fast RAM.
+  minimig_autoconfig #(.TOCCATA_SND(1'b1), .Z3RAM3(1'b1), .Z3RAM3_DDR3(1'b1), .Z3RAM3_DDR3_LOG2(27), .RTG_DDR3(1'b1)) dut_rtg_ddr3 (
+    .clk(clk), .clk7_en(clk7_en), .reset(reset),
+    .address_in(address), .data_out(dout3), .data_in(data_in),
+    .rd(rd), .hwr(hwr), .lwr(lwr), .sel(sel3),
+    .slowram_config(slowram_config), .fastram_config(fastram_config),
+    .m68020(m68020), .ram_64meg(ram_64meg), .ddr3_only(ddr3_only), .z3ram_rtg(z3ram_rtg),
+    .board_configured(bcfg3), .board_shutup(bshut3),
+    .toccata_base_addr(tocc3), .z3ram3_base(z3b3), .z3ram2_base(z3b2_3), .autoconfig_done(done3));
+
+  wire [15:0] dout  = (dsel == 2'd3) ? dout3  : (dsel == 2'd2) ? dout2  : dsel ? dout1  : dout0;
+  wire  [4:0] bcfg  = (dsel == 2'd3) ? bcfg3  : (dsel == 2'd2) ? bcfg2  : dsel ? bcfg1  : bcfg0;
+  wire  [4:0] bshut = (dsel == 2'd3) ? bshut3 : (dsel == 2'd2) ? bshut2 : dsel ? bshut1 : bshut0;
   // Read the Toccata base out of the DUT array directly: Icarus does not
   // re-evaluate the continuous assign "toccata_base_addr = board_base_addr[4]"
   // when the array is written through the variable-index reset loop, so the
   // port itself stays X in simulation even though the register is cleared.
   function automatic [7:0] tocc_base();
     begin
-      tocc_base = (dsel == 2'd2) ? dut_z3ram3_ddr3.board_base_addr[4]
+      tocc_base = (dsel == 2'd3) ? dut_rtg_ddr3.board_base_addr[4]
+                : (dsel == 2'd2) ? dut_z3ram3_ddr3.board_base_addr[4]
                 : dsel           ? dut_z3ram3_1.board_base_addr[4]
                                  : dut_z3ram3_0.board_base_addr[4];
     end
@@ -155,12 +169,13 @@ module autoconfig_tb;
   // assigned, and is what TG68K.vhd decodes that board against.
   function automatic [7:0] z3ram3_base_val();
     begin
-      z3ram3_base_val = (dsel == 2'd2) ? dut_z3ram3_ddr3.board_base_addr[3]
+      z3ram3_base_val = (dsel == 2'd3) ? dut_rtg_ddr3.board_base_addr[3]
+                      : (dsel == 2'd2) ? dut_z3ram3_ddr3.board_base_addr[3]
                       : dsel           ? dut_z3ram3_1.board_base_addr[3]
                                        : dut_z3ram3_0.board_base_addr[3];
     end
   endfunction
-  wire        done  = (dsel == 2'd2) ? done2 : dsel ? done1  : done0;
+  wire        done  = (dsel == 2'd3) ? done3 : (dsel == 2'd2) ? done2 : dsel ? done1  : done0;
 
   // ------------------------------------------------------------- bus helpers
   task automatic wait_clk7();
@@ -342,6 +357,10 @@ module autoconfig_tb;
   string  notes;
   string  s_order, s_boards, s_ml;
 
+  bit    sd_seen;
+  longint unsigned sd_base, sd_size;
+  integer sd_idx, z3ram3_idx;
+
   task automatic config_chain();
     logic [7:0] er_type, er_prod, er_flags, er_man_hi, er_man_lo;
     logic [7:0] s0, s1, s2, s3;
@@ -365,6 +384,7 @@ module autoconfig_tb;
       z3ram3_seen = 1'b0; z3ram3_alloc_base = 0;
       z3ram3_alloc_size = 0; z3ram3_alloc_lsize = 0;
       rtg_seen = 1'b0; rtg_memlist = 1'b0; rtg_base = 0; rtg_size = 0;
+      sd_seen = 1'b0; sd_base = 0; sd_size = 0; sd_idx = -1; z3ram3_idx = -1;
 
       for (idx = 0; idx < 8; idx = idx + 1) begin
         ac_reg('h00, er_type);
@@ -437,6 +457,10 @@ module autoconfig_tb;
           if (er_type[7:6] == 2'b10 && manuf == 16'h139C && er_prod == 8'h12) begin
             rtg_seen = 1'b1; rtg_memlist = memlist; rtg_base = base; rtg_size = psize;
           end
+          if (er_type[7:6] == 2'b10 && memlist && manuf == 16'h139C && er_prod == 8'h10) begin
+            sd_seen = 1'b1; sd_base = base; sd_size = psize; sd_idx = nboards;
+          end
+          if (er_type[7:6] == 2'b10 && memlist && serial == 32'd3) z3ram3_idx = nboards;
           if (er_type[7:6] == 2'b10 && memlist && serial == 32'd3) begin
             z3ram3_alloc_base  = base;
             z3ram3_alloc_size  = psize;   // what the board occupies
@@ -625,7 +649,7 @@ module autoconfig_tb;
   // ---------------------------------------------------------------- the sweep
   integer f, mm, sr, z3, pol, dv, r64;
   integer z3b_checked = 0, z3b_bad = 0;
-  integer rt, d3o, rtg_checked, rtg_bad;
+  integer rt, d3o, rtg_checked, rtg_bad, rd3_checked, rd3_bad;
   longint unsigned exp_size, exp_lsize;
   string  s_verdict, s_third;
 
@@ -854,6 +878,54 @@ module autoconfig_tb;
     z3ram_rtg = 1'b0; ddr3_only = 1'b0;
     $display("");
     $display(" %0d configurations checked, %0d bad.", rtg_checked, rtg_bad);
+
+    // ---- RTG_DDR3 (the openaars image): RTG card at $40000000 (minimig.v
+    // forces z3ram_rtg), the 128 MB DDR3 board, then the SDRAM board as 16 MB
+    // fast RAM LAST, its base latched as z3ram2_base (TG68K.vhd decodes it
+    // there; with the 8 MB Zorro II board 152 MB of fast RAM).  ddr3_only: no
+    // SDRAM board (and no Zorro II board).
+    $display("");
+    $display("=== RTG_DDR3: RTG card, DDR3 board, SDRAM board last ===");
+    $display(" ddr3only wrorder | boards as the OS sees them");
+    $display(" -------- ------- | -------------------------------------------------------");
+    rd3_checked = 0; rd3_bad = 0;
+    for (d3o = 0; d3o <= 1; d3o = d3o + 1)
+      for (pol = 0; pol <= 1; pol = pol + 1) begin
+        dsel = 2'd3; fastram_config = 2'b11; slowram_config = 2'b00;
+        m68020 = 1'b1; ram_64meg = 1'b0; WRPOL = pol; SHUTUP_IDX = -1;
+        z3ram_rtg = 1'b1; ddr3_only = d3o[0];
+        do_reset();
+        if (pol) s_order = " 48,44 "; else s_order = " 44,48 ";
+        config_chain();
+        s_verdict = "OK";
+        if (!rtg_seen || rtg_memlist || rtg_size != 64'h1000000 || rtg_base != 64'h40000000)
+          s_verdict = "FAIL: the RTG card is not the 16 MB I/O board at $40000000";
+        else if (!z3ram3_seen || z3ram3_alloc_size != 64'h8000000)
+          s_verdict = "FAIL: no 128 MB DDR3 board";
+        else if (z3ram3_alloc_base[31:24] !== z3ram3_base_val())
+          s_verdict = "FAIL: DDR3 board base not latched";
+        else if (d3o) begin
+          if (sd_seen)                        s_verdict = "FAIL: SDRAM board offered with DDR3 only";
+          else if (fast_linked != 64'h8000000) s_verdict = $sformatf("FAIL: links %s", hsize(fast_linked));
+        end else begin
+          if (!sd_seen)                       s_verdict = "FAIL: no SDRAM board";
+          else if (sd_size != 64'h1000000)    s_verdict = $sformatf("FAIL: SDRAM board %s", hsize(sd_size));
+          else if (sd_idx < z3ram3_idx)       s_verdict = "FAIL: SDRAM board before the DDR3 board";
+          else if (sd_base[31:24] !== dut_rtg_ddr3.board_base_addr[2])
+                                              s_verdict = $sformatf("FAIL: SDRAM board at $%08x, latched $%02x", sd_base[31:0], dut_rtg_ddr3.board_base_addr[2]);
+          else if (bcfg[2] !== 1'b1)          s_verdict = "FAIL: board_configured[2] clear";
+          else if (fast_linked != 64'h9800000) s_verdict = $sformatf("FAIL: links %s", hsize(fast_linked));
+        end
+        if (done !== 1'b1) s_verdict = "FAIL: chain not done";
+        rd3_checked = rd3_checked + 1;
+        if (s_verdict != "OK") rd3_bad = rd3_bad + 1;
+        $display("    %0d     %s |%s", d3o, s_order, summary);
+        $display("                  |   linked-fast=%s configured=%05b z3ram2_base=$%02x  %s",
+                 hsize(fast_linked), bcfg, dut_rtg_ddr3.board_base_addr[2], s_verdict);
+      end
+    z3ram_rtg = 1'b0; ddr3_only = 1'b0;
+    $display("");
+    $display(" %0d configurations checked, %0d bad.", rd3_checked, rd3_bad);
 
     $finish;
   end

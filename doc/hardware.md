@@ -10,7 +10,7 @@ but that haven't been tried on the board are marked (unverified).
 | Part                               | Where             | Used for                                                                                                 |
 | ---------------------------------- | ----------------- | -------------------------------------------------------------------------------------------------------- |
 | Xilinx XC7A100T (xc7a100tfgg676-2) | QMTech core board | everything below                                                                                         |
-| DDR3, 256 MB (MT41K128M16)         | QMTech core board | one Zorro III fast RAM board, all 256 MB                                                                 |
+| DDR3, 256 MB (MT41K128M16)         | QMTech core board | a 128 MB Zorro III fast RAM board and the 16 MB RTG card (`RTG_DDR3`)                                    |
 | 16-bit SDRAM, 32 MB                | OpenAARS IO board | chip, slow, Kickstart and most fast RAM (the simulation uses the AS4C16M16SA model)                      |
 | ADV7511                            | IO board          | HDMI transmitter, set up over I2C by the OSD firmware                                                    |
 | MAX9850                            | IO board          | headphone output, fed over I2S                                                                           |
@@ -79,24 +79,29 @@ both). It can't be switched to another CPU.
 | `$E90000` (assigned by AmigaOS)                        | 64 KB        | Toccata sound card, Zorro II                        |
 | `$EC0000-$EFFFFF`                                      |              | audio buffer of the extra audio channel             |
 | `$F80000-$FFFFFF`                                      | 512 KB       | Kickstart                                           |
-| `$40000000-$40FFFFFF`                                  | 16 MB        | Zorro III board 1, on the SDRAM                     |
-| assigned by AmigaOS (`$50000000` with board 1 present) | 256 MB       | Zorro III board 3, on the DDR3                      |
+| `$40000000-$40FFFFFF`                                  | 16 MB        | Zorro III board 1, the RTG card, on the DDR3        |
+| assigned by AmigaOS (e.g. `$48000000`)                 | 128 MB       | Zorro III board 3, fast RAM on the DDR3             |
+| assigned by AmigaOS (after board 3)                    | 16 MB        | Zorro III board 2, fast RAM on the SDRAM            |
 
 The Zorro boards are autoconfig boards. The OS assigns their addresses, and
-the core decodes the DDR3 board and the Toccata card at whatever address the
-OS gave them. A Zorro III board starts on a multiple of its own size, so the
-256 MB DDR3 board sits on a 256 MB boundary. Its size is `Z3RAM3_SIZE_LOG2`
-in `rtl/soc/minimig_openaars_top.v` (28 = 256 MB); the autoconfig ROM
-announces the same size. Zorro III board 2 (a second 32 MB) exists only on
-64 MB platforms, not on this board.
+the core decodes the DDR3 board, the SDRAM board and the Toccata card at
+whatever address the OS gave them. A Zorro III board starts on a multiple of
+its own size, so the 128 MB DDR3 board sits on a 128 MB boundary. Its size is
+`Z3RAM3_SIZE_LOG2` in `rtl/soc/minimig_openaars_top.v` (27 = 128 MB with
+`RTG_DDR3`, 28 = 256 MB without); the autoconfig ROM announces the same size.
+With `RTG_DDR3` (the default) the RTG card is DDR3 `$F000000-$FFFFFFF`, and
+the 16 MB SDRAM Zorro III board is fast RAM, configured after the DDR3 board
+so AmigaOS allocates from it last (findings/rtg-review/rtg-ddr3.md). Without
+`RTG_DDR3` board 1 is that SDRAM board at `$40000000`, and board 2 (a second
+32 MB) exists only on 64 MB platforms.
 
 Which boards are offered (OSD Memory page):
 
 | FAST        | Boards: all                                           | Boards: DDR3 only   |
 | ----------- | ----------------------------------------------------- | ------------------- |
-| none        | none                                                  | DDR3 board, Toccata |
-| 2 MB / 4 MB | Zorro II 2/4 MB                                       | DDR3 board, Toccata |
-| Maximum     | Zorro II 8 MB, Zorro III board 1, DDR3 board, Toccata | DDR3 board, Toccata |
+| none        | none                                                  | RTG card, DDR3 board, Toccata |
+| 2 MB / 4 MB | Zorro II 2/4 MB                                       | RTG card, DDR3 board, Toccata |
+| Maximum     | Zorro II 8 MB, RTG card, DDR3 board, SDRAM board, Toccata | RTG card, DDR3 board, Toccata |
 
 The Zorro III boards and the Toccata card in the "Maximum, all" cell need the
 saved configuration's CPU field to say 68020 (`cpu_config[1]`, the

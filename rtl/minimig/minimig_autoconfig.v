@@ -17,7 +17,14 @@ module minimig_autoconfig #(
 	// rather than guess -- guessing is what broke this board before
 	// (findings/ddr3/z3ram3-on-ddr3-plan.md, supersedes design.md D8).
 	parameter Z3RAM3_DDR3 = 1'b0,
-	parameter Z3RAM3_DDR3_LOG2 = 24  // the DDR3 board's size (Autoconfig_ROM)
+	parameter Z3RAM3_DDR3_LOG2 = 24, // the DDR3 board's size (Autoconfig_ROM)
+	// The RTG video memory is on the DDR3 (findings/rtg-review/rtg-ddr3.md):
+	// the first ZIII board is always the RTG card (z3ram_rtg must be 1), and
+	// the SDRAM Zorro III board is offered as plain fast RAM LAST, after the
+	// DDR3 board (the OS allocates from boards in the order they were
+	// configured), in board 2's place (board 2 itself is for 64 MB SDRAM
+	// platforms, ram_64meg must be 0).  Its base is latched as z3ram2_base.
+	parameter RTG_DDR3 = 1'b0
 ) (
 	input clk,
 	input clk7_en,
@@ -54,6 +61,7 @@ module minimig_autoconfig #(
 	// once board_configured[3] is set.  TG68K.vhd decodes that board against
 	// this instead of assuming an address.
 	output wire [7:0] z3ram3_base,
+	output wire [7:0] z3ram2_base,   // A31-A24 of board 2 (RTG_DDR3: the SDRAM board)
 	output reg autoconfig_done
 );
 
@@ -61,6 +69,7 @@ module minimig_autoconfig #(
 reg [7:0] board_base_addr [0:4];
 assign toccata_base_addr = board_base_addr[4];
 assign z3ram3_base       = board_base_addr[3];
+assign z3ram2_base       = board_base_addr[2];
 
 reg [2:0] acdevice;
 // A Zorro III PIC that configures in the Zorro II configuration block is given
@@ -88,10 +97,12 @@ function [2:0] ac_next;
 	begin
 		case(dev)
 			3'b000  : ac_next = (&fastram_config & m68020) ? 3'b001 : 3'b111; // ZII RAM -> ZIII RAM
-			3'b001  : ac_next = ddr3_only ? (Z3RAM3 ? 3'b011 : ac_after_z3ram3)
+			// RTG_DDR3: RTG card -> DDR3 board -> SDRAM board (not with ddr3_only)
+			3'b001  : ac_next = RTG_DDR3 ? (Z3RAM3 ? 3'b011 : ddr3_only ? ac_after_z3ram3 : 3'b010)
+			                  : ddr3_only ? (Z3RAM3 ? 3'b011 : ac_after_z3ram3)
 			                              : (ram_64meg ? 3'b010 : (Z3RAM3 ? 3'b011 : ac_after_z3ram3));
-			3'b010  : ac_next = Z3RAM3 ? 3'b011 : ac_after_z3ram3;
-			3'b011  : ac_next = ac_after_z3ram3;
+			3'b010  : ac_next = (Z3RAM3 && !RTG_DDR3) ? 3'b011 : ac_after_z3ram3;
+			3'b011  : ac_next = (RTG_DDR3 && !ddr3_only) ? 3'b010 : ac_after_z3ram3;
 			3'b100  : ac_next = 3'b111; // ETH
 			3'b101  : ac_next = 3'b111; // Toccata
 			default : ac_next = 3'b111; // unused / NULL: stay on the terminator
@@ -107,7 +118,10 @@ reg rom_we;
 assign roma_rd[5:0] = address_in[6:1];
 // (the RTG variant of the first ZIII board is a ROM entry of its own, at the
 // unused device index 110)
-assign roma_rd[8:6] = (acdevice == 3'b001 && z3ram_rtg) ? 3'b110 : acdevice;
+// RTG_DDR3: board 2 is the SDRAM board, offered with the first ZIII board's
+// fast RAM entry
+assign roma_rd[8:6] = (acdevice == 3'b001 && z3ram_rtg) ? 3'b110 :
+                      (acdevice == 3'b010 && RTG_DDR3)  ? 3'b001 : acdevice;
 assign data_out = sel ? {rom_q,12'hfff} : 16'h0000;
 
 Autoconfig_ROM #(
@@ -220,9 +234,10 @@ begin
 								acdevice<=ac_next(acdevice);
 //                              acdevice<=3'b011; // Ethernet after ZIII RAM
 							end
-							3'b010 : begin // ZIII RAM 2 - 2nd 32 meg on 64 meg platforms
+							3'b010 : begin // ZIII RAM 2 - 2nd 32 meg on 64 meg platforms (RTG_DDR3: the SDRAM board)
 								board_configured[2] <= 1'b1;
 								z3_base_wr <= 1'b1;
+								board_base_addr[2] <= data_in[15:8];
 								acdevice<=ac_next(acdevice);
 							end
 							3'b011 : begin // ZIII RAM 3 - leftover SDRAM, or the DDR3 board.

@@ -41,6 +41,13 @@ module minimig_virtual_top #(
     // 256 MB (the DDR3 path's width).  The autoconfig ROM advertises the same
     // size (passed down as Z3RAM3_DDR3_LOG2).
     parameter z3ram3_size_log2 = 24,
+    // 1: the RTG video memory is the 16 MB DDR3 window at $F000000
+    // (findings/rtg-review/rtg-ddr3.md): the RTG card (board 1, $40000000)
+    // goes to the DDR3, the scan-out and the blitter use the island's vid_*
+    // and rtg_* ports, and the SDRAM Zorro III board is fast RAM, configured
+    // last.  Needs haveddr3 and z3ram3_size_log2 <= 27.  0: RTG on the SDRAM
+    // Zorro III board or Zorro II RAM, as before.
+    parameter RTG_DDR3 = 0,
     parameter ap040_has_mmu = 1,
     parameter ap040_has_fpu = 1,
     parameter ap040_enable_cache = 1,
@@ -226,7 +233,20 @@ module minimig_virtual_top #(
     output wire [128-1:0] DDR3_REQ_WDATA,
     input wire            DDR3_REQ_ACCEPT,
     input wire            DDR3_RESP_VALID,
-    input wire [128-1:0]  DDR3_RESP_RDATA
+    input wire [128-1:0]  DDR3_RESP_RDATA,
+    // RTG_DDR3: the island's RTG ports (ddr3_top vid_* / rtg_*, clk_ddr =
+    // CLK_114 phase-locked); rtg_resp_rdata carries both ports' read data
+    output wire           DDR3_VID_REQ_VALID,
+    output wire [ 32-1:0] DDR3_VID_REQ_ADDR,
+    input wire            DDR3_VID_REQ_ACCEPT,
+    input wire            DDR3_VID_RESP_VALID,
+    output wire           DDR3_RTG_REQ_VALID,
+    output wire [ 16-1:0] DDR3_RTG_REQ_WR,
+    output wire [ 32-1:0] DDR3_RTG_REQ_ADDR,
+    output wire [128-1:0] DDR3_RTG_REQ_WDATA,
+    input wire            DDR3_RTG_REQ_ACCEPT,
+    input wire            DDR3_RTG_RESP_VALID,
+    input wire [128-1:0]  DDR3_RTG_RESP_RDATA
 );
 
 
@@ -282,6 +302,8 @@ wire [4:0]     board_configured;
 // A31-A24 the OS assigned to the third ZIII RAM board (the DDR3 board when
 // haveddr3); minimig latches it during autoconfig, TG68K decodes against it.
 wire [7:0]     z3ram3_base;
+wire [7:0]     z3ram2_base;    // RTG_DDR3: the SDRAM Zorro III board's base
+wire           ddr3_wr_idle;   // ddr3_fastram: no CPU write pending (the blitter's fence)
 // The first ZIII board (SDRAM) is offered as RTG video memory (OSD System,
 // "SDRAM Z3 board"); minimig_autoconfig.v, TG68K.vhd.
 wire           z3ram_rtg;
@@ -614,7 +636,7 @@ wire rtg_fill;
 // Bit 8 (256-byte stripes): best in sim/rtg_vram at 1280x720 16-bit, CPU
 // writes 58.6% of the rounds (bits 10/12/14/16: 56.0/52.9/51.1/53.6%, no
 // stripe 14.9%), no underrun.  Below 64 bytes the stripe_model underruns.
-localparam RTG_STRIPE = 8;
+localparam RTG_STRIPE = RTG_DDR3 ? 0 : 8;   // (RTG_DDR3: the SDRAM board is plain fast RAM)
 wire [25:0] rtg_addr_mangled;
 wire        rtg_bank   = rtg_addr[23]^(rtg_addr[22]|rtg_addr[21]);
 wire        rtg_stripe = RTG_STRIPE != 0 && rtg_addr[25:24] == 2'b01;
@@ -623,6 +645,8 @@ assign rtg_addr_mangled[23]=rtg_stripe ? rtg_addr[RTG_STRIPE] : rtg_bank;
 assign rtg_addr_mangled[22:0]=rtg_stripe ? (rtg_addr[22:0] & ~(23'd1 << RTG_STRIPE)) | ({22'd0, rtg_bank} << RTG_STRIPE)
                                          : rtg_addr[22:0];
 
+// RTG_DDR3: the scan-out FIFO is low, the blitter holds off (rtg_fetch_ddr3)
+wire        rtg_vid_low;
 generate if (RTG_STRIDE) begin : rtg_fetch
 wire [25:1] ln_addr;
 wire [11:0] ln_words;
@@ -642,6 +666,28 @@ rtg_linegen mylg
     .ln_words(ln_words),
     .ln_next(ln_next)
 );
+if (RTG_DDR3) begin : g_fetch_ddr3
+rtg_fetch_ddr3 #(.BASE(4'hF)) myfetch
+(
+    .clk(CLK_114),
+    .reset_n(rtg_frame_n),
+    .enable(rtg_ena),
+    .ln_addr(ln_addr),
+    .ln_words(ln_words),
+    .ln_next(ln_next),
+    .vreq(DDR3_VID_REQ_VALID),
+    .vaddr(DDR3_VID_REQ_ADDR),
+    .vaccept(DDR3_VID_REQ_ACCEPT),
+    .vvalid(DDR3_VID_RESP_VALID & havertg),
+    .vdata(DDR3_RTG_RESP_RDATA),
+    .we(f_we),
+    .wd(f_wd),
+    .level(f_level),
+    .low(rtg_vid_low)
+);
+assign rtg_addr   = 26'd0;
+assign rtg_ramreq = 1'b0;
+end else begin : g_fetch_sdram
 rtg_fetch_sdram myfetch
 (
     .clk(CLK_114),
@@ -658,6 +704,10 @@ rtg_fetch_sdram myfetch
     .wd(f_wd),
     .level(f_level)
 );
+assign DDR3_VID_REQ_VALID = 1'b0;
+assign DDR3_VID_REQ_ADDR  = 32'd0;
+assign rtg_vid_low        = 1'b0;
+end
 rtg_fifo myfifo
 (
     .clk(CLK_114),
@@ -674,6 +724,9 @@ rtg_fifo myfifo
     .rgb32(rtg_rgb32)
 );
 end else begin : rtg_vs
+assign DDR3_VID_REQ_VALID = 1'b0;   // (RTG_DDR3 needs RTG_STRIDE)
+assign DDR3_VID_REQ_ADDR  = 32'd0;
+assign rtg_vid_low        = 1'b0;
 assign rtg_fmt32 = 1'b0;
 assign rtg_rgb32 = 24'd0;
 VideoStream myvs
@@ -716,6 +769,8 @@ rtg_sprite myspr
 // R11 write combining (findings/rtg-review/r11-write-combining.md): CPU writes
 // to SDRAM banks 1-3 (Zorro II RAM, the SDRAM Zorro III board = RTG memory)
 // go to the SDRAM as 16-byte lines.  0 = the controller as before (board A/B).
+// With RTG_DDR3 it still speeds up Zorro II RAM and the SDRAM board (fast
+// RAM); 0 there gives its LUTs back (findings/rtg-review/rtg-ddr3.md).
 localparam WCOMB = 1;
 
 // The RTG blitter (R8, findings/rtg-review/r8-blitter.md): fill and copy in
@@ -726,13 +781,16 @@ localparam BLIT = 1;
 wire         rtg_blt_we;    // akiko.vhd: blitter registers, $B801C0-$B801DF
 wire [15:0]  rtg_blt_q;
 wire         bl_rd_req, bl_rd_ack, bl_rd_valid, bl_wr_req, bl_wr_ack;
+// sdram_ctrl's side of the line port (RTG_DDR3: rtg_blit_ddr3's instead)
+wire         sd_bl_rd_ack, sd_bl_rd_valid, sd_bl_wr_ack, sd_bl_fence_ok, sd_bl_wr_idle;
+wire [15:0]  sd_bl_rd_dat;
 wire         bl_fence, bl_fence_ok, bl_wr_idle;
 wire [23:4]  blt_rd_ofs, blt_wr_ofs;
 wire [25:4]  bl_rd_adr, bl_wr_adr;
 wire [15:0]  bl_rd_dat, blt_wr_be, bl_wr_dqm;
 wire [127:0] bl_wr_dat;
 generate
-if (BLIT != 0 && WCOMB != 0 && havertg) begin : g_blit
+if (BLIT != 0 && (WCOMB != 0 || RTG_DDR3) && havertg) begin : g_blit
     rtg_blit myblit (
         .clk(CLK_114), .reset_n(tg68_rst_114),
         .reg_we(rtg_blt_we), .a(tg68_host_addr[4:1]), .d(tg68_host_d),
@@ -743,11 +801,48 @@ if (BLIT != 0 && WCOMB != 0 && havertg) begin : g_blit
         .wr_ack(bl_wr_ack),
         .fence(bl_fence), .fence_ok(bl_fence_ok), .wr_idle(bl_wr_idle)
     );
+    if (RTG_DDR3) begin : g_blit_ddr3
+    // (sdram_ctrl's bl_* port is tied off below: its BLIT is 0)
+    rtg_blit_ddr3 #(.BASE(4'hF)) myblit_ddr3 (
+        .clk(CLK_114),
+        .rd_req(bl_rd_req), .rd_adr(blt_rd_ofs), .rd_ack(bl_rd_ack), .rd_valid(bl_rd_valid), .rd_dat(bl_rd_dat),
+        .wr_req(bl_wr_req), .wr_adr(blt_wr_ofs), .wr_dat(bl_wr_dat), .wr_be(blt_wr_be), .wr_ack(bl_wr_ack),
+        .fence(bl_fence), .fence_ok(bl_fence_ok), .wr_idle(bl_wr_idle), .cpu_wr_idle(ddr3_wr_idle),
+        .hold(rtg_vid_low),
+        .req_valid(DDR3_RTG_REQ_VALID), .req_wr(DDR3_RTG_REQ_WR), .req_addr(DDR3_RTG_REQ_ADDR),
+        .req_wdata(DDR3_RTG_REQ_WDATA), .req_accept(DDR3_RTG_REQ_ACCEPT),
+        .resp_valid(DDR3_RTG_RESP_VALID), .resp_rdata(DDR3_RTG_RESP_RDATA)
+    );
+    assign bl_rd_adr = 22'd0;
+    assign bl_wr_adr = 22'd0;
+    assign bl_wr_dqm = 16'hFFFF;
+    end else begin : g_blit_sdram
     rtg_blit_sdram #(.STRIPE(RTG_STRIPE)) myblit_sdram (
         .rd_ofs(blt_rd_ofs), .wr_ofs(blt_wr_ofs), .wr_be(blt_wr_be),
         .rd_adr(bl_rd_adr), .wr_adr(bl_wr_adr), .wr_dqm(bl_wr_dqm)
     );
+    assign DDR3_RTG_REQ_VALID = 1'b0;
+    assign DDR3_RTG_REQ_WR    = 16'd0;
+    assign DDR3_RTG_REQ_ADDR  = 32'd0;
+    assign DDR3_RTG_REQ_WDATA = 128'd0;
+    assign bl_rd_ack   = sd_bl_rd_ack;
+    assign bl_rd_valid = sd_bl_rd_valid;
+    assign bl_rd_dat   = sd_bl_rd_dat;
+    assign bl_wr_ack   = sd_bl_wr_ack;
+    assign bl_fence_ok = sd_bl_fence_ok;
+    assign bl_wr_idle  = sd_bl_wr_idle;
+    end
 end else begin : g_noblit
+    assign DDR3_RTG_REQ_VALID = 1'b0;
+    assign DDR3_RTG_REQ_WR    = 16'd0;
+    assign DDR3_RTG_REQ_ADDR  = 32'd0;
+    assign DDR3_RTG_REQ_WDATA = 128'd0;
+    assign bl_rd_ack   = sd_bl_rd_ack;
+    assign bl_rd_valid = sd_bl_rd_valid;
+    assign bl_rd_dat   = sd_bl_rd_dat;
+    assign bl_wr_ack   = sd_bl_wr_ack;
+    assign bl_fence_ok = sd_bl_fence_ok;
+    assign bl_wr_idle  = sd_bl_wr_idle;
     assign rtg_blt_q = 16'd0;
     assign bl_rd_req = 1'b0;
     assign bl_wr_req = 1'b0;
@@ -910,6 +1005,7 @@ TG68K #(
     .haveddr3(haveddr3 ? "true" : "false"),
     .z3ram3_size_log2(z3ram3_size_log2),
     .z3ram_stripe (RTG_STRIPE       ),
+    .rtg_ddr3     (RTG_DDR3         ),
     .ap040_has_mmu(ap040_has_mmu),
     .ap040_has_fpu(ap040_has_fpu),
     .ap040_enable_cache(ap040_enable_cache),
@@ -997,6 +1093,7 @@ TG68K #(
     .ziiiram3_active(board_configured[3]),
     .z3ram_rtg    (z3ram_rtg        ), // board 1 is the RTG video memory: write-through
     .z3ram3_base  (z3ram3_base      ),
+    .z3ram2_base  (z3ram2_base      ),
     .snoop_stb    (snoop_stb        ), // chipset DMA write snoop, for the
     .snoop_addr   (snoop_addr       ), // AP68040's data cache
     .dbg_pc       (dbg_pc           ),
@@ -1064,7 +1161,7 @@ wire           hostce;
 
 
 //sdram sdram (
-sdram_ctrl #(.WCOMB(WCOMB), .BLIT(BLIT != 0 && WCOMB != 0 && havertg)) sdram (
+sdram_ctrl #(.WCOMB(WCOMB), .BLIT(BLIT != 0 && WCOMB != 0 && havertg && !RTG_DDR3)) sdram (
     .cache_rst    (tg68_rst_114     ),
     .cache_inhibit(cache_inhibit    ),
     .cacheline_clr(cacheline_clr    ),
@@ -1105,19 +1202,19 @@ sdram_ctrl #(.WCOMB(WCOMB), .BLIT(BLIT != 0 && WCOMB != 0 && havertg)) sdram (
     .cpu_hit      (tg68_ram_hit     ),
 
     // R8 blitter
-    .bl_rd_req    (bl_rd_req        ),
+    .bl_rd_req    (bl_rd_req & !RTG_DDR3),
     .bl_rd_adr    (bl_rd_adr        ),
-    .bl_rd_ack    (bl_rd_ack        ),
-    .bl_rd_valid  (bl_rd_valid      ),
-    .bl_rd_dat    (bl_rd_dat        ),
-    .bl_wr_req    (bl_wr_req        ),
+    .bl_rd_ack    (sd_bl_rd_ack     ),
+    .bl_rd_valid  (sd_bl_rd_valid   ),
+    .bl_rd_dat    (sd_bl_rd_dat     ),
+    .bl_wr_req    (bl_wr_req & !RTG_DDR3),
     .bl_wr_adr    (bl_wr_adr        ),
     .bl_wr_dat    (bl_wr_dat        ),
     .bl_wr_dqm    (bl_wr_dqm        ),
-    .bl_wr_ack    (bl_wr_ack        ),
-    .bl_fence     (bl_fence         ),
-    .bl_fence_ok  (bl_fence_ok      ),
-    .bl_wr_idle   (bl_wr_idle       ),
+    .bl_wr_ack    (sd_bl_wr_ack     ),
+    .bl_fence     (bl_fence & !RTG_DDR3),
+    .bl_fence_ok  (sd_bl_fence_ok   ),
+    .bl_wr_idle   (sd_bl_wr_idle    ),
 
     // Amiga chip ram
     //  .cpu_dma      (tg68_cdma        ),
@@ -1136,7 +1233,7 @@ sdram_ctrl #(.WCOMB(WCOMB), .BLIT(BLIT != 0 && WCOMB != 0 && havertg)) sdram (
 
     // RTG memory
     .rtgAddr      (rtg_addr_mangled ),
-    .rtgce        (rtg_ramreq       ),
+    .rtgce        (rtg_ramreq       ),   // (RTG_DDR3: 0, the RTG slot prunes)
     .rtgfill      (rtg_fill         ),
     .rtgRd        (rtg_fromram      ),
 
@@ -1162,13 +1259,15 @@ sdram_ctrl #(.WCOMB(WCOMB), .BLIT(BLIT != 0 && WCOMB != 0 && havertg)) sdram (
 generate
 if (haveddr3) begin : g_ddr3_fastram
 
-ddr3_fastram #(.SYNC(DDR3_CLK114)) ddr3_fastram_i (
+ddr3_fastram #(.SYNC(DDR3_CLK114), .RTG_WIN(RTG_DDR3 ? 4'hF : 4'h0)) ddr3_fastram_i (
     .sysclk         (CLK_114          ),
     .reset_in       (sdctl_rst        ),
     .cache_rst      (tg68_rst_114     ),
     .cacheline_clr  (cacheline_clr    ),
     .cpu_cache_ctrl (tg68_CACR_out    ),
     .ddr_ready      (tg68_ddrready    ),
+    .wr_idle        (ddr3_wr_idle     ),
+    .rtg_wr         (DDR3_RTG_REQ_VALID && DDR3_RTG_REQ_ACCEPT && DDR3_RTG_REQ_WR != 16'd0),
 
     // Amiga CPU
     .cpu_req        (tg68_ddr_req     ),
@@ -1221,6 +1320,7 @@ assign tg68_ddr_rdat  = 32'd0;
 assign tg68_ddr_ack   = 1'b0;
 assign tg68_ddr_hit   = 1'b0;
 assign tg68_ddrready  = 1'b0;
+assign ddr3_wr_idle   = 1'b1;
 assign DDR3_REQ_VALID = 1'b0;
 assign DDR3_REQ_WR    = 16'h0000;
 assign DDR3_REQ_ADDR  = 32'h00000000;
@@ -1508,6 +1608,7 @@ minimig #(
     .Z3RAM3(Z3RAM3_FORCE_OFF ? 1'b0 : 1'b1),
     .Z3RAM3_DDR3(haveddr3 ? 1'b1 : 1'b0),
     .Z3RAM3_DDR3_LOG2(z3ram3_size_log2),
+    .RTG_DDR3(RTG_DDR3 ? 1'b1 : 1'b0),
     // the SD card engine's Gayle side; clk_114 / clk_28 = 4 (amiga_clk)
     .SD_ENGINE(SD_ENGINE != 0 ? 1'b1 : 1'b0),
     .SD_CLK_RATIO(4)
@@ -1609,6 +1710,7 @@ minimig #(
     .cpu_config   (cpu_config       ), // CPU config
     .board_configured(board_configured),
     .z3ram3_base  (z3ram3_base      ), // -> TG68K, which decodes board 3 against it
+    .z3ram2_base  (z3ram2_base      ), // -> TG68K: RTG_DDR3, the SDRAM board
     .z3ram_rtg    (z3ram_rtg        ), // -> TG68K: board 1 is RTG memory
     .turbochipram (turbochipram     ), // turbo chipRAM
     .ichip_ok     (ichip_ok         ), // chip code may be cached (TG68K ap040_fast_ichip)

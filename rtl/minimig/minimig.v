@@ -155,6 +155,10 @@ module minimig #(
   // leftover SDRAM board; see findings/ddr3/z3ram3-on-ddr3-plan.md.
   parameter Z3RAM3_DDR3 = 1'b0,
   parameter Z3RAM3_DDR3_LOG2 = 24, // its size, log2 of bytes (minimig_autoconfig_rom.v)
+  // The RTG video memory is on the DDR3 (findings/rtg-review/rtg-ddr3.md):
+  // the first ZIII board is always the RTG card (the OSD's "SDRAM Z3 board"
+  // setting no longer matters) and the SDRAM board is fast RAM, configured last.
+  parameter RTG_DDR3 = 1'b0,
   // Which CPU core the SoC around this instance is built with, for the OSD to
   // read back: bit 0 AP68040 fitted, bit 1 selectable, bit 2 FPU, bit 3 MMU.
   parameter [7:0] CORE_CAPS = 8'h00,
@@ -273,6 +277,7 @@ module minimig #(
   output  [3:0] cpu_config,
   output  [4:0] board_configured,
   output  [7:0] z3ram3_base, // A31-A24 the OS gave the third ZIII RAM board
+  output  [7:0] z3ram2_base, // ... and the second (RTG_DDR3: the SDRAM board)
   output  reg   z3ram_rtg,   // the first ZIII board (SDRAM) is RTG video memory, not fast RAM
   output  turbochipram,
   output  ichip_ok,           // chip RAM is 2 MB, no ROM overlay: a CPU may cache code from it
@@ -751,7 +756,7 @@ assign fastchip   = cpu_config_reg[4];
 
 always @(posedge clk) begin
   memory_config <= userio_memory_config;
-  z3ram_rtg <= userio_z3ram_rtg;
+  z3ram_rtg <= userio_z3ram_rtg | RTG_DDR3;
   floppy_config <= userio_floppy_config;
   chipset_config <= userio_chipset_config;
   ide_config0 <= userio_ide_config0;
@@ -1300,7 +1305,8 @@ minimig_autoconfig #(
   .TOCCATA_SND(1'b1),
   .Z3RAM3(Z3RAM3),
   .Z3RAM3_DDR3(Z3RAM3_DDR3),
-  .Z3RAM3_DDR3_LOG2(Z3RAM3_DDR3_LOG2)
+  .Z3RAM3_DDR3_LOG2(Z3RAM3_DDR3_LOG2),
+  .RTG_DDR3(RTG_DDR3)
 ) autoconfig (
   .clk(clk),
   .clk7_en(clk7_en),
@@ -1326,6 +1332,7 @@ minimig_autoconfig #(
   .board_configured(board_configured),
   .toccata_base_addr(toccata_base_addr),
   .z3ram3_base(z3ram3_base),
+  .z3ram2_base(z3ram2_base),
   .board_shutup(autoconfig_shutup),
   .autoconfig_done(autoconfig_done)
 );

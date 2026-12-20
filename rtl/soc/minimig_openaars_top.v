@@ -30,11 +30,17 @@ module minimig_openaars_top #(
   // also add fpga/openaars/aars_v5.0/xc7a100t/ddr3_clk100.xdc.
   parameter DDR3_CLK114 = 1,
   parameter Z3RAM3_FORCE_OFF = 0, // diagnostic-only: see minimig_virtual_top.v
+  // RTG video memory on the DDR3 (findings/rtg-review/rtg-ddr3.md): the RTG
+  // card is the 16 MB DDR3 window at $F000000, the scan-out and the blitter
+  // use the island's vid_*/rtg_* ports, the 16 MB SDRAM Zorro III board is
+  // fast RAM, configured last.  0 = RTG on the SDRAM as before (A/B, fallback).
+  parameter RTG_DDR3 = 1,
   // Size of the third Zorro-III board -- the DDR3 fast RAM board when
   // HAVEDDR3 -- as log2 of its byte size: 24 = 16 MB .. 28 = 256 MB (the DDR3
   // path's width).  The autoconfig ROM follows it; see
-  // findings/ddr3/z3ram3-on-ddr3-plan.md.
-  parameter Z3RAM3_SIZE_LOG2 = 28,
+  // findings/ddr3/z3ram3-on-ddr3-plan.md.  With RTG_DDR3 the board must end
+  // below the RTG window: 128 MB (a Zorro III board is a power of two).
+  parameter Z3RAM3_SIZE_LOG2 = RTG_DDR3 ? 27 : 28,
   parameter AP040_HAS_MMU = 1,
   parameter AP040_HAS_FPU = 1,
   parameter AP040_ENABLE_CACHE = 1,
@@ -213,6 +219,12 @@ wire [127:0] ddr3_req_wdata;
 wire         ddr3_req_accept;
 wire         ddr3_resp_valid;
 wire [127:0] ddr3_resp_rdata;
+wire         ddr3_vid_req_valid, ddr3_vid_req_accept, ddr3_vid_resp_valid;
+wire [31:0]  ddr3_vid_req_addr;
+wire         ddr3_rtg_req_valid, ddr3_rtg_req_accept, ddr3_rtg_resp_valid;
+wire [15:0]  ddr3_rtg_req_wr;
+wire [31:0]  ddr3_rtg_req_addr;
+wire [127:0] ddr3_rtg_req_wdata, ddr3_rtg_resp_rdata;
 
 // Clock
 // wire        clk_in;
@@ -633,6 +645,7 @@ minimig_virtual_top
   .haveddr3(HAVEDDR3),
   .Z3RAM3_FORCE_OFF(Z3RAM3_FORCE_OFF),
   .z3ram3_size_log2(Z3RAM3_SIZE_LOG2),
+  .RTG_DDR3(RTG_DDR3 && HAVEDDR3),
   .ap040_has_mmu(AP040_HAS_MMU),
   .ap040_has_fpu(AP040_HAS_FPU),
   .ap040_enable_cache(AP040_ENABLE_CACHE),
@@ -763,7 +776,18 @@ minimig_virtual_top
   .DDR3_REQ_WDATA(ddr3_req_wdata),
   .DDR3_REQ_ACCEPT(ddr3_req_accept),
   .DDR3_RESP_VALID(ddr3_resp_valid),
-  .DDR3_RESP_RDATA(ddr3_resp_rdata)
+  .DDR3_RESP_RDATA(ddr3_resp_rdata),
+  .DDR3_VID_REQ_VALID(ddr3_vid_req_valid),
+  .DDR3_VID_REQ_ADDR(ddr3_vid_req_addr),
+  .DDR3_VID_REQ_ACCEPT(ddr3_vid_req_accept),
+  .DDR3_VID_RESP_VALID(ddr3_vid_resp_valid),
+  .DDR3_RTG_REQ_VALID(ddr3_rtg_req_valid),
+  .DDR3_RTG_REQ_WR(ddr3_rtg_req_wr),
+  .DDR3_RTG_REQ_ADDR(ddr3_rtg_req_addr),
+  .DDR3_RTG_REQ_WDATA(ddr3_rtg_req_wdata),
+  .DDR3_RTG_REQ_ACCEPT(ddr3_rtg_req_accept),
+  .DDR3_RTG_RESP_VALID(ddr3_rtg_resp_valid),
+  .DDR3_RTG_RESP_RDATA(ddr3_rtg_resp_rdata)
 );
 
 ////////////////////////////////////////
@@ -813,9 +837,12 @@ ddr3_top #(.CLK114(DDR3_CLK114), .BIST(DDR3_BIST_VIO)) ddr3_island (
   .req_accept(ddr3_req_accept),
   .resp_valid(ddr3_resp_valid),
   .resp_rdata(ddr3_resp_rdata),
-  .vid_req_valid(1'b0), .vid_req_addr(32'd0), .vid_req_accept(), .vid_resp_valid(),
-  .rtg_req_valid(1'b0), .rtg_req_wr(16'd0), .rtg_req_addr(32'd0), .rtg_req_wdata(128'd0),
-  .rtg_req_accept(), .rtg_resp_valid(), .rtg_resp_rdata(),   // RTG ports: not wired yet
+  // RTG ports (RTG_DDR3; tied off inside minimig_virtual_top otherwise)
+  .vid_req_valid(ddr3_vid_req_valid), .vid_req_addr(ddr3_vid_req_addr),
+  .vid_req_accept(ddr3_vid_req_accept), .vid_resp_valid(ddr3_vid_resp_valid),
+  .rtg_req_valid(ddr3_rtg_req_valid), .rtg_req_wr(ddr3_rtg_req_wr), .rtg_req_addr(ddr3_rtg_req_addr),
+  .rtg_req_wdata(ddr3_rtg_req_wdata), .rtg_req_accept(ddr3_rtg_req_accept),
+  .rtg_resp_valid(ddr3_rtg_resp_valid), .rtg_resp_rdata(ddr3_rtg_resp_rdata),
 
   .bist_start(bist_start),
   .bist_pattern(bist_pattern),

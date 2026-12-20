@@ -90,6 +90,8 @@ module ap68040_minimig
 	input  logic        z3ram_ena0,
 	input  logic  [3:0] z3ram_base1,    // 256 MB block
 	input  logic        z3ram_ena1,
+	input  logic  [7:0] z3ram_base2,    // 16 MB block (the SDRAM Zorro III board with RTG on the DDR3)
+	input  logic        z3ram_ena2,
 	// the instruction-cacheable window (ICHIP), registered on clk by the
 	// wrapper: chip RAM is 2 MB with the ROM overlay off (no mirrors, and
 	// $000000 is RAM), and gary's slow RAM configuration
@@ -216,8 +218,9 @@ endfunction
 // (the windows are wider than the boards, as for the pipelined core's
 // cacheable windows)
 function automatic logic fastram(input logic [31:0] a, input logic z2, input logic [4:0] b0,
-                                 input logic e0, input logic [3:0] b1, input logic e1);
-	fastram = ((a[31:27] == b0) && e0) || ((a[31:28] == b1) && e1) ||
+                                 input logic e0, input logic [3:0] b1, input logic e1,
+                                 input logic [7:0] b2, input logic e2);
+	fastram = ((a[31:27] == b0) && e0) || ((a[31:28] == b1) && e1) || ((a[31:24] == b2) && e2) ||
 	          ((a[31:24] == 8'd0) && (a[23] ^ |a[22:21]) && z2);
 endfunction
 
@@ -333,7 +336,7 @@ always_ff @(posedge clk) begin
 			mem_addr  <= a_o;
 			mem_wdata <= wlane(siz, a_o[1:0], d_o);
 			mem_fc    <= tm;
-			cach      <= fastram(a_o, z2ram_ena, z3ram_base0, z3ram_ena0, z3ram_base1, z3ram_ena1) ||
+			cach      <= fastram(a_o, z2ram_ena, z3ram_base0, z3ram_ena0, z3ram_base1, z3ram_ena1, z3ram_base2, z3ram_ena2) ||
 			             (ICHIP && code && ((chipwin(a_o) && ichip_ena) || slowwin(a_o, slow_cfg) || romwin(a_o)));
 		end
 		// an acknowledge cycle is answered at once, in any state

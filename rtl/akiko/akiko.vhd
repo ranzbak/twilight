@@ -6,7 +6,11 @@ entity akiko is
     generic(
         havertg   : boolean := true;
         haveaudio : boolean := true;
-        havec2p   : boolean := true
+        havec2p   : boolean := true;
+        -- the RTG video memory is the Zorro III RTG card only (RTG_DDR3,
+        -- findings/rtg-review/rtg-ddr3.md): ID bit 0, so minimig.card does
+        -- not fall back to Zorro II RAM the scan-out cannot read
+        rtg_card_only : boolean := false
     );
     port(
         clk            : in  std_logic;
@@ -228,6 +232,7 @@ begin
          id_q when id_sel = '1' else
          rtg_blt_q when blt_sel = '1' else
          rtg_crtc_q when crtc_sel = '1' else
+         X"8321" when rtg_sel = '1' and rtg_card_only else
          X"8320" when rtg_sel = '1'     -- just ID number from RTG registers
          else
          X"ffff";
