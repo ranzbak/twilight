@@ -172,7 +172,7 @@ MinimigCard:
         dc.b    'minimig.card',0,0
         dc.b    '$VER: '
 IDString:
-        dc.b    'minimig.card 0.2 (19.12.2026)',0
+        dc.b    'minimig.card 0.3 (20.12.2026)',0
         dc.b    0
 expansionLibName:
         dc.b    'expansion.library',0
@@ -180,8 +180,12 @@ intuitionLibName:
         dc.b    'intuition.library',0
         cnop    0,4
 
+; RtgBench (amiga_sw/RtgBench) finds the blitter's counters and switch through
+; this long after the card base proper (0 when the driver has no blitter part)
+CARD_BLTSTATS   EQU     CARD_SIZEOF
+
 InitTable:
-        dc.l    CARD_SIZEOF     ;DataSize
+        dc.l    CARD_SIZEOF+4   ;DataSize
         dc.l    FuncTable       ;FunctionTable
         dc.l    DataTable       ;DataTable
         dc.l    InitRoutine
@@ -214,6 +218,10 @@ InitRoutine:
         movea.l d0,a5
         move.l  a6,CARD_EXECBASE(a5)
         move.l  a0,CARD_SEGMENTLIST(a5)
+        ifd     HasBlitter
+        lea     BltStats(pc),a1
+        move.l  a1,CARD_BLTSTATS(a5)
+        endc
         lea     expansionLibName(pc),a1
         moveq   #0,d0
         jsr     _LVOOpenLibrary(a6)
@@ -1726,6 +1734,18 @@ BLT_STAT        EQU     $C0     ; read
 BLT_MAXCOPY     EQU     4080    ; the row buffer
 BLT_MIN         EQU     256     ; smaller rectangles: the CPU is quicker
 
+; Counters and a switch for RtgBench (amiga_sw/RtgBench/README.md), at the
+; long CARD_BLTSTATS of the card base.  BltCtl bit 0 (CTL_SOFT): every hook
+; goes to Picasso96's own routine (the engine idle first), as without the
+; engine.  Default 0.  Each counter is a long, in BltCnt's order.
+CTL_SOFT        EQU     0
+COUNT   MACRO                           ; bump counter \1; changes no register
+        move.l  a0,-(sp)
+        lea     \1(pc),a0
+        addq.l  #1,(a0)
+        movea.l (sp)+,a0
+        ENDM
+
 ;------------------------------------------------------------------------------
 BlitterInit:
 ;------------------------------------------------------------------------------
@@ -1749,18 +1769,23 @@ BlitterInit:
         move.l  a1,PSSO_BoardInfo_BlitRectNoMaskComplete(a2)
         lea     WaitBlitter(pc),a1
         move.l  a1,PSSO_BoardInfo_WaitBlitter(a2)
+        lea     BltHooked(pc),a1
+        move.w  #1,(a1)
 .none:  rts
 
 ;------------------------------------------------------------------------------
 WaitBlitter:
 ;------------------------------------------------------------------------------
 ;  a0: struct BoardInfo
+        COUNT   BltCnt+4*8
         movea.l PSSO_BoardInfo_RegisterBase(a0),a1
 BltIdle:                                ; a1: RegisterBase; trashes d0
 .wait:  move.w  BLT_STAT(a1),d0
         btst    #0,d0
-        bne.s   .wait
-        rts
+        beq.s   .x
+        COUNT   BltCnt+4*9              ; a poll that found the engine busy
+        bra.s   .wait
+.x:     rts
 
 ;------------------------------------------------------------------------------
 FillRect:
@@ -1768,13 +1793,16 @@ FillRect:
 ;  a0: struct BoardInfo, a1: struct RenderInfo
 ;  d0.w x, d1.w y, d2.w width, d3.w height, d4.l pen, d5.b mask, d7 RGBFormat
         movem.l d0-d7/a0-a3,-(sp)
+        COUNT   BltCnt+4*0
+        btst    #CTL_SOFT,BltCtl+3(pc)
+        bne     .off
         cmpi.b  #$ff,d5
-        bne     .soft
+        bne     .mask
         bsr     BltBpp
         cmpi.w  #3,d6                   ; 24 bit: the pattern does not repeat in a long
-        beq     .soft
+        beq     .fmt
         tst.w   d6
-        beq     .soft
+        beq     .fmt
         move.l  d4,a3                   ; the pen
         moveq   #0,d4
         move.w  4(a1),d4                ; ri->BytesPerRow
@@ -1790,13 +1818,13 @@ FillRect:
         move.l  d2,d1
         mulu.w  d3,d1
         cmpi.l  #BLT_MIN,d1
-        blo     .soft
+        blo     .small
         move.l  d0,d1                   ; pixels on their own alignment
         or.l    d4,d1
         move.l  d6,d5
         subq.l  #1,d5
         and.l   d5,d1
-        bne     .soft
+        bne     .fmt
         move.l  a3,d1                   ; the pen, as a long of whole pixels
         cmpi.w  #4,d6
         beq.s   .pat
@@ -1814,9 +1842,17 @@ FillRect:
         moveq   #0,d7                   ; fill
         bsr     BltStart
         tst.l   d0
-        bne     .soft
+        bne     .soft                   ; (BltStart counted why)
+        COUNT   BltCnt+4*1
         movem.l (sp)+,d0-d7/a0-a3
         rts
+.off:   COUNT   BltCnt+4*12
+        bra.s   .soft
+.mask:  COUNT   BltCnt+4*13
+        bra.s   .soft
+.fmt:   COUNT   BltCnt+4*14
+        bra.s   .soft
+.small: COUNT   BltCnt+4*15
 .soft:  movea.l PSSO_BoardInfo_RegisterBase(a0),a1
         bsr     BltIdle
         movem.l (sp)+,d0-d7/a0-a3
@@ -1830,8 +1866,11 @@ InvertRect:
 ;  d0.w x, d1.w y, d2.w width, d3.w height, d4.b mask, d7 RGBFormat
 ;  A copy onto itself, inverted.
         movem.l d0-d7/a0-a3,-(sp)
+        COUNT   BltCnt+4*2
+        btst    #CTL_SOFT,BltCtl+3(pc)
+        bne.s   .off
         cmpi.b  #$ff,d4
-        bne.s   .soft
+        bne.s   .mask
         move.w  d2,d4                   ; width
         move.w  d3,d5                   ; height
         move.w  d0,d2                   ; the destination is the source
@@ -1841,8 +1880,12 @@ InvertRect:
         bsr     BltCopy
         tst.l   d0
         bne.s   .soft
+        COUNT   BltCnt+4*3
         movem.l (sp)+,d0-d7/a0-a3
         rts
+.off:   COUNT   BltCnt+4*12
+        bra.s   .soft
+.mask:  COUNT   BltCnt+4*13
 .soft:  movea.l PSSO_BoardInfo_RegisterBase(a0),a1
         bsr     BltIdle
         movem.l (sp)+,d0-d7/a0-a3
@@ -1856,15 +1899,22 @@ BlitRect:
 ;  d0.w srcx, d1.w srcy, d2.w dstx, d3.w dsty, d4.w width, d5.w height,
 ;  d6.b mask, d7 RGBFormat
         movem.l d0-d7/a0-a3,-(sp)
+        COUNT   BltCnt+4*4
+        btst    #CTL_SOFT,BltCtl+3(pc)
+        bne.s   .off
         cmpi.b  #$ff,d6
-        bne.s   .soft
+        bne.s   .mask
         movea.l a1,a2
         moveq   #1,d6                   ; copy
         bsr     BltCopy
         tst.l   d0
         bne.s   .soft
+        COUNT   BltCnt+4*5
         movem.l (sp)+,d0-d7/a0-a3
         rts
+.off:   COUNT   BltCnt+4*12
+        bra.s   .soft
+.mask:  COUNT   BltCnt+4*13
 .soft:  movea.l PSSO_BoardInfo_RegisterBase(a0),a1
         bsr     BltIdle
         movem.l (sp)+,d0-d7/a0-a3
@@ -1878,14 +1928,21 @@ BlitRectNoMaskComplete:
 ;  d0.w srcx, d1.w srcy, d2.w dstx, d3.w dsty, d4.w width, d5.w height,
 ;  d6.b opcode (minterm), d7 RGBFormat.  Only the plain copy ($C).
         movem.l d0-d7/a0-a3,-(sp)
+        COUNT   BltCnt+4*6
+        btst    #CTL_SOFT,BltCtl+3(pc)
+        bne.s   .off
         cmpi.b  #$c,d6
-        bne.s   .soft
+        bne.s   .mask
         moveq   #1,d6
         bsr     BltCopy
         tst.l   d0
         bne.s   .soft
+        COUNT   BltCnt+4*7
         movem.l (sp)+,d0-d7/a0-a3
         rts
+.off:   COUNT   BltCnt+4*12
+        bra.s   .soft
+.mask:  COUNT   BltCnt+4*13
 .soft:  movea.l PSSO_BoardInfo_RegisterBase(a0),a1
         bsr     BltIdle
         movem.l (sp)+,d0-d7/a0-a3
@@ -1902,7 +1959,7 @@ BltCopy:
         movea.l d6,a3                   ; CTRL
         bsr     BltBpp
         tst.l   d6
-        beq.s   .no
+        beq.s   .fmt
         andi.l  #$ffff,d0
         andi.l  #$ffff,d1
         andi.l  #$ffff,d2
@@ -1911,11 +1968,11 @@ BltCopy:
         andi.l  #$ffff,d5
         mulu.w  d6,d4                   ; bytes per row
         cmpi.l  #BLT_MAXCOPY,d4
-        bhi.s   .no
+        bhi.s   .wide
         move.l  d4,d7
         mulu.w  d5,d7
         cmpi.l  #BLT_MIN,d7
-        blo.s   .no
+        blo.s   .small
         mulu.w  d6,d0
         moveq   #0,d7
         move.w  4(a1),d7                ; source BytesPerRow
@@ -1937,6 +1994,11 @@ BltCopy:
         move.l  a3,d7
         bsr     BltStart
         bra.s   .x
+.fmt:   COUNT   BltCnt+4*14
+        bra.s   .no
+.wide:  COUNT   BltCnt+4*16
+        bra.s   .no
+.small: COUNT   BltCnt+4*15
 .no:    moveq   #-1,d0
 .x:     movem.l (sp)+,d1-d7/a1-a3
         rts
@@ -2001,7 +2063,8 @@ BltStart:
         move.w  d7,BLT_CTRL(a2)
         moveq   #0,d0
         bra.s   .x
-.no:    moveq   #-1,d0
+.no:    COUNT   BltCnt+4*17
+        moveq   #-1,d0
 .x:     movem.l (sp)+,d1-d7/a1-a3
         rts
 
@@ -2052,12 +2115,20 @@ PushDC:
         add.l   d0,d6                   ; the end
         andi.w  #$fff0,d0
         movea.l d0,a0
+        move.l  d6,d1                   ; count the lines
+        sub.l   d0,d1
+        addi.l  #15,d1
+        lsr.l   #4,d1
+        lea     BltCnt+4*11(pc),a1
+        add.l   d1,(a1)
 .line:  cpushl  dc,(a0)
         lea     16(a0),a0
         cmpa.l  d6,a0
         blo.s   .line
         rte
-.all:   cpusha  dc
+.all:   lea     BltCnt+4*10(pc),a1
+        addq.l  #1,(a1)
+        cpusha  dc
         rte
         machine 68020
 
@@ -2071,6 +2142,22 @@ BltBpp:
         move.b  .tab(pc,d7.l),d6
 .x:     rts
 .tab:   dc.b    0,1,3,3,2,2,4,4,4,4,2,2,2,2,0,0
+
+        cnop    0,4
+BltStats:                               ; RtgBench's view (CARD_BLTSTATS)
+        dc.l    'RTGB'                  ; +0 magic
+        dc.w    1                       ; +4 layout version
+BltHooked:
+        dc.w    0                       ; +6 1: the hooks are installed
+BltCtl: dc.l    0                       ; +8 switch bits (CTL_SOFT)
+        dc.l    18                      ; +12 counters that follow
+BltCnt: ; +16: 0 FillRect calls, 1 FillRect engine, 2 InvertRect calls,
+        ; 3 InvertRect engine, 4 BlitRect calls, 5 BlitRect engine,
+        ; 6 BlitRectNoMaskComplete calls, 7 its engine, 8 WaitBlitter calls,
+        ; 9 busy polls, 10 CPUSHA DC, 11 CPUSHL lines; software because of:
+        ; 12 CTL_SOFT, 13 mask/minterm, 14 pixel format/alignment,
+        ; 15 under BLT_MIN, 16 over BLT_MAXCOPY, 17 outside the video memory
+        dcb.l   18,0
         endc
 
 
