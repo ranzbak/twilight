@@ -13,7 +13,15 @@ This moves each such declaration line to just after the module's port list,
 in the run directory's copy only (run.sh, FASTER=1).  `wire x = expr;`
 becomes a declaration up there and an `assign` where it was.  Every name in
 NAMES must be found, so a moved line in a new core version fails loudly.
+
+It first refuses a continuous assignment (`assign`, `wire x = expr`) that
+calls a module function reading module signals: xsim does not evaluate it
+again when only those signals change (the LRM's operands are the call's
+arguments), so it keeps a stale value -- AG's operand read D0 as 0 in the
+pattern program (findings/rtg-review/dual-issue-bug.md).  Synthesis and
+Verilator are not affected; the core writes such logic as always_comb.
 """
+import glob
 import re
 import sys
 
@@ -26,7 +34,39 @@ NAMES = {
     'ap68040_backend.sv': ['ex_latch'],
 }
 
+def fn_globals(d):
+    """continuous assignments calling a module function that reads module signals"""
+    out = []
+    for p in sorted(glob.glob(d + '/*.sv')):
+        s = re.sub(r'//[^\n]*', '', re.sub(r'/\*.*?\*/', '', open(p).read(), flags=re.S))
+        fre = re.compile(r'\bfunction\s+(?:automatic\s+)?[^;(]*?(\w+)\s*\(([^)]*)\)\s*;(.*?)\bendfunction', re.S)
+        outside = fre.sub('', s)
+        names = set()
+        for m in re.finditer(r'^\s*(?:logic|wire|reg|\w+_t)\b(?:\s*\[[^\]]*\])*\s+([^;=]+?)\s*[=;]', outside, re.M):
+            names |= {re.sub(r'\[.*', '', n).strip() for n in m.group(1).split(',')}
+        rd = {}
+        for m in fre.finditer(s):
+            fn, args, body = m.groups()
+            loc = {re.sub(r'\[[^\]]*\]', ' ', a).split()[-1] for a in args.split(',') if a.strip()}
+            loc |= set(re.findall(r'^\s*(?:logic|bit|int|integer|\w+_t)\b(?:\s*\[[^\]]*\])*\s+(\w+)', body, re.M))
+            rd[fn] = (set(re.findall(r'(?<![.\w])([A-Za-z_]\w*)', body)) & names) - loc, body
+        g = {f for f, (r, _) in rd.items() if r}
+        while True:   # ... or calling one that does
+            n = {f for f, (_, b) in rd.items() if f not in g and any(re.search(r'\b%s\s*\(' % h, b) for h in g)}
+            if not n:
+                break
+            g |= n
+        for x in [t.strip() for t in outside.split(';') if re.match(r'\s*(assign|wire)\b', t)]:
+            c = sorted(f for f in g if re.search(r'\b%s\s*\(' % f, x))
+            if c:
+                out.append(f"{p.split('/')[-1]}: {' '.join(x.split())[:90]} ({', '.join(c)})")
+    return out
+
+
 d = sys.argv[1]
+bad = fn_globals(d)
+if bad:
+    sys.exit('xsim_hoist: continuous assignments xsim keeps stale (make them always_comb):\n  ' + '\n  '.join(bad))
 for f, names in NAMES.items():
     p = f'{d}/{f}'
     lines = open(p).read().split('\n')
