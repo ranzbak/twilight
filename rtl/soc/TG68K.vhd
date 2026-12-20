@@ -145,6 +145,13 @@ entity TG68K is
 		-- blitter fence too).  0: TA when the write is done, as before.
 		-- findings/rtg-review/cpu-path.md.
 		ap040_fast_postwr  : integer := 1;
+		-- the RTG blitter's long-word register window $B80800-$B808FF
+		-- (rtl/rtg/rtg_blit2.v FASTREG, findings/rtg-review/hw-hooks.md):
+		-- decoded here off Akiko, one strobe per long write (rtg_blt_we32),
+		-- a read returns rtg_blt_q; with the faster core its writes and those
+		-- of the word window $B801C0-$B801DF are posted (ap68040_minimig.sv
+		-- POSTBLT).  0: $B80800 is Akiko's alias of $B80000, as before.
+		rtg_blt_fast       : integer := 1;
 		-- (faster core) the core's store buffer: this many write-through
 		-- stores (2 or 4) to Zorro III space -- the RTG card, the DDR3 and
 		-- SDRAM Zorro III boards -- complete at once and drain behind the
@@ -411,6 +418,9 @@ entity TG68K is
 		rtg_spr_we      : out    std_logic_vector(2 downto 0); -- akiko.vhd; address and data on host_addr / host_d
 		rtg_blt_we      : out    std_logic;                    -- akiko.vhd: the R8 blitter's registers, same bus
 		rtg_blt_q       : in     std_logic_vector(15 downto 0) := (others => '0');
+		rtg_blt_we32    : out    std_logic;                    -- the long-word window (rtg_blt_fast): one clk per write
+		rtg_blt_a32     : out    std_logic_vector(5 downto 0); -- its long index, held from the strobe on
+		rtg_blt_d32     : out    std_logic_vector(31 downto 0);
 		rtg_crtc_we     : out    std_logic;                    -- akiko.vhd: the RTG CRTC's window (rtl/rtg/rtg_crtc.v)
 		rtg_crtc_q      : in     std_logic_vector(15 downto 0) := X"8320";
 		-- Audio interface
@@ -735,6 +745,7 @@ ARCHITECTURE logic OF TG68K IS
 	SIGNAL ak_wsh     : std_logic_vector(31 downto 0);  -- left-aligned
 	SIGNAL ak_rsh     : std_logic_vector(31 downto 0);  -- bytes shifted in
 	SIGNAL ak_done    : std_logic;
+	SIGNAL x_bltf     : std_logic;   -- the blitter's long-word window
 
 	-- The 16-bit adapter's bus side, which now carries only chipset traffic.
 	-- '1' on the cycle the adapter's current sub-cycle is complete.
@@ -898,6 +909,7 @@ ARCHITECTURE logic OF TG68K IS
 			BTIC    : bit := '1';
 			ICHIP   : bit := '1';
 			POSTWR  : bit := '1';
+			POSTBLT : bit := '1';
 			STOREBUF : integer := 4;
 			BURST   : bit := '1'
 		);
@@ -1126,6 +1138,7 @@ BEGIN
 	x_sdram <= sel_ram   AND NOT sel_nmi_vector;
 	x_ddr   <= sel_ddr   AND NOT sel_nmi_vector;
 	x_akiko <= sel_akiko AND NOT sel_nmi_vector;
+	x_bltf  <= '1' WHEN rtg_blt_fast /= 0 AND havertg AND x_addr(15 DOWNTO 8) = X"08" ELSE '0';
 	-- CHIP32: what the AGA machines' 32-bit chip bus carries in one cycle --
 	-- an aligned longword to chip RAM, or an aligned longword read of the ROM
 	-- (sel_kick is read-only).  Only what the RAM routes did not already take,
@@ -1281,11 +1294,15 @@ BEGIN
 			akiko_d    <= (OTHERS => '0');
 			akiko_req  <= '0';
 			akiko_wr   <= '0';
+			rtg_blt_we32 <= '0';
+			rtg_blt_a32  <= (OTHERS => '0');
+			rtg_blt_d32  <= (OTHERS => '0');
 		ELSIF rising_edge(clk) THEN
 			-- the completion level lasts exactly as long as the request does
 			IF (q_req AND x_akiko) = '0' THEN
 				ak_done <= '0';
 			END IF;
+			rtg_blt_we32 <= '0';
 
 			odd_v := akiko_addr(0) = '1';
 			two_v := NOT odd_v AND ak_left(2 DOWNTO 1) /= "00";
@@ -1294,7 +1311,17 @@ BEGIN
 				WHEN AK_IDLE =>
 					akiko_req <= '0';
 					akiko_wr  <= '0';
-					IF (q_req AND x_akiko) = '1' AND ak_done = '0' THEN
+					-- the blitter's long-word window: done in this clock, a
+					-- long write is one strobe (bytes and words are ignored)
+					IF (q_req AND x_akiko AND x_bltf) = '1' AND ak_done = '0' THEN
+						IF x_we = '1' AND x_size = "10" THEN
+							rtg_blt_we32 <= '1';
+						END IF;
+						rtg_blt_a32 <= x_addr(7 DOWNTO 2);
+						rtg_blt_d32 <= x_wdata;
+						ak_rsh      <= rtg_blt_q & rtg_blt_q;
+						ak_done     <= '1';
+					ELSIF (q_req AND x_akiko) = '1' AND ak_done = '0' THEN
 						akiko_addr <= x_addr(10 DOWNTO 0);
 						ak_rsh     <= (OTHERS => '0');
 						CASE x_size IS
@@ -1740,6 +1767,7 @@ BEGIN
 					BTIC    => to_bit(ap040_fast_btic),
 					ICHIP   => to_bit(ap040_fast_ichip),
 					POSTWR  => to_bit(ap040_fast_postwr),
+					POSTBLT => to_bit(rtg_blt_fast),
 					STOREBUF => ap040_fast_storebuf,
 					BURST   => to_bit(ddr_burst)
 				)

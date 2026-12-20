@@ -11,6 +11,10 @@
 #   MUT=norl ./run.sh 720p32     the held read line survives blitter writes: C1 MUST FAIL
 #   MUT=boff ./run.sh boards     the 16 MB DDR3 board's offset lands on the RTG window: MUST FAIL
 #   MUT=nolflush ./run.sh line   a line-port read does not flush the combine buffer first: C3 MUST FAIL
+#   MUT=tinv ./run.sh hooks      template: INVERSVID ignored: MUST FAIL
+#   MUT=prot ./run.sh hooks      pattern: the per-row lead left out of the rotation: MUST FAIL
+#   MUT=p2chalf ./run.sh hooks   planar to chunky: the plane long's halves swapped: MUST FAIL
+#   MUT=lzero ./run.sh hooks     line: a zero work variable steps major only: MUST FAIL
 #   OLD=1 ./run.sh           the old engine (rtg_blit + rtg_blit_ddr3) instead of rtg_blit2
 #   JOBS=2 ./run.sh          two vvp at a time (machine cap: 2 sims)
 #   SIMWRAP="flock <lock>"   prefix for each vvp
@@ -22,6 +26,9 @@
 #           (the load of a 1920-wide line at 113 MHz, 227 MB/s, 13 % blank)
 #   noscan  no scan-out
 #   line    720p32 with every CPU read through ddr3_fastram's line port (ddr_burst)
+#   hooks   the hardware hooks alone (template, pattern, planar to chunky,
+#           lines; findings/rtg-review/hw-hooks.md), no scan-out; every other
+#           leg runs them too (+nohooks: not)
 #   boards  the DDR3 map instead (TG68K.vhd z3_ddr3_decode through ghdl --synth,
 #           128 MB board + 3 extra, a whole-256 MB model): the four fast RAM
 #           boards and the RTG window, no aliasing
@@ -44,6 +51,15 @@ case "$MUT" in
            ! cmp -s $FA build/ddr3_fastram_mut.v; FA=build/ddr3_fastram_mut.v ;;
   nolflush) sed 's/(wb_new || cache_req || line_req || wc_age/(wb_new || cache_req || wc_age/' $FA > build/ddr3_fastram_mut.v
            ! cmp -s $FA build/ddr3_fastram_mut.v; FA=build/ddr3_fastram_mut.v ;;
+  tinv|prot|p2chalf|lzero)
+           case "$MUT" in
+             tinv)    e='s/tb\[15 - (p >> c_lb)\] ^ c_invb;/tb[15 - (p >> c_lb)];/' ;;
+             prot)    e='s/pcol  <= r_pxo - (drow\[3:0\] >> c_lb);/pcol  <= r_pxo;/' ;;
+             p2chalf) e='s/pl\[grk\] <= jl\[0\] ? tq\[15:0\] : tq\[31:16\];/pl[grk] <= jl[0] ? tq[31:16] : tq[15:0];/' ;;
+             lzero)   e='s/if (!le\[17\]) begin/if (!le[17] \&\& le != 18\x27d0) begin/' ;;
+           esac
+           sed "$e" $B2 > build/rtg_blit2_mut.v
+           ! cmp -s $B2 build/rtg_blit2_mut.v; B2=build/rtg_blit2_mut.v ;;
   *) echo "unknown MUT=$MUT"; exit 1 ;;
 esac
 if [ -n "$OLD" ]; then BL="$R/rtg/rtg_blit.v $BD"; DEFS="$DEFS -DOLDBLIT"; else BL=$B2; fi
@@ -59,6 +75,7 @@ declare -A L=(
   [noscan]="+noscan"
   [line]="+bpp32 +lineport"
   [boards]="+boards +noscan"
+  [hooks]="+noscan +hooksonly"
 )
 LEGS=${*:-720p32 wide line}
 for l in $LEGS; do [ -n "${L[$l]+x}" ] || { echo "unknown leg $l"; exit 1; }; done

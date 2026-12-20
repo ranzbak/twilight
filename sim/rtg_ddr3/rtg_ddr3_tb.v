@@ -266,6 +266,9 @@ endtask
 reg          bl_we = 1'b0;
 reg  [4:1]   bl_a = 4'd0;
 reg  [15:0]  bl_d = 16'd0;
+reg          bl_we32 = 1'b0;
+reg  [5:0]   bl_a32 = 6'd0;
+reg  [31:0]  bl_d32 = 32'd0;
 wire         bl_busy;
 `ifdef OLDBLIT
 wire         rd_req, rd_ack, rd_valid, wr_req, wr_ack, fence, fence_ok, wr_idle;
@@ -288,7 +291,8 @@ rtg_blit_ddr3 #(.BASE(4'hF)) bad (
 );
 `else
 rtg_blit2 #(.BASE(4'hF)) blt (
-  .clk(clk), .reset_n(sys_rst_n), .reg_we(bl_we), .a(bl_a), .d(bl_d), .busy(bl_busy), .status(),
+  .clk(clk), .reset_n(sys_rst_n), .reg_we(bl_we), .a(bl_a), .d(bl_d),
+  .reg_we32(bl_we32), .a32(bl_a32), .d32(bl_d32), .busy(bl_busy), .status(),
   .cpu_wr_idle(cpu_wr_idle), .hold(vid_low),
   .req_valid(p2_valid), .req_wr(p2_wr), .req_addr(p2_addr), .req_wdata(p2_wdata),
   .req_accept(p2_accept), .resp_valid(p2_ack), .resp_rdata(rdata)
@@ -445,6 +449,248 @@ task blit_rep(input [23:0] o, input integer p, input integer w, input integer h,
     blit_check(1, dst, o, w, h, str, str, mb);
   end
 endtask
+
+
+`ifndef OLDBLIT
+// ---------------------------------------------------------------- hardware hooks (rtg_blit2 FASTREG ..)
+// findings/rtg-review/hw-hooks.md.  The long-word window as TG68K.vhd drives
+// it: one clock per long write.  Every op is checked byte for byte against a
+// model of Picasso96's routine (WinUAE od-win32/picasso96_win.cpp for
+// template, pattern and planar-to-chunky; the P96 wiki's Bresenham for lines),
+// 16 bytes either side of each row included.
+task bl_reg32(input [5:0] a, input [31:0] v);
+  begin
+    @(posedge clk); bl_a32 = a; bl_d32 = v; bl_we32 = 1'b1;
+    @(posedge clk); bl_we32 = 1'b0;
+  end
+endtask
+reg [7:0] hk_name [0:15];
+task rect_snap(input [23:0] dst, input integer wb, input integer h, input integer str);
+  integer r, c;
+  for (r = 0; r < h; r = r + 1)
+    for (c = -16; c < wb + 16; c = c + 1)
+      exp_mem[(dst + r * str + c) & 24'h3FFFFF] = bd_rb(dst + r * str + c);
+endtask
+task hk_go(input [31:0] ctl, output real us);
+  integer t0;
+  begin
+    t0 = $time / T;
+    bl_reg32(6'd5, ctl);
+    @(posedge clk);
+    while (bl_busy !== 1'b0) @(posedge clk);
+    us = ($time / T - t0) * T * 1.0e-6;
+    drain;
+  end
+endtask
+task hk_check(input [8*12-1:0] nm, input [23:0] dst, input integer wb, input integer h, input integer str, input real us);
+  integer r, c, e0;
+  begin
+    e0 = n_blit_err;
+    for (r = 0; r < h; r = r + 1)
+      for (c = -16; c < wb + 16; c = c + 1)
+        if (bd_rb(dst + r * str + c) !== exp_mem[(dst + r * str + c) & 24'h3FFFFF]) begin
+          n_blit_err = n_blit_err + 1;
+          if (n_blit_err <= 10)
+            $display("FAIL blit %0d (%0s) row %0d byte %0d (+%06h) = %02h, expect %02h",
+                     n_blits, nm, r, c, dst + r * str + c, bd_rb(dst + r * str + c), exp_mem[(dst + r * str + c) & 24'h3FFFFF]);
+        end
+    $display("RTG_DDR3 blit %0d: %0s dst +%06h %0d x %0d bytes, stride %0d: %0.2f us, %0d wrong",
+             n_blits, nm, dst, wb, h, str, us, n_blit_err - e0);
+    n_blits = n_blits + 1;
+  end
+endtask
+function [7:0] penb(input [31:0] pen, input [23:0] a);
+  penb = pen >> (8 * (3 - a[1:0]));
+endfunction
+// the expanded pixel: JAM1 / JAM2 / COMPLEMENT on the model
+task hk_px(input integer dm, input bt, input [23:0] a, input integer bpp, input [31:0] fg, input [31:0] bg);
+  integer b;
+  for (b = 0; b < bpp; b = b + 1)
+    if (dm == 1 || bt)
+      exp_mem[(a + b) & 24'h3FFFFF] = dm == 2 ? exp_mem[(a + b) & 24'h3FFFFF] ^ 8'hFF : bt ? penb(fg, a + b) : penb(bg, a + b);
+endtask
+reg tbm [0:131071];   // template / plane bits of the model, [row * 2048 + pixel]
+reg [31:0] tl;
+integer hr, hc, hg, hk, hi;
+// BlitTemplate: dm 0 JAM1, 1 JAM2, 2 COMPLEMENT; inv INVERSVID
+task tmpl(input [23:0] dst, input integer wpx, input integer h, input integer str, input integer lb,
+          input integer dm, input integer inv, input [31:0] fg, input [31:0] bg);
+  integer bpp, ts, lead, nb;
+  real us;
+  begin
+    bpp = 1 << lb;
+    ts = (wpx + (16 >> lb) - 1 + 31) / 32;
+    rect_snap(dst, wpx * bpp, h, str);
+    for (hr = 0; hr < h; hr = hr + 1)
+      for (hc = 0; hc < wpx; hc = hc + 1) begin
+        tbm[hr * 2048 + hc] = $random;
+        hk_px(dm, tbm[hr * 2048 + hc] ^ inv[0], dst + hr * str + hc * bpp, bpp, fg, bg);
+      end
+    for (hr = 0; hr < h; hr = hr + 1) begin
+      lead = ((dst + hr * str) & 15) >> lb;
+      for (hg = 0; hg < ts; hg = hg + 1) begin
+        tl = $random;   // bits outside the row: garbage, the enables must drop them
+        for (hi = 0; hi < 32; hi = hi + 1) begin
+          nb = hg * 32 + hi - lead;
+          if (nb >= 0 && nb < wpx) tl[31 - hi] = tbm[hr * 2048 + nb];
+        end
+        bl_reg32(6'd7, tl);
+      end
+    end
+    bl_reg32(6'd0, dst); bl_reg32(6'd1, dst);
+    bl_reg32(6'd2, {str[15:0], str[15:0]});
+    bl_reg32(6'd3, {2'b00, 14'(wpx * bpp), 4'd0, 12'(h)});
+    bl_reg32(6'd4, fg); bl_reg32(6'd6, bg);
+    bl_reg32(6'd8, ts);
+    hk_go((lb << 9) | (inv << 7) | (1 << 4) | (dm != 1 ? 8 : 0) | (dm == 2 ? 5 : 0), us);
+    hk_check(dm == 0 ? "tmpl JAM1" : dm == 1 ? "tmpl JAM2" : "tmpl COMP", dst, wpx * bpp, h, str, us);
+  end
+endtask
+// BlitPattern: 1 << sz rows of 16 pixels, XOffset xo, YOffset yo
+reg [15:0] prw [0:255];
+task patt(input [23:0] dst, input integer wpx, input integer h, input integer str, input integer lb,
+          input integer dm, input integer inv, input integer sz, input integer xo, input integer yo,
+          input [31:0] fg, input [31:0] bg);
+  integer bpp, pm, pr, pc;
+  real us;
+  begin
+    bpp = 1 << lb;
+    pm = (1 << sz) - 1;
+    for (hi = 0; hi <= pm; hi = hi + 1) prw[hi] = $random;
+    rect_snap(dst, wpx * bpp, h, str);
+    for (hr = 0; hr < h; hr = hr + 1)
+      for (hc = 0; hc < wpx; hc = hc + 1) begin
+        pr = (hr + yo) & pm;
+        pc = (hc + xo) & 15;
+        hk_px(dm, prw[pr][15 - pc] ^ inv[0], dst + hr * str + hc * bpp, bpp, fg, bg);
+      end
+    for (hi = 0; hi <= pm; hi = hi + 1) bl_reg32(6'd7, {$random, prw[hi]});   // bits 31:16 unused
+    bl_reg32(6'd0, dst); bl_reg32(6'd1, dst);
+    bl_reg32(6'd2, {str[15:0], str[15:0]});
+    bl_reg32(6'd3, {2'b00, 14'(wpx * bpp), 4'd0, 12'(h)});
+    bl_reg32(6'd4, fg); bl_reg32(6'd6, bg);
+    bl_reg32(6'd8, {12'd0, 4'(xo), 16'd0});
+    bl_reg32(6'd9, {16'd0, 8'(pm), 8'(yo & pm)});
+    hk_go((lb << 9) | (inv << 7) | (2 << 4) | (dm != 1 ? 8 : 0) | (dm == 2 ? 5 : 0), us);
+    hk_check(dm == 0 ? "patt JAM1" : dm == 1 ? "patt JAM2" : "patt COMP", dst, wpx * bpp, h, str, us);
+  end
+endtask
+// BlitPlanar2Chunky (minterm $C, mask $FF): dp planes -> 8-bit pixels
+task p2c(input [23:0] dst, input integer wpx, input integer h, input integer str, input integer dp);
+  integer ts, lead, nb, gs;
+  reg [7:0] v;
+  real us;
+  begin
+    gs = (wpx + 15 + 31) / 32;
+    ts = gs * dp;
+    rect_snap(dst, wpx, h, str);
+    for (hr = 0; hr < h; hr = hr + 1)
+      for (hc = 0; hc < wpx; hc = hc + 1) begin
+        v = $random;
+        v = v & ((1 << dp) - 1);
+        for (hk = 0; hk < 8; hk = hk + 1) tbm[(hk * 16 + hr) * 1024 + hc] = v[hk];
+        exp_mem[(dst + hr * str + hc) & 24'h3FFFFF] = v;
+      end
+    for (hr = 0; hr < h; hr = hr + 1) begin
+      lead = (dst + hr * str) & 15;
+      for (hg = 0; hg < gs; hg = hg + 1)
+        for (hk = 0; hk < dp; hk = hk + 1) begin
+          tl = $random;
+          for (hi = 0; hi < 32; hi = hi + 1) begin
+            nb = hg * 32 + hi - lead;
+            if (nb >= 0 && nb < wpx) tl[31 - hi] = tbm[(hk * 16 + hr) * 1024 + nb];
+          end
+          bl_reg32(6'd7, tl);
+        end
+    end
+    bl_reg32(6'd0, dst);
+    bl_reg32(6'd2, {str[15:0], 16'd0});
+    bl_reg32(6'd3, {2'b00, 14'(wpx), 4'd0, 12'(h)});
+    bl_reg32(6'd8, {17'd0, 3'(dp - 1), 3'd0, 9'(ts)});
+    hk_go((3 << 4), us);
+    hk_check("p2c", dst, wpx, h, str, us);
+  end
+endtask
+// DrawLine, solid, one pen: (x0,y0) -> (x1,y1) in a bitmap at bm (stride str),
+// the segment of pixels k0 .. k1 of it (a clipped line)
+task line(input [23:0] bm, input integer str, input integer lb, input integer x0, input integer y0,
+          input integer x1, input integer y1, input integer k0, input integer k1, input [31:0] fg);
+  integer bpp, dx, dy, hz, l, sd, e, x, y, sx, sy, n, ek, xk, yk, lo, hi_, mj, mn, ln;
+  real us;
+  begin
+    bpp = 1 << lb;
+    dx = x1 - x0; dy = y1 - y0;
+    sx = dx < 0 ? -1 : 1; sy = dy < 0 ? -1 : 1;
+    hz = (dx < 0 ? -dx : dx) > (dy < 0 ? -dy : dy);
+    l = hz ? (dx < 0 ? -dx : dx) : (dy < 0 ? -dy : dy);
+    sd = hz ? (dy < 0 ? -dy : dy) : (dx < 0 ? -dx : dx);
+    lo = y0 < y1 ? y0 : y1; hi_ = y0 < y1 ? y1 : y0;
+    rect_snap(bm + lo * str, str, hi_ - lo + 1, str);
+    e = 2 * sd - l; x = x0; y = y0;
+    for (n = 0; n <= l; n = n + 1) begin
+      if (n == k0) begin ek = e; xk = x; yk = y; end
+      if (n >= k0 && n <= k1) hk_px(1, 1'b1, bm + y * str + x * bpp, bpp, fg, fg);
+      if (e >= 0) begin
+        if (hz) y = y + sy; else x = x + sx;
+        e = e - 2 * l;
+      end
+      if (hz) x = x + sx; else y = y + sy;
+      e = e + 2 * sd;
+    end
+    mj = hz ? sx * bpp : sy * str;
+    mn = hz ? sy * str : sx * bpp;
+    ln = k1 - k0 + 1;
+    bl_reg32(6'd0, bm + yk * str + xk * bpp);
+    bl_reg32(6'd4, fg);
+    bl_reg32(6'd10, mj);
+    bl_reg32(6'd11, mn);
+    bl_reg32(6'd12, {16'(ek), 16'(ln)});
+    bl_reg32(6'd13, {16'(2 * sd), 16'(2 * l)});
+    hk_go((lb << 9) | (4 << 4), us);
+    hk_check("line", bm + lo * str, str, hi_ - lo + 1, str, us);
+  end
+endtask
+task hooks;
+  begin
+    // template: the three modes, INVERSVID, 8/16/32 bit, odd widths and starts,
+    // a stride that is not a multiple of 16 (the lead changes per row)
+    tmpl(24'hA20003,  77,  9, 2560, 0, 1, 0, 32'h11223344, 32'h55667788);
+    tmpl(24'hA28005, 333,  5, 1000, 0, 0, 0, 32'hA5A5A5A5, 32'h0);
+    tmpl(24'hA30002, 101,  7,  998, 1, 1, 1, 32'h12345678, 32'h9ABCDEF0);
+    tmpl(24'hA38004,  45, 11, 2560, 2, 0, 0, 32'hCAFEBABE, 32'h0);
+    tmpl(24'hA40001,  19, 13, 2561, 0, 2, 0, 32'h0, 32'h0);
+    tmpl(24'hA48002,  33,  6, 2560, 1, 2, 1, 32'h0, 32'h0);
+    tmpl(24'hA50000,   1,  1, 2560, 2, 1, 0, 32'h01020304, 32'h05060708);
+    tmpl(24'hA58000, 640, 16, 1280, 0, 1, 0, 32'h0F0F0F0F, 32'hF0F0F0F0);   // a text line's worth
+    // pattern: rotations, periods 1..256 rows, 8/16/32 bit, the three modes
+    patt(24'hA60003, 100, 12, 2560, 0, 1, 0, 2, 5, 3, 32'h11111111, 32'h22222222);
+    patt(24'hA68002,  37, 20, 1002, 1, 0, 0, 3, 11, 6, 32'h33443344, 32'h0);
+    patt(24'hA70000,  50,  9, 2560, 2, 1, 1, 0, 0, 0, 32'h55667788, 32'h99AABBCC);
+    patt(24'hA78005,  23, 17, 2560, 0, 2, 0, 4, 15, 9, 32'h0, 32'h0);
+    patt(24'hA80400, 300,  6, 2563, 0, 1, 0, 8, 7, 200, 32'hDEADBEEF, 32'h01234567);
+    // planar to chunky: 1..8 planes, odd starts and widths
+    p2c(24'hA88003,  70, 5, 2560, 8);
+    p2c(24'hA90007,  33, 4, 1001, 3);
+    p2c(24'hA98000,  16, 3, 2560, 1);
+    p2c(24'hAA0009, 200, 2, 2560, 5);
+    p2c(24'hAA800F,   1, 1, 2560, 8);
+    // lines: all octants, 8/16/32 bit, slope 1/2 (the work variable hits 0),
+    // one pixel, clipped segments
+    line(24'hB00000 + 24'h40000, 2560, 0, 100, 10, 160, 40, 0, 60, 32'h7E7E7E7E);
+    line(24'hB00000 + 24'h40000, 2560, 0, 160, 50, 100, 20, 0, 60, 32'h6D6D6D6D);
+    line(24'hB00000 + 24'h40000, 2560, 1, 300, 10, 310, 70, 0, 60, 32'h12341234);
+    line(24'hB00000 + 24'h40000, 2560, 1, 310, 140, 300, 80, 0, 60, 32'h56785678);
+    line(24'hB00000 + 24'h40000, 2560, 2, 400, 10, 340, 30, 0, 60, 32'h00ABCDEF);
+    line(24'hB00000 + 24'h40000, 2560, 2, 340, 100, 400, 40, 0, 60, 32'h00FEDCBA);
+    line(24'hB00000 + 24'h40000, 2560, 0, 20, 100, 5, 160, 0, 60, 32'h44444444);
+    line(24'hB00000 + 24'h40000, 2560, 0, 5, 230, 20, 170, 0, 60, 32'h45454545);
+    line(24'hB00000 + 24'h40000, 2560, 0, 500, 10, 540, 30, 0, 40, 32'h46464646);  // slope 1/2
+    line(24'hB00000 + 24'h40000, 2560, 1, 600, 10, 600, 10, 0, 0, 32'h47474747);    // one pixel
+    line(24'hB00000 + 24'h40000, 2560, 0, 700, 10, 997, 61, 37, 211, 32'h48484848); // clipped
+    line(24'hB00000 + 24'h40000, 2560, 2, 900, 90, 870, 9, 15, 50, 32'h00494949);   // clipped, steep
+  end
+endtask
+`endif
 
 // ---------------------------------------------------------------- legs
 real    mb_fill = 0, mb_copy = 0, mb_cwr = 0, mb_crd = 0, mbs;
@@ -658,6 +904,15 @@ initial begin
     $finish;
   end
 `endif
+`ifndef OLDBLIT
+  // +hooksonly: the hook legs alone, no scan-out (quick, while iterating)
+  if ($test$plusargs("hooksonly")) begin
+    hooks;
+    $display("RTG_DDR3 SUMMARY hooks only, blit errors %0d", n_blit_err);
+    if (n_blit_err == 0) $display("RTG_DDR3 TB: PASS"); else $display("RTG_DDR3 TB: FAIL");
+    $finish;
+  end
+`endif
   lg_rst_n = 1'b1;
   // the driver's registers: start $1000000 (bit 24 is dropped), stride, words
   lg_write(8'h00, 16'h0100);
@@ -698,6 +953,9 @@ initial begin
   // a small rectangle: 16 x 16 pixels of 16 bit (the per-blit cost)
   blit(0, 24'h9F0002, 0, 32, 16, 2560, 0, 32'h13579BDF, mbs);
   blit(1, 24'h9F8006, 24'h9F0002, 32, 16, 2560, 2560, 0, mbs);
+`ifndef OLDBLIT
+  if (!$test$plusargs("nohooks")) hooks;
+`endif
   for (i = 0; i < 4; i = i + 1) c1(24'hA00000 + i * 24'h1230);
   for (i = 0; i < 4; i = i + 1) c2(24'hA80000 + i * 24'h340);
   for (i = 0; i < 4; i = i + 1) c3(24'hAC0004 + i * 24'h1238);

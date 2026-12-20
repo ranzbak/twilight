@@ -93,6 +93,7 @@ module ap68040_minimig
 	parameter bit         S1_LDTK      = 1,      // ... a load companion at a BTB-taken target (a debug switch)
 	parameter bit         ICHIP        = 1,      // code from chip/slow RAM and the ROM into the I-cache (0: fast RAM only)
 	parameter bit         POSTWR       = 1,      // fast RAM writes posted: TA at once (0: TA at mem_ack)
+	parameter bit         POSTBLT      = 1,      // RTG blitter register writes posted too (blitwin)
 	parameter int         STOREBUF     = 4,      // the core's store buffer entries, Zorro III space only (0: none)
 	parameter bit         BURST        = 1       // line reads offered as bursts (mem_line); 0: TBI always
 )
@@ -244,6 +245,14 @@ function automatic logic fastram(input logic [31:0] a, input logic z2, input log
                                  input logic [7:0] b2, input logic e2);
 	fastram = ((a[31:27] == b0) && e0) || blk[a[31:28]] || ((a[31:24] == b2) && e2) ||
 	          ((a[31:24] == 8'd0) && (a[23] ^ |a[22:21]) && z2);
+endfunction
+
+// the RTG blitter's registers (rtl/rtg/rtg_blit2.v): the word window
+// $B801C0-$B801DF in Akiko and the long-word window $B80800-$B808FF
+// (findings/rtg-review/hw-hooks.md).  Nothing there answers with an error
+// and a write has no side effect a later transfer could overtake.
+function automatic logic blitwin(input logic [31:0] a);
+	blitwin = (a[31:5] == 27'h0005C00E) || (a[31:8] == 24'h00B808);
 endfunction
 
 // the instruction-cacheable window beside fast RAM (ICHIP), as gary and
@@ -398,7 +407,8 @@ always_ff @(posedge clk) begin
 					// Order holds: the next transfer waits in pq for its
 					// mem_ack (findings/rtg-review/cpu-path.md)
 					if (POSTWR && !rw_n &&
-					    fastram(a_o, z2ram_ena, z3ram_base0, z3ram_ena0, z3ram_blk, z3ram_base2, z3ram_ena2)) begin
+					    (fastram(a_o, z2ram_ena, z3ram_base0, z3ram_ena0, z3ram_blk, z3ram_base2, z3ram_ena2) ||
+					     (POSTBLT && blitwin(a_o)))) begin
 						post <= 1'b1;
 						ta_n <= 1'b0;
 					end

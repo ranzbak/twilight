@@ -792,6 +792,9 @@ localparam BLIT = 1;
 localparam BLIT2 = 1;
 wire         rtg_blt_we;    // akiko.vhd: blitter registers, $B801C0-$B801DF
 wire [15:0]  rtg_blt_q;
+wire         rtg_blt_we32;  // TG68K.vhd: the long-word window $B80800-$B808FF (rtg_blt_fast)
+wire [5:0]   rtg_blt_a32;
+wire [31:0]  rtg_blt_d32;
 wire         bl_rd_req, bl_rd_ack, bl_rd_valid, bl_wr_req, bl_wr_ack;
 // sdram_ctrl's side of the line port (RTG_DDR3: rtg_blit_ddr3's instead)
 wire         sd_bl_rd_ack, sd_bl_rd_valid, sd_bl_wr_ack, sd_bl_fence_ok, sd_bl_wr_idle;
@@ -807,6 +810,7 @@ if (BLIT != 0 && BLIT2 != 0 && RTG_DDR3 && havertg) begin : g_blit2
     rtg_blit2 #(.BASE(4'hF)) myblit2 (
         .clk(CLK_114), .reset_n(tg68_rst_114),
         .reg_we(rtg_blt_we), .a(tg68_host_addr[4:1]), .d(tg68_host_d),
+        .reg_we32(rtg_blt_we32), .a32(rtg_blt_a32), .d32(rtg_blt_d32),
         .busy(), .status(rtg_blt_q),
         .cpu_wr_idle(ddr3_wr_idle), .hold(rtg_vid_low),
         .req_valid(DDR3_RTG_REQ_VALID), .req_wr(DDR3_RTG_REQ_WR), .req_addr(DDR3_RTG_REQ_ADDR),
@@ -1026,6 +1030,9 @@ assign tg68_host_d    = 16'd0;
 assign tg68_host_wr   = 1'b0;
 assign rtg_spr_we     = 3'b000;
 assign rtg_blt_we     = 1'b0;
+assign rtg_blt_we32   = 1'b0;
+assign rtg_blt_a32    = 6'd0;
+assign rtg_blt_d32    = 32'd0;
 assign rtg_crtc_we    = 1'b0;
 `else
 
@@ -1164,6 +1171,9 @@ TG68K #(
     .rtg_spr_we(rtg_spr_we),
     .rtg_blt_we(rtg_blt_we),
     .rtg_blt_q(rtg_blt_q),
+    .rtg_blt_we32(rtg_blt_we32),
+    .rtg_blt_a32(rtg_blt_a32),
+    .rtg_blt_d32(rtg_blt_d32),
     .rtg_crtc_we(rtg_crtc_we),
     .rtg_crtc_q(rtg_crtc_q),
     .audio_buf(aud_addr[15]),
