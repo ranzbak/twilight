@@ -52,6 +52,49 @@ is on Aminet (`util/libs/MMULib.lha`) (unverified link).
 The OSD's Chipset page shows the CPU as `68040/FPU/MMU`: that's what the
 bitstream contains, not a setting.
 
+### Fast RAM needs CopyBack
+
+Programs run at full speed only when the MMU marks the fast RAM CopyBack. On
+the board (2026-12-20) xSysInfo gave **0.23x** a 68060@50 with the fast RAM
+WriteThrough and **1.03x** with it CopyBack. MMULib sets CopyBack by itself
+only when its own `68040.library` loads it. With another `68040.library` (for
+example AmigaOS 3.2's own) it copies the setup it finds, and that leaves the
+fast RAM WriteThrough. Two lines at the top of `ENVARC:MMU-Configuration`
+fix that whatever boards the OSD enables. In a Shell:
+
+```text
+Echo >ENVARC:MMU-Configuration "ClearTTx"
+Echo >>ENVARC:MMU-Configuration "ClearMMU Memory"
+Echo >>ENVARC:MMU-Configuration "SetCacheMode 0x00b80000 0x00080000 Valid IOSpace CacheInhibit"
+Copy ENVARC:MMU-Configuration ENV:
+```
+
+Then reboot. The third line is the RTG line from section 3. `ClearMMU
+Memory` must come before any `SetCacheMode` line, because it undoes the
+ones before it. `>` starts a new file, `>>` adds to it. If you already have
+an `ENVARC:MMU-Configuration`, put the first two lines at the top with an
+editor instead.
+
+**Check it** with MMULib's `MuScan` in a Shell: the fast RAM ranges should
+say `CopyBack`, not `WriteThrough`. `ShowConfig` lists the boards and their
+addresses. (`ClearMMU Memory` comes from MMULib's documentation and isn't
+yet tried on the board. The fixed-address command below is.)
+
+If `MuScan` still shows `WriteThrough`, set the range by hand after
+`SetPatch` in `S:Startup-Sequence`, from the first fast RAM Zorro III board's
+address to the end of the last one in ShowConfig. With FAST = Maximum on the
+240 MB build that is:
+
+```text
+C:MuSetCacheMode 0x48000000 0x10000000 COPYBACK
+```
+
+The addresses change with the OSD's FAST and Boards settings, so check them
+again after changing those. Remove `MuSetCacheMode` lines that are left over
+from an older layout: `$40000000` is now the RTG card.
+
+Details and sources: [findings/rtg-review/mmu-copyback.md](../findings/rtg-review/mmu-copyback.md).
+
 ## 3. RTG screen: Picasso96 and minimig.card
 
 The core has a simple RTG (retargetable graphics) display for Picasso96. Its
@@ -75,15 +118,15 @@ repository (by Alastair M. Robinson, LGPL 2.1).
 **Add the MMU line.** With `68040.library` and `mmu.library` loaded, the MMU
 tables don't cover the RTG registers at `$B80000`, so the driver can't find
 the board and Picasso96 says there's no board. Tell `mmu.library` about that
-range. In a Shell:
+range. The commands in section 2 (Fast RAM needs CopyBack) already add it.
+If you set the file up another way, this line must be in it, after any
+`ClearMMU` line:
 
-```
-Echo >ENVARC:MMU-Configuration "SetCacheMode 0x00b80000 0x00080000 Valid IOSpace CacheInhibit"
-Copy ENVARC:MMU-Configuration ENV:
+```text
+SetCacheMode 0x00b80000 0x00080000 Valid IOSpace CacheInhibit
 ```
 
-If `ENVARC:MMU-Configuration` already exists, add the line with an editor
-instead: the `Echo` above replaces the file. Then reboot.
+Then `Copy ENVARC:MMU-Configuration ENV:` and reboot.
 
 **Where the screen lives.** The RTG screen memory is 16 MB of the DDR3
 (since December 2026, `RTG_DDR3` in the openaars build). The core offers it
@@ -316,7 +359,8 @@ Things to know:
 - [ ] Kickstart matches the OS version
 - [ ] MMULib's `68040.library` and `mmu.library` in `LIBS:`, SetPatch first in the Startup-Sequence
 - [ ] Picasso96 installed, `minimig.card` in `LIBS:Picasso96/`, monitor file `Minimig` with `BOARDTYPE=minimig`
-- [ ] `ENVARC:MMU-Configuration` has the `SetCacheMode 0x00b80000 ...` line
+- [ ] `ENVARC:MMU-Configuration` starts with `ClearTTx` and `ClearMMU Memory`, and has the `SetCacheMode 0x00b80000 ...` line
+- [ ] `MuScan` shows the fast RAM as `CopyBack`
 - [ ] FAST = Maximum, Boards = all (or DDR3 only): ShowConfig lists the RTG card ($139c/$12 at $40000000)
 - [ ] `C:DDR3First` right after SetPatch in the Startup-Sequence
 - [ ] RTG judged after a cold start
