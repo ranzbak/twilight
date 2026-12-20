@@ -82,7 +82,10 @@ module minimig_virtual_top #(
     // sets this generic to 1) on the CPU side of the DDR3 fast RAM, so a real
     // Workbench boot can be captured.  0 in every normal build, and then not
     // one flip-flop of it exists.
-    parameter DDR3_FASTRAM_ILA = 0)
+    parameter DDR3_FASTRAM_ILA = 0,
+    // 1: the DDR3 island clock is phase-locked to CLK_114 (ddr3_top CLK114),
+    // so ddr3_fastram talks to it directly; 0: through ddr3_cdc.
+    parameter DDR3_CLK114 = 1)
 (
     // clock inputs
     input wire            CLK_IN,
@@ -975,7 +978,7 @@ sdram_ctrl #(.WCOMB(WCOMB)) sdram (
 generate
 if (haveddr3) begin : g_ddr3_fastram
 
-ddr3_fastram ddr3_fastram_i (
+ddr3_fastram #(.SYNC(DDR3_CLK114)) ddr3_fastram_i (
     .sysclk         (CLK_114          ),
     .reset_in       (sdctl_rst        ),
     .cache_rst      (tg68_rst_114     ),
@@ -994,7 +997,7 @@ ddr3_fastram ddr3_fastram_i (
     .cpu_ack        (tg68_ddr_ack     ),
     .cpu_hit        (tg68_ddr_hit     ),
 
-    // DDR3 island, 100 MHz domain
+    // DDR3 island, clk100 domain (113.4375 MHz locked to CLK_114 with DDR3_CLK114)
     .clk_mem        (DDR3_CLK_MEM     ),
     .init_done      (DDR3_INIT_DONE   ),
     .req_valid      (DDR3_REQ_VALID   ),

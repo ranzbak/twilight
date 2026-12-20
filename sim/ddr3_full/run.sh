@@ -52,7 +52,7 @@ echo "verilog work \"$VIVADO_PATH/data/verilog/src/glbl.v\""             >> $PRJ
     -L secureip -L unisims_ver -L unimacro_ver \
     ddr3_full_tb glbl -s full_sim
 
-"$VIVADO_PATH/bin/xsim" full_sim -t run.tcl ${1:+-testplusarg seed=$1} 2>&1 | tee xsim_run.log
+$SIMWRAP "$VIVADO_PATH/bin/xsim" full_sim -t run.tcl -testplusarg "model_data+$PWD" ${1:+-testplusarg seed=$1} 2>&1 | tee xsim_run.log
 
 echo
 grep -E "^(PASS|FAIL|INFO:|DDR3 FULL TB)" xsim_run.log || true

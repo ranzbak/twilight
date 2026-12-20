@@ -26,6 +26,7 @@
 #   GLNET=<file> FASTER=1 ...                ... Vivado's netlist of the bridge and core instead
 #                                            (tools/vivado/glnet_bridge.tcl + glnet_rename.py make it)
 #   XDEFS="-d FASTNOICHIP" FASTER=1 ...      ... chip code kept out of the I-cache (ichip_ok = 0)
+#   XDEFS="-d OLDCLK" RUNTAG=old ./run.sh --ap040   the old async 100 MHz DDR3 island (ddr3_cdc) as a baseline
 #   FASTCHIP=1 ./run.sh --ap040 --chipbus   Chip slots "Fast" (findings/fastslot)
 #   FREECORE=1 FCMUTANT=ack|walk|data ./run.sh ...  one free-core qualification undone; MUST fail
 #   XDEFS="-d STOREBUF=1 -d SBMMU -d POSTCHIP=1 -d POSTCI=1 -d CWFF ..." ./run.sh ...  extra xelab defines (core switches;
@@ -53,6 +54,10 @@
 # directories look right -- so this is one unexplained observation, not a
 # diagnosis.  It is enough to distrust a concurrent run: a false failure here
 # costs an afternoon chasing a bug that is not in the design.
+# Probable cause, found 2026-12-20 (findings/ddr3/step1-clk114.md): the Micron
+# DDR3 model keeps its banks in /tmp/<%m>.<bank> unless +model_data names a
+# directory, so every run on the machine shared (and truncated) one memory.
+# The xsim call below now passes model_data+<run dir>.
 #
 # Vivado 2023.2 on modern Ubuntu needs libtinfo.so.5:
 #   mkdir -p /somewhere/shim
@@ -429,8 +434,8 @@ if [ -n "${GLNET:-}" ]; then AP040_ELAB="$AP040_ELAB -d GLNET"; fi
     -L secureip -L unisims_ver -L unimacro_ver \
     ddr3_cpu_tb glbl -s cpu_sim
 
-"$VIVADO_PATH/bin/xsim" cpu_sim -t run.tcl \
-    -testplusarg "prog=$W/prog.bin" \
+$SIMWRAP "$VIVADO_PATH/bin/xsim" cpu_sim -t run.tcl \
+    -testplusarg "prog=$W/prog.bin" -testplusarg "model_data+$W" \
     $(for a in $PLUS; do printf -- '-testplusarg %s ' "${a#+}"; done) \
     2>&1 | tee "$D/xsim_run_$VARIANT.log"
 

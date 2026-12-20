@@ -18,6 +18,11 @@
 #   ./run.sh                 # 1000 4000 8000 ps, the three acceptance runs
 #   ./run.sh 4000            # one skew only
 #   ./run.sh 4000 -- QUICK   # smoke run (plusargs given without the '+')
+#   MUTANT=1 ./run.sh 4000   # calibration one beat late (-d DDR3_CAL_MUTANT): MUST fail
+#   OLDCLK=1 ./run.sh 4000 -- QUICK   # the old 100 MHz island (CLK114 = 0)
+#   ./run.sh 4000 -- CALSTUCK         # DQ[0] stuck: calibration must fail (passes if so)
+#
+# MACHINE RULE: give ONE skew per invocation; the skews run in parallel.
 #
 # One log per skew: xsim_run_skew<ps>.log (plus xsim_run.log for the middle
 # case, which is the reference run).  The runs are independent, so they are
@@ -61,7 +66,7 @@ DBG="-O3"
 
 # The Micron model includes 2048Mb_ddr3_parameters.vh from its own directory.
 "$VIVADO_PATH/bin/xelab" -prj $PRJ -i "$LIB/tb/ddr3_core_xc7" \
-    $DBG -relax \
+    $DBG -relax ${MUTANT:+-d DDR3_CAL_MUTANT} ${OLDCLK:+-d OLDCLK} \
     -L secureip -L unisims_ver -L unimacro_ver \
     ddr3_island_tb glbl -s island_sim
 
@@ -80,9 +85,11 @@ for skew in "${SKEWS[@]}"; do
     # iteration had already overwritten it, and every run would get the last
     # skew value.
     ( cd "$d"
-      PA=(-testplusarg "SKEW_PS=$skew")
+      # the Micron model keeps its banks in files, /tmp/<%m>.<bank> by default:
+      # shared by every run on the machine, so parallel runs trashed each other
+      PA=(-testplusarg "SKEW_PS=$skew" -testplusarg "model_data+$PWD")
       for e in "${EXTRA[@]}"; do PA+=(-testplusarg "$e"); done
-      "$VIVADO_PATH/bin/xsim" island_sim -t "$HERE/run.tcl" \
+      $SIMWRAP "$VIVADO_PATH/bin/xsim" island_sim -t "$HERE/run.tcl" \
         "${PA[@]}" > "$HERE/xsim_run_skew${skew}.log" 2>&1 ) &
     PIDS+=($!)
 done

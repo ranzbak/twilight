@@ -106,7 +106,8 @@ foreach f {frame_freq adv_ddr pal_to_hd_upsample} {
 # (minimig_openaars_top.v parameter DDR3_BIST_VIO).
 #
 # probe_in : 0 busy, 1 done, 2 err_count, 3 first_err_addr, 4 first_err_xor,
-#            5 lines_done, 6 init_done, 7 pll_locked
+#            5 lines_done, 6 init_done, 7 pll_locked,
+#            8 cal_status {done, fail, first[5:0], last[5:0]} (ddr3_top.v)
 # probe_out: 0 start, 1 pattern, 2 range_log2, 3 mode, 4 phy_cfg_valid,
 #            5 dqs_inc, 6 dqs_rst, 7 dq_inc, 8 dq_rst, 9 rdlat (init 5),
 #            10 rdsel
@@ -118,7 +119,7 @@ if {[get_ips -quiet vio_ddr3] eq ""} {
     create_ip -name vio -vendor xilinx.com -library ip -version 3.0 \
         -module_name vio_ddr3 -dir $ipdir
     set_property -dict [list \
-        CONFIG.C_NUM_PROBE_IN      {8} \
+        CONFIG.C_NUM_PROBE_IN      {9} \
         CONFIG.C_PROBE_IN0_WIDTH   {1} \
         CONFIG.C_PROBE_IN1_WIDTH   {1} \
         CONFIG.C_PROBE_IN2_WIDTH   {32} \
@@ -127,6 +128,7 @@ if {[get_ips -quiet vio_ddr3] eq ""} {
         CONFIG.C_PROBE_IN5_WIDTH   {32} \
         CONFIG.C_PROBE_IN6_WIDTH   {1} \
         CONFIG.C_PROBE_IN7_WIDTH   {1} \
+        CONFIG.C_PROBE_IN8_WIDTH   {14} \
         CONFIG.C_NUM_PROBE_OUT     {11} \
         CONFIG.C_PROBE_OUT0_WIDTH  {1} \
         CONFIG.C_PROBE_OUT1_WIDTH  {3} \
@@ -144,6 +146,15 @@ if {[get_ips -quiet vio_ddr3] eq ""} {
     ] [get_ips vio_ddr3]
     generate_target all [get_files [get_property IP_FILE [get_ips vio_ddr3]]]
     catch { create_ip_run [get_files [get_property IP_FILE [get_ips vio_ddr3]]] }
+}
+
+# An ip/ddr3/vio_ddr3 made before the read calibration (2026-12) has 8 inputs:
+# add probe_in8 and regenerate it.
+if {[get_property CONFIG.C_NUM_PROBE_IN [get_ips vio_ddr3]] != 9} {
+    puts "build.tcl: vio_ddr3 gets probe_in8 (cal_status)"
+    set_property -dict [list CONFIG.C_NUM_PROBE_IN {9} CONFIG.C_PROBE_IN8_WIDTH {14}] [get_ips vio_ddr3]
+    generate_target all [get_files [get_property IP_FILE [get_ips vio_ddr3]]]
+    catch { reset_run vio_ddr3_synth_1 }
 }
 
 # Make sure the IP's out-of-context synthesis result exists before the top run.
