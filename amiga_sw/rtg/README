@@ -145,3 +145,9 @@ Then, from this directory (the Makefile's flags; minimig.card is committed
 built this way):
 
   make INC_ASM=~/.vscode/extensions/bartmanabyss.amiga-debug-1.7.7/bin/linux/opt/m68k-amiga-elf/sys-include
+
+The blitter hooks' test (test/test_card.sh: the card's source under vamos,
+amitools with python3.10; the hook rules, the register shadow against 0.4's
+every-register path, the push decisions):
+
+  make test INC_ASM=~/.vscode/extensions/bartmanabyss.amiga-debug-1.7.7/bin/linux/opt/m68k-amiga-elf/sys-include

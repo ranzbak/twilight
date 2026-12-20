@@ -14,6 +14,11 @@ $(TARGET): $(INCLUDES)
 $(TARGET): $(SOURCE)
 	$(AS) $< -o $@ $(VASM_FLAGS) -I $(INC_ASM)
 
+test:
+	INC_ASM=$(INC_ASM) test/test_card.sh
+
 clean:
 	rm -rf $(TARGET) $(LISTFILE)
+
+.PHONY: all test clean
 
