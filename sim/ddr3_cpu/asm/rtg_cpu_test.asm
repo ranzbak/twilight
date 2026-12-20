@@ -17,6 +17,9 @@
 ;   phase 6  CPUSHA DC, then ADD.L loads from that fast RAM (timed, misses)
 ;   phase 7  MOVE16 fast RAM -> RTG window             (timed)
 ;   phase 8  read-back of the MOVE16 copy              code 41
+;   phase 9  MOVE.L stores into DDR3 fast RAM mapped write-through (DTT0
+;            CM 00, as the OS mapped the DDR3 boards before 12-20) (timed,
+;            ends at the phase 13 marker); read-back    code 42
 ;
 ; Mailbox as asm/ddr3_cpu_test.asm: $1000 status, $1004 address, $1008
 ; expected, $100C got, $1010 phase.
@@ -140,6 +143,31 @@ p8:       move.l    (a2)+,d3
           bne       f41
           dbf       d1,p8
 
+; phase 9: stores into DDR3 fast RAM mapped write-through, then read back
+          move.l    #$401FC000,d0      ; DTT0: $40-$5F, write-through
+          movec     d0,dtt0
+          moveq     #9,d7
+          move.l    d7,MBOX+16
+          movea.l   #DDRBASE+$30000,a2
+          move.l    #$3C3C3C3C,d0
+          move.w    #RTGLOOPS-1,d1
+p9:       move.l    d0,(a2)+
+          move.l    d0,(a2)+
+          move.l    d0,(a2)+
+          move.l    d0,(a2)+
+          dbf       d1,p9
+          moveq     #13,d7
+          move.l    d7,MBOX+16
+          movea.l   #DDRBASE+$30000,a2
+          move.l    d0,d2
+          move.w    #RTGLOOPS*4-1,d1
+p9r:      move.l    (a2)+,d3
+          cmp.l     d2,d3
+          bne       f42
+          dbf       d1,p9r
+          move.l    #$401FC020,d0      ; DTT0: copyback again
+          movec     d0,dtt0
+
 ; phase 10: a loop executing from DDR3 fast RAM (1000 x addq/dbra);
 ; phase 11: the same loop from chip RAM; phase 12: end.  The bench prints
 ; the instruction-fetch transfer count at every phase marker: a cached
@@ -161,6 +189,8 @@ p8:       move.l    (a2)+,d3
           move.l    d7,MBOX
 done:     bra.s     done
 
+f42:      moveq     #42,d7
+          bra.s     report
 f40:      moveq     #40,d7
           bra.s     report
 f41:      moveq     #41,d7

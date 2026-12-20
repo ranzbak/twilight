@@ -61,6 +61,11 @@
 //    boards too) gets TA at once and completes behind the core; a        //
 //    transfer started meanwhile waits for it (pq), so order holds.       //
 //    findings/rtg-review/cpu-path.md.                                     //
+//  * STOREBUF: the core's own store buffer (lib/AP68040-faster DMU) takes //
+//    write-through stores to Zorro III space ($01000000 up: the RTG card, //
+//    the DDR3 and SDRAM boards); they reach this bridge in order, and the //
+//    core's other transfers wait until they have.  A buffered store's     //
+//    bus error would be lost, as a posted write's is (mem_berr is low).   //
 //  * BG is held asserted and there is no other master: no bus snooping   //
 //    (the side-band xinv above instead) and no arbitration.  A locked     //
 //    sequence needs nothing: this slave runs one transfer at a time.     //
@@ -82,7 +87,8 @@ module ap68040_minimig
 	parameter logic [3:0] S1_LDMASK    = 4'b1111, // ... the loads {TST, ALU, MOVEA.L, MOVE} (a debug switch)
 	parameter bit         S1_LDTK      = 1,      // ... a load companion at a BTB-taken target (a debug switch)
 	parameter bit         ICHIP        = 1,      // code from chip/slow RAM and the ROM into the I-cache (0: fast RAM only)
-	parameter bit         POSTWR       = 1       // fast RAM writes posted: TA at once (0: TA at mem_ack)
+	parameter bit         POSTWR       = 1,      // fast RAM writes posted: TA at once (0: TA at mem_ack)
+	parameter int         STOREBUF     = 4       // the core's store buffer entries, Zorro III space only (0: none)
 )
 (
 	input  logic        clk,            // the processor clock (clk_cpu)
@@ -161,7 +167,11 @@ ap68040 #(
 	// reset -- a Kickstart or an image loaded by the OSD -- and nothing
 	// snoops that: reset empties the instruction cache)
 	.RST_ICINV(ICHIP),
-	.DC_WT_PAGE(8'h40)   // board 1, as TG68K.vhd's sel_z3ram decodes it
+	.DC_WT_PAGE(8'h40),  // board 1, as TG68K.vhd's sel_z3ram decodes it
+	// the store buffer takes stores to Zorro III space only: below it are
+	// chip RAM, slow RAM and the ROM (self-snooped through xinv, which a
+	// buffered store would pass) and every device register
+	.STORE_BUF(STOREBUF), .SB_LO(8'h01)
 ) core (
 	.clk(clk), .bclk_en(1'b1), .rsti_n(nreset),
 	.a_o(a_o), .a_oe(),

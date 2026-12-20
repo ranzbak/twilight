@@ -163,3 +163,128 @@ same path as the RTG writes, so they get the same 34 -> 20 clk.
   look before trusting byte stores to WT-mapped DDR3.
 - Board check of the image with both fixes (RtgBench write should go from 13.5 to
   about 20 MB/s; read 12.7 -> ~13.5).
+
+## Fix 3 done: the core's store buffer (branch rtg-storebuf, core wt-storebuf)
+
+Paul 12-20: "implement 'A store buffer in the CPU core'".  Core parameters
+`STORE_BUF` (entries, 0 = none) and `SB_LO`; TG68K generic
+`ap040_fast_storebuf` (default 4) through the bridge's `STOREBUF`, with
+`SB_LO` $01 there.  0 is the old behaviour, bit for bit (the new BIU client
+and every new term are not built).
+
+### What it does (lib/AP68040-faster/rtl/ap68040_dmu.sv, "store buffer")
+
+* A store at WB is buffered when its bus write cannot fault in the core:
+  translated without a fault, cachable (write-through, or a copyback store
+  that is not a hit -- those stay the WB fast store), unlocked, not MOVE16,
+  not an acknowledge cycle, one aligned piece (byte; word at even; long at
+  a multiple of 4), physical A31-A24 >= `SB_LO`, and a free entry.  It is
+  answered in its WB cycle like the copyback fast store; a write-through
+  hit writes its line there (and is merged into DC2's copy, wfm).
+  Everything else -- misaligned, cache-inhibited, TAS/CAS, MOVE16 -- takes
+  the engine as before.
+* The buffer is a FIFO of {PA, size, FC, UPA, lane data} in LUT RAM, the
+  BIU's third client (engine 0, fetch 1, buffer 2).
+* Order: the engine raises no bus request until the buffer is empty
+  (E_BUS): load misses, cache-inhibited and locked accesses, MOVE16,
+  pushes, table walks, IACK.  The fetch requests nothing while the buffer
+  holds anything.  So bus transfers keep program order, a load sees a
+  buffered store (from the line it updated, or from memory after the
+  drain), and the RTG blitter's start ($B80xxx, below `SB_LO`, never
+  buffered) goes to the bus only after every buffered pixel write
+  (ddr3_fastram's wr_idle fence covers the rest, as before).
+* The back end holds at WB, until the buffer is empty, every serializing
+  uop (NOP, STOP, RESET, MOVEC, CINV/CPUSH, PFLUSH, PTEST) and every SR write
+  (RTE, MOVE/ANDI/EORI to SR); RESET asserts RSTO only after the drain.
+  Exceptions and interrupts need nothing extra: their first bus access
+  (IACK, a vector or stack miss) drains first, and the handler's loads see
+  the stores as any load does.
+* `SB_LO` $01 on the Minimig: only Zorro III space is buffered (the RTG
+  card, the DDR3 boards, the SDRAM Z3 board).  Below it are chip RAM, slow
+  RAM and the ROM -- the bridge self-snoops writes there for the
+  instruction cache (xinv), which a buffered store would pass: its xinv
+  comes with its TS, after the store has completed, so the
+  refetch-after-store would not happen -- and every device register
+  (custom chips, CIAs, the RTG blitter) and Zorro II RAM.  It also keeps
+  posting out of chip RAM (memory note: SDRAM posting corrupted on the
+  board in 09).
+* Given up, by design: a bus error on a buffered write is lost.  The
+  bridge ties mem_berr low today (and its posted writes already lose
+  one); a system that can answer such a write with TEA must not buffer it.
+
+### Results (sim)
+
+sim/ddr3_cpu `FASTER=1 CPU_RATIO=2 ./run.sh --rtg` (xsim on the VM), 1 KB
+per phase; `XDEFS="-d FASTSB=0"` is the old behaviour.  New phase 9: the
+same store loop into DDR3 fast RAM mapped write-through (DTT0 CM 00, the
+OS's mapping on d240_v5 before Paul's MMU fix), with a read-back (code 42).
+
+| phase                              | FASTSB=0 (POSTWR) | FASTSB=4          |
+| ---------------------------------- | ----------------- | ----------------- |
+| 2 RTG write (MOVE.L x4 + DBF)      | 47.25 us, 21.7 MB/s | **25.25 us, 40.6 MB/s** |
+| 3 RTG read                         | 73.5 us           | 73.8 us           |
+| 4 pattern write + read-back        | 140.8 us          | 115.9 us          |
+| 5 DDR3 copyback write (allocating) | 111.0 us          | 110.9 us          |
+| 7 MOVE16 fast RAM -> window        | 47.4 us           | 47.4 us           |
+| 9 DDR3 write-through write         | 47.39 us, 21.6 MB/s | **25.25 us, 40.6 MB/s** |
+
+Per long word: 20.9 -> 11.2 clk_114 (5.6 CPU clocks).  The core no longer
+counts: the store retires at WB and the loop issues the next one; what is
+left is the uncore's turn per write (the bridge's next TS waits in pq for
+the posted write's mem_ack, then mem_req, the router, the unit port and the
+combine buffer's ack).  Both legs PASS (codes 40, 41, 42 clean).
+
+Core bench (tb/t_sbuf, zero wait states): 64 buffered long stores 745 ->
+378 cycles.
+
+### Checks
+
+- tb/t_sbuf (new; the bench mirrors its memory at $01000000, and a write to
+  $F298 records how many of the watched writes reached the bus first):
+  four buffered stores then a cache-inhibited write (all four on the bus
+  first), store then load of the same address (uncached and cached line),
+  store then a cache-inhibited load of its alias, byte/word lanes, MOVE16
+  of buffered data, TAS of a buffered byte, a misaligned store between
+  buffered ones, a 64-store loop.  PASS in all five bus configurations
+  with STORE_BUF 4 and with 0.
+- Mutant `+define+AP_SBMUT_NODRAIN` (the engine does not wait for the
+  drain): t_sbuf FAILS in every configuration (test 2, or test 1 with
+  BCLK/2: a load or the noncachable write overtakes buffered stores).
+- The core's regression (run_tests.sh's 92 programs + t_sbuf, five bus
+  configurations, the IACK extras: 480 runs, Verilator):
+  - STORE_BUF 0: 480/480.
+  - STORE_BUF 4 with SB_LO $00, i.e. every store buffered, the bench's
+    registers included (the hardest setting, not the Minimig's): 451/480.
+    The 29 failures are six programs, every one a thing SB_LO $01 keeps
+    away from the Minimig: audit_negx_1, audit_roxl_1, t_halt (a bus
+    error on a buffered write, lost by design), audit_irq_vecpath,
+    audit_irq_slowlo (the program raises IPL with a register write and
+    checks at once that the interrupt was taken: the write is still in
+    the buffer), t_xinv (the self-snoop passes the buffered store).
+  - STORE_BUF 4 and 2 with SB_LO $01 (the Minimig's setting): t_sbuf and
+    t_pins PASS in all five configurations (no other program touches the
+    window).
+- sim/ap040_bridge (bridge with STOREBUF 4): t_ichip PASS, `PROG=t_ddr3
+  Z3BLK=16 DDRLAT=20` PASS (test 4: a write to $48020000 then a read of it
+  through its chip RAM alias).
+- sim/rtg_ddr3 (does not compile the core; for the record): legs rc 0;
+  MUT=nol2 and MUT=norl FAIL C1, MUT=nofence FAILS C2, as required.
+
+### Cost
+
+Vivado OOC fit of the core as the Minimig builds it (DC1_ATC 1, 56.72 MHz,
+xc7a100t-2), STORE_BUF 0 vs 4: 33,433 vs 33,320 LUTs, 13,020 vs 13,012 FFs,
+WNS +0.891 vs +1.214 ns.  The difference is inside synthesis noise; what the
+buffer itself adds is +50 LUT RAM in the DMU (the FIFO), +24 LUTs in the BIU
+(a third client) and a few dozen LUTs of control, under 150 LUTs in all.
+
+### Open / for Paul
+
+- Board check: RtgBench CPU write should go from ~20 to ~35-40 MB/s; with
+  write-through-mapped DDR3 fast RAM the same for its stores.
+- Depth: 4 is the default.  FASTSB=2 gives 26.94 us / 38.0 MB/s on phases
+  2 and 9 (4: 25.25 us / 40.6 MB/s) for ~25 LUT RAM less.
+- Not done: write combining in the buffer (two stores to one long word),
+  a fast path for loads that miss while it drains (they wait for the whole
+  buffer), and the TEA case (a system that can end a write in TEA needs
+  STORE_BUF 0 or the space below SB_LO).

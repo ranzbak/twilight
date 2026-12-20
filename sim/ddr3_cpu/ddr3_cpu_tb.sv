@@ -133,6 +133,13 @@ localparam integer POSTWR_GEN = 0;
 `else
 localparam integer POSTWR_GEN = 1;
 `endif
+// XDEFS="-d FASTSB=n": the faster core's store buffer entries (TG68K's
+// ap040_fast_storebuf; 0 none, as before; default 4)
+`ifdef FASTSB
+localparam integer FASTSB_GEN = `FASTSB;
+`else
+localparam integer FASTSB_GEN = 4;
+`endif
 // Offset inside the board = what actually reaches the DDR3.  16 MB board,
 // i.e. TG68K's z3ram3_size_log2 = 24.
 localparam [31:0] Z3RAM3_OFFMASK = 32'h00FF_FFFF;
@@ -924,7 +931,7 @@ localparam integer FAST_DUAL_GEN = 0;
 localparam integer FAST_DUAL_GEN = 1;
 `endif
 TG68K #(.cpu_clk_ratio(`CPU_RATIO), .ap040_faster(1), .ap040_free_core(1), .ap040_fast_dual(FAST_DUAL_GEN),
-        .ap040_fast_postwr(POSTWR_GEN),
+        .ap040_fast_postwr(POSTWR_GEN), .ap040_fast_storebuf(FASTSB_GEN),
         .chip32(CHIP32_GEN) `RTG_GENS) tg68k (
 `else
 TG68K #(.cpu_clk_ratio(`CPU_RATIO), .chip32(CHIP32_GEN), .ap040_free_core(FREE_CORE_GEN),

@@ -145,6 +145,13 @@ entity TG68K is
 		-- blitter fence too).  0: TA when the write is done, as before.
 		-- findings/rtg-review/cpu-path.md.
 		ap040_fast_postwr  : integer := 1;
+		-- (faster core) the core's store buffer: this many write-through
+		-- stores (2 or 4) to Zorro III space -- the RTG card, the DDR3 and
+		-- SDRAM Zorro III boards -- complete at once and drain behind the
+		-- core in order; nothing below $01000000 (chip RAM, I/O, Zorro II)
+		-- is buffered.  0: every such store waits for its bus write, as
+		-- before.  findings/rtg-review/cpu-path.md.
+		ap040_fast_storebuf : integer := 4;
 		-- 1 (pipelined core only; findings/unfreeze/plan.md): the core runs on
 		-- every clk_cpu edge instead of being frozen while an m_* access is
 		-- outstanding.  The answers it takes from the clkena-gated side -- the
@@ -873,7 +880,8 @@ ARCHITECTURE logic OF TG68K IS
 			DUAL    : bit := '1';
 			BTIC    : bit := '1';
 			ICHIP   : bit := '1';
-			POSTWR  : bit := '1'
+			POSTWR  : bit := '1';
+			STOREBUF : integer := 4
 		);
 		PORT(
 			clk          : in  std_logic;
@@ -1702,7 +1710,8 @@ BEGIN
 					DUAL    => to_bit(ap040_fast_dual),
 					BTIC    => to_bit(ap040_fast_btic),
 					ICHIP   => to_bit(ap040_fast_ichip),
-					POSTWR  => to_bit(ap040_fast_postwr)
+					POSTWR  => to_bit(ap040_fast_postwr),
+					STOREBUF => ap040_fast_storebuf
 				)
 				PORT MAP(
 					clk          => clk_cpu,
