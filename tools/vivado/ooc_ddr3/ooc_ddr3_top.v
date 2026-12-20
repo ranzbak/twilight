@@ -8,7 +8,7 @@
 // of minimig_openaars_top's g_no_ddr3_vio.  Instance names match the board's
 // (ddr3_island, myReset/nresetLoc) so ddr3.xdc applies unchanged.
 `timescale 1ns / 1ps
-module ooc_ddr3_top #(parameter CLK114 = 1) (
+module ooc_ddr3_top #(parameter CLK114 = 1, parameter NEWCTRL = 1, parameter RTGPORTS = 1) (
   input  wire        clk_50,
   output wire        led,
   output wire [13:0] ddr3_addr,
@@ -34,11 +34,22 @@ wire [15:0]  req_wr;
 wire [31:0]  req_addr;
 wire [127:0] req_wdata, resp_rdata;
 
-ddr3_top #(.CLK114(CLK114), .BIST(0)) ddr3_island (   // BIST(0): as production (no VIO)
+// DDR3 step 2: RTGPORTS = 1 drives the vid/rtg ports from a second LFSR (the
+// size once RTG is wired), 0 ties them off (today's image, logic pruned).
+reg [63:0] lfsr2 = 64'h5;
+always @(posedge clk100) lfsr2 <= {lfsr2[62:0], lfsr2[63] ^ lfsr2[62] ^ lfsr2[60] ^ lfsr2[59]};
+wire         vid_acc, vid_rv, rtg_acc, rtg_rv;
+wire [127:0] rtg_rd;
+ddr3_top #(.CLK114(CLK114), .BIST(0), .NEWCTRL(NEWCTRL)) ddr3_island (   // BIST(0): as production (no VIO)
   .clk_50(clk_50), .clk_114(clk_114), .clk_114_locked(locked), .reset_n(reset_n),
   .clk100(clk100), .rst100(), .init_done(init_done), .pll_locked(), .cal_status(cal_status),
   .req_valid(req_valid), .req_wr(req_wr), .req_addr(req_addr), .req_wdata(req_wdata),
   .req_accept(req_accept), .resp_valid(resp_valid), .resp_rdata(resp_rdata),
+  .vid_req_valid(RTGPORTS ? lfsr2[0] : 1'b0), .vid_req_addr({4'd0, lfsr2[27:0]}),
+  .vid_req_accept(vid_acc), .vid_resp_valid(vid_rv),
+  .rtg_req_valid(RTGPORTS ? lfsr2[1] : 1'b0), .rtg_req_wr(lfsr2[47:32]),
+  .rtg_req_addr({4'd0, lfsr2[63:36]}), .rtg_req_wdata({lfsr2, lfsr}),
+  .rtg_req_accept(rtg_acc), .rtg_resp_valid(rtg_rv), .rtg_resp_rdata(rtg_rd),
   .bist_start(1'b0), .bist_pattern(3'd0), .bist_range_log2(5'd28), .bist_mode(1'b0),
   .bist_busy(), .bist_done(), .bist_err_count(), .bist_first_err_addr(),
   .bist_first_err_xor(), .bist_lines_done(),
@@ -72,7 +83,7 @@ ddr3_fastram #(.SYNC(CLK114)) ddr3_fastram_i (
 reg led_q = 1'b0;
 always @(posedge clk_114) led_q <= ^{cpu_rdat, cpu_ack, cpu_hit, ddr_ready};
 reg cal_q = 1'b0;
-always @(posedge clk100) cal_q <= ^cal_status;
+always @(posedge clk100) cal_q <= ^{cal_status, vid_acc, vid_rv, rtg_acc, rtg_rv, rtg_rd};
 assign led = led_q ^ cal_q;
 endmodule
 

@@ -405,6 +405,7 @@ echo "verilog work \"$LIB/tb/ddr3_core_xc7/ddr3.v\""      >> $PRJ
 echo "verilog work \"$R/rtl/ddr3/ddr3_pll.v\""            >> $PRJ
 echo "verilog work \"$R/rtl/ddr3/ddr3_bist.v\""           >> $PRJ
 echo "verilog work \"$R/rtl/ddr3/ddr3_top.v\""            >> $PRJ
+echo "verilog work \"$R/rtl/ddr3/ddr3_sched.v\""          >> $PRJ
 echo "verilog work \"$R/rtl/ddr3/ddr3_cdc.v\""            >> $PRJ
 echo "verilog work \"$R/rtl/ddr3/ddr3_fastram.v\""        >> $PRJ
 echo "verilog work \"$R/rtl/sdram/cpu_enable_cadence.v\"" >> $PRJ

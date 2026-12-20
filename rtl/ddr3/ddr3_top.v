@@ -29,9 +29,15 @@
 //   * req_wr == 0 with req_valid is a read; req_wr != 0 is a write with
 //     those 16 active-high byte enables.  Never both.
 //   * resp_valid pulses exactly once per accepted request, for writes as
-//     well as reads.  For a read, resp_rdata is valid in that cycle only.
-//     For a write it only means the command was issued to the DRAM.
-//   * resp_valid can never be asserted in the same cycle as req_accept.
+//     well as reads.  For a read, resp_rdata is valid from that cycle until
+//     the next read's resp_valid (ddr3_fastram's B_DELIVER relies on that).
+//     For a write, NEWCTRL = 1: the write is posted (acked the cycle after
+//     accept; a later read of the line sees it); NEWCTRL = 0: the command
+//     was issued to the DRAM.
+//   * resp_valid can never be asserted in the same cycle as req_accept
+//     while one request at a time is in flight (ddr3_fastram, BIST,
+//     calibration).  NEWCTRL = 1 takes more: reads return in order, a
+//     posted write ack may come before the data of an earlier read.
 //   * req_addr is a byte address and must be 16-byte aligned; bits [3:0] are
 //     ignored by the controller.
 //
@@ -53,6 +59,7 @@ module ddr3_top
     ,parameter BIST           = 1   // 0: no BIST (its controls must then be constants)
     ,parameter CAL_READS_LOG2 = 4   // calibration: reads of the test line per sample point, log2
     ,parameter CAL_MIN_W      = 2   // calibration: narrowest window accepted, in samples
+    ,parameter NEWCTRL        = 1   // 1: ddr3_sched (step 2, pipelined); 0: the vendored ddr3_core
 )
 (
     // Clock / reset
@@ -81,6 +88,22 @@ module ddr3_top
     ,output          req_accept
     ,output          resp_valid
     ,output [127:0]  resp_rdata
+
+    // RTG ports (ddr3_sched only, NEWCTRL = 1; findings/ddr3/step2-scheduler.md).
+    // Not wired yet: tie the valids low.  Same clock as the port above.
+    // vid: stream reads (scan-out), one 16-byte line per request, in order.
+    ,input           vid_req_valid
+    ,input  [ 31:0]  vid_req_addr
+    ,output          vid_req_accept
+    ,output          vid_resp_valid  // the line is on rtg_resp_rdata this cycle
+    // rtg: line reads/writes (write-combine, blitter), as the port above
+    ,input           rtg_req_valid
+    ,input  [ 15:0]  rtg_req_wr
+    ,input  [ 31:0]  rtg_req_addr
+    ,input  [127:0]  rtg_req_wdata
+    ,output          rtg_req_accept
+    ,output          rtg_resp_valid
+    ,output [127:0]  rtg_resp_rdata  // vid/rtg read data, valid in the resp cycle only
 
     // BIST / PHY control bundle (clk100 domain; plain registers for a VIO)
     ,input           bist_start
@@ -395,6 +418,9 @@ wire [ 31:0] core_addr_w  = bist_busy_w ? bist_addr_w  : req_addr;
 wire [127:0] core_wdata_w = bist_busy_w ? bist_wdata_w : req_wdata;
 
 assign req_accept = mem_accept_w & ~bist_busy_w & ~cal_busy_w;
+wire   vid_accept_w, rtg_accept_w;
+assign vid_req_accept = vid_accept_w;
+assign rtg_req_accept = rtg_accept_w;
 assign resp_valid = mem_ack_w    & ~bist_busy_w & ~cal_busy_w;
 assign resp_rdata = mem_read_data_w;
 
@@ -427,6 +453,62 @@ wire [  1:0] dfi_rddata_dnv_w;
 // hard-coded inside the core and issued by STATE_INIT.  (README.md, "cfg_* on
 // the core is NOT the PHY delay control".)
 //-----------------------------------------------------------------
+generate
+if (NEWCTRL) begin : g_sched
+ddr3_sched
+#(
+     .DDR_MHZ(CLK114 ? 113 : 100)
+)
+u_core
+(
+     .clk_i(clk100_w)
+    ,.rst_i(rst100_w)
+    ,.init_done_o(init_done_w)
+
+    ,.p0_valid_i(core_rd_w || core_wr_w != 16'b0)
+    ,.p0_wr_i(core_wr_w)
+    ,.p0_addr_i(core_addr_w)
+    ,.p0_wdata_i(core_wdata_w)
+    ,.p0_accept_o(mem_accept_w)
+    ,.p0_ack_o(mem_ack_w)
+    ,.p0_rdata_o(mem_read_data_w)
+
+    ,.p1_valid_i(vid_req_valid && !bist_busy_w && !cal_busy_w)
+    ,.p1_addr_i(vid_req_addr)
+    ,.p1_accept_o(vid_accept_w)
+    ,.p1_ack_o(vid_resp_valid)
+
+    ,.p2_valid_i(rtg_req_valid && !bist_busy_w && !cal_busy_w)
+    ,.p2_wr_i(rtg_req_wr)
+    ,.p2_addr_i(rtg_req_addr)
+    ,.p2_wdata_i(rtg_req_wdata)
+    ,.p2_accept_o(rtg_accept_w)
+    ,.p2_ack_o(rtg_resp_valid)
+    ,.rdata_o(rtg_resp_rdata)
+
+    ,.dfi_address_o(dfi_address_w)
+    ,.dfi_bank_o(dfi_bank_w)
+    ,.dfi_cas_n_o(dfi_cas_n_w)
+    ,.dfi_cke_o(dfi_cke_w)
+    ,.dfi_cs_n_o(dfi_cs_n_w)
+    ,.dfi_odt_o(dfi_odt_w)
+    ,.dfi_ras_n_o(dfi_ras_n_w)
+    ,.dfi_reset_n_o(dfi_reset_n_w)
+    ,.dfi_we_n_o(dfi_we_n_w)
+    ,.dfi_wrdata_o(dfi_wrdata_w)
+    ,.dfi_wrdata_en_o(dfi_wrdata_en_w)
+    ,.dfi_wrdata_mask_o(dfi_wrdata_mask_w)
+    ,.dfi_rddata_en_o(dfi_rddata_en_w)
+    ,.dfi_rddata_i(dfi_rddata_w)
+    ,.dfi_rddata_valid_i(dfi_rddata_valid_w)
+    ,.dfi_rddata_dnv_i(dfi_rddata_dnv_w)
+);
+end else begin : g_core
+assign vid_accept_w   = 1'b0;
+assign vid_resp_valid = 1'b0;
+assign rtg_accept_w   = 1'b0;
+assign rtg_resp_valid = 1'b0;
+assign rtg_resp_rdata = 128'd0;
 ddr3_core
 #(
      .DDR_WRITE_LATENCY(4)          // CWL 6 -> tPHY_WRLAT 3 inside ddr3_dfi_seq
@@ -473,6 +555,8 @@ u_core
     ,.dfi_rddata_valid_i(dfi_rddata_valid_w)
     ,.dfi_rddata_dnv_i(dfi_rddata_dnv_w)
 );
+end
+endgenerate
 
 //-----------------------------------------------------------------
 // PHY

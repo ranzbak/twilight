@@ -21,6 +21,11 @@
 #   MUTANT=1 ./run.sh 4000   # calibration one beat late (-d DDR3_CAL_MUTANT): MUST fail
 #   OLDCLK=1 ./run.sh 4000 -- QUICK   # the old 100 MHz island (CLK114 = 0)
 #   ./run.sh 4000 -- CALSTUCK         # DQ[0] stuck: calibration must fail (passes if so)
+#   ./run.sh 4000 -- BWONLY           # step 2: only the bandwidth legs (after calibration)
+#   SCHEDMUTANT=1 ./run.sh 4000 -- BWONLY   # ddr3_sched row-hit check broken: MUST fail
+#   OLDCTRL=1 ./run.sh 4000 -- QUICK  # the vendored ddr3_core instead of ddr3_sched
+# Any "ERROR" line in a log (Micron model timing checks, ddr3_sched asserts)
+# fails the run.
 #
 # MACHINE RULE: give ONE skew per invocation; the skews run in parallel.
 #
@@ -32,7 +37,7 @@ set -e
 cd "$(dirname "$0")"
 
 VIVADO_PATH=${VIVADO_PATH:-/opt/Xilinx/Vivado/2023.2}
-R=../..
+R=${R:-../..}   # R=<abs tree>: run a copy of this directory (parallel legs)
 LIB=$R/lib/core_ddr3_controller
 
 PRJ=project.prj
@@ -47,6 +52,7 @@ echo "verilog work \"$(readlink -f $LIB/tb/ddr3_core_xc7/ddr3.v)\""      >> $PRJ
 echo "verilog work \"$(readlink -f $R/rtl/ddr3/ddr3_pll.v)\""            >> $PRJ
 echo "verilog work \"$(readlink -f $R/rtl/ddr3/ddr3_bist.v)\""           >> $PRJ
 echo "verilog work \"$(readlink -f $R/rtl/ddr3/ddr3_top.v)\""            >> $PRJ
+echo "verilog work \"$(readlink -f $R/rtl/ddr3/ddr3_sched.v)\""          >> $PRJ
 echo "verilog work \"$VIVADO_PATH/data/verilog/src/glbl.v\""             >> $PRJ
 
 # Split the arguments: skews before "--", extra xsim plusargs after it.
@@ -66,7 +72,8 @@ DBG="-O3"
 
 # The Micron model includes 2048Mb_ddr3_parameters.vh from its own directory.
 "$VIVADO_PATH/bin/xelab" -prj $PRJ -i "$LIB/tb/ddr3_core_xc7" \
-    $DBG -relax ${MUTANT:+-d DDR3_CAL_MUTANT} ${OLDCLK:+-d OLDCLK} \
+    $DBG -relax ${MUTANT:+-d DDR3_CAL_MUTANT} ${OLDCLK:+-d OLDCLK} -d DDR3_SCHED_ASSERT \
+    ${SCHEDMUTANT:+-d DDR3_SCHED_MUTANT} ${OLDCTRL:+-d OLDCTRL} \
     -L secureip -L unisims_ver -L unimacro_ver \
     ddr3_island_tb glbl -s island_sim
 
@@ -100,7 +107,11 @@ for p in "${PIDS[@]}"; do wait "$p" || rc=1; done
 for skew in "${SKEWS[@]}"; do
     echo
     echo "===== skew ${skew} ps ====="
-    grep -E "^(PASS|FAIL|GRID |INFO: |DDR3 ISLAND TB)" "xsim_run_skew${skew}.log" || true
+    grep -E "^(PASS|FAIL|GRID |INFO: |BW: |DDR3 ISLAND TB)" "xsim_run_skew${skew}.log" || true
+    ne=$(grep -c "ERROR" "xsim_run_skew${skew}.log" || true)
+    echo "ERROR lines (model timing checks, ddr3_sched asserts): $ne"
+    grep -m5 "ERROR" "xsim_run_skew${skew}.log" || true
+    [ "$ne" = 0 ] || rc=1
 done
 
 # The 4000 ps run is the reference; keep it under the historical name too.

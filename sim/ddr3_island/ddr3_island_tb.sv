@@ -90,6 +90,7 @@ integer maskonly = 0;
 integer sweep_log2 = 12;
 integer calstuck = 0;
 integer caldbg = 0;
+integer bwonly = 0;
 
 initial
 begin
@@ -106,6 +107,8 @@ begin
         calstuck = 1;
     if ($test$plusargs("CALDBG"))
         caldbg = 1;
+    if ($test$plusargs("BWONLY"))
+        bwonly = 1;
     $display("INFO: DQS_SKEW_PS = %0d ps, quick = %0d", $rtoi(skew_ns * 1000.0), quick);
 end
 
@@ -207,6 +210,19 @@ wire         req_accept;
 wire         resp_valid;
 wire [127:0] resp_rdata;
 
+// RTG ports (step 2, ddr3_sched): driven by the bandwidth legs only
+reg          vid_req_valid = 1'b0;
+reg  [ 31:0] vid_req_addr  = 32'd0;
+wire         vid_req_accept;
+wire         vid_resp_valid;
+reg          rtg_req_valid = 1'b0;
+reg  [ 15:0] rtg_req_wr    = 16'd0;
+reg  [ 31:0] rtg_req_addr  = 32'd0;
+reg  [127:0] rtg_req_wdata = 128'd0;
+wire         rtg_req_accept;
+wire         rtg_resp_valid;
+wire [127:0] rtg_resp_rdata;
+
 reg          bist_start      = 1'b0;
 reg  [  2:0] bist_pattern    = 3'b0;
 reg  [  4:0] bist_range_log2 = 5'd12;
@@ -250,7 +266,12 @@ wire [  1:0] mem_dqs_p;
 wire [  1:0] mem_dqs_n;
 wire [  1:0] mem_dm;
 
-ddr3_top #(.CLK114(CLK114)) u_dut
+`ifdef OLDCTRL
+localparam NEWCTRL = 0;     // -d OLDCTRL: the vendored ddr3_core (no RTG ports, no BW legs)
+`else
+localparam NEWCTRL = 1;
+`endif
+ddr3_top #(.CLK114(CLK114), .NEWCTRL(NEWCTRL)) u_dut
 (
      .clk_50(clk_50)
     ,.clk_114(clk_114)
@@ -270,6 +291,18 @@ ddr3_top #(.CLK114(CLK114)) u_dut
     ,.req_accept(req_accept)
     ,.resp_valid(resp_valid)
     ,.resp_rdata(resp_rdata)
+
+    ,.vid_req_valid(vid_req_valid)
+    ,.vid_req_addr(vid_req_addr)
+    ,.vid_req_accept(vid_req_accept)
+    ,.vid_resp_valid(vid_resp_valid)
+    ,.rtg_req_valid(rtg_req_valid)
+    ,.rtg_req_wr(rtg_req_wr)
+    ,.rtg_req_addr(rtg_req_addr)
+    ,.rtg_req_wdata(rtg_req_wdata)
+    ,.rtg_req_accept(rtg_req_accept)
+    ,.rtg_resp_valid(rtg_resp_valid)
+    ,.rtg_resp_rdata(rtg_resp_rdata)
 
     ,.bist_start(bist_start)
     ,.bist_pattern(bist_pattern)
@@ -548,6 +581,278 @@ begin
 end
 endtask
 
+
+//-----------------------------------------------------------------
+// DDR3 step 2: bandwidth legs (findings/ddr3/step2-scheduler.md)
+//
+// Pipelined traffic on the two RTG ports (vid = stream reads, rtg = line
+// reads/writes) and the CPU port, every read checked against the pattern its
+// address was written with.  MB/s = lines * 16 B / (first request .. last
+// response) at the clk100 period (8.815 ns; peak 16 B / 4 clocks = 453.75 MB/s).
+//-----------------------------------------------------------------
+integer cyc = 0;
+always @(posedge clk100) cyc <= cyc + 1;
+`ifdef OLDCTRL
+wire rtg_rd_ret = 1'b0;
+`else
+wire rtg_rd_ret = u_dut.g_sched.u_core.rd_ret2;
+// stall guard for the bandwidth legs: no accept or response for 20000 clocks
+integer bw_prog = 0;
+reg     bw_on   = 1'b0;
+always @(posedge clk100)
+    if (vid_resp_valid || rtg_resp_valid || resp_valid || vid_req_accept || rtg_req_accept || req_accept)
+        bw_prog <= cyc;
+    else if (bw_on && cyc - bw_prog > 20000)
+    begin
+        $display("FAIL: BW stall at %0t: rq_n %0d wq_n %0d wd_n %0d wr_mode %0d ref_go %0d rfc %0d b_open %02x hold2 %0d war2 %0d wack2 %0d rtg valid %0d wr %04x",
+                 $time, u_dut.g_sched.u_core.rq_n, u_dut.g_sched.u_core.wq_n, u_dut.g_sched.u_core.wd_n,
+                 u_dut.g_sched.u_core.wr_mode_q, u_dut.g_sched.u_core.ref_go_q, u_dut.g_sched.u_core.rfc_q,
+                 u_dut.g_sched.u_core.b_open, u_dut.g_sched.u_core.hold2_q, u_dut.g_sched.u_core.war2_q,
+                 u_dut.g_sched.u_core.wack2_q, rtg_req_valid, rtg_req_wr);
+        $display("DDR3 ISLAND TB: %0d passed, %0d failed", pass_cnt, fail_cnt + 1);
+        $fatal(1, "BW stall");
+    end
+`endif
+
+function automatic [127:0] pat(input [31:0] a, input [7:0] gen);
+    pat = {a ^ {4{gen}}, ~a ^ 32'h0F0F_0F0F, {a[15:0], a[31:16]}, a ^ 32'hC3C3_3C3C ^ {gen, gen, gen, gen}};
+endfunction
+
+function automatic real mbs(input integer lines, input integer cycles);
+    mbs = (lines * 16.0) * 1000.0 / (cycles * 8.815);
+endfunction
+
+reg [31:0] bw_list [0:4095];       // the rtg port's address list
+integer    bw_errs = 0;
+
+// n requests on the rtg port: write (gen) or read-and-check, list index k*stride % n
+task automatic rtg_run(input integer n, input bit wr, input integer stride, input [7:0] gen,
+                       output integer t0, output integer t1);
+    integer k, r, ix;
+    begin
+        t0 = cyc;
+        fork
+            begin
+                k = 0;
+                ix = 0;
+                rtg_req_valid <= 1'b1;
+                rtg_req_wr    <= wr ? 16'hFFFF : 16'h0000;
+                rtg_req_addr  <= bw_list[0];
+                rtg_req_wdata <= pat(bw_list[0], gen);
+                while (k < n)
+                begin
+                    @(posedge clk100);
+                    if (rtg_req_accept)
+                    begin
+                        k = k + 1;
+                        ix = (k * stride) % n;
+                        if (k < n) begin rtg_req_addr <= bw_list[ix]; rtg_req_wdata <= pat(bw_list[ix], gen); end
+                        else         rtg_req_valid <= 1'b0;
+                    end
+                end
+            end
+            begin
+                r = 0;
+                while (r < n)
+                begin
+                    @(posedge clk100);
+                    if (rtg_resp_valid)
+                    begin
+                        ix = (r * stride) % n;
+                        if (!wr && rtg_resp_rdata !== pat(bw_list[ix], gen))
+                        begin
+                            bw_errs = bw_errs + 1;
+                            if (bw_errs <= 10)
+                                $display("INFO: BW rtg read %08x got %032x expected %032x", bw_list[ix], rtg_resp_rdata, pat(bw_list[ix], gen));
+                        end
+                        r = r + 1;
+                    end
+                end
+            end
+        join
+        t1 = cyc;
+    end
+endtask
+
+// n sequential lines from base on the vid (stream) port, checked against gen
+task automatic vid_run(input integer n, input [31:0] base, input [7:0] gen,
+                       output integer t0, output integer t1);
+    integer k, r;
+    begin
+        t0 = cyc;
+        fork
+            begin
+                k = 0;
+                vid_req_valid <= 1'b1;
+                vid_req_addr  <= base;
+                while (k < n)
+                begin
+                    @(posedge clk100);
+                    if (vid_req_accept)
+                    begin
+                        k = k + 1;
+                        if (k < n) vid_req_addr <= base + k * 16;
+                        else       vid_req_valid <= 1'b0;
+                    end
+                end
+            end
+            begin
+                r = 0;
+                while (r < n)
+                begin
+                    @(posedge clk100);
+                    if (vid_resp_valid)
+                    begin
+                        if (rtg_resp_rdata !== pat(base + r * 16, gen))
+                        begin
+                            bw_errs = bw_errs + 1;
+                            if (bw_errs <= 10)
+                                $display("INFO: BW vid read %08x got %032x expected %032x", base + r * 16, rtg_resp_rdata, pat(base + r * 16, gen));
+                        end
+                        r = r + 1;
+                    end
+                end
+            end
+        join
+        t1 = cyc;
+    end
+endtask
+
+// one CPU-port access at a time, as ddr3_fastram: write, read back, and the
+// read data must stay put for 8 clocks (B_DELIVER reads it over several)
+integer cpu_lat_max, cpu_lat_sum, cpu_n;
+task automatic cpu_rw(input integer n, input [31:0] base);
+    integer k, t;
+    reg [127:0] d;
+    begin
+        for (k = 0; k < n; k = k + 1)
+        begin
+            ext_write(base + k * 16, pat(base + k * 16, 8'hC0));
+            t = cyc;
+            ext_read(base + k * 16, d);
+            t = cyc - t;
+            cpu_n = cpu_n + 1; cpu_lat_sum = cpu_lat_sum + t;
+            if (t > cpu_lat_max) cpu_lat_max = t;
+            if (d !== pat(base + k * 16, 8'hC0)) bw_errs = bw_errs + 1;
+            repeat (8) @(posedge clk100);
+            if (resp_rdata !== d) begin bw_errs = bw_errs + 1; $display("INFO: BW CPU read data not held"); end
+        end
+    end
+endtask
+
+task bw_tests;
+    integer t0, t1, t2, t3, i, e0, n;
+    integer seq_n, rnd_n;
+    reg [127:0] d;
+    reg [31:0]  lf;
+    begin
+        seq_n = 2048; rnd_n = 1024;
+        bw_errs = 0;
+`ifndef OLDCTRL
+        bw_prog = cyc;          // the BIST's traffic before this never touched the ports
+        bw_on = 1'b1;
+`endif
+        // ---- latency, idle (row hit after a row miss) ----
+        ext_read(32'h0040_0000, d);
+        $display("INFO: BW latency idle, row miss: %0d clocks", lat_cyc + 1);
+        ext_read(32'h0040_0010, d);
+        $display("INFO: BW latency idle, row hit: %0d clocks = %0d ns", lat_cyc + 1, $rtoi((lat_cyc + 1) * 8.815));
+
+        // ---- sequential writes (rtg) then sequential stream reads (vid) ----
+        for (i = 0; i < seq_n; i = i + 1) bw_list[i] = 32'h0040_0000 + i * 16;
+        rtg_run(seq_n, 1'b1, 1, 8'h11, t0, t1);
+        $display("BW: seq write   %0d lines %0d clocks %6.1f MB/s", seq_n, t1 - t0, mbs(seq_n, t1 - t0));
+        repeat (50) @(posedge clk100);
+        e0 = bw_errs;
+        vid_run(seq_n, 32'h0040_0000, 8'h11, t0, t1);
+        $display("BW: seq read    %0d lines %0d clocks %6.1f MB/s", seq_n, t1 - t0, mbs(seq_n, t1 - t0));
+        check("BW sequential stream reads: data", bw_errs == e0);
+        check("BW sequential stream reads >= 400 MB/s", mbs(seq_n, t1 - t0) >= 400.0);
+
+        // ---- random lines in 16 MB: writes, then reads in another order ----
+        lf = 32'h1234_5678;
+        for (i = 0; i < rnd_n; i = i + 1)
+        begin
+            lf = {lf[30:0], lf[31] ^ lf[21] ^ lf[1] ^ lf[0]};
+            bw_list[i] = 32'h0100_0000 | {8'd0, lf[19:0], 4'd0};
+        end
+        repeat (50) @(posedge clk100);
+        rtg_run(rnd_n, 1'b1, 1, 8'h22, t0, t1);
+        $display("BW: random write %0d lines %0d clocks %6.1f MB/s", rnd_n, t1 - t0, mbs(rnd_n, t1 - t0));
+        repeat (50) @(posedge clk100);
+        e0 = bw_errs;
+        rtg_run(rnd_n, 1'b0, 7, 8'h22, t0, t1);       // a different order than written
+        $display("BW: random read  %0d lines %0d clocks %6.1f MB/s", rnd_n, t1 - t0, mbs(rnd_n, t1 - t0));
+        check("BW random line reads: data", bw_errs == e0);
+
+        // ---- mix: stream reads + random writes + the CPU port, all at once ----
+        repeat (50) @(posedge clk100);
+        e0 = bw_errs;
+        cpu_lat_max = 0; cpu_lat_sum = 0; cpu_n = 0;
+        fork
+            vid_run(seq_n, 32'h0040_0000, 8'h11, t0, t1);
+            rtg_run(rnd_n, 1'b1, 3, 8'h33, t2, t3);
+            cpu_rw(16, 32'h0300_0000);
+        join
+        n = seq_n + rnd_n;
+        if (t3 > t1) t1 = t3;
+        $display("BW: mix (stream read %0d + random write %0d) %0d clocks %6.1f MB/s; CPU read under load avg %0d max %0d clocks",
+                 seq_n, rnd_n, t1 - t0, mbs(n, t1 - t0), cpu_lat_sum / cpu_n, cpu_lat_max);
+        rtg_run(rnd_n, 1'b0, 5, 8'h33, t0, t1);
+        check("BW mix: stream, CPU and written-back random data", bw_errs == e0);
+        check("BW mix: no CPU read waits longer than 300 clocks (no starvation)", cpu_lat_max <= 300);
+
+        // ---- ordering on one port: write->read (RAW), read->write (WAR), partial write ----
+        e0 = bw_errs;
+        bw_list[0] = 32'h0200_0000;
+        rtg_run(1, 1'b1, 1, 8'h44, t0, t1);
+        fork
+            begin                       // write gen 55 then read at once: must see 55
+                rtg_req_valid <= 1'b1; rtg_req_wr <= 16'hFFFF; rtg_req_addr <= bw_list[0];
+                rtg_req_wdata <= pat(bw_list[0], 8'h55);
+                @(posedge clk100); while (!rtg_req_accept) @(posedge clk100);
+                rtg_req_wr <= 16'h0000;
+                @(posedge clk100); while (!rtg_req_accept) @(posedge clk100);
+                // read then write gen 66 at once: the read must still see 55
+                rtg_req_wr <= 16'h0000;
+                @(posedge clk100); while (!rtg_req_accept) @(posedge clk100);
+                rtg_req_wr <= 16'hFFFF; rtg_req_wdata <= pat(bw_list[0], 8'h66);
+                @(posedge clk100); while (!rtg_req_accept) @(posedge clk100);
+                // partial: bytes 4..7 of gen 77, then read
+                rtg_req_wr <= 16'h00F0; rtg_req_wdata <= pat(bw_list[0], 8'h77);
+                @(posedge clk100); while (!rtg_req_accept) @(posedge clk100);
+                rtg_req_wr <= 16'h0000;
+                @(posedge clk100); while (!rtg_req_accept) @(posedge clk100);
+                rtg_req_valid <= 1'b0;
+            end
+            begin
+                // three reads, in order: 55, 55, then 66 with bytes 4..7 of 77;
+                // three posted write acks in between (white box: rtg_rd_ret
+                // tells a read's data from a write's ack)
+                n = 0; i = 0;
+                while (n < 3 || i < 3)
+                begin
+                    @(posedge clk100);
+                    if (rtg_resp_valid && rtg_rd_ret)
+                    begin
+                        d = pat(bw_list[0], (n == 2) ? 8'h66 : 8'h55);
+                        if (n == 2) d[63:32] = pat(bw_list[0], 8'h77) >> 32;
+                        if (rtg_resp_rdata !== d)
+                        begin
+                            bw_errs = bw_errs + 1;
+                            $display("INFO: BW order: read %0d got %032x expected %032x", n, rtg_resp_rdata, d);
+                        end
+                        n = n + 1;
+                    end
+                    else if (rtg_resp_valid)
+                        i = i + 1;
+                end
+            end
+        join
+        check("BW ordering: RAW, WAR and a partial write on one port", bw_errs == e0);
+    end
+endtask
+
 //-----------------------------------------------------------------
 // Stimulus
 //-----------------------------------------------------------------
@@ -628,6 +933,15 @@ begin
                  u_dut.init_done_w, u_dut.cal_st_q, u_dut.cal_p_q, cal_done, cal_fail, cal_first, cal_last);
         $display("DDR3 ISLAND TB: %0d passed, %0d failed", pass_cnt, fail_cnt);
         $fatal(1, "init never completed");
+    end
+
+    // ---- +BWONLY: the step-2 bandwidth legs only ------------------------
+    if (bwonly)
+    begin
+        bw_tests;
+        #1000;
+        $display("DDR3 ISLAND TB: %0d passed, %0d failed", pass_cnt, fail_cnt);
+        $finish;
     end
 
     // ---- +MASKONLY: the DM modes only, no alignment grid ---------------
@@ -864,6 +1178,9 @@ begin
 
     // ---- 12..15. DM (byte enable) modes -------------------------------
     dm_tests(5'd12);                           // 4 KB = 256 lines
+
+    // ---- step 2: bandwidth legs (the vendored core has no RTG ports) ---
+    if (NEWCTRL) bw_tests;
 
     // ---- Summary -----------------------------------------------------
     #1000;

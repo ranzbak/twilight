@@ -1098,7 +1098,12 @@ wire [  1:0] ddr3_dqs_p, ddr3_dqs_n;
 // inserts a DQ/DQS transport delay; there is none here, so overriding would
 // move the sample point off the eye -- writes would still land and every read
 // would come back as the wrong beat.  (That mistake cost a debug cycle here.)
-ddr3_top #(.CLK114(ISL_CLK114)) u_isl (
+`ifdef OLDCTRL
+localparam ISL_NEWCTRL = 0;   // XDEFS="-d OLDCTRL": the vendored ddr3_core
+`else
+localparam ISL_NEWCTRL = 1;   // ddr3_sched (DDR3 step 2)
+`endif
+ddr3_top #(.CLK114(ISL_CLK114), .NEWCTRL(ISL_NEWCTRL)) u_isl (
    .clk_50(clk_50)
   ,.clk_114(clk)
   ,.clk_114_locked(1'b1)
@@ -1115,6 +1120,9 @@ ddr3_top #(.CLK114(ISL_CLK114)) u_isl (
   ,.req_accept(req_accept)
   ,.resp_valid(resp_valid)
   ,.resp_rdata(resp_rdata)
+  ,.vid_req_valid(1'b0), .vid_req_addr(32'd0), .vid_req_accept(), .vid_resp_valid()
+  ,.rtg_req_valid(1'b0), .rtg_req_wr(16'd0), .rtg_req_addr(32'd0), .rtg_req_wdata(128'd0)
+  ,.rtg_req_accept(), .rtg_resp_valid(), .rtg_resp_rdata()
   ,.bist_start(1'b0)
   ,.bist_pattern(3'd0)
   ,.bist_range_log2(5'd28)

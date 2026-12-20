@@ -223,6 +223,7 @@ add_src $R/lib/core_ddr3_controller/src_v/phy/xc7/ddr3_dfi_phy.v
 add_src $R/rtl/ddr3/ddr3_pll.v
 add_src $R/rtl/ddr3/ddr3_bist.v
 add_src $R/rtl/ddr3/ddr3_top.v
+add_src $R/rtl/ddr3/ddr3_sched.v
 
 # Zorro-III fast RAM: the cache backend and the clk_114 <-> clk100 handshake.
 add_src $R/rtl/ddr3/ddr3_fastram.v

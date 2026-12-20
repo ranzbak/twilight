@@ -813,6 +813,9 @@ ddr3_top #(.CLK114(DDR3_CLK114), .BIST(DDR3_BIST_VIO)) ddr3_island (
   .req_accept(ddr3_req_accept),
   .resp_valid(ddr3_resp_valid),
   .resp_rdata(ddr3_resp_rdata),
+  .vid_req_valid(1'b0), .vid_req_addr(32'd0), .vid_req_accept(), .vid_resp_valid(),
+  .rtg_req_valid(1'b0), .rtg_req_wr(16'd0), .rtg_req_addr(32'd0), .rtg_req_wdata(128'd0),
+  .rtg_req_accept(), .rtg_resp_valid(), .rtg_resp_rdata(),   // RTG ports: not wired yet
 
   .bist_start(bist_start),
   .bist_pattern(bist_pattern),
