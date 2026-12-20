@@ -809,7 +809,7 @@ open_run impl_1
 file mkdir $out
 report_timing_summary -file $out/timing_summary.rpt
 report_utilization   -file $out/utilization.rpt
-# The point of this build: prove that every clk_114 <-> clk_ddr100 path is now
+# The point of this build: prove that every clk_114 <-> clk_ddr path is now
 # timed, that the exceptions written for them are applied and not overridden,
 # and that no crossing is left unprotected.
 report_exceptions              -file $out/exceptions.rpt
@@ -817,11 +817,11 @@ report_exceptions -ignored     -file $out/exceptions_ignored.rpt
 report_cdc                     -file $out/cdc.rpt
 report_cdc -show_waiver        -file $out/cdc_with_waivers.rpt
 report_waivers                 -file $out/waivers.rpt
-report_cdc -details -from [get_clocks clk_114] -to [get_clocks clk_ddr100] \
+report_cdc -details -from [get_clocks clk_114] -to [get_clocks clk_ddr] \
     -file $out/cdc_114_to_100.rpt
-report_cdc -details -from [get_clocks clk_ddr100] -to [get_clocks clk_114] \
+report_cdc -details -from [get_clocks clk_ddr] -to [get_clocks clk_114] \
     -file $out/cdc_100_to_114.rpt
-report_cdc -details -from [get_clocks dll_28] -to [get_clocks clk_ddr100] \
+report_cdc -details -from [get_clocks dll_28] -to [get_clocks clk_ddr] \
     -file $out/cdc_28_to_100.rpt
 report_clock_interaction -delay_type min_max -file $out/clock_interaction.rpt
 

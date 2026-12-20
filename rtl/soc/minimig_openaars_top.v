@@ -23,6 +23,12 @@ module minimig_openaars_top #(
   // the Zorro-III boards fall back onto the SDRAM exactly as before; the island
   // is still built, it just has no requester.
   parameter HAVEDDR3 = 1,
+  // DDR3 step 1 (findings/ddr3/step1-clk114.md): 1 = the island's PLL runs off
+  // clk_114, the controller at 113.4375 MHz phase-locked to the CPU side (no
+  // clock domain crossing), read sample point calibrated at start-up.
+  // 0 = the old 100 MHz island off clk_50 behind ddr3_cdc; that build must
+  // also add fpga/openaars/aars_v5.0/xc7a100t/ddr3_clk100.xdc.
+  parameter DDR3_CLK114 = 1,
   parameter Z3RAM3_FORCE_OFF = 0, // diagnostic-only: see minimig_virtual_top.v
   // Size of the third Zorro-III board -- the DDR3 fast RAM board when
   // HAVEDDR3 -- as log2 of its byte size: 24 = 16 MB .. 28 = 256 MB (the DDR3
@@ -199,6 +205,7 @@ wire         ddr3_clk100;
 wire         ddr3_rst100;
 wire         ddr3_init_done;
 wire         ddr3_pll_locked;
+wire [13:0]  ddr3_cal_status;    // ddr3_top.v: {done, fail, first, last}
 wire         ddr3_req_valid;
 wire [15:0]  ddr3_req_wr;
 wire [31:0]  ddr3_req_addr;
@@ -656,7 +663,8 @@ minimig_virtual_top
   .sdram_clk_lead_x10(SDRAM_CLK_LEAD_X10),
   .chip32(CHIP32),
   .CPU040_DEBUG_ILA(CPU040_DEBUG_ILA),
-  .DDR3_FASTRAM_ILA(DDR3_FASTRAM_ILA)
+  .DDR3_FASTRAM_ILA(DDR3_FASTRAM_ILA),
+  .DDR3_CLK114(DDR3_CLK114)
 ) openaars_virtual_top (
   .CLK_IN(clk_50),
   .CLK_28(clk_28),
@@ -785,14 +793,17 @@ wire [1:0]   phy_dq_rst;
 wire [2:0]   phy_rdlat;
 wire [3:0]   phy_rdsel;
 
-ddr3_top ddr3_island (
+ddr3_top #(.CLK114(DDR3_CLK114), .BIST(DDR3_BIST_VIO)) ddr3_island (
   .clk_50(clk_50),
+  .clk_114(clk_114),
+  .clk_114_locked(pll_locked_minimig),
   .reset_n(reset_n),          // board reset chain (gen_reset, active low)
 
   .clk100(ddr3_clk100),
   .rst100(ddr3_rst100),
   .init_done(ddr3_init_done),
   .pll_locked(ddr3_pll_locked),
+  .cal_status(ddr3_cal_status),
 
   // External request port: the Zorro-III fast RAM cache backend
   .req_valid(ddr3_req_valid),
@@ -854,6 +865,7 @@ if (DDR3_BIST_VIO) begin : g_ddr3_vio
     .probe_in5(bist_lines_done),
     .probe_in6(ddr3_init_done),
     .probe_in7(ddr3_pll_locked),
+    .probe_in8(ddr3_cal_status),
     .probe_out0(bist_start),
     .probe_out1(bist_pattern),
     .probe_out2(bist_range_log2),

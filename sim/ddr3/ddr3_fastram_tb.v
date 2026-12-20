@@ -2,7 +2,9 @@
 //                      rtl/ddr3/ddr3_cdc.v against sim/ddr3/mem_stub.v.
 //
 //   clk_sys  113.4375 MHz  (8815 ps, the Minimig clk_114)
-//   clk_mem  100 MHz       (10000 ps, unrelated phase: +1731 ps offset)
+//   clk_mem  = clk_sys: the DDR3 step-1 island, phase-locked (SYNC = 1);
+//            with -DCDC: 100 MHz, unrelated phase (+1731 ps), through
+//            ddr3_cdc (SYNC = 0), the old island.
 //
 // The CPU-port tasks follow the TG68K handshake used by
 // sim/sdram_timing/sdram_timing_tb.v: the address is presented one cycle
@@ -28,8 +30,14 @@ module ddr3_fastram_tb;
 reg clk = 1'b0;                                   // clk_sys, 113.4375 MHz
 always begin #4407 clk = 1'b1; #4408 clk = 1'b0; end
 
+`ifdef CDC
+localparam SYNC = 0;
 reg clk_mem = 1'b0;                               // 100 MHz, unrelated phase
 initial begin #1731; forever #5000 clk_mem = ~clk_mem; end
+`else
+localparam SYNC = 1;
+wire clk_mem = clk;                               // phase-locked island clock
+`endif
 
 // ---------------------------------------------------------------- DUT wires
 reg          reset_in  = 1'b0;                    // active low
@@ -55,7 +63,7 @@ wire         resp_valid;
 wire [127:0] resp_rdata;
 wire         init_done;
 
-ddr3_fastram dut (
+ddr3_fastram #(.SYNC(SYNC)) dut (
   .sysclk         (clk),
   .reset_in       (reset_in),
   .cache_rst      (cache_rst),

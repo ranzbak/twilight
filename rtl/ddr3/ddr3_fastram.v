@@ -6,8 +6,14 @@
 // The front end is rtl/sdram/cpu_cache_new.v, instantiated exactly as
 // rtl/sdram/sdram_ctrl.v does (same parameters, same CPU handshake, snoop
 // tied off, cache never inhibited).  Only the SDRAM backend is replaced: the
-// eight-word cache line becomes one 128-bit DDR3 burst, carried to the
-// 100 MHz island by rtl/ddr3/ddr3_cdc.v.
+// eight-word cache line becomes one 128-bit DDR3 burst.
+//
+// SYNC = 1 (default, findings/ddr3/step1-clk114.md): the island's clock is
+// phase-locked to clk_114 (rtl/ddr3/ddr3_top.v CLK114 = 1) and the port is a
+// plain registered, statically timed interface: req_* are this module's
+// registers, held until req_accept; resp_valid/resp_rdata are sampled
+// directly.  SYNC = 0: the old asynchronous 100 MHz island, reached through
+// rtl/ddr3/ddr3_cdc.v.
 //
 // See findings/ddr3/design.md (architecture items 1 and 2, decisions D4-D6)
 // and findings/ddr3/implementation-plan.md section 3.
@@ -108,7 +114,9 @@
 //
 //////////////////////////////////////////////////////////////////////////////
 
-module ddr3_fastram (
+module ddr3_fastram #(
+  parameter SYNC = 1               // 1: island clock = clk_114 locked, 0: via ddr3_cdc
+) (
   // ---- system, clk_sys (113.4375 MHz) -------------------------------------
   input  wire           sysclk,
   input  wire           reset_in,        // active low, as in sdram_ctrl
@@ -129,7 +137,7 @@ module ddr3_fastram (
   output wire           cpu_ack,
   output wire           cpu_hit,
 
-  // ---- memory island port, clk_mem (100 MHz) ------------------------------
+  // ---- memory island port, clk_mem (100 MHz; = clk_114 locked with SYNC) --
   input  wire           clk_mem,
   input  wire           init_done,       // island calibration complete
   output wire           req_valid,
@@ -175,6 +183,10 @@ module ddr3_fastram (
 
 //// local signals ////
 
+// MUST equal ddr3_top.v's CAL_LINE: the island's start-up read calibration
+// pattern, see the reset branch of the backend below.
+localparam [127:0] CAL_LINE = 128'h3C5A_96E1_0FD2_7B84_C3A5_691E_F02D_84B7;
+
 wire          ccachehit;
 
 reg  [28-1:1] cpuAddr_r;      // registered CPU address, see header
@@ -194,7 +206,9 @@ reg  [ 8-1:0] reset_cnt;
 reg           reset;
 (* ASYNC_REG = "TRUE" *) reg [2-1:0] init_sync;
 
-// CDC
+// request port (cdc_* are the request registers in both modes)
+wire          port_done;      // response for the request in flight
+wire [128-1:0] port_rdata;    // read data, held until the next read response
 wire          cdc_ready;
 reg           cdc_req;
 reg           cdc_rd;
@@ -319,6 +333,14 @@ always @ (posedge sysclk) begin
   if (!reset) begin
     bstate         <= #1 B_IDLE;
     cdc_req        <= #1 1'b0;
+    if (SYNC) begin
+      // ddr3_top's read calibration writes and reads back exactly what the
+      // port shows while this backend is in reset (it is until init_done):
+      // one line at address 0 holding CAL_LINE.  Sync set/reset, no LUTs.
+      cdc_be       <= #1 16'h0000;
+      cdc_addr     <= #1 32'd0;
+      cdc_wdata    <= #1 CAL_LINE;
+    end
     readcache_fill <= #1 1'b0;
     writebuffer_ack<= #1 1'b0;
     burst_cnt      <= #1 3'd0;
@@ -352,20 +374,20 @@ always @ (posedge sysclk) begin
       end
 
       B_WRITE : begin
-        if (cdc_done) bstate <= #1 B_IDLE;
+        if (port_done) bstate <= #1 B_IDLE;
       end
 
       B_READ : begin
-        if (cdc_done) begin
+        if (port_done) begin
           burst_cnt <= #1 3'd0;
-          bstate    <= #1 B_DELIVER;      // cdc_rdata is valid from next cycle
+          bstate    <= #1 B_DELIVER;      // port_rdata is valid from next cycle
         end
       end
 
       B_DELIVER : begin
         // 8 back-to-back words, wrapped inside the line, starting at
         // burst_first = cpuAddr_r[3:1].  See the header.
-        sdr_dat_r      <= #1 cdc_rdata[{deliver_idx, 4'b0000} +: 16];
+        sdr_dat_r      <= #1 port_rdata[{deliver_idx, 4'b0000} +: 16];
         readcache_fill <= #1 1'b1;
         burst_cnt      <= #1 burst_cnt + 3'd1;
         if (burst_cnt == 3'd7) bstate <= #1 B_IDLE;
@@ -389,7 +411,7 @@ assign dbg_req_rd        = cdc_rd;
 assign dbg_req_be        = cdc_be;
 assign dbg_req_addr      = cdc_addr;
 assign dbg_req_wdata     = cdc_wdata;
-assign dbg_resp_rdata    = cdc_rdata;
+assign dbg_resp_rdata    = port_rdata;
 assign dbg_sdr_read_req  = cache_req;
 assign dbg_sdr_read_ack  = readcache_fill;
 assign dbg_sdr_dat_r     = sdr_dat_r;
@@ -400,32 +422,72 @@ assign dbg_sdr_dat_w     = writebufferWR;
 assign dbg_sdr_dqm_w     = writebuffer_dqm;
 
 
-//// clock domain crossing to the 100 MHz island ////
+//// the island port ////
 
-ddr3_cdc cdc (
-  .src_clk    (sysclk),
-  .src_rst    (!reset),
-  .src_ready  (cdc_ready),
-  .src_req    (cdc_req),
-  .src_rd     (cdc_rd),
-  .src_wr_be  (cdc_be),
-  .src_addr   (cdc_addr),
-  .src_wdata  (cdc_wdata),
-  .src_done   (cdc_done),
-  .src_rdata  (cdc_rdata),
-  .dst_clk    (clk_mem),
-  .dst_rst    (1'b0),        // power-on only; the island holds the core in
-                             // reset until init_done, which gates us anyway
-  .req_valid  (req_valid),
-  .req_wr     (req_wr),
-  .req_addr   (req_addr),
-  .req_wdata  (req_wdata),
-  .req_accept (req_accept),
-  .resp_valid (resp_valid),
-  .resp_rdata (resp_rdata),
-  .dbg_req_tgl(dbg_req_tgl),
-  .dbg_ack_tgl(dbg_ack_tgl),
-  .dbg_busy   ()
-);
+generate
+if (SYNC) begin : g_sync
+  // Same-frequency, phase-locked clocks: every path below is a timed
+  // single-cycle path (fpga/openaars/aars_v5.0/xc7a100t/ddr3.xdc).  Exactly
+  // one request in flight; ddr3_top never asserts resp_valid in the cycle of
+  // req_accept.  resp_rdata needs no copy: it is ddr3_dfi_seq's rd_data_q,
+  // which only changes when the NEXT read's data arrives, and the next request
+  // is not issued until B_DELIVER has finished (the BIST, the only other
+  // master, cannot run while this port is live: it needs DDR3_BIST_VIO and is
+  // used with the fast RAM idle).  sim/ddr3/mem_stub.v holds it the same way.
+  //
+  // req_hold / inflight are deliberately outside the backend's reset, as the
+  // toggles of ddr3_cdc are: a reset in the middle of a request does not drop
+  // req_valid before req_accept (the controller would then issue a command
+  // nobody owns), and B_IDLE starts nothing new until the old response has
+  // drained.  A reset there costs one discarded response, nothing else.
+  reg req_hold = 1'b0;
+  reg inflight = 1'b0;
+  always @ (posedge sysclk) begin
+    if (cdc_req || req_hold) req_hold <= #1 !req_accept;
+    if (cdc_req)             inflight <= #1 1'b1;
+    else if (resp_valid)     inflight <= #1 1'b0;
+  end
+  assign req_valid   = cdc_req || req_hold;
+  assign req_wr      = cdc_be;        // 16'h0000 for a read
+  assign req_addr    = cdc_addr;
+  assign req_wdata   = cdc_wdata;
+  assign cdc_ready   = !inflight && !cdc_req;
+  assign port_done   = resp_valid;
+  assign port_rdata  = resp_rdata;
+  assign cdc_done    = resp_valid;
+  assign cdc_rdata   = resp_rdata;
+  assign dbg_req_tgl = req_valid;     // no toggles any more: the live valid
+  assign dbg_ack_tgl = resp_valid;    // and the response pulse instead
+end else begin : g_cdc
+  assign port_done  = cdc_done;
+  assign port_rdata = cdc_rdata;
+
+  ddr3_cdc cdc (
+    .src_clk    (sysclk),
+    .src_rst    (!reset),
+    .src_ready  (cdc_ready),
+    .src_req    (cdc_req),
+    .src_rd     (cdc_rd),
+    .src_wr_be  (cdc_be),
+    .src_addr   (cdc_addr),
+    .src_wdata  (cdc_wdata),
+    .src_done   (cdc_done),
+    .src_rdata  (cdc_rdata),
+    .dst_clk    (clk_mem),
+    .dst_rst    (1'b0),        // power-on only; the island holds the core in
+                               // reset until init_done, which gates us anyway
+    .req_valid  (req_valid),
+    .req_wr     (req_wr),
+    .req_addr   (req_addr),
+    .req_wdata  (req_wdata),
+    .req_accept (req_accept),
+    .resp_valid (resp_valid),
+    .resp_rdata (resp_rdata),
+    .dbg_req_tgl(dbg_req_tgl),
+    .dbg_ack_tgl(dbg_ack_tgl),
+    .dbg_busy   ()
+  );
+end
+endgenerate
 
 endmodule

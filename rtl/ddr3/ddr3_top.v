@@ -7,6 +7,18 @@
 // that leave the island are the native 128-bit request port (also clk100),
 // the status/control bundle for a VIO, and the 47 DDR3 board pins.
 //
+// CLK114 = 1 (default, findings/ddr3/step1-clk114.md): the PLL takes clk_114
+// and "clk100" is its 113.4375 MHz output, phase-locked to clk_114.  Vivado
+// times every path between the two as synchronous, so the request port is a
+// plain registered interface to the clk_114 side (no ddr3_cdc).  The
+// controller runs at DDR_MHZ 113 (DLL-off, tCK 8.815 ns >= 8 ns) and the read
+// sample point is FOUND at start-up (read calibration below) instead of the
+// board-measured TPHY_RDLAT/RDSEL_INIT constants, which are only the values
+// the PHY holds until calibration has run.
+// CLK114 = 0: the 100 MHz island off clk_50 exactly as before (async to
+// clk_114, ddr3_cdc in ddr3_fastram, fixed sample point, no calibration);
+// it also needs fpga/openaars/aars_v5.0/xc7a100t/ddr3_clk100.xdc.
+//
 // See findings/ddr3/design.md and lib/core_ddr3_controller/README.md.
 // The parameter values below are the ones proven by the vendored testbench on
 // this exact core/PHY pair; do not change them without re-running that bench.
@@ -36,16 +48,30 @@
 `timescale 1ns / 1ps
 
 module ddr3_top
+#(
+     parameter CLK114         = 1   // 1: PLL off clk_114, calibration on; 0: the old island
+    ,parameter BIST           = 1   // 0: no BIST (its controls must then be constants)
+    ,parameter CAL_READS_LOG2 = 4   // calibration: reads of the test line per sample point, log2
+    ,parameter CAL_MIN_W      = 2   // calibration: narrowest window accepted, in samples
+)
 (
     // Clock / reset
-     input           clk_50          // 50 MHz board oscillator
+     input           clk_50          // 50 MHz board oscillator (CLK114 = 0 only)
+    ,input           clk_114         // the Minimig clk_114 (CLK114 = 1 only)
+    ,input           clk_114_locked  // its MMCM's LOCKED: holds the cascaded PLL in reset
     ,input           reset_n         // asynchronous, active low, board reset chain
 
     // Island clock and reset, for the user of the request port
     ,output          clk100
     ,output          rst100
-    ,output          init_done       // controller has finished its init sequence
+    ,output          init_done       // controller init done AND read calibration passed
     ,output          pll_locked
+    // Read calibration result (clk100): {done, fail, first[5:0], last[5:0]} of
+    // the widest passing sample-point window; position P = 8*rdlat + rdsel[2:0].
+    // fail = no window of CAL_MIN_W samples: init_done then STAYS LOW, so the
+    // fast RAM is never released with a read path that does not work (the CPU
+    // stalls on its first board-3 access instead of running on corrupt RAM).
+    ,output [ 13:0]  cal_status
 
     // Native 128-bit request port (clk100 domain)
     ,input           req_valid
@@ -104,11 +130,13 @@ wire clk200_w;
 wire clk400_90_w;
 wire pll_locked_w;
 
-ddr3_pll u_pll
+ddr3_pll #(.CLK114(CLK114)) u_pll
 (
-     .clkref_i(clk_50)
-    ,.rst_i(1'b0)                  // the PLL free-runs; the fabric is held in
-                                   // reset by rst100_w until LOCKED is high.
+     .clkref_i(CLK114 ? clk_114 : clk_50)
+    ,.rst_i(CLK114 && !clk_114_locked) // a cascaded PLL must start from a stable
+                                   // input (UG472); otherwise it free-runs.  The
+                                   // fabric is held in reset by rst100_w until
+                                   // LOCKED is high.
     ,.clk100_o(clk100_w)
     ,.clk400_o(clk400_w)
     ,.clk200_o(clk200_w)
@@ -168,14 +196,130 @@ wire [127:0] mem_read_data_w;
 wire         init_done_w;
 reg          init_done_q;
 
+wire         cal_ok_w;
+
 always @(posedge clk100_w)
 if (rst100_w)
     init_done_q <= 1'b0;
 else
-    init_done_q <= init_done_w;
+    init_done_q <= init_done_w & cal_ok_w;
 
 assign init_done = init_done_q;
 
+//-----------------------------------------------------------------
+// Read calibration (CLK114 = 1; findings/ddr3/step1-clk114.md)
+//
+// The PHY oversamples every DQ 8x per clk100 (ddr3_dfi_phy.v, "Read data
+// assembly"), so a sample point is P = 8*rdlat + sel, one step = 1/8 cycle
+// (1.10 ns at 113 MHz), and rdsel[2:0] = sel with rdsel[3] = 0 reaches every
+// P once.  After the controller's init, before init_done is released:
+//   1. write ONE line: address req_addr, data req_wdata, all 16 bytes.  The
+//      external requester is idle and in reset until init_done, and
+//      ddr3_fastram (SYNC) holds its request registers at address 0 and data
+//      CAL_LINE in reset -- so the pattern costs no data mux here,
+//   2. for P = 24 .. 63 (rdlat 3..7, the ddr3_bist.tcl grid): set rdlat/rdsel,
+//      read the line 2^CAL_READS_LOG2 times; P passes if every read == CAL_LINE,
+//   3. keep the widest run of passing P, apply its centre (first + (len-1)/2,
+//      the lower middle of an even window, as rdsel 11 of 6..9 on the board).
+// CAL_LINE has a different word in every beat, so a wrong beat pairing or a
+// wrong rdlat reads shifted data and fails; only the true eye passes.  The
+// window must be CAL_MIN_W samples wide or the calibration fails (cal_status).
+// It deliberately does not use the BIST: that costs ~400 LUTs once it is
+// live, and production builds (no VIO) leave it out (parameter BIST).
+//-----------------------------------------------------------------
+// MUST equal ddr3_fastram.v's CAL_LINE (every bench fails the calibration otherwise)
+localparam [127:0] CAL_LINE = 128'h3C5A_96E1_0FD2_7B84_C3A5_691E_F02D_84B7;
+localparam [2:0] C_INIT = 3'd0, C_WR = 3'd1, C_WACK = 3'd2, C_SET = 3'd3, C_RD = 3'd4,
+                 C_RACK = 3'd5, C_APPLY = 3'd6, C_DONE = 3'd7;
+localparam [5:0] CAL_P_FIRST = 6'd24, CAL_P_LAST = 6'd63;
+
+reg  [2:0] cal_st_q;
+reg        cal_cfg_q, cal_fail_q, bad_q, in_run_q;
+reg  [CAL_READS_LOG2-1:0] cal_n_q;
+reg  [5:0] cal_p_q, run_first_q, best_first_q;
+reg  [6:0] best_len_q;
+wire       cal_busy_w = CLK114 && ((cal_st_q != C_DONE) || cal_cfg_q);  // incl. the final apply
+wire       cal_wr_w   = CLK114 && (cal_st_q == C_WR);
+wire       cal_rd_w   = CLK114 && (cal_st_q == C_RD);
+wire       pass_w     = !bad_q && (mem_read_data_w == CAL_LINE);   // this read and the earlier ones
+wire [6:0] run_len_w  = {1'b0, cal_p_q} - {1'b0, run_first_q} + 7'd1;
+wire [5:0] best_last_w = best_first_q + best_len_q[5:0] - 6'd1;
+wire [5:0] centre_w   = best_first_q + ((best_len_q[5:0] - 6'd1) >> 1)
+`ifdef DDR3_CAL_MUTANT
+                        + 6'd4      // mutant: one beat late, the benches must fail
+`endif
+                        ;
+
+always @(posedge clk100_w)
+if (rst100_w)
+begin
+    cal_st_q     <= CLK114 ? C_INIT : C_DONE;
+    cal_cfg_q    <= 1'b0;
+    cal_fail_q   <= 1'b0;
+    bad_q        <= 1'b0;
+    in_run_q     <= 1'b0;
+    cal_n_q      <= 0;
+    cal_p_q      <= CAL_P_FIRST;
+    run_first_q  <= CAL_P_FIRST;
+    best_first_q <= 6'd0;
+    best_len_q   <= 7'd0;
+end
+else
+begin
+    cal_cfg_q <= 1'b0;
+    case (cal_st_q)
+    C_INIT:  if (init_done_w) cal_st_q <= C_WR;           // controller init complete
+    C_WR:    if (mem_accept_w) cal_st_q <= C_WACK;
+    C_WACK:  if (mem_ack_w)    cal_st_q <= C_SET;
+    C_SET:   begin                                          // rdlat/rdsel of cal_p_q into the PHY
+                 cal_cfg_q <= 1'b1;
+                 bad_q     <= 1'b0;
+                 cal_st_q  <= C_RD;
+             end
+    C_RD:    if (mem_accept_w) cal_st_q <= C_RACK;
+    C_RACK:  if (mem_ack_w)
+             begin
+                 bad_q   <= !pass_w;
+                 cal_n_q <= cal_n_q + 1'b1;
+                 if (cal_n_q != {CAL_READS_LOG2{1'b1}})
+                     cal_st_q <= C_RD;
+                 else
+                 begin                                      // P done: track the widest run
+                     if (pass_w)
+                     begin
+                         if (!in_run_q) run_first_q <= cal_p_q;
+                         in_run_q <= 1'b1;
+                         if ((in_run_q ? run_len_w : 7'd1) > best_len_q)
+                         begin
+                             best_first_q <= in_run_q ? run_first_q : cal_p_q;
+                             best_len_q   <= in_run_q ? run_len_w : 7'd1;
+                         end
+                     end
+                     else
+                         in_run_q <= 1'b0;
+                     cal_p_q  <= cal_p_q + 6'd1;
+                     cal_st_q <= (cal_p_q == CAL_P_LAST) ? C_APPLY : C_SET;
+                 end
+             end
+    C_APPLY: begin                                          // the centre into the PHY
+                 cal_p_q    <= centre_w;
+                 cal_cfg_q  <= (best_len_q >= CAL_MIN_W);
+                 cal_fail_q <= (best_len_q <  CAL_MIN_W);
+                 cal_st_q   <= C_DONE;
+             end
+    default: ;
+    endcase
+end
+
+assign cal_ok_w   = (cal_st_q == C_DONE) && !cal_fail_q && !cal_cfg_q;
+assign cal_status = {cal_st_q == C_DONE, cal_fail_q, best_first_q, best_last_w};
+
+//-----------------------------------------------------------------
+// BIST (BIST = 1: the VIO bring-up builds and the island bench; production
+// drives it with constants only, so it is left out there)
+//-----------------------------------------------------------------
+generate
+if (BIST) begin : g_bist
 ddr3_bist u_bist
 (
      .clk_i(clk100_w)
@@ -211,24 +355,47 @@ ddr3_bist u_bist
     ,.mem_ack_i(mem_ack_w)
     ,.mem_read_data_i(mem_read_data_w)
 );
+end else begin : g_no_bist
+assign bist_busy_w = 1'b0;
+assign bist_done = 1'b0;
+assign bist_err_count = 32'd0;
+assign bist_first_err_addr = 32'd0;
+assign bist_first_err_xor = 32'd0;
+assign bist_lines_done = 32'd0;
+assign phy_cfg_valid_w = 1'b0;
+assign phy_cfg_w = 32'd0;
+assign bist_wr_w = 16'd0;
+assign bist_rd_w = 1'b0;
+assign bist_addr_w = 32'd0;
+assign bist_wdata_w = 128'd0;
+end
+endgenerate
 
 assign bist_busy = bist_busy_w;
+
+// PHY configuration: the calibration's while it runs, the BIST/VIO's after.
+// Field positions: the `DDR_PHY_CFG_*_R defines in ddr3_dfi_phy.v.
+wire        phy_cfg_valid_m = cal_busy_w ? cal_cfg_q : phy_cfg_valid_w;
+wire [31:0] phy_cfg_m       = cal_busy_w ? {21'b0, cal_p_q[5:3], 5'b0, cal_p_q[2:0]} : phy_cfg_w;
 
 //-----------------------------------------------------------------
 // Native port arbiter
 //
-// A plain mux: the BIST owns the port while it is busy, the external port owns
-// it otherwise.  The external requester is idle during BIST (bring-up only),
-// and bist_busy_w only changes while both sides are idle, so no transaction
-// can be cut in half.
+// A plain mux: the BIST owns the port while it is busy, the calibration while
+// it writes or reads its line, the external port otherwise.  The external
+// requester is idle during BIST (bring-up only) and held in reset during the
+// calibration (init_done low), and bist_busy_w only changes while both sides
+// are idle, so no transaction can be cut in half.
 //-----------------------------------------------------------------
-wire [ 15:0] core_wr_w    = bist_busy_w ? bist_wr_w    : (req_valid ? req_wr : 16'b0);
-wire         core_rd_w    = bist_busy_w ? bist_rd_w    : (req_valid && (req_wr == 16'b0));
+wire [ 15:0] core_wr_w    = bist_busy_w ? bist_wr_w    : cal_wr_w ? 16'hFFFF :
+                            (req_valid ? req_wr : 16'b0);
+wire         core_rd_w    = bist_busy_w ? bist_rd_w    : cal_rd_w ||
+                            (req_valid && (req_wr == 16'b0));
 wire [ 31:0] core_addr_w  = bist_busy_w ? bist_addr_w  : req_addr;
 wire [127:0] core_wdata_w = bist_busy_w ? bist_wdata_w : req_wdata;
 
-assign req_accept = mem_accept_w & ~bist_busy_w;
-assign resp_valid = mem_ack_w    & ~bist_busy_w;
+assign req_accept = mem_accept_w & ~bist_busy_w & ~cal_busy_w;
+assign resp_valid = mem_ack_w    & ~bist_busy_w & ~cal_busy_w;
 assign resp_rdata = mem_read_data_w;
 
 //-----------------------------------------------------------------
@@ -264,7 +431,7 @@ ddr3_core
 #(
      .DDR_WRITE_LATENCY(4)          // CWL 6 -> tPHY_WRLAT 3 inside ddr3_dfi_seq
     ,.DDR_READ_LATENCY(4)           // CL  6 -> tPHY_RDLAT 3 inside ddr3_dfi_seq
-    ,.DDR_MHZ(100)
+    ,.DDR_MHZ(CLK114 ? 113 : 100)   // integer: 113 -> 8 ns cycle in its maths, safe side
 )
 u_core
 (
@@ -327,7 +494,7 @@ u_core
 //-----------------------------------------------------------------
 ddr3_dfi_phy
 #(
-     .REFCLK_FREQUENCY(200)
+     .REFCLK_FREQUENCY(CLK114 ? 194.464 : 200.0)   // clk200_w: 1361.25/7 or 1200/6
     ,.DQ_TAP_DELAY_INIT(0)          // per-lane DQ IDELAYE2 start tap (78 ps each);
                                     // the board is clean from tap 0 to 22
     ,.TPHY_RDLAT(5)                 // clk100 cycles, dfi_rddata_en -> rddata_valid
@@ -342,8 +509,8 @@ u_phy
     ,.clk_ref_i(clk200_w)
     ,.rst_i(rst100_w)
 
-    ,.cfg_valid_i(phy_cfg_valid_w)
-    ,.cfg_i(phy_cfg_w)
+    ,.cfg_valid_i(phy_cfg_valid_m)
+    ,.cfg_i(phy_cfg_m)
 
     ,.dfi_address_i(dfi_address_w)
     ,.dfi_bank_i(dfi_bank_w)

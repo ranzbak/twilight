@@ -18,6 +18,10 @@ proc P {n} { global vio; set p [get_hw_probes -of_objects $vio -filter "NAME =~ 
 proc rd {n} { global vio; refresh_hw_vio $vio; return [get_property INPUT_VALUE [P $n]] }
 proc wr {n v} { global vio; set_property OUTPUT_VALUE $v [P $n]; commit_hw_vio $vio }
 puts "=== pll_locked [rd ddr3_pll_locked]  init_done [rd ddr3_init_done]  busy [rd bist_busy] ==="
+# Start-up read calibration (ddr3_top.v): P = 8*rdlat + rdsel, centre = (first+last)/2.
+set cs [rd ddr3_cal_status]; set cf [expr {($cs >> 6) & 63}]; set cl [expr {$cs & 63}]; set cc [expr {($cf + $cl) / 2}]
+puts [format "=== calibration: done %d fail %d window P %d..%d (%d samples), chosen rdlat %d rdsel %d ===" \
+  [expr {($cs >> 13) & 1}] [expr {($cs >> 12) & 1}] $cf $cl [expr {$cl - $cf + 1}] [expr {$cc >> 3}] [expr {$cc & 7}]]
 set vmode [expr {[lsearch $argv verify] >= 0 ? 1 : 0}]
 proc run_bist {pat range} {
   global vmode

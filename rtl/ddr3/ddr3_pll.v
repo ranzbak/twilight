@@ -3,12 +3,25 @@
 //
 // Derived from lib/core_ddr3_controller/examples/arty_a7/artix7_pll.v
 // (ultra-embedded, Apache-2.0), with three deliberate changes:
-//   * the reference is the board's 50 MHz oscillator, not 100 MHz, so
-//     CLKFBOUT_MULT is 24 instead of 12 (VCO stays at 1200 MHz);
+//   * the reference is clk_114 or (CLK114 = 0) the 50 MHz oscillator, not 100 MHz, so
+//     CLKFBOUT_MULT and the dividers differ (see below);
 //   * every output gets a BUFG (upstream drives raw PLL outputs);
 //   * RST and LOCKED are brought out so the island can hold its logic in
 //     reset until the PLL has locked.
 //
+// CLK114 = 1 (default, findings/ddr3/step1-clk114.md): the reference is the
+// Minimig's clk_114 (113.4375 MHz, MMCM -> BUFG), so every output is
+// phase-locked to the CPU clock and the island's fabric clock is timed by
+// Vivado as SYNCHRONOUS to clk_114 (no clock domain crossing).
+//   VCO = 113.4375 MHz * 12 / 1 = 1361.25 MHz (PLLE2 -2: 800..1866 MHz)
+//   CLKOUT0 /12 = 113.4375 MHz  "clk100"    controller + PHY fabric clock = DDR3 CK
+//   CLKOUT1 /3  = 453.75 MHz    "clk400"    PHY OSERDES/ISERDES 4x bit clock
+//   CLKOUT2 /7  = 194.46 MHz    "clk200"    IDELAYCTRL reference (190..210 MHz)
+//   CLKOUT3 /3  = 453.75 MHz    "clk400_90" as CLKOUT1 but 90 deg, DQS strobe
+// The port names are kept from the 100 MHz design; read them as "1x", "4x",
+// "ref" and "4x at 90 deg".
+//
+// CLK114 = 0: the old island clocking, asynchronous to the Minimig clocks:
 // VCO = 50 MHz * 24 / 1 = 1200 MHz (within the -1/-2 Artix-7 800..1600 MHz range)
 //   CLKOUT0 /12 = 100 MHz   clk100      controller + PHY fabric clock
 //   CLKOUT1 /3  = 400 MHz   clk400      PHY OSERDES/ISERDES 4x bit clock
@@ -21,8 +34,11 @@
 `timescale 1ns / 1ps
 
 module ddr3_pll
+#(
+     parameter CLK114 = 1      // 1: clkref_i is clk_114, 0: the 50 MHz oscillator
+)
 (
-     input       clkref_i      // 50 MHz board oscillator (already on a global buffer)
+     input       clkref_i      // clk_114 (CLK114 = 1) or the 50 MHz oscillator, on a global buffer
     ,input       rst_i         // active high, asynchronous
 
     ,output      clk100_o      // 100 MHz
@@ -43,14 +59,14 @@ PLLE2_BASE
 #(
      .BANDWIDTH("OPTIMIZED")
     ,.CLKFBOUT_PHASE(0.0)
-    ,.CLKIN1_PERIOD(20.0)          // 50 MHz reference
-    ,.CLKFBOUT_MULT(24)            // VCO = 1200 MHz
+    ,.CLKIN1_PERIOD(CLK114 ? 8.815 : 20.0)
+    ,.CLKFBOUT_MULT(CLK114 ? 12 : 24)  // VCO 1361.25 / 1200 MHz
     ,.DIVCLK_DIVIDE(1)
 
-    ,.CLKOUT0_DIVIDE(12)           // 100 MHz
-    ,.CLKOUT1_DIVIDE(3)            // 400 MHz
-    ,.CLKOUT2_DIVIDE(6)            // 200 MHz
-    ,.CLKOUT3_DIVIDE(3)            // 400 MHz
+    ,.CLKOUT0_DIVIDE(12)           // 113.4375 / 100 MHz
+    ,.CLKOUT1_DIVIDE(3)            // 453.75 / 400 MHz
+    ,.CLKOUT2_DIVIDE(CLK114 ? 7 : 6)   // 194.46 / 200 MHz
+    ,.CLKOUT3_DIVIDE(3)            // 453.75 / 400 MHz
 
     ,.CLKOUT0_DUTY_CYCLE(0.5)
     ,.CLKOUT1_DUTY_CYCLE(0.5)

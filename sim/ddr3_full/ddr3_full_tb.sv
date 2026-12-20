@@ -141,6 +141,9 @@ wire [  1:0] ddr3_dqs_p, ddr3_dqs_n;
 // the native port to the external requester at all times.
 ddr3_top u_isl (
    .clk_50(clk_50)
+  ,.clk_114(clk)
+  ,.clk_114_locked(1'b1)
+  ,.cal_status()
   ,.reset_n(reset_n)
   ,.clk100(clk100)
   ,.rst100(rst100)

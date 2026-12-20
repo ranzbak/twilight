@@ -29,9 +29,21 @@
 // several values (1000 / 4000 / 8000 ps) and the module defaults chosen so that
 // all of them pass.
 //
+// DDR3 step 1 (findings/ddr3/step1-clk114.md): the island now runs from
+// clk_114 (113.4375 MHz, generated here) and calibrates its read sample point
+// before init_done.  Built with -d OLDCLK the island is the old 100 MHz one
+// off clk_50 (CLK114 = 0, no calibration); only the +QUICK smoke run is
+// meaningful then.  -d DDR3_CAL_MUTANT moves the calibrated point one beat
+// late: that run MUST fail (run.sh MUTANT=1).  +CALSTUCK holds DQ[0] low
+// through the calibration: it MUST report "calibration failed" and keep
+// init_done low (a negative control, it passes when that happens).
+//
 // Tests
 //   1  PLL locks
-//   2  controller init completes
+//   2  controller init completes (CLK114: after the read calibration passed)
+//   2b the calibration reports done, no fail, a window of >= 2 samples
+//   3  the calibrated sample point reads LFSR data back clean, at EVERY skew
+//   4b the calibration's window is the widest passing run of the sweep below
 //   3  module reset defaults (no cfg write at all) are exercised and reported
 //   4  alignment sweep: rdlat 3..7 x rdsel 0..15, BIST pattern 3 over 4 KB,
 //      printed as GRID lines in the same format as tools/vivado/ddr3_bist.tcl;
@@ -53,6 +65,8 @@
 // Plusargs
 //   +SKEW_PS=<n>     override DQS_SKEW_PS
 //   +QUICK           skip the sweep and use 4 KB instead of 64 KB (smoke run)
+//   +CALSTUCK        DQ[0] held low through the calibration (negative control)
+//   +CALDBG          print the calibration's write and the first read of every point
 //   +SWEEP_LOG2=<n>  BIST range for the sweep, log2 bytes (default 12 = 4 KB)
 //   +SWEEPONLY       stop after the sweep (exploration run)
 //   +MASKONLY        run ONLY the DM tests (12..15) over 4 KB and stop.  No
@@ -74,6 +88,8 @@ integer quick = 0;
 integer sweeponly = 0;
 integer maskonly = 0;
 integer sweep_log2 = 12;
+integer calstuck = 0;
+integer caldbg = 0;
 
 initial
 begin
@@ -86,6 +102,10 @@ begin
     if ($test$plusargs("MASKONLY"))
         maskonly = 1;
     void'($value$plusargs("SWEEP_LOG2=%d", sweep_log2));
+    if ($test$plusargs("CALSTUCK"))
+        calstuck = 1;
+    if ($test$plusargs("CALDBG"))
+        caldbg = 1;
     $display("INFO: DQS_SKEW_PS = %0d ps, quick = %0d", $rtoi(skew_ns * 1000.0), quick);
 end
 
@@ -139,6 +159,16 @@ endtask
 reg clk_50 = 1'b0;
 always #10 clk_50 = ~clk_50;      // 50 MHz
 
+reg clk_114 = 1'b0;               // 113.4375 MHz, the Minimig system clock
+always begin #4.407 clk_114 = 1'b1; #4.408 clk_114 = 1'b0; end
+reg clk_114_locked = 1'b0;        // its MMCM's LOCKED
+initial #300 clk_114_locked = 1'b1;
+`ifdef OLDCLK
+localparam CLK114 = 0;
+`else
+localparam CLK114 = 1;
+`endif
+
 reg reset_n = 1'b0;
 initial begin
     #500;
@@ -152,11 +182,27 @@ wire         clk100;
 wire         rst100;
 wire         init_done;
 wire         pll_locked;
+wire [ 13:0] cal_status;
+wire         cal_done = cal_status[13];
+wire         cal_fail = cal_status[12];
+wire [  5:0] cal_first = cal_status[11:6];
+wire [  5:0] cal_last  = cal_status[5:0];
+wire [  6:0] cal_sum    = {1'b0, cal_first} + cal_last;   // 7 bits: 6-bit sums overflow
+wire [  5:0] cal_centre = cal_sum[6:1];
+always @(posedge u_dut.init_done_w) $display("INFO: controller init sequence done at %0t", $time);
+always @(posedge cal_done) $display("INFO: calibration done at %0t: fail %0d window %0d..%0d", $time, cal_fail, cal_first, cal_last);
+// +CALDBG: the calibration's write and the first read of every sample point
+always @(posedge clk100)
+    if (caldbg && u_dut.mem_accept_w && (u_dut.cal_st_q == 3'd1))
+        $display("CALDBG %0t write addr %08x wr %04x data %032x", $time, u_dut.core_addr_w, u_dut.core_wr_w, u_dut.core_wdata_w);
+    else if (caldbg && u_dut.mem_ack_w && (u_dut.cal_st_q == 3'd5) && (u_dut.cal_n_q == 0))
+        $display("CALDBG %0t P %0d read %032x", $time, u_dut.cal_p_q, u_dut.mem_read_data_w);
 
 reg          req_valid  = 1'b0;
 reg  [ 15:0] req_wr     = 16'b0;
 reg  [ 31:0] req_addr   = 32'b0;
-reg  [127:0] req_wdata  = 128'b0;
+reg  [127:0] req_wdata  = 128'h3C5A_96E1_0FD2_7B84_C3A5_691E_F02D_84B7;  // ddr3_top CAL_LINE: what
+                                    // ddr3_fastram shows in reset, the calibration's line
 wire         req_accept;
 wire         resp_valid;
 wire [127:0] resp_rdata;
@@ -204,10 +250,13 @@ wire [  1:0] mem_dqs_p;
 wire [  1:0] mem_dqs_n;
 wire [  1:0] mem_dm;
 
-ddr3_top u_dut
+ddr3_top #(.CLK114(CLK114)) u_dut
 (
      .clk_50(clk_50)
+    ,.clk_114(clk_114)
+    ,.clk_114_locked(clk_114_locked)
     ,.reset_n(reset_n)
+    ,.cal_status(cal_status)
 
     ,.clk100(clk100)
     ,.rst100(rst100)
@@ -411,16 +460,19 @@ begin
 end
 endtask
 
+integer lat_cyc;
 task ext_read(input [31:0] a, output [127:0] d);
 begin
     req_valid <= 1'b1;
     req_wr    <= 16'h0000;
     req_addr  <= a;
+    lat_cyc    = 0;
     @(posedge clk100);
-    while (!req_accept) @(posedge clk100);
+    while (!req_accept) begin @(posedge clk100); lat_cyc = lat_cyc + 1; end
     req_valid <= 1'b0;
-    while (!resp_valid) @(posedge clk100);
+    while (!resp_valid) begin @(posedge clk100); lat_cyc = lat_cyc + 1; end
     d = resp_rdata;
+    $display("INFO: external read %08x: request to response %0d clk100 cycles", a, lat_cyc + 1);
 end
 endtask
 
@@ -433,9 +485,18 @@ task dm_tests(input [4:0] rng);
     integer dm_lines;
 begin
     dm_lines = (1 << rng) / 16;
-    $display("INFO: DM tests at rdlat=%0d rdsel=%0d over 2^%0d bytes (%0d lines)",
-             SIM_RDLAT, SIM_RDSEL, rng, dm_lines);
-    apply_align(SIM_RDLAT, SIM_RDSEL);
+    if (CLK114)
+    begin
+        $display("INFO: DM tests at the calibrated rdlat=%0d rdsel=%0d over 2^%0d bytes (%0d lines)",
+                 cal_centre[5:3], cal_centre[2:0], rng, dm_lines);
+        apply_align(cal_centre[5:3], {1'b0, cal_centre[2:0]});
+    end
+    else
+    begin
+        $display("INFO: DM tests at rdlat=%0d rdsel=%0d over 2^%0d bytes (%0d lines)",
+                 SIM_RDLAT, SIM_RDSEL, rng, dm_lines);
+        apply_align(SIM_RDLAT, SIM_RDSEL);
+    end
 
     // 12. pattern 5: background, masked overwrite, verify.
     run_bist(3'd5, rng, 1'b0);
@@ -509,6 +570,11 @@ integer      best_rs;
 integer      best_run;
 integer      run_len;
 integer      k;
+integer      lin_first;
+integer      lin_len;
+integer      lin_best_first;
+integer      lin_best_len;
+integer      p;
 reg          is_nominal;
 reg          near_ok;
 
@@ -527,10 +593,28 @@ begin
     sweep_log2_r = sweep_log2[4:0];
     sweep_lines  = (1 << sweep_log2_r) / 16;
 
+    if (calstuck) force ddr3_dq[0] = 1'b0;     // through the whole calibration
+
     // ---- 1. PLL lock -------------------------------------------------
     timeout = 0;
     while ((pll_locked !== 1'b1) && (timeout < 100000)) begin #100; timeout = timeout + 1; end
     check("PLL locks", pll_locked === 1'b1);
+
+    // ---- +CALSTUCK: the calibration must refuse a broken read path -----
+    if (calstuck)
+    begin
+        timeout = 0;
+        while ((cal_done !== 1'b1) && (timeout < 100000)) begin #100; timeout = timeout + 1; end
+        repeat (100) @(posedge clk100);
+        $display("INFO: DQ[0] stuck low: cal_status done %0d fail %0d window %0d..%0d, init_done %0d",
+                 cal_done, cal_fail, cal_first, cal_last, init_done);
+        check("stuck DQ[0]: calibration completes", cal_done === 1'b1);
+        check("stuck DQ[0]: calibration FAILS", cal_fail === 1'b1);
+        check("stuck DQ[0]: init_done stays low", init_done === 1'b0);
+        release ddr3_dq[0];
+        $display("DDR3 ISLAND TB: %0d passed, %0d failed", pass_cnt, fail_cnt);
+        $finish;
+    end
 
     // ---- 2. Controller init ------------------------------------------
     timeout = 0;
@@ -540,6 +624,8 @@ begin
 
     if (init_done !== 1'b1)
     begin
+        $display("INFO: at the timeout: core init %0d, cal_st %0d P %0d, cal_status done %0d fail %0d window %0d..%0d",
+                 u_dut.init_done_w, u_dut.cal_st_q, u_dut.cal_p_q, cal_done, cal_fail, cal_first, cal_last);
         $display("DDR3 ISLAND TB: %0d passed, %0d failed", pass_cnt, fail_cnt);
         $fatal(1, "init never completed");
     end
@@ -565,11 +651,28 @@ begin
     // that is what the hardware sweep looks for.
     is_nominal = ($rtoi(skew_ns * 1000.0) == NOM_SKEW_PS);
 
-    run_bist(3'd3, sweep_log2_r, 1'b0);
-    $display("INFO: reset defaults (rdlat=%0d rdsel=%0d) at %0d ps skew: errors=%0d lines=%0d",
-             DEF_RDLAT, DEF_RDSEL, $rtoi(skew_ns * 1000.0), bist_err_count, bist_lines_done);
-    // NOT asserted: the defaults are the board's numbers and this model wants
-    // them one beat earlier.  Test 4 checks the distance instead.
+    if (CLK114)
+    begin
+        // 2b / 3: with the calibration the bitstream boots at the centre it
+        // found, not at the defaults, so the read must be clean at EVERY skew.
+        $display("INFO: calibration at %0d ps skew: done %0d fail %0d window P %0d..%0d, centre rdlat %0d rdsel %0d",
+                 $rtoi(skew_ns * 1000.0), cal_done, cal_fail, cal_first, cal_last,
+                 cal_centre[5:3], cal_centre[2:0]);
+        check("calibration done, not failed, window >= 2 samples",
+              (cal_done === 1'b1) && (cal_fail === 1'b0) && (cal_last >= cal_first + 1));
+        run_bist(3'd3, sweep_log2_r, 1'b0);
+        $display("INFO: calibrated point: errors=%0d lines=%0d", bist_err_count, bist_lines_done);
+        check("calibrated sample point reads LFSR data clean",
+              (bist_err_count == 32'd0) && (bist_lines_done == sweep_lines));
+    end
+    else
+    begin
+        run_bist(3'd3, sweep_log2_r, 1'b0);
+        $display("INFO: reset defaults (rdlat=%0d rdsel=%0d) at %0d ps skew: errors=%0d lines=%0d",
+                 DEF_RDLAT, DEF_RDSEL, $rtoi(skew_ns * 1000.0), bist_err_count, bist_lines_done);
+        // NOT asserted: the defaults are the board's numbers and this model wants
+        // them one beat earlier.  Test 4 checks the distance instead.
+    end
 
     // ---- 4. Alignment sweep ------------------------------------------
     // Same shape as tools/vivado/ddr3_bist.tcl's `grid` mode: for each rdlat,
@@ -628,6 +731,27 @@ begin
 
         check("alignment sweep: at least one passing (rdlat,rdsel)", npass > 0);
 
+        // 4b. The same grid as linear sample points P = 8*rdlat + rdsel[2:0]
+        //     (what the calibration scans): its widest passing run must be
+        //     exactly the calibration's window.
+        lin_best_first = 0; lin_best_len = 0; lin_len = 0; lin_first = 0;
+        for (p = 24; p <= 63; p = p + 1)
+        begin
+            if (pass_grid[p / 8][p % 8])
+            begin
+                if (lin_len == 0) lin_first = p;
+                lin_len = lin_len + 1;
+                if (lin_len > lin_best_len) begin lin_best_len = lin_len; lin_best_first = lin_first; end
+            end
+            else
+                lin_len = 0;
+        end
+        $display("INFO: sweep, linear: widest passing run P %0d..%0d (%0d samples); calibration %0d..%0d",
+                 lin_best_first, lin_best_first + lin_best_len - 1, lin_best_len, cal_first, cal_last);
+        if (CLK114)
+            check("calibration window = the sweep's widest passing run",
+                  (cal_first == lin_best_first) && (cal_last == lin_best_first + lin_best_len - 1));
+
         // The module defaults are the board's measured alignment.  What the
         // model can honestly check is that they are no further than one beat
         // from a sample point that works here at the same rdlat - i.e. that
@@ -644,7 +768,7 @@ begin
         $display("INFO: module defaults (rdlat %0d rdsel %0d, sel %0d) %0s here; nearest passing sel at that rdlat is within %0d samples: %0s",
                  DEF_RDLAT, DEF_RDSEL, rdsel_to_sel(DEF_RDSEL),
                  def_ok ? "pass" : "do NOT pass", SIM_HW_TOL, near_ok ? "yes" : "no");
-        if (is_nominal)
+        if (is_nominal && !CLK114)
             check("module defaults are within one beat of a passing sample point",
                   near_ok);
     end
@@ -663,7 +787,13 @@ begin
     // At the nominal skew this is the module default alignment; at the other
     // skews it is the centre of the window the sweep just found, which is what
     // the supervisor would program over JTAG after running `grid`.
-    if (quick)
+    if (CLK114)
+    begin
+        $display("INFO: full run uses the CALIBRATED alignment rdlat=%0d rdsel=%0d",
+                 cal_centre[5:3], cal_centre[2:0]);
+        apply_align(cal_centre[5:3], {1'b0, cal_centre[2:0]});
+    end
+    else if (quick)
     begin
         $display("INFO: full run uses the SIM alignment rdlat=%0d rdsel=%0d (module defaults are rdlat=%0d rdsel=%0d)",
                  SIM_RDLAT, SIM_RDSEL, DEF_RDLAT, DEF_RDSEL);

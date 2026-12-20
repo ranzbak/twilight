@@ -1026,7 +1026,14 @@ wire         ddr_ready;
 
 assign tg68_ddrready = ddr_ready;
 
-ddr3_fastram u_fast (
+// XDEFS="-d OLDCLK": the old asynchronous 100 MHz island (CLK114 = 0, ddr3_cdc)
+// as the baseline for findings/ddr3/step1-clk114.md; default = phase-locked.
+`ifdef OLDCLK
+localparam ISL_CLK114 = 0;
+`else
+localparam ISL_CLK114 = 1;
+`endif
+ddr3_fastram #(.SYNC(ISL_CLK114)) u_fast (
     .sysclk         (clk              ),
     .reset_in       (sdctl_rst        ),
     .cache_rst      (tg68_rst         ),
@@ -1091,8 +1098,11 @@ wire [  1:0] ddr3_dqs_p, ddr3_dqs_n;
 // inserts a DQ/DQS transport delay; there is none here, so overriding would
 // move the sample point off the eye -- writes would still land and every read
 // would come back as the wrong beat.  (That mistake cost a debug cycle here.)
-ddr3_top u_isl (
+ddr3_top #(.CLK114(ISL_CLK114)) u_isl (
    .clk_50(clk_50)
+  ,.clk_114(clk)
+  ,.clk_114_locked(1'b1)
+  ,.cal_status()
   ,.reset_n(board_reset_n)
   ,.clk100(clk100)
   ,.rst100(rst100)
