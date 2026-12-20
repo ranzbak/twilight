@@ -172,7 +172,7 @@ MinimigCard:
         dc.b    'minimig.card',0,0
         dc.b    '$VER: '
 IDString:
-        dc.b    'minimig.card 0.5 (21.12.2026)',0
+        dc.b    'minimig.card 0.6 (21.12.2026)',0
         dc.b    0
 expansionLibName:
         dc.b    'expansion.library',0
@@ -1769,6 +1769,17 @@ CTL_OLDPUSH     EQU     1               ; PushDC as in 0.2 (for an A/B)
 CTL_ALLREGS     EQU     2               ; write all 11 registers every blit (0.4), not only the changed ones
 CTL_ALWAYSPOLL  EQU     3               ; read the status before every start and in WaitBlitter (0.4),
                                         ; also when no blit was started since the engine was seen idle
+CTL_NOTMPL      EQU     4               ; 0.6 hooks off one by one (Picasso96's routine; for an A/B):
+CTL_NOHWPAT     EQU     5               ;   BlitTemplate, BlitPattern's engine pattern (0.5's copy trick
+CTL_NOP2C       EQU     6               ;   then), BlitPlanar2Chunky, DrawLine
+CTL_NOLINE      EQU     7
+; 0.6 hooks: smaller ones go to Picasso96's routine.  Estimates, not
+; measured (RtgBench's 0.5hooks pass is the A/B): ~5-10 us of register
+; writes and cache push against the CPU's ~0.05 us a template pixel and
+; ~0.2 us a line pixel.  A line pushes its bounding box's lines (CPUSHA past
+; PushMax): long lines win less than their pixel count says.
+HW_MINHOOK      EQU     128             ; pixels: BlitTemplate, BlitPattern, BlitPlanar2Chunky
+HW_MINLINE      EQU     32              ; pixels: DrawLine
 COUNT   MACRO                           ; bump counter \1; changes no register
         move.l  a0,-(sp)
         lea     \1(pc),a0
@@ -1811,6 +1822,7 @@ BlitterInit:
         move.l  a1,PSSO_BoardInfo_BlitPattern(a2)
         lea     WaitBlitter(pc),a1
         move.l  a1,PSSO_BoardInfo_WaitBlitter(a2)
+        bsr     HwInit
         lea     BltHooked(pc),a1
         move.w  #1,(a1)
 .none:  rts
@@ -2017,7 +2029,10 @@ BlitPattern:
 ;  goes to Picasso96's routine.
 PAT_Size        EQU     16              ; struct Pattern: UBYTE, the height is 1 << Size
 PAT_DrawMode    EQU     17              ; UBYTE: JAM1 0, JAM2 1, COMPLEMENT 2, INVERSVID 4
-        movem.l d0-d7/a0-a3,-(sp)
+        bsr     HwPattern               ; 0.6: the engine's pattern mode
+        bne.s   .hwno
+        rts
+.hwno:  movem.l d0-d7/a0-a3,-(sp)
         COUNT   BltCnt+4*18
         btst    #CTL_SOFT,BltCtl+3(pc)
         bne     .all
@@ -2385,6 +2400,826 @@ PushDC:
         SRTE
         machine 68020
 
+;==============================================================================
+; 0.6: the engine's own hooks (rtg_blit2.v FASTREG TMPL PATT P2C LINE,
+; findings/rtg-review/hw-hooks.md).  Programmed through the long-word window
+; $B80800 (RegisterBase + FB_*), which the core decodes off Akiko and posts.
+; Its registers overlap the word window's (DST, SRC, strides, size, PAT), so
+; each of these hooks invalidates BltShadow.  Picasso96's semantics as WinUAE
+; implements them (od-win32/picasso96_win.cpp: picasso_BlitTemplate,
+; picasso_BlitPattern, PlanarToChunky) and the P96 driver docs (DrawLine);
+; anything else goes to the ...Default routine.
+FB_DST          EQU     $700    ; offset 23:0
+FB_SRC          EQU     $704
+FB_STR          EQU     $708    ; 31:16 destination stride, 15:0 source stride
+FB_SIZE         EQU     $70C    ; 29:16 bytes a row, 11:0 rows
+FB_PAT          EQU     $710    ; FG (a long of whole pixels, as FillRect's)
+FB_CTRL         EQU     $714    ; starts (CTRL_*)
+FB_BG           EQU     $718
+FB_TDATA        EQU     $71C    ; the next long of the template RAM (512 longs)
+FB_TCFG         EQU     $720    ; 8:0 RAM longs a row, 14:12 planes - 1, 19:16 pattern XOffset
+FB_PCFG         EQU     $724    ; 7:0 the pattern's first row, 15:8 its rows - 1
+FB_LMAJ         EQU     $728    ; line: byte step, major (two's complement)
+FB_LMIN         EQU     $72C    ;       byte step, minor
+FB_LERR         EQU     $730    ;       31:16 the work variable, 15:0 pixels
+FB_LINC         EQU     $734    ;       31:16 2|sDelta|, 15:0 2|lDelta|
+CTRL_JAM1       EQU     $0008   ; byte enables from the bits
+CTRL_INV        EQU     $0080   ; INVERSVID
+M_TMPL          EQU     $0010   ; CTRL 6:4 the mode
+M_PATT          EQU     $0020
+M_P2C           EQU     $0030
+M_LINE          EQU     $0040
+TRAM_LONGS      EQU     512
+; STATUS bits 5:1 (BltFeat): what the engine has
+FT_FAST         EQU     1
+FT_TMPL         EQU     2
+FT_PATT         EQU     3
+FT_P2C          EQU     4
+FT_LINE         EQU     5
+; struct Template, Pattern, Line, BitMap (WinUAE include/picasso96.h PSSO_*)
+TPL_Memory      EQU     0
+TPL_BytesPerRow EQU     4       ; WORD
+TPL_XOffset     EQU     6       ; UBYTE
+TPL_DrawMode    EQU     7
+TPL_FgPen       EQU     8
+TPL_BgPen       EQU     12
+PAT_Memory      EQU     0
+PAT_XOffset     EQU     4       ; UWORD
+PAT_YOffset     EQU     6
+PAT_FgPen       EQU     8
+PAT_BgPen       EQU     12
+LN_X            EQU     0
+LN_Y            EQU     2
+LN_Length       EQU     4       ; pixels - 1
+LN_sDelta       EQU     10      ; WORD, signed
+LN_lDelta       EQU     12
+LN_twoSDminusLD EQU     14
+LN_LinePtrn     EQU     16
+LN_FgPen        EQU     20
+LN_BgPen        EQU     24
+LN_Horizontal   EQU     28      ; UWORD
+LN_DrawMode     EQU     30      ; UBYTE
+LN_Xorigin      EQU     32      ; WORD
+LN_Yorigin      EQU     34
+BM_BytesPerRow  EQU     0
+BM_Depth        EQU     5
+BM_Planes       EQU     8
+RI_RGBFormat    EQU     8       ; struct RenderInfo
+; the engine's long-word register write (CARDTEST: logged, test/hooks_test.asm)
+        ifnd    CARDTEST
+FBW     MACRO                           ; \1 a data register, \2 FB_*; a5 RegisterBase
+        move.l  \1,\2(a5)
+        ENDM
+        else
+FBW     MACRO
+        move.l  \1,-(sp)
+        move.w  #\2,-(sp)
+        jsr     FbLog
+        addq.l  #6,sp
+        ENDM
+        endc
+
+;------------------------------------------------------------------------------
+HwInit:
+;------------------------------------------------------------------------------
+;  a0 RegisterBase, a2 BoardInfo (BlitterInit): the hooks the engine has
+        move.w  BLT_STAT(a0),d0
+        lea     BltFeat(pc),a1
+        move.b  d0,(a1)
+        btst    #FT_FAST,d0
+        beq.s   .x
+        btst    #FT_TMPL,d0
+        beq.s   .t
+        lea     BlitTemplate(pc),a1
+        move.l  a1,PSSO_BoardInfo_BlitTemplate(a2)
+.t:     btst    #FT_P2C,d0
+        beq.s   .p
+        lea     BlitPlanar2Chunky(pc),a1
+        move.l  a1,PSSO_BoardInfo_BlitPlanar2Chunky(a2)
+.p:     btst    #FT_LINE,d0
+        beq.s   .x
+        lea     DrawLine(pc),a1
+        move.l  a1,PSSO_BoardInfo_DrawLine(a2)
+.x:     rts
+
+;------------------------------------------------------------------------------
+HwGate:
+;------------------------------------------------------------------------------
+;  d6 a BltCtl bit -> Z: neither it nor CTL_SOFT is set
+        movem.l d0,-(sp)
+        moveq   #1,d0
+        lsl.l   d6,d0
+        ori.l   #1<<CTL_SOFT,d0
+        and.l   BltCtl(pc),d0
+        movem.l (sp)+,d0
+        rts
+
+;------------------------------------------------------------------------------
+HwMode:
+;------------------------------------------------------------------------------
+;  d5.l DrawMode (JAM1 0, JAM2 1, COMPLEMENT 2, INVERSVID 4), d4.b mask,
+;  d7 RGBFormat -> d5.l the CTRL bits (no mode), d6.l bytes a pixel; Z: the
+;  engine can.  8 bit only with mask $FF (WinUAE: 16/32 bit ignore it);
+;  COMPLEMENT XORs the format's rgbmask, all ones only for CLUT and the
+;  R5G6B5 formats; JAM2|COMPLEMENT draws nothing there: Picasso96's routine.
+        movem.l d0-d1,-(sp)
+        bsr     BltBpp
+        moveq   #0,d1                   ; log2 bytes a pixel
+        cmpi.l  #1,d6
+        beq.s   .b1
+        moveq   #1,d1
+        cmpi.l  #2,d6
+        beq.s   .ok
+        moveq   #2,d1
+        cmpi.l  #4,d6
+        beq.s   .ok
+        bra.s   .no
+.b1:    cmpi.b  #$ff,d4
+        bne.s   .no
+.ok:    moveq   #0,d0
+        btst    #2,d5
+        beq.s   .ni
+        move.w  #CTRL_INV,d0
+.ni:    andi.l  #3,d5
+        beq.s   .jam1
+        cmpi.l  #1,d5
+        beq.s   .lb
+        cmpi.l  #2,d5
+        bne.s   .no
+        cmpi.l  #1,d7                   ; RGBFB_CLUT
+        beq.s   .comp
+        cmpi.l  #4,d7                   ; RGBFB_R5G6B5PC
+        beq.s   .comp
+        cmpi.l  #10,d7                  ; RGBFB_R5G6B5
+        beq.s   .comp
+        cmpi.l  #12,d7                  ; RGBFB_B5G6R5PC
+        bne.s   .no
+.comp:  ori.w   #5,d0                   ; a copy of the rectangle onto itself, inverted,
+.jam1:  ori.w   #CTRL_JAM1,d0           ; where the bits are set
+.lb:    lsl.l   #8,d1
+        add.l   d1,d1
+        or.l    d1,d0                   ; 10:9
+        move.l  d0,d5
+        move.w  #4,ccr                  ; Z
+        bra.s   .x
+.no:    move.w  #0,ccr
+.x:     movem.l (sp)+,d0-d1
+        rts
+
+;------------------------------------------------------------------------------
+HwRect:
+;------------------------------------------------------------------------------
+;  a0 BoardInfo, a1 RenderInfo, d0-d3.w X Y width height, d6.l bytes a
+;  pixel -> d0.l the first byte, d1.l pixels a row, d2.l bytes a row, d3.l
+;  rows, d4.l stride; Z: not empty, at least MinHook pixels, HwFit
+        andi.l  #$ffff,d0
+        andi.l  #$ffff,d1
+        andi.l  #$ffff,d2
+        andi.l  #$ffff,d3
+        moveq   #0,d4
+        move.w  4(a1),d4                ; ri->BytesPerRow
+        mulu.w  d6,d0
+        mulu.w  d4,d1
+        add.l   d1,d0
+        add.l   (a1),d0
+        move.l  d2,d1
+        mulu.w  d6,d2
+        movem.l d5,-(sp)
+        move.l  d1,d5
+        mulu.w  d3,d5
+        beq.s   .no                     ; empty
+        cmp.l   MinHook(pc),d5
+        blo.s   .small
+        movem.l (sp)+,d5
+        bra     HwFit
+.small: COUNT   BltCnt+4*15
+.no:    move.w  #0,ccr
+        movem.l (sp)+,d5
+        rts
+
+;------------------------------------------------------------------------------
+HwFit:
+;------------------------------------------------------------------------------
+;  a0 BoardInfo, d0.l first byte, d2.l bytes a row, d3.l rows, d4.l stride,
+;  d6.l bytes a pixel -> Z: pixels on their own alignment (as FillRect),
+;  within WIDTH/HEIGHT and inside the video memory
+        movem.l d6,-(sp)
+        subq.l  #1,d6
+        and.l   d0,d6
+        bne.s   .fmt
+        move.l  (sp),d6
+        subq.l  #1,d6
+        and.l   d4,d6
+        bne.s   .fmt
+        cmpi.l  #BLT_MAXW,d2
+        bhi.s   .big
+        cmpi.l  #BLT_MAXH,d3
+        bhi.s   .big
+        move.l  d3,d6
+        subq.l  #1,d6
+        mulu.l  d4,d6
+        add.l   d2,d6
+        bsr     InVram
+        tst.l   d6
+        bne.s   .out
+        movem.l (sp)+,d6                ; (Z from the tst)
+        rts
+.fmt:   COUNT   BltCnt+4*14
+        bra.s   .no
+.big:   COUNT   BltCnt+4*16
+        bra.s   .no
+.out:   COUNT   BltCnt+4*17
+.no:    move.w  #0,ccr
+        movem.l (sp)+,d6
+        rts
+
+;------------------------------------------------------------------------------
+HwPen:
+;------------------------------------------------------------------------------
+;  d0.l pen, d6.l bytes a pixel -> d0.l a long of whole pixels
+        move.l  d1,-(sp)
+        cmpi.w  #4,d6
+        beq.s   .x
+        cmpi.w  #2,d6
+        beq.s   .w
+        andi.l  #$ff,d0
+        move.l  d0,d1
+        lsl.l   #8,d1
+        or.l    d1,d0
+.w:     andi.l  #$ffff,d0
+        move.l  d0,d1
+        swap    d1
+        or.l    d1,d0
+.x:     move.l  (sp)+,d1
+        rts
+
+;------------------------------------------------------------------------------
+HwStart:
+;------------------------------------------------------------------------------
+;  a0 BoardInfo, d0.l first byte, d2.l bytes a row, d3.l rows, d4.l stride:
+;  push the destination's cache lines (PushDC), wait for the engine (its
+;  registers and the template RAM are written only while it is idle) -> a5
+;  RegisterBase.  BltShadow is no longer what the engine holds.
+        movem.l d0/d6/a1,-(sp)
+        ifd     CARDTEST
+        FBW     d0,$F00                 ; the pushed rectangle, for the test
+        FBW     d2,$F04
+        FBW     d3,$F08
+        FBW     d4,$F0C
+        endc
+        move.l  d3,d6
+        subq.l  #1,d6
+        mulu.w  d4,d6
+        add.l   d2,d6
+        bsr     PushDC
+        movea.l PSSO_BoardInfo_RegisterBase(a0),a5
+        movea.l a5,a1
+        bsr     BltIdle
+        lea     BltShadow(pc),a1
+        sf      SH_OK(a1)
+        movem.l (sp)+,d0/d6/a1
+        rts
+
+; after FB_CTRL: BltIdle reads the status again
+HWRUN   MACRO
+        move.l  a1,-(sp)
+        lea     BltShadow+SH_RUN(pc),a1
+        st      (a1)
+        movea.l (sp)+,a1
+        ENDM
+
+;------------------------------------------------------------------------------
+BlitTemplate:
+;------------------------------------------------------------------------------
+;  a0 BoardInfo, a1 RenderInfo, a2 struct Template, d0.w X, d1.w Y,
+;  d2.w width, d3.w height, d4.b mask, d7 RGBFormat.
+;  The CPU fills the template RAM a row at a time from the pixel at the
+;  row's first 16-byte boundary (BFEXTU at XOffset - lead; the lead pixels'
+;  bits are dropped by the byte enables), as many rows as fit in 512 longs,
+;  starts the engine, and goes on with the next rows.
+        movem.l d0-d7/a0-a6,-(sp)
+        link    a6,#-24
+        COUNT   BltCnt+4*22
+        moveq   #CTL_NOTMPL,d6
+        bsr     HwGate
+        bne     .soft
+        moveq   #0,d5
+        move.b  TPL_DrawMode(a2),d5
+        bsr     HwMode
+        bne     .soft
+        tst.w   TPL_BytesPerRow(a2)
+        bmi     .soft
+        bsr     HwRect
+        bne     .soft
+        btst    #0,d5                   ; COMPLEMENT: the row through the row buffer
+        beq.s   .nc
+        cmpi.l  #BLT_MAXCOPY,d2
+        bhi     .soft
+.nc:    ori.l   #M_TMPL,d5
+        move.l  d5,-24(a6)              ; CTRL
+        move.l  d6,d7
+        lsr.l   #1,d7                   ; log2 bytes a pixel
+        moveq   #15,d5
+        lsr.l   d7,d5                   ; the most lead pixels
+        add.l   d1,d5
+        addi.l  #31,d5
+        lsr.l   #5,d5                   ; RAM longs a row
+        cmpi.l  #TRAM_LONGS,d5
+        bhi     .soft
+        move.l  d5,-8(a6)
+        move.l  #TRAM_LONGS,d1
+        divu.w  d5,d1
+        andi.l  #$ffff,d1
+        move.l  d1,-12(a6)              ; rows a batch
+        move.l  d2,-4(a6)
+        bsr     HwStart
+        movea.l d0,a4                   ; this row's first byte
+        move.l  d6,-(sp)
+        move.l  TPL_FgPen(a2),d0
+        bsr     HwPen
+        FBW     d0,FB_PAT
+        move.l  TPL_BgPen(a2),d0
+        bsr     HwPen
+        FBW     d0,FB_BG
+        move.l  (sp)+,d6
+        move.l  d4,d0
+        swap    d0
+        move.w  d4,d0
+        FBW     d0,FB_STR
+        move.l  -8(a6),d0
+        FBW     d0,FB_TCFG
+        move.l  -24(a6),d5
+        movea.l TPL_Memory(a2),a3
+.batch: move.l  -12(a6),d6
+        cmp.l   d3,d6
+        bls.s   .n
+        move.l  d3,d6
+.n:     move.l  d6,-20(a6)
+        sub.l   d6,d3
+        movea.l a5,a1
+        bsr     BltIdle                 ; the last batch is done with the RAM
+        move.l  a4,-16(a6)
+        subq.l  #1,d6
+.row:   moveq   #15,d1
+        move.l  a4,d0
+        and.l   d0,d1
+        lsr.l   d7,d1                   ; lead pixels
+        neg.l   d1
+        moveq   #0,d0
+        move.b  TPL_XOffset(a2),d0
+        add.l   d0,d1
+        move.l  -8(a6),d2
+        subq.l  #1,d2
+.grp:   bfextu  (a3){d1:32},d0
+        FBW     d0,FB_TDATA
+        moveq   #32,d0
+        add.l   d0,d1
+        dbf     d2,.grp
+        move.w  TPL_BytesPerRow(a2),d0
+        ext.l   d0
+        adda.l  d0,a3
+        adda.l  d4,a4
+        dbf     d6,.row
+        move.l  -16(a6),d0
+        sub.l   PSSO_BoardInfo_MemoryBase(a0),d0
+        FBW     d0,FB_DST
+        FBW     d0,FB_SRC               ; COMPLEMENT: the rectangle itself
+        move.l  -4(a6),d0
+        swap    d0
+        move.w  -18(a6),d0
+        FBW     d0,FB_SIZE
+        move.l  d5,d0
+        FBW     d0,FB_CTRL
+        HWRUN
+        tst.l   d3
+        bne     .batch
+        COUNT   BltCnt+4*23
+        unlk    a6
+        movem.l (sp)+,d0-d7/a0-a6
+        rts
+.soft:  unlk    a6
+        movea.l PSSO_BoardInfo_RegisterBase(a0),a1
+        bsr     BltIdle
+        movem.l (sp)+,d0-d7/a0-a6
+        move.l  PSSO_BoardInfo_BlitTemplateDefault(a0),-(sp)
+        rts
+
+;------------------------------------------------------------------------------
+HwPattern:
+;------------------------------------------------------------------------------
+;  BlitPattern's registers (a0 BoardInfo, a1 RenderInfo, a2 struct Pattern,
+;  d0-d3.w X Y width height, d4 mask, d7 RGBFormat) -> Z: the engine drew
+;  it; every register kept.  The pattern's 1 << Size rows go into the
+;  template RAM; the engine takes row (r + YOffset) & (rows - 1) for row r
+;  and starts each at column (x + XOffset) & 15 (WinUAE picasso_BlitPattern).
+        movem.l d0-d7/a0-a6,-(sp)
+        link    a6,#-4
+        moveq   #CTL_NOHWPAT,d6
+        bsr     HwGate
+        bne     .no
+        btst    #FT_PATT,BltFeat(pc)
+        beq     .no
+        cmpi.b  #8,PAT_Size(a2)         ; at most 256 rows
+        bhi     .no
+        moveq   #0,d5
+        move.b  PAT_DrawMode(a2),d5
+        bsr     HwMode
+        bne     .no
+        bsr     HwRect
+        bne     .no
+        btst    #0,d5
+        beq.s   .nc
+        cmpi.l  #BLT_MAXCOPY,d2
+        bhi     .no
+.nc:    ori.l   #M_PATT,d5
+        move.l  d5,-4(a6)
+        bsr     HwStart
+        movea.l d0,a4
+        moveq   #0,d5
+        move.b  PAT_Size(a2),d5
+        moveq   #1,d1
+        lsl.l   d5,d1
+        subq.l  #1,d1                   ; rows - 1
+        move.l  d1,d5
+        movea.l PAT_Memory(a2),a3
+.pr:    moveq   #0,d0
+        move.w  (a3)+,d0
+        FBW     d0,FB_TDATA
+        dbf     d1,.pr
+        move.w  PAT_YOffset(a2),d0
+        and.w   d5,d0
+        lsl.w   #8,d5
+        or.w    d5,d0
+        andi.l  #$ffff,d0
+        FBW     d0,FB_PCFG
+        moveq   #15,d0
+        and.w   PAT_XOffset(a2),d0
+        swap    d0
+        FBW     d0,FB_TCFG
+        move.l  PAT_FgPen(a2),d0
+        bsr     HwPen
+        FBW     d0,FB_PAT
+        move.l  PAT_BgPen(a2),d0
+        bsr     HwPen
+        FBW     d0,FB_BG
+        move.l  d4,d0
+        swap    d0
+        move.w  d4,d0
+        FBW     d0,FB_STR
+        move.l  a4,d0
+        sub.l   PSSO_BoardInfo_MemoryBase(a0),d0
+        FBW     d0,FB_DST
+        FBW     d0,FB_SRC
+        move.l  d2,d0
+        swap    d0
+        move.w  d3,d0
+        FBW     d0,FB_SIZE
+        move.l  -4(a6),d0
+        FBW     d0,FB_CTRL
+        HWRUN
+        COUNT   BltCnt+4*18
+        COUNT   BltCnt+4*28
+        unlk    a6
+        move.w  #4,ccr
+        movem.l (sp)+,d0-d7/a0-a6
+        rts
+.no:    unlk    a6
+        move.w  #0,ccr
+        movem.l (sp)+,d0-d7/a0-a6
+        rts
+
+;------------------------------------------------------------------------------
+BlitPlanar2Chunky:
+;------------------------------------------------------------------------------
+;  a0 BoardInfo, a1 struct BitMap, a2 RenderInfo, d0.w SrcX, d1.w SrcY,
+;  d2.w DstX, d3.w DstY, d4.w SizeX, d5.w SizeY, d6.b MinTerm, d7.b Mask.
+;  Minterm $C (copy) with mask $FF into an 8-bit bitmap: per row and 32
+;  pixels from the row's first 16-byte boundary, a long of each plane (plane
+;  0 first; a plane pointer 0 is all zeros, -1 all ones); the engine makes
+;  pixel = {planes Depth-1 .. 0}, the planes above Depth 0 (WinUAE
+;  PlanarToChunky).
+        movem.l d0-d7/a0-a6,-(sp)
+        link    a6,#-28
+        COUNT   BltCnt+4*24
+        cmpi.b  #$c,d6
+        bne     .soft
+        cmpi.b  #$ff,d7
+        bne     .soft
+        moveq   #CTL_NOP2C,d6
+        bsr     HwGate
+        bne     .soft
+        cmpi.l  #1,RI_RGBFormat(a2)     ; RGBFB_CLUT
+        bne     .soft
+        moveq   #0,d7
+        move.b  BM_Depth(a1),d7
+        beq     .soft
+        cmpi.w  #8,d7
+        bhi     .soft
+        subq.l  #1,d7                   ; planes - 1
+        andi.l  #$ffff,d0
+        move.l  d0,-4(a6)               ; SrcX
+        movea.l a1,a3                   ; the bitmap
+        moveq   #0,d6
+        move.w  BM_BytesPerRow(a3),d6
+        andi.l  #$ffff,d1
+        mulu.w  d6,d1
+        move.l  d1,-8(a6)               ; the source row's offset in each plane
+        move.l  d6,-28(a6)              ; the bitmap's BytesPerRow
+        move.l  d2,d0
+        move.l  d3,d1
+        move.l  d4,d2
+        move.l  d5,d3
+        movea.l a2,a1
+        moveq   #1,d6
+        bsr     HwRect
+        bne     .soft
+        move.l  d1,d5
+        addi.l  #15+31,d5
+        lsr.l   #5,d5                   ; groups of 32 pixels a row
+        move.l  d5,-12(a6)
+        move.l  d7,d6
+        addq.l  #1,d6
+        mulu.w  d6,d5                   ; RAM longs a row
+        cmpi.l  #TRAM_LONGS,d5
+        bhi     .soft
+        move.l  #TRAM_LONGS,d6
+        divu.w  d5,d6
+        andi.l  #$ffff,d6
+        move.l  d6,-16(a6)              ; rows a batch
+        move.l  d2,-24(a6)              ; bytes a row
+        bsr     HwStart
+        movea.l d0,a4
+        move.l  d4,d0
+        swap    d0
+        clr.w   d0
+        FBW     d0,FB_STR
+        move.l  d7,d0
+        lsl.l   #8,d0
+        lsl.l   #4,d0
+        or.l    d5,d0
+        FBW     d0,FB_TCFG
+.batch: move.l  -16(a6),d6
+        cmp.l   d3,d6
+        bls.s   .n
+        move.l  d3,d6
+.n:     move.l  d6,-20(a6)
+        sub.l   d6,d3
+        movea.l a5,a1
+        bsr     BltIdle
+        move.l  a4,-(sp)                ; the batch's first byte
+        subq.l  #1,d6
+.row:   moveq   #15,d1
+        move.l  a4,d0
+        and.l   d0,d1
+        neg.l   d1
+        add.l   -4(a6),d1               ; SrcX - lead
+        move.l  -12(a6),d2
+        subq.l  #1,d2
+.grp:   lea     BM_Planes(a3),a2
+        move.l  d7,d5
+.pl:    move.l  (a2)+,d0
+        beq.s   .put                    ; zeros
+        cmpi.l  #-1,d0
+        beq.s   .put                    ; ones
+        movea.l d0,a1
+        adda.l  -8(a6),a1
+        bfextu  (a1){d1:32},d0
+.put:   FBW     d0,FB_TDATA
+        dbf     d5,.pl
+        moveq   #32,d0
+        add.l   d0,d1
+        dbf     d2,.grp
+        move.l  -28(a6),d0
+        add.l   d0,-8(a6)
+        adda.l  d4,a4
+        dbf     d6,.row
+        move.l  (sp)+,d0
+        sub.l   PSSO_BoardInfo_MemoryBase(a0),d0
+        FBW     d0,FB_DST
+        move.l  -24(a6),d0
+        swap    d0
+        move.w  -18(a6),d0
+        FBW     d0,FB_SIZE
+        move.l  #M_P2C,d0
+        FBW     d0,FB_CTRL
+        HWRUN
+        tst.l   d3
+        bne     .batch
+        COUNT   BltCnt+4*25
+        unlk    a6
+        movem.l (sp)+,d0-d7/a0-a6
+        rts
+.soft:  unlk    a6
+        movea.l PSSO_BoardInfo_RegisterBase(a0),a1
+        bsr     BltIdle
+        movem.l (sp)+,d0-d7/a0-a6
+        move.l  PSSO_BoardInfo_BlitPlanar2ChunkyDefault(a0),-(sp)
+        rts
+
+;------------------------------------------------------------------------------
+DrawLine:
+;------------------------------------------------------------------------------
+;  a0 BoardInfo, a1 RenderInfo, a2 struct Line, d0.b mask, d7 RGBFormat.
+;  Solid lines (LinePtrn all ones; all zeros: JAM2's BgPen, JAM1 nothing),
+;  JAM1 and JAM2, with or without INVERSVID.  The engine steps as the P96
+;  driver docs say (the Amiga blitter's line mode): draw, a major step, and
+;  a minor one too when the work variable is not negative; +2|sDelta| a
+;  step, -2|lDelta| a minor step; Length + 1 pixels.  COMPLEMENT and
+;  patterns: Picasso96's routine.
+        movem.l d0-d7/a0-a6,-(sp)
+        link    a6,#-16
+        COUNT   BltCnt+4*26
+        move.b  d0,d4                   ; the mask, for HwMode's rule
+        moveq   #CTL_NOLINE,d6
+        bsr     HwGate
+        bne     .soft
+        moveq   #0,d5
+        move.b  LN_DrawMode(a2),d5
+        btst    #1,d5                   ; COMPLEMENT
+        bne     .soft
+        andi.l  #5,d5                   ; JAM1/JAM2, INVERSVID (bit 7 FRST_DOT: COMPLEMENT only)
+        bsr     HwMode
+        bne     .soft
+        move.l  d6,-16(a6)              ; bytes a pixel
+        move.l  d5,d0
+        andi.l  #$600,d0
+        ori.l   #M_LINE,d0
+        move.l  d0,-12(a6)              ; CTRL
+        move.w  LN_LinePtrn(a2),d1
+        btst    #7,d5                   ; INVERSVID
+        beq.s   .ni
+        not.w   d1
+.ni:    move.l  LN_FgPen(a2),d0
+        cmpi.w  #-1,d1
+        beq.s   .pen
+        tst.w   d1
+        bne     .soft                   ; a pattern
+        btst    #3,d5                   ; JAM1: nothing to draw
+        bne     .none
+        move.l  LN_BgPen(a2),d0         ; JAM2: all background
+.pen:   bsr     HwPen
+        move.l  d0,-4(a6)
+        moveq   #0,d0
+        move.w  LN_Length(a2),d0        ; L
+        cmpi.l  #32767,d0
+        bhi     .soft
+        move.l  d0,d1
+        addq.l  #1,d1
+        cmp.l   MinLine(pc),d1
+        blo     .soft
+        move.w  LN_lDelta(a2),d2
+        ext.l   d2
+        bpl.s   .l1
+        neg.l   d2
+.l1:    add.l   d2,d2                   ; 2|l|
+        move.w  LN_sDelta(a2),d3
+        ext.l   d3
+        bpl.s   .s1
+        neg.l   d3
+.s1:    add.l   d3,d3                   ; 2|s|
+        move.l  d3,d1
+        swap    d1
+        move.w  d2,d1
+        move.l  d1,-8(a6)               ; LINC
+        ; the work variable this stepping has at the segment's start, from
+        ; the line's origin: k major and m minor steps, 2|s|(k+1) - |l| -
+        ; 2|l|m.  Picasso96 with another convention: its routine (counted)
+        move.w  LN_X(a2),d1
+        sub.w   LN_Xorigin(a2),d1
+        bpl.s   .k1
+        neg.w   d1
+.k1:    move.w  LN_Y(a2),d5
+        sub.w   LN_Yorigin(a2),d5
+        bpl.s   .k2
+        neg.w   d5
+.k2:    tst.w   LN_Horizontal(a2)
+        bne.s   .k3
+        exg     d1,d5
+.k3:    andi.l  #$ffff,d1
+        andi.l  #$ffff,d5
+        addq.l  #1,d1
+        mulu.l  d3,d1
+        mulu.l  d2,d5
+        sub.l   d5,d1
+        move.l  d2,d5
+        lsr.l   #1,d5
+        sub.l   d5,d1
+        cmp.w   LN_twoSDminusLD(a2),d1
+        bne     .conv
+        ; minor steps m = (e0 + 2|s|(L-1)) / 2|l| + 1, none if L = 0 or that
+        ; is negative, at most L: exact for this stepping (the box below)
+        moveq   #0,d7
+        tst.l   d0
+        beq.s   .m
+        tst.l   d2
+        beq.s   .m
+        move.l  d0,d1
+        subq.l  #1,d1
+        mulu.l  d3,d1
+        move.w  LN_twoSDminusLD(a2),d5
+        ext.l   d5
+        add.l   d5,d1
+        bmi.s   .m
+        divu.l  d2,d1
+        addq.l  #1,d1
+        move.l  d1,d7
+        cmp.l   d0,d7
+        bls.s   .m
+        move.l  d0,d7
+.m:     tst.w   LN_lDelta(a2)
+        bpl.s   .a
+        neg.l   d0
+.a:     tst.w   LN_sDelta(a2)
+        bpl.s   .b
+        neg.l   d7
+.b:     moveq   #0,d1
+        move.w  LN_X(a2),d1
+        moveq   #0,d2
+        move.w  LN_Y(a2),d2
+        move.l  d1,d3                   ; the end
+        move.l  d2,d5
+        tst.w   LN_Horizontal(a2)
+        beq.s   .v
+        add.l   d0,d3
+        add.l   d7,d5
+        bra.s   .e
+.v:     add.l   d7,d3
+        add.l   d0,d5
+.e:     cmp.l   d1,d3
+        bge.s   .x1
+        exg     d1,d3
+.x1:    cmp.l   d2,d5
+        bge.s   .y1
+        exg     d2,d5
+.y1:    tst.l   d1
+        bmi     .soft
+        tst.l   d2
+        bmi     .soft
+        sub.l   d1,d3
+        addq.l  #1,d3                   ; pixels wide
+        sub.l   d2,d5
+        addq.l  #1,d5                   ; rows
+        moveq   #0,d4
+        move.w  4(a1),d4                ; stride
+        move.l  -16(a6),d6
+        mulu.l  d6,d1
+        mulu.l  d4,d2
+        add.l   d2,d1
+        add.l   (a1),d1
+        move.l  d1,d0                   ; the box's first byte
+        move.l  d3,d2
+        mulu.l  d6,d2                   ; bytes a row
+        move.l  d5,d3
+        bsr     HwFit
+        bne     .soft
+        bsr     HwStart
+        moveq   #0,d0                   ; the first pixel
+        move.w  LN_Y(a2),d0
+        mulu.l  d4,d0
+        moveq   #0,d1
+        move.w  LN_X(a2),d1
+        mulu.l  d6,d1
+        add.l   d1,d0
+        add.l   (a1),d0
+        sub.l   PSSO_BoardInfo_MemoryBase(a0),d0
+        FBW     d0,FB_DST
+        move.l  -4(a6),d0
+        FBW     d0,FB_PAT
+        move.l  d6,d1                   ; x step
+        move.l  d4,d2                   ; y step
+        tst.w   LN_Horizontal(a2)
+        bne.s   .hs
+        exg     d1,d2
+.hs:    tst.w   LN_lDelta(a2)
+        bpl.s   .ms
+        neg.l   d1
+.ms:    tst.w   LN_sDelta(a2)
+        bpl.s   .ns
+        neg.l   d2
+.ns:    FBW     d1,FB_LMAJ
+        FBW     d2,FB_LMIN
+        move.w  LN_twoSDminusLD(a2),d0
+        swap    d0
+        move.w  LN_Length(a2),d0
+        addq.w  #1,d0
+        FBW     d0,FB_LERR
+        move.l  -8(a6),d0
+        FBW     d0,FB_LINC
+        move.l  -12(a6),d0
+        FBW     d0,FB_CTRL
+        HWRUN
+.none:  COUNT   BltCnt+4*27
+        unlk    a6
+        movem.l (sp)+,d0-d7/a0-a6
+        rts
+.conv:  COUNT   BltCnt+4*29
+.soft:  unlk    a6
+        movea.l PSSO_BoardInfo_RegisterBase(a0),a1
+        bsr     BltIdle
+        movem.l (sp)+,d0-d7/a0-a6
+        move.l  PSSO_BoardInfo_DrawLineDefault(a0),-(sp)
+        rts
+
 ;------------------------------------------------------------------------------
 BltBpp:
 ;------------------------------------------------------------------------------
@@ -2404,7 +3239,7 @@ BltStats:                               ; RtgBench's view (CARD_BLTSTATS)
 BltHooked:
         dc.w    0                       ; +6 1: the hooks are installed
 BltCtl: dc.l    0                       ; +8 switch bits (CTL_SOFT, CTL_OLDPUSH, CTL_ALLREGS, CTL_ALWAYSPOLL)
-        dc.l    22                      ; +12 counters that follow
+        dc.l    30                      ; +12 counters that follow
 BltCnt: ; +16: 0 FillRect calls, 1 FillRect engine, 2 InvertRect calls,
         ; 3 InvertRect engine, 4 BlitRect calls, 5 BlitRect engine,
         ; 6 BlitRectNoMaskComplete calls, 7 its engine, 8 WaitBlitter calls,
@@ -2413,15 +3248,22 @@ BltCnt: ; +16: 0 FillRect calls, 1 FillRect engine, 2 InvertRect calls,
         ; 15 under MinFill/MinCopy, 16 over BLT_MAXCOPY/BLT_MAXW/BLT_MAXH,
         ; 17 outside the video memory; 18 BlitPattern calls, 19 BlitPattern
         ; with the engine; 20 blitter register writes (CTRL included),
-        ; 21 status reads skipped (no blit running)
-        dcb.l   22,0
-        dc.l    3                       ; tunables that follow (longs, RtgBench may write them)
+        ; 21 status reads skipped (no blit running); 0.6: 22 BlitTemplate
+        ; calls, 23 its engine, 24 BlitPlanar2Chunky calls, 25 its engine,
+        ; 26 DrawLine calls, 27 its engine, 28 BlitPattern's engine pattern
+        ; (also in 18), 29 DrawLine: work variable in another convention
+        dcb.l   30,0
+        dc.l    5                       ; tunables that follow (longs, RtgBench may write them)
 MinFill:
         dc.l    BLT_MINFILL             ; bytes: a smaller fill goes to Picasso96's routine
 MinCopy:
         dc.l    BLT_MINCOPY             ; bytes: the same for a copy
 PushMax:
         dc.l    PUSH_MAXLINES           ; lines: CPUSHL up to this many, else CPUSHA
+MinHook:
+        dc.l    HW_MINHOOK              ; pixels: smaller templates, patterns, planar to chunky by Picasso96
+MinLine:
+        dc.l    HW_MINLINE              ; pixels: shorter lines by Picasso96
 ; the driver's own (not RtgBench's): what the engine's registers hold, at
 ; their offsets from BLT_DST, then two flags
 BltShadow:
@@ -2429,6 +3271,8 @@ BltShadow:
 SH_OK   EQU     BLT_PAT+4-BLT_DST       ; byte: the copy is valid (0 until the first blit)
 SH_RUN  EQU     SH_OK+1                 ; byte: a blit was started since the engine was seen idle
         dc.b    0,0
+BltFeat:
+        dc.b    0,0                     ; byte: STATUS 7:0 at BlitterInit (FT_* the 0.6 hooks)
         dcb.l   4,0                     ; (the counters and the shadow are written on every
         endc                            ; call: keep code out of their lines)
 

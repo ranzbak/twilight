@@ -64,6 +64,8 @@ fakesuper:
 stub:   addq.l  #1,softc                ; Picasso96's routine (a call of it)
         rts
 
+FbLog:  rts                             ; the 0.6 hooks' register writes (BltFeat 0 here: none; test_hooks.sh)
+
 runops: movem.l d2-d7/a2-a6,-(sp)
         lea     optab,a4
         moveq   #0,d7

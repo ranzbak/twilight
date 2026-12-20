@@ -16,6 +16,7 @@ $(TARGET): $(SOURCE)
 
 test:
 	INC_ASM=$(INC_ASM) test/test_card.sh
+	INC_ASM=$(INC_ASM) test/test_hooks.sh
 
 clean:
 	rm -rf $(TARGET) $(LISTFILE)

@@ -151,3 +151,8 @@ amitools with python3.10; the hook rules, the register shadow against 0.4's
 every-register path, the push decisions):
 
   make test INC_ASM=~/.vscode/extensions/bartmanabyss.amiga-debug-1.7.7/bin/linux/opt/m68k-amiga-elf/sys-include
+
+also runs test/test_hooks.sh: 0.6's engine hooks (BlitTemplate, BlitPattern,
+BlitPlanar2Chunky, DrawLine) under vamos; their register writes replayed on a
+Python model of rtg_blit2 and the pixels compared with Picasso96's semantics
+(findings/rtg-review/hw-hooks.md).
