@@ -148,8 +148,10 @@ line is out of the drain and the cache snoop is done.
   another master owns the bus, and the bridge never gives the bus away. A
   hardware invalidate needs a core change: **not done (rule: no core edits).**
   The driver pushes the destination's lines itself before CTRL
-  (Supervisor: CPUSHL per line for spans up to 1 KB, else CPUSHA DC; on a
-  68020/030 CacheClearE). Between the push and the blit's end the CPU does
+  (Supervisor: CPUSHL per line of each destination row while that is at most
+  128 lines, else CPUSHA DC -- minimig.card 0.3; 0.2 took CPUSHL only for a
+  contiguous span up to 1 KB, so every rectangle of two rows or more got a
+  CPUSHA; on a 68020/030 CacheClearE). Between the push and the blit's end the CPU does
   not read the destination: Picasso96 calls WaitBlitter before any CPU access
   to board memory when BIF_BLITTER is set.
 
