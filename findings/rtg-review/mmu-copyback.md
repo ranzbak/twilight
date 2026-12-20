@@ -121,3 +121,14 @@ marks the empty `$41000000-$41FFFFFF` CopyBack).
 With `RTG_DDR3 = 0` images that keep the RTG screen in Zorro II RAM, the
 `SetCacheMode 0x00200000 0x00800000 Valid WriteThrough` line must come after
 `ClearMMU Memory`, or the screen shows stale pixels.
+
+## Board result (2026-12-20, later): ClearMMU rejected
+
+On cpup_v5 Paul tried `ClearTTx` + `ClearMMU Memory` + the RTG line. MuScan then showed the fast RAM
+`$48000000-$57FFFFFF` CopyBack, but the whole map was rebuilt (ROM WriteThrough instead of CacheInhibit,
+the RTG card CacheInhibit, chip RAM "Imprecise NonSerial", `$600000-$9FFFFF` "CopyBack I/O space") and
+xSysInfo dropped to **0.17x** a 68060@50. Back to his old setup (RTG line in MMU-Configuration, plus
+`C:MuSetCacheMode 0x40000000 0x02000000 COPYBACK` and `C:MuSetCacheMode 0x48000000 0x10000000 COPYBACK`
+after SetPatch): **1.09x**. So doc/workbench-setup.md now recommends the MuSetCacheMode lines and warns
+against ClearTTx/ClearMMU. Why the rebuilt map is slow (cleared TTRs -> table walks? the ROM or chip
+attributes?) is not known.

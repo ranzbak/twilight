@@ -56,42 +56,32 @@ bitstream contains, not a setting.
 
 Programs run at full speed only when the MMU marks the fast RAM CopyBack. On
 the board (2026-12-20) xSysInfo gave **0.23x** a 68060@50 with the fast RAM
-WriteThrough and **1.03x** with it CopyBack. MMULib sets CopyBack by itself
-only when its own `68040.library` loads it. With another `68040.library` (for
-example AmigaOS 3.2's own) it copies the setup it finds, and that leaves the
-fast RAM WriteThrough. Two lines at the top of `ENVARC:MMU-Configuration`
-fix that whatever boards the OSD enables. In a Shell:
+WriteThrough and **1.03-1.09x** with it CopyBack. With AmigaOS 3.2's own
+`68040.library`, MMULib leaves the Zorro III fast RAM WriteThrough unless a
+line says otherwise. Add these lines after `SetPatch` (and `CPU CHECKINSTALL`)
+in `S:Startup-Sequence`:
 
 ```text
-Echo >ENVARC:MMU-Configuration "ClearTTx"
-Echo >>ENVARC:MMU-Configuration "ClearMMU Memory"
-Echo >>ENVARC:MMU-Configuration "SetCacheMode 0x00b80000 0x00080000 Valid IOSpace CacheInhibit"
-Copy ENVARC:MMU-Configuration ENV:
-```
-
-Then reboot. The third line is the RTG line from section 3. `ClearMMU
-Memory` must come before any `SetCacheMode` line, because it undoes the
-ones before it. `>` starts a new file, `>>` adds to it. If you already have
-an `ENVARC:MMU-Configuration`, put the first two lines at the top with an
-editor instead.
-
-**Check it** with MMULib's `MuScan` in a Shell: the fast RAM ranges should
-say `CopyBack`, not `WriteThrough`. `ShowConfig` lists the boards and their
-addresses. (`ClearMMU Memory` comes from MMULib's documentation and isn't
-yet tried on the board. The fixed-address command below is.)
-
-If `MuScan` still shows `WriteThrough`, set the range by hand after
-`SetPatch` in `S:Startup-Sequence`, from the first fast RAM Zorro III board's
-address to the end of the last one in ShowConfig. With FAST = Maximum on the
-240 MB build that is:
-
-```text
+C:MuSetCacheMode 0x40000000 0x02000000 COPYBACK
 C:MuSetCacheMode 0x48000000 0x10000000 COPYBACK
 ```
 
-The addresses change with the OSD's FAST and Boards settings, so check them
-again after changing those. Remove `MuSetCacheMode` lines that are left over
-from an older layout: `$40000000` is now the RTG card.
+The second line covers the fast RAM of the 240 MB build with FAST = Maximum
+and Boards = all: the four DDR3 boards and the SDRAM board,
+`$48000000-$57FFFFFF`. The first line covers the 16 MB SDRAM board at
+`$40000000` of older builds; on the 240 MB build `$40000000` is the RTG card,
+which the core keeps write-through in hardware, so the line does no harm there.
+
+**Check it** with MMULib's `MuScan` in a Shell: every fast RAM range should
+say `CopyBack`, not `WriteThrough`. The addresses change with the OSD's FAST
+and Boards settings: if `MuScan` shows a fast RAM range as `WriteThrough`,
+take its start and size from `ShowConfig` and add a `MuSetCacheMode` line for
+it.
+
+**Don't use `ClearTTx` / `ClearMMU`** in `ENVARC:MMU-Configuration` for this.
+`ClearMMU Memory` does make the fast RAM CopyBack, but it rebuilds the rest of
+the map too, and on the board xSysInfo then dropped to **0.17x** (2026-12-20;
+the cause is not known yet).
 
 Details and sources: [findings/rtg-review/mmu-copyback.md](../findings/rtg-review/mmu-copyback.md).
 
@@ -118,15 +108,15 @@ repository (by Alastair M. Robinson, LGPL 2.1).
 **Add the MMU line.** With `68040.library` and `mmu.library` loaded, the MMU
 tables don't cover the RTG registers at `$B80000`, so the driver can't find
 the board and Picasso96 says there's no board. Tell `mmu.library` about that
-range. The commands in section 2 (Fast RAM needs CopyBack) already add it.
-If you set the file up another way, this line must be in it, after any
-`ClearMMU` line:
+range. In a Shell:
 
 ```text
-SetCacheMode 0x00b80000 0x00080000 Valid IOSpace CacheInhibit
+Echo >ENVARC:MMU-Configuration "SetCacheMode 0x00b80000 0x00080000 Valid IOSpace CacheInhibit"
+Copy ENVARC:MMU-Configuration ENV:
 ```
 
-Then `Copy ENVARC:MMU-Configuration ENV:` and reboot.
+Then reboot. If `ENVARC:MMU-Configuration` already exists, add the line
+with an editor instead (`>` replaces the file).
 
 **Where the screen lives.** The RTG screen memory is 16 MB of the DDR3
 (since December 2026, `RTG_DDR3` in the openaars build). The core offers it
@@ -359,7 +349,8 @@ Things to know:
 - [ ] Kickstart matches the OS version
 - [ ] MMULib's `68040.library` and `mmu.library` in `LIBS:`, SetPatch first in the Startup-Sequence
 - [ ] Picasso96 installed, `minimig.card` in `LIBS:Picasso96/`, monitor file `Minimig` with `BOARDTYPE=minimig`
-- [ ] `ENVARC:MMU-Configuration` starts with `ClearTTx` and `ClearMMU Memory`, and has the `SetCacheMode 0x00b80000 ...` line
+- [ ] `ENVARC:MMU-Configuration` has the `SetCacheMode 0x00b80000 ...` line (and no `ClearTTx` / `ClearMMU`)
+- [ ] `S:Startup-Sequence` has the `MuSetCacheMode ... COPYBACK` lines after `SetPatch`
 - [ ] `MuScan` shows the fast RAM as `CopyBack`
 - [ ] FAST = Maximum, Boards = all (or DDR3 only): ShowConfig lists the RTG card ($139c/$12 at $40000000)
 - [ ] `C:DDR3First` right after SetPatch in the Startup-Sequence
