@@ -109,7 +109,30 @@ module ddr3_cpu_tb;
 // bench in sim/autoconfig).  Must match Z3RAM3_BASE below and DDRBASE in
 // asm/ddr3_cpu_test.asm.
 localparam [31:0] DDRBASE  = 32'h4100_0000;
+// RTGWIN (run.sh --rtg, findings/rtg-review/cpu-path.md): the openaars top's
+// RTG_DDR3 map -- the RTG card at $40000000 on DDR3 $F000000, DDR3 board 0
+// (128 MB) at $48000000 and the three extra boards at $50/$54/$56
+`ifdef RTGWIN
+localparam [ 7:0] Z3RAM3_BASE = 8'h48;
+`define RTG_GENS , .rtg_ddr3(1), .z3ram3_size_log2(27), .ddr3_extra_boards(3), .ddr_gate_free(DDR_GATE_FREE_GEN)
+`else
 localparam [ 7:0] Z3RAM3_BASE = 8'h41;   // A31-A24, as the OS would write it
+`define RTG_GENS , .ddr_gate_free(DDR_GATE_FREE_GEN)
+`endif
+// XDEFS="-d DDRGATE0": the DDR3 sequencer waits for the SDRAM phase gate, as
+// before TG68K's ddr_gate_free (findings/rtg-review/cpu-path.md)
+`ifdef DDRGATE0
+localparam integer DDR_GATE_FREE_GEN = 0;
+`else
+localparam integer DDR_GATE_FREE_GEN = 1;
+`endif
+// XDEFS="-d POSTWR0": the faster core's fast RAM writes are not posted
+// (TG68K's ap040_fast_postwr 0, as before)
+`ifdef POSTWR0
+localparam integer POSTWR_GEN = 0;
+`else
+localparam integer POSTWR_GEN = 1;
+`endif
 // Offset inside the board = what actually reaches the DDR3.  16 MB board,
 // i.e. TG68K's z3ram3_size_log2 = 24.
 localparam [31:0] Z3RAM3_OFFMASK = 32'h00FF_FFFF;
@@ -901,11 +924,12 @@ localparam integer FAST_DUAL_GEN = 0;
 localparam integer FAST_DUAL_GEN = 1;
 `endif
 TG68K #(.cpu_clk_ratio(`CPU_RATIO), .ap040_faster(1), .ap040_free_core(1), .ap040_fast_dual(FAST_DUAL_GEN),
-        .chip32(CHIP32_GEN)) tg68k (
+        .ap040_fast_postwr(POSTWR_GEN),
+        .chip32(CHIP32_GEN) `RTG_GENS) tg68k (
 `else
 TG68K #(.cpu_clk_ratio(`CPU_RATIO), .chip32(CHIP32_GEN), .ap040_free_core(FREE_CORE_GEN),
         .ap040_store_buf(STORE_BUF_GEN), .ap040_fwd(FWDRAS_GEN), .ap040_ras(FWDRAS_GEN),
-        .ap040_precise(PREMIS_GEN), .ap040_misplit(MISPLIT_GEN), .ap040_sb_mmu(SBMMU_GEN), .ap040_copyback(CBACK_GEN), .ap040_btb(BTB_GEN), .ap040_ldx(LDX_GEN), .ap040_btfn(BTFN_GEN), .ap040_dfp_mis(DFPMIS_GEN), .ap040_walloc(WALLOC_GEN), .ap040_post_chip(POSTCHIP_GEN), .ap040_post_ci(POSTCI_GEN), .ap040_cwf(CWF_GEN)) tg68k (
+        .ap040_precise(PREMIS_GEN), .ap040_misplit(MISPLIT_GEN), .ap040_sb_mmu(SBMMU_GEN), .ap040_copyback(CBACK_GEN), .ap040_btb(BTB_GEN), .ap040_ldx(LDX_GEN), .ap040_btfn(BTFN_GEN), .ap040_dfp_mis(DFPMIS_GEN), .ap040_walloc(WALLOC_GEN), .ap040_post_chip(POSTCHIP_GEN), .ap040_post_ci(POSTCI_GEN), .ap040_cwf(CWF_GEN) `RTG_GENS) tg68k (
 `endif
     .clk            (clk              ),
     .clk_cpu        (clk_cpu          ),
@@ -950,7 +974,14 @@ TG68K #(.cpu_clk_ratio(`CPU_RATIO), .chip32(CHIP32_GEN), .ap040_free_core(FREE_C
     .ddr_hit        (ddr_hit          ),
     .ddr_ready      (tg68_ddrready    ),
     .ziiram_active  (1'b1             ),   // autoconfig done: 2 MB Zorro-II
+`ifdef RTGWIN
+    .ziiiram_active (1'b1             ),   // board 1: the RTG card, on the DDR3
+    .z3ram_rtg      (1'b1             ),
+    .z3ram3x_base   (24'h56_54_50     ),
+    .ziiiram3x_active(3'b111          ),
+`else
     .ziiiram_active (1'b0             ),   // board 1: SDRAM on hardware, see header
+`endif
     .ziiiram2_active(1'b0             ),
     .ziiiram3_active(1'b1             ),   // ... and the 16 MB DDR3 board
     .z3ram3_base    (Z3RAM3_BASE      ),   // where the OS put it
@@ -1033,7 +1064,12 @@ localparam ISL_CLK114 = 0;
 `else
 localparam ISL_CLK114 = 1;
 `endif
-ddr3_fastram #(.SYNC(ISL_CLK114)) u_fast (
+`ifdef RTGWIN
+localparam [3:0] ISL_RTGWIN = 4'hF;
+`else
+localparam [3:0] ISL_RTGWIN = 4'h0;
+`endif
+ddr3_fastram #(.SYNC(ISL_CLK114), .RTG_WIN(ISL_RTGWIN)) u_fast (
     .sysclk         (clk              ),
     .reset_in       (sdctl_rst        ),
     .cache_rst      (tg68_rst         ),
@@ -1236,6 +1272,21 @@ always @(posedge clk)
   end
 `ifdef REALSDRAM
 `include "placement_monitor.vh"
+`ifdef AP040_FASTER
+// The faster core prefetches past the end of the program, and the SDRAM
+// model starts X: X words in the fetch queue and the I-cache (the board's
+// SDRAM holds some value, never X).  Zero the model's banks at time 0; the
+// preload writes the program over them later.
+initial begin : sdram_zero
+  integer z;
+  for (z = 0; z < 4194304; z = z + 1) begin
+    u_sdram_chip.Bank0[z] = 16'h0000;
+    u_sdram_chip.Bank1[z] = 16'h0000;
+    u_sdram_chip.Bank2[z] = 16'h0000;
+    u_sdram_chip.Bank3[z] = 16'h0000;
+  end
+end
+`endif
 `endif
 
 // +LBDBG traces the SDRAM unit port for 400 events; +LBDBGT=<ps> delays it.
@@ -1410,6 +1461,7 @@ endtask
 // test.
 integer mmutest  = 0;
 integer fctest   = 0;   // +FCTEST: freecore_test.asm (findings/unfreeze/plan.md)
+                        // (+RTGTEST, rtg_cpu_test.asm, sets it too: no pattern, placement not judged)
 integer trace_on = 0;
 integer TRMAX    = 200;
 integer tr_cpu   = 0;
@@ -1420,7 +1472,7 @@ reg     ddrack_d = 1'b0;
 
 initial begin
   mmutest  = $test$plusargs("MMUTEST");
-  fctest   = $test$plusargs("FCTEST");
+  fctest   = $test$plusargs("FCTEST") || $test$plusargs("RTGTEST");
   trace_on = $test$plusargs("TRACE");
   void'($value$plusargs("TRMAX=%d", TRMAX));
 end
@@ -1440,7 +1492,7 @@ end
 // which checks the latched base against what the OS assigned.
 integer ddr_decode_errs = 0;
 always @(posedge clk) begin
-  if (tg68_rst && ddr_req && ddr_wadr[27:24] !== 4'b0000) begin
+  if (tg68_rst && ddr_req && ddr_wadr[27:24] !== 4'b0000 && ISL_RTGWIN == 4'h0) begin
     if (ddr_decode_errs < 20)
       $display("FAIL: ddr_wadr %07x has base bits set; expected an offset inside a 16 MB board",
                {ddr_wadr, 1'b0});
@@ -1988,6 +2040,9 @@ initial begin : main
       32'd31 : final_report(31, "DDR3 read, then an adapter answer: wrong value");
       32'd32 : final_report(32, "chip-RAM word, then a DDR3 read: wrong value");
       32'd33 : final_report(33, "DDR3 store, adapter access, DDR3 load: wrong value");
+      // findings/rtg-review/cpu-path.md, rtg_cpu_test.asm
+      32'd40 : final_report(40, "RTG window: pattern written by the CPU read back wrong");
+      32'd41 : final_report(41, "RTG window: MOVE16 copy read back wrong");
       32'd99 : final_report(99, "unexpected 68k exception (bus/address error, privilege violation, ...)");
       default: final_report(status, "unknown failure code");
     endcase
@@ -2314,7 +2369,9 @@ initial begin
   if (!$value$plusargs("FTMAX=%d", ft_max)) ft_max = 400;
   if (!$value$plusargs("FTPH=%d", ft_ph)) ft_ph = 5;
 end
-wire ft_act = ft_on && (phase_seen == ft_ph) && (ft_n < ft_max);
+wire ft_act = ft_on && (phase_seen == ft_ph) && (ft_n < ft_max) && tg68_rst;
+// +FTSTOP: end the run once the trace is full (a debug leg)
+always @(posedge clk_cpu) if (ft_on && ft_n >= ft_max && $test$plusargs("FTSTOP")) $finish;
 `define FBE ddr3_cpu_tb.tg68k.g_ap040.g_fast.ap040.core.be
 `define FBR ddr3_cpu_tb.tg68k.g_ap040.g_fast.ap040
 always @(posedge clk_cpu) begin
@@ -2342,6 +2399,66 @@ always @(posedge clk_cpu) begin
              `FBR.mem_size, `FBR.mem_instr);
     ft_n = ft_n + 1;
   end
+end
+`endif
+`endif
+
+//-----------------------------------------------------------------
+// RTGTRACE (+RTGTRACE, findings/rtg-review/cpu-path.md): the CPU path one
+// clk line at a time, RTTRMAX lines from RTTRSKIP clk into each phase in
+// 2..7: the bridge (ts/ta at clk_cpu), the master request, the router's
+// q_req and completion, the DDR3 sequencer's unit port, ddr3_fastram's
+// write buffer and island request.  cyc counts clk from the phase marker.
+//-----------------------------------------------------------------
+`ifdef AP040_FASTER
+`ifndef GLNET
+integer rt_n = 0, rt_max = 200, rt_skip = 600, rt_cyc = 0;
+reg     rt_on = 1'b0;
+reg [31:0] rt_ph = 0;
+initial begin
+  rt_on = $test$plusargs("RTGTRACE");
+  if (!$value$plusargs("RTTRMAX=%d", rt_max)) rt_max = 200;
+  if (!$value$plusargs("RTTRSKIP=%d", rt_skip)) rt_skip = 600;
+end
+always @(posedge clk) begin
+  if (phase_seen != rt_ph) begin
+    rt_ph = phase_seen; rt_n = 0; rt_cyc = 0;
+    $display("RTP phase %0d at %t: instruction-fetch transfers so far %0d", rt_ph, $time, ic_fetch);
+  end
+  else rt_cyc = rt_cyc + 1;
+  if (rt_on && rt_ph >= 2 && rt_ph <= 7 && rt_cyc >= rt_skip && rt_n < rt_max) begin
+    $display("RT ph%0d %5d cpe=%b ts=%b ta=%b mreq=%b q=%b ddrq=%b ack=%b done=%b xack=%b gate=%b ce=%b wbq=%b wba=%b bst=%0d rv=%b racc=%b resp=%b wcv=%b a=%07x we=%b",
+             rt_ph, rt_cyc, clk_cpu, !`FBR.ts_n, !`FBR.ta_n, `FBR.mem_req, tg68k.q_req, ddr_req, ddr_ack,
+             tg68k.rd_ack, tg68k.x_ack_r, tg68k.unit_gate, tg68k.clkena_r,
+             u_fast.writebuffer_req, u_fast.writebuffer_ack, u_fast.bstate, req_valid, req_accept, resp_valid,
+             u_fast.wc_v, {ddr_wadr, 1'b0}, ddr_we);
+    rt_n = rt_n + 1;
+  end
+end
+`endif
+`endif
+
+// +CTRACE (faster core): the front end's handshakes, CTMAX clk_cpu lines from
+// the CPU's release (the xsim stall hunt, findings/rtg-review/cpu-path.md)
+`ifdef AP040_FASTER
+`ifndef GLNET
+integer ct_n = 0, ct_max = 120;
+reg     ct_on = 1'b0;
+initial begin
+  ct_on = $test$plusargs("CTRACE");
+  if (!$value$plusargs("CTMAX=%d", ct_max)) ct_max = 120;
+end
+always @(posedge clk_cpu) if (ct_on && tg68_rst && ct_n < ct_max) begin
+  $display("CT %t qcnt=%h qpc=%h cons=%h w0=%h rq_n=%h uq_n=%h uo_rdy=%b adv_wb=%b redir=%b flush=%b fstop=%b rsto=%b excp=%b sr=%h",
+           $time, `FBR.core.qcnt, `FBR.core.qpc, `FBR.core.consume, `FBR.core.win[0], `FBR.core.rq_n, `FBR.core.uq_n,
+           `FBR.core.uo_rdy, `FBR.core.adv_wb, `FBR.core.redir_v, `FBR.core.fe_flush, `FBR.core.be_fstop,
+           `FBR.core.rsto_busy, `FBR.core.exc_pend, `FBR.core.sr);
+  $display("CD   dbg_d=%b go=%b gop=%b fire=%b push=%b stall=%b ph=%h nph=%h fast=%b legal=%b tot=%h b=%h full_in=%b qflt=%b pop=%b room=%b",
+           `FBR.core.dec.dbg_d, `FBR.core.dec.go, `FBR.core.dec.go_part, `FBR.core.dec.fire, `FBR.core.dec.push,
+           `FBR.core.dec.stall, `FBR.core.dec.ph, `FBR.core.dec.nph, `FBR.core.dec.fast, `FBR.core.dec.pdx.legal,
+           `FBR.core.dec.pdx.tot, `FBR.core.dec.pdx.b, `FBR.core.dec.full_in, `FBR.core.dec.q_flt, `FBR.core.dec.pop, `FBR.core.dec.room);
+  ct_n = ct_n + 1;
+  if (ct_n >= ct_max && $test$plusargs("FTSTOP")) $finish;
 end
 `endif
 `endif

@@ -20,6 +20,9 @@
 #   ./run.sh --gatemutant phase gate opening on enaWRreg (as first built); placement MUST fail
 #   ./run.sh --chipbus    turbochipram = 0, chip RAM over the 7 MHz chipset bus
 #   ./run.sh --c32mutant --chipbus  CHIP32 read data returns word 1 twice; MUST fail
+#   ./run.sh --rtg        AP68040, asm/rtg_cpu_test.asm: the CPU's rate into the RTG window on the DDR3
+#                         (the openaars RTG_DDR3 map; findings/rtg-review/cpu-path.md).  FASTER=1 CPU_RATIO=2
+#                         for the board's core; +RTGTRACE (XPLUS) traces the path clk by clk
 #   NOCHIP32=1 ./run.sh ...         the wrapper's chip32 generic = 0 (longwords as two word cycles)
 #   FREECORE=1 ./run.sh ...         the wrapper's ap040_free_core = 1 (findings/unfreeze/plan.md)
 #   FASTER=1 CPU_RATIO=2 ./run.sh --ap040   the AP68040 faster core at 56.72 MHz (ap040_faster)
@@ -97,6 +100,9 @@ if [ "$1" = "--mmumutant" ]; then IS_MMU=1; IS_MMUMUTANT=1; IS_MUTANT=1; shift; 
 # caches off (findings/unfreeze/plan.md).  Implies --ap040.
 IS_FC=0
 if [ "$1" = "--fcprog" ];    then IS_FC=1;                   shift; set -- --ap040 "$@"; fi
+# --rtg: asm/rtg_cpu_test.asm with the RTG_DDR3 map (RTGWIN).  Implies --ap040.
+IS_RTG=0
+if [ "$1" = "--rtg" ];       then IS_RTG=1;                  shift; set -- --ap040 "$@"; fi
 
 # --snoop: the chipset DMA write snoop, which nothing drove until stage D3.
 # The bench asserts snoop_stb for one clk cycle at a time, at chip RAM
@@ -148,6 +154,7 @@ if [ "$CPU" = "ap040" ]; then
     if [ "$IS_MMU" = "1" ];        then VARIANT=mmu_ap040;        fi
     if [ "$IS_MMUMUTANT" = "1" ];  then VARIANT=mmumutant_ap040;  fi
     if [ "$IS_FC" = "1" ];         then VARIANT=fcprog_ap040;     fi
+    if [ "$IS_RTG" = "1" ];        then VARIANT=rtg_ap040;        fi
     if [ "$IS_SNOOP" = "1" ];      then VARIANT=snoop_ap040;      fi
     if [ "$IS_SNOOPMUTANT" = "1" ]; then VARIANT=snoopmutant_ap040; fi
     if [ "$IS_GATEMUTANT" = "1" ]; then VARIANT=gatemutant_ap040; fi
@@ -237,7 +244,12 @@ fi
 # in environment switches (CPU_RATIO, CPU_PHASE, ...) do not overwrite each other.
 if [ -n "$RUNTAG" ]; then VARIANT="${VARIANT}_$RUNTAG"; fi
 
-W="$D/run_$VARIANT"
+# RUNBASE=<dir>: the run directory and the log go there instead of here.
+# tools/cloud/hzsim.sh's rsync --delete wipes everything it does not know
+# except build/, so a VM leg started while another runs needs RUNBASE=$PWD/build.
+RB="${RUNBASE:-$D}"
+mkdir -p "$RB"
+W="$RB/run_$VARIANT"
 rm -rf "$W"
 mkdir -p "$W"
 
@@ -256,6 +268,8 @@ if [ "$IS_MMU" = "1" ]; then
         -DCACRVAL="$CACRVAL"
 elif [ "$IS_FC" = "1" ]; then
     BIN="$W/prog.bin" SRC=freecore_test.asm "$D/asm/build_68k_test.sh"
+elif [ "$IS_RTG" = "1" ]; then
+    BIN="$W/prog.bin" SRC=rtg_cpu_test.asm "$D/asm/build_68k_test.sh" -DRTGBYTES=${RTGBYTES:-1024}
 else
     BIN="$W/prog.bin" "$D/asm/build_68k_test.sh" \
         -DPATBYTES=$PATBYTES -DMISLINES=$MISLINES -DCNTN=$CNTN -DCACRVAL="$CACRVAL" $C32PH \
@@ -268,6 +282,7 @@ PLUS="+PATBYTES=$PATBYTES +MISLINES=$MISLINES +CNTN=$CNTN +TURBOCHIP=$TURBOCHIP"
 # the check.
 if [ "$IS_MMU" = "1" ]; then PLUS="$PLUS +MMUTEST"; fi
 if [ "$IS_FC" = "1" ]; then PLUS="$PLUS +FCTEST"; fi
+if [ "$IS_RTG" = "1" ]; then PLUS="$PLUS +RTGTEST"; fi
 if [ "$IS_SNOOP" = "1" ]; then PLUS="$PLUS +SNOOP"; fi
 if [ "${FASTCHIP:-0}" = "1" ]; then PLUS="$PLUS +FASTCHIP"; fi
 if [ -n "$TRACE" ]; then PLUS="$PLUS +TRACE +TRMAX=${TRMAX:-200}"; fi
@@ -378,6 +393,16 @@ if [ "${FASTER:-0}" = "1" ]; then
     echo "verilog work \"$GLNET\""                     >> $PRJ
   else
     find "$FR" -name '*.sv' -o -name '*.v' | xargs sed -i 's/\balways_ff\b/always/g'
+    # The fetch's sim-only cross-check of the table predecode against the
+    # pattern decoder: judged on known words only.  The core prefetches past
+    # the program into SDRAM the bench never wrote, and an X word there
+    # stopped every FASTER leg at once (ap68040_fetch.sv "the table predecode
+    # of xxxx").  The decoders still meet on every real word.
+    sed -i 's/if (nreset \&\& f3_n > 2.(gp) \&\& f3_p\[gp\] !== pd_ref)/if (nreset \&\& f3_n > 2'"'"'(gp) \&\& !$isunknown(f3_w[gp]) \&\& f3_p[gp] !== pd_ref)/' "$FR/ap68040_fetch.sv"
+    grep -q 'isunknown(f3_w\[gp\])' "$FR/ap68040_fetch.sv" || { echo "run.sh: the predecode cross-check moved; fix the sed" >&2; exit 2; }
+    # xsim keeps an identifier used before its declaration as a 1-bit
+    # implicit net (decode's push was z: nothing ever retired); see the script
+    python3 "$D/xsim_hoist.py" "$FR"
     for f in ap68040_pkg.sv gen/ap68040_upkg.sv ap68040_alu.sv ap68040_alu_slow.sv \
              ap68040_muldiv.sv ap68040_biu.sv ap68040_ram.sv ap68040_atc.sv \
              ap68040_dmu.sv ap68040_predec.sv ap68040_fetch.sv ap68040_decode.sv \
@@ -431,18 +456,18 @@ if [ "${FASTER:-0}" = "1" ]; then AP040_ELAB="-i $W/fast_rtl -i $W/fast_rtl/fpu 
 if [ -n "${GLNET:-}" ]; then AP040_ELAB="$AP040_ELAB -d GLNET"; fi
 
 "$VIVADO_PATH/bin/xelab" -prj $PRJ -i "$LIB/tb/ddr3_core_xc7" $AP040_ELAB \
-    -d SOC_SIM -d REALSDRAM -i $D ${NOCPU:+-d NOCPU} ${DMA_OVERLAP:+-d DMA_OVERLAP} ${P2CBLOCK:+-d P2CBLOCK=$P2CBLOCK} ${CPU_RATIO:+-d CPU_RATIO=$CPU_RATIO} ${CPU_PHASE:+-d CPU_PHASE=$CPU_PHASE} ${NOCHIP32:+-d NOCHIP32} $( [ "${FREECORE:-0}" = "1" ] && echo -d FREECORE ) ${XDEFS:-} -debug typical -relax \
+    -d SOC_SIM -d REALSDRAM -i $D $( [ "$IS_RTG" = "1" ] && echo -d RTGWIN ) ${NOCPU:+-d NOCPU} ${DMA_OVERLAP:+-d DMA_OVERLAP} ${P2CBLOCK:+-d P2CBLOCK=$P2CBLOCK} ${CPU_RATIO:+-d CPU_RATIO=$CPU_RATIO} ${CPU_PHASE:+-d CPU_PHASE=$CPU_PHASE} ${NOCHIP32:+-d NOCHIP32} $( [ "${FREECORE:-0}" = "1" ] && echo -d FREECORE ) ${XDEFS:-} -debug typical -relax \
     -L secureip -L unisims_ver -L unimacro_ver \
     ddr3_cpu_tb glbl -s cpu_sim
 
 $SIMWRAP "$VIVADO_PATH/bin/xsim" cpu_sim -t run.tcl \
     -testplusarg "prog=$W/prog.bin" -testplusarg "model_data+$W" \
     $(for a in $PLUS; do printf -- '-testplusarg %s ' "${a#+}"; done) \
-    2>&1 | tee "$D/xsim_run_$VARIANT.log"
+    2>&1 | tee "$RB/xsim_run_$VARIANT.log"
 
 cd "$D"
 echo
-grep -E "^(PASS|FAIL|INFO:|DDR3 CPU TB|CHIP32|       )" "xsim_run_$VARIANT.log" || true
+grep -E "^(PASS|FAIL|INFO:|DDR3 CPU TB|CHIP32|       )" "$RB/xsim_run_$VARIANT.log" || true
 
 if [ "$IS_MUTANT" = "1" ]; then
     # The mutant must NOT pass.  Test the SUMMARY line, not "DDR3 CPU TB: PASS":
@@ -450,10 +475,10 @@ if [ "$IS_MUTANT" = "1" ]; then
     # every phase while the bench's assertions fail around it.  --lwmutant does
     # exactly that (1895 32-bit-write protocol violations, program PASS), and
     # the old grep called that a mutant that did not fail.
-    if grep -q "DDR3 CPU TB: 2 passed, 0 failed" "xsim_run_$VARIANT.log"; then
+    if grep -q "DDR3 CPU TB: 2 passed, 0 failed" "$RB/xsim_run_$VARIANT.log"; then
         echo "MUTANT DID NOT FAIL -- the bench has no teeth"; exit 1
     fi
     echo "mutant failed as required"
 else
-    grep -q "DDR3 CPU TB: 2 passed, 0 failed" "xsim_run_$VARIANT.log"
+    grep -q "DDR3 CPU TB: 2 passed, 0 failed" "$RB/xsim_run_$VARIANT.log"
 fi

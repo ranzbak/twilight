@@ -40,6 +40,15 @@
 `ifndef ICHIP
 `define ICHIP 1
 `endif
+// Z3BLK: the bridge's z3ram_blk (256 MB blocks holding a configured DDR3
+// board; bit 4 = $4xxxxxxx); DDRLAT: the latency of everything above
+// 16 MB (the memory there aliases the low 16 MB).  t_ddr3.s.
+`ifndef Z3BLK
+`define Z3BLK 0
+`endif
+`ifndef DDRLAT
+`define DDRLAT 2
+`endif
 
 module tb_bridge;
 
@@ -64,7 +73,7 @@ logic        halted;
 
 ap68040_minimig #(.ICHIP(`ICHIP)) dut (
 	.clk(clk), .nreset(nreset),
-	.z2ram_ena(1'b1), .z3ram_base0(5'b01000), .z3ram_ena0(1'b0), .z3ram_blk(16'd0), .z3ram_base2(8'd0), .z3ram_ena2(1'b0), .z3ram_rtg(1'b0),
+	.z2ram_ena(1'b1), .z3ram_base0(5'b01000), .z3ram_ena0(1'b0), .z3ram_blk(16'(`Z3BLK)), .z3ram_base2(8'd0), .z3ram_ena2(1'b0), .z3ram_rtg(1'b0),
 	.ichip_ena(ichip_ena), .slow_cfg(2'b01),
 	.snoop_stb(snoop_stb), .snoop_addr(snoop_addr),
 	.mem_req(mem_req), .mem_write(mem_write), .mem_instr(mem_instr), .mem_size(mem_size),
@@ -82,7 +91,7 @@ logic [15:0] img [0:65535];
 string       prog;
 
 function automatic int lat(input logic [31:0] a);
-	if (a[31:24] != 8'd0)                       lat = 2;        // (nothing up there)
+	if (a[31:24] != 8'd0)                       lat = `DDRLAT;  // Zorro III (aliases the low 16 MB)
 	else if (a[23:16] == 8'hDE)                 lat = 2;        // bench registers
 	else if (a[23:21] >= 3'd1 && a[23:21] <= 3'd4) lat = FASTLAT;  // Zorro II fast RAM
 	else                                        lat = CHIPLAT;  // chip bus: chip, slow, ROM, the rest
@@ -90,7 +99,7 @@ endfunction
 
 int          cnt;
 logic        busy;
-logic [31:0] w_lo, w_hi, fetches, xinvs, pk_data, pk_addr;
+logic [31:0] w_lo, w_hi, fetches, xinvs, pk_data, pk_addr, dreads;
 int          pk_dly, pk_tail;
 // (public: Verilator 5.020 otherwise loses the always_ff updates the initial
 // loop polls -- as tb_ap68040.sv's result)
@@ -128,6 +137,7 @@ always_ff @(posedge clk) begin
 			busy    <= 1'b0;
 			mem_ack <= 1'b1;
 			if (mem_instr && !mem_write && a >= w_lo && a < w_hi) fetches <= fetches + 32'd1;
+			if (!mem_instr && !mem_write && a[31:24] != 8'd0) dreads <= dreads + 32'd1;
 			if (a[31:16] == 16'h00DE) begin
 				// bench registers
 				r = 32'd0;
@@ -137,6 +147,10 @@ always_ff @(posedge clk) begin
 						if (!mem_write) $display("  fetch transfers [%h, %h): %0d (cycle %0d, a %h size %0d fc %0d pc %h)", w_lo, w_hi, fetches, cycles, a, mem_size, mem_fc, dbg_pc);
 					end
 					8'h1C: r = xinvs;
+					8'h30: begin   // data reads above 16 MB (t_ddr3.s)
+						r = dreads;
+						if (!mem_write) $display("  data reads above 16 MB: %0d (cycle %0d)", dreads, cycles);
+					end
 					8'h2C: r = {16'd0, 16'(pk_dly != 0 || pk_tail != 0)};
 					default: ;
 				endcase
@@ -151,6 +165,7 @@ always_ff @(posedge clk) begin
 						8'h14: w_hi <= mem_wdata;
 						8'h18: fetches <= 32'd0;
 						8'h1C: xinvs <= 32'd0;
+						8'h30: dreads <= 32'd0;
 						8'h20: pk_data <= mem_wdata;
 						8'h24: begin
 							mem[mem_wdata[23:2]] <= pk_data;
@@ -191,7 +206,7 @@ always_ff @(posedge clk)
 	if (nreset && mem_ack && mem_cach) begin
 		logic [31:0] a;
 		a = mem_addr;
-		if (!mem_instr && !(a[31:24] == 8'd0 && a[23:21] >= 3'd1 && a[23:21] <= 3'd4)) begin
+		if (!mem_instr && !(a[31:24] == 8'd0 && a[23:21] >= 3'd1 && a[23:21] <= 3'd4) && !(16'(`Z3BLK) >> a[31:28] & 16'd1)) begin
 			$display("FAIL: a data transfer outside fast RAM may be cached: %h", a);
 			fails <= fails | 32'h8000_0000;
 		end
@@ -211,7 +226,7 @@ initial begin
 	end
 	$readmemh(prog, img);
 	for (int i = 0; i < 32768; i++) mem[i] = {img[2 * i], img[2 * i + 1]};
-	w_lo = 32'd0; w_hi = 32'd0; fetches = 32'd0; xinvs = 32'd0; pk_dly = 0; pk_tail = 0;
+	w_lo = 32'd0; w_hi = 32'd0; fetches = 32'd0; dreads = 32'd0; xinvs = 32'd0; pk_dly = 0; pk_tail = 0;
 	snoop_addr = 32'd0; mem_rdata = 32'd0;
 	repeat (20) @(posedge clk);
 	nreset = 1'b1;
