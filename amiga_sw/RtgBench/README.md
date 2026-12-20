@@ -78,7 +78,8 @@ also after CTRL-C. With an older card (or no counters) there is one pass,
     minterm other than plain copy (BlitRectNoMaskComplete);
   - `format`: 24-bit fill, a format the engine skips, or a 16/32-bit
     rectangle not on its own pixel alignment;
-  - `small`: under 256 bytes (`BLT_MIN`);
+  - `small`: a fill under 512 bytes (`BLT_MINFILL`), a copy under 256
+    (`BLT_MINCOPY`);
   - `wide`: a copy row over 4080 bytes (`BLT_MAXCOPY`);
   - `vram`: source or destination not in the video memory (a bitmap
     Picasso96 keeps in fast RAM).
@@ -106,8 +107,9 @@ nothing else drawing.
   video memory path itself is slow on the board, not the driver.
 - **RectFill 16x16 ops/s** is the cost of a call: Picasso96 + the card +
   the cache push + the register writes. Compare engine and software: below
-  ~256 bytes the CPU should win, which is why the card sends those to the
-  software routine.
+  ~500 bytes of fill (~250 of copy) the CPU should win, which is why the
+  card (0.4) sends those to the software routine (BLT_MINFILL, BLT_MINCOPY;
+  at 8 bit the 16x16 fill is now one of them).
 - **Calls = engine** in the engine pass means nothing falls back. Any
   `software because of` count other than `switch` in the engine pass shows
   the case that does.

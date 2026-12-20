@@ -262,10 +262,13 @@ task lg_write(input [7:0] o, input [15:0] v);
 endtask
 
 // ---------------------------------------------------------------- p2: the blitter
+// rtg_blit2 (default) or, with OLDBLIT, rtg_blit + rtg_blit_ddr3
 reg          bl_we = 1'b0;
 reg  [4:1]   bl_a = 4'd0;
 reg  [15:0]  bl_d = 16'd0;
-wire         bl_busy, rd_req, rd_ack, rd_valid, wr_req, wr_ack, fence, fence_ok, wr_idle;
+wire         bl_busy;
+`ifdef OLDBLIT
+wire         rd_req, rd_ack, rd_valid, wr_req, wr_ack, fence, fence_ok, wr_idle;
 wire [23:4]  rd_adr, wr_adr;
 wire [15:0]  rd_dat, wr_be;
 wire [127:0] wr_dat;
@@ -283,6 +286,14 @@ rtg_blit_ddr3 #(.BASE(4'hF)) bad (
   .req_valid(p2_valid), .req_wr(p2_wr), .req_addr(p2_addr), .req_wdata(p2_wdata),
   .req_accept(p2_accept), .resp_valid(p2_ack), .resp_rdata(rdata)
 );
+`else
+rtg_blit2 #(.BASE(4'hF)) blt (
+  .clk(clk), .reset_n(sys_rst_n), .reg_we(bl_we), .a(bl_a), .d(bl_d), .busy(bl_busy), .status(),
+  .cpu_wr_idle(cpu_wr_idle), .hold(vid_low),
+  .req_valid(p2_valid), .req_wr(p2_wr), .req_addr(p2_addr), .req_wdata(p2_wdata),
+  .req_accept(p2_accept), .resp_valid(p2_ack), .resp_rdata(rdata)
+);
+`endif
 
 // ---------------------------------------------------------------- raster and scan-out check
 integer htot, act, cpw, vact, vtot, stride, words;
@@ -407,6 +418,31 @@ task blit(input integer op, input [23:0] dst, input [23:0] src, input integer w,
     mbs = (1.0 * w * h) / (($time / T - t0) * T * 1.0e-6);
     drain;
     blit_check(op, dst, src, w, h, dstr, sstr, mbs);
+  end
+endtask
+
+// minimig.card BlitPattern: a copy one period (p rows) down, top-down although
+// the destination is below the source: each row copies a row the blit itself
+// wrote, so the p rows at o repeat down the rectangle (rows p .. p + h - 1)
+task blit_rep(input [23:0] o, input integer p, input integer w, input integer h, input integer str);
+  integer r, c, e0, t0;
+  reg [23:0] dst;
+  real mb;
+  begin
+    dst = o + p * str;
+    for (r = 0; r < h; r = r + 1)
+      for (c = -16; c < w + 16; c = c + 1)
+        exp_mem[(dst + r * str + c) & 24'h3FFFFF] = (c < 0 || c >= w) ? bd_rb(dst + r * str + c) : bd_rb(o + (r % p) * str + c);
+    bl_reg(4'h0, dst[23:16]); bl_reg(4'h1, dst[15:0]);
+    bl_reg(4'h2, o[23:16]);   bl_reg(4'h3, o[15:0]);
+    bl_reg(4'h4, str);        bl_reg(4'h5, str);
+    bl_reg(4'h6, w);          bl_reg(4'h7, h);
+    t0 = $time / T;
+    bl_reg(4'hA, 16'h0001);
+    while (bl_busy !== 1'b0) @(posedge clk);
+    mb = (1.0 * w * h) / (($time / T - t0) * T * 1.0e-6);
+    drain;
+    blit_check(1, dst, o, w, h, str, str, mb);
   end
 endtask
 
@@ -646,6 +682,22 @@ initial begin
   blit(1, 24'h900000 + 3 * 2560 + 2, 24'h900000 + 2, 500, 20, 2560, 2560, 0, mbs); // scroll down
   blit(1, 24'h908005, 24'h908000, 1500, 4, 2560, 2560, 0, mbs);                   // right by 5
   blit(5, 24'h90A001, 24'h90A001, 300, 5, 2560, 2560, 0, mbs);                    // invert
+  // unaligned and overlapping, both directions (rtg_blit2's byte shifter and row order)
+  blit(1, 24'h90C003, 24'h90C00A, 777, 6, 2560, 2560, 0, mbs);                    // left by 7
+  blit(1, 24'h910000 + 2 * 2560 + 1, 24'h910009, 1000, 12, 2560, 2560, 0, mbs);   // down 2, left 8
+  blit(1, 24'h918000 + 13, 24'h918000 + 3 * 2560 + 2, 600, 10, 2560, 2560, 0, mbs); // up 3, right 11
+  blit(1, 24'h920001, 24'h93000F, 4080, 3, 4096, 4096, 0, mbs);                   // widest, 256 source lines
+  blit(1, 24'h938001, 24'h93800E, 3, 4, 2560, 2560, 0, mbs);                      // in one line, two source lines
+  blit(1, 24'h93900E, 24'h939001, 5, 3, 2560, 2560, 0, mbs);                      // one source line, two lines
+  blit(1, 24'h93A00F, 24'h93A100, 1, 1, 16, 16, 0, mbs);
+  blit(5, 24'h93B002, 24'h93C00B, 333, 3, 2560, 2560, 0, mbs);                    // inverted, shifted
+  blit(1, 24'h960004, 24'h961009, 250, 6, 1024, 3000, 0, mbs);                    // two strides
+  blit(0, 24'h9E0007, 0, 9000, 2, 9216, 0, 32'h89ABCDEF, mbs);                    // fill, 564 lines a row
+  blit_rep(24'h9A0003, 4, 300, 13, 2560);                                       // pattern: 4 rows repeated
+  blit_rep(24'h9A8000, 1, 64, 5, 2560);                                          // 1 row (the row just written)
+  // a small rectangle: 16 x 16 pixels of 16 bit (the per-blit cost)
+  blit(0, 24'h9F0002, 0, 32, 16, 2560, 0, 32'h13579BDF, mbs);
+  blit(1, 24'h9F8006, 24'h9F0002, 32, 16, 2560, 2560, 0, mbs);
   for (i = 0; i < 4; i = i + 1) c1(24'hA00000 + i * 24'h1230);
   for (i = 0; i < 4; i = i + 1) c2(24'hA80000 + i * 24'h340);
   for (i = 0; i < 4; i = i + 1) c3(24'hAC0004 + i * 24'h1238);

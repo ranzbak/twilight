@@ -7,9 +7,11 @@
 #   ./run.sh 720p16 noscan   these legs
 #   MUT=nol2 ./run.sh 720p32   ddr3_fastram caches the window: C1 MUST FAIL
 #   MUT=nofence ./run.sh 720p32  the blitter does not wait for CPU writes: C2 MUST FAIL
+#   MUT=early ./run.sh 720p32    rtg_blit2 writes a row before all of its source is in: MUST FAIL
 #   MUT=norl ./run.sh 720p32     the held read line survives blitter writes: C1 MUST FAIL
 #   MUT=boff ./run.sh boards     the 16 MB DDR3 board's offset lands on the RTG window: MUST FAIL
 #   MUT=nolflush ./run.sh line   a line-port read does not flush the combine buffer first: C3 MUST FAIL
+#   OLD=1 ./run.sh           the old engine (rtg_blit + rtg_blit_ddr3) instead of rtg_blit2
 #   JOBS=2 ./run.sh          two vvp at a time (machine cap: 2 sims)
 #   SIMWRAP="flock <lock>"   prefix for each vvp
 #
@@ -27,12 +29,16 @@ set -e
 cd "$(dirname "$0")"
 mkdir -p build
 R=../../rtl
-FA=$R/ddr3/ddr3_fastram.v; BD=$R/rtg/rtg_blit_ddr3.v; DEFS=""
+FA=$R/ddr3/ddr3_fastram.v; BD=$R/rtg/rtg_blit_ddr3.v; B2=$R/rtg/rtg_blit2.v; DEFS=""
 case "$MUT" in
   "") ;;
   nol2)    DEFS="-DRTGWIN=4'h0" ;;
   nofence) sed 's/^assign fence_ok  = cpu_wr_idle;/assign fence_ok  = 1\x27b1;/' $BD > build/rtg_blit_ddr3_mut.v
-           ! cmp -s $BD build/rtg_blit_ddr3_mut.v; BD=build/rtg_blit_ddr3_mut.v ;;
+           ! cmp -s $BD build/rtg_blit_ddr3_mut.v; BD=build/rtg_blit_ddr3_mut.v
+           sed 's/^wire fence_ok = cpu_wr_idle;/wire fence_ok = 1\x27b1;/' $B2 > build/rtg_blit2_mut.v
+           ! cmp -s $B2 build/rtg_blit2_mut.v; B2=build/rtg_blit2_mut.v ;;
+  early)   sed 's/if (ret == 9.d0 \&\& !hi_wr) begin/if (iss == 9\x27d0) begin/' $B2 > build/rtg_blit2_mut.v
+           ! cmp -s $B2 build/rtg_blit2_mut.v; B2=build/rtg_blit2_mut.v ;;
   boff) ;;
   norl)    sed 's/if (writebuffer_req || rtg_wr) begin/if (writebuffer_req) begin/' $FA > build/ddr3_fastram_mut.v
            ! cmp -s $FA build/ddr3_fastram_mut.v; FA=build/ddr3_fastram_mut.v ;;
@@ -40,11 +46,12 @@ case "$MUT" in
            ! cmp -s $FA build/ddr3_fastram_mut.v; FA=build/ddr3_fastram_mut.v ;;
   *) echo "unknown MUT=$MUT"; exit 1 ;;
 esac
-T=build/tb${MUT:+_$MUT}
+if [ -n "$OLD" ]; then BL="$R/rtg/rtg_blit.v $BD"; DEFS="$DEFS -DOLDBLIT"; else BL=$B2; fi
+T=build/tb${OLD:+_old}${MUT:+_$MUT}
 iverilog -g2012 -DSOC_SIM -DXILINX_SIMULATOR -DDDR3_SCHED_ASSERT $DEFS -o $T -s rtg_ddr3_tb rtg_ddr3_tb.v \
   $R/ddr3/ddr3_sched.v $FA $R/sdram/cpu_cache_new.v $R/sdram/dpram_inf_256x32.v \
   $R/sdram/dpram_inf_be_1024x32.v $R/sdram/dpram_inf_generic.v \
-  $R/rtg/rtg_linegen.v $R/rtg/rtg_fetch_ddr3.v $R/rtg/rtg_fifo.v $R/rtg/rtg_blit.v $BD
+  $R/rtg/rtg_linegen.v $R/rtg/rtg_fetch_ddr3.v $R/rtg/rtg_fifo.v $BL
 declare -A L=(
   [720p32]="+bpp32"
   [720p16]=""
@@ -66,7 +73,7 @@ if [[ " $LEGS " == *" boards "* ]]; then
   iverilog -g2012 -DSOC_SIM -DXILINX_SIMULATOR -DDDR3_SCHED_ASSERT -DBOARDS $DEFS -o ${T}_boards -s rtg_ddr3_tb rtg_ddr3_tb.v \
     build/z3_ddr3_decode.v $R/ddr3/ddr3_sched.v $FA $R/sdram/cpu_cache_new.v $R/sdram/dpram_inf_256x32.v \
     $R/sdram/dpram_inf_be_1024x32.v $R/sdram/dpram_inf_generic.v \
-    $R/rtg/rtg_linegen.v $R/rtg/rtg_fetch_ddr3.v $R/rtg/rtg_fifo.v $R/rtg/rtg_blit.v $BD
+    $R/rtg/rtg_linegen.v $R/rtg/rtg_fetch_ddr3.v $R/rtg/rtg_fifo.v $BL
 fi
 export T
 for l in $LEGS; do echo "$l" ${L[$l]}; done | xargs -P ${JOBS:-1} -L 1 bash -c \
@@ -75,7 +82,7 @@ rc=0
 for l in $LEGS; do
   f=${T}_$l.log
   echo "== $l${MUT:+ (MUT=$MUT)}"
-  grep -h "^RTG_DDR3\|^FAIL\|ERROR" $f | head -40
+  grep -h "^RTG_DDR3\|^FAIL\|ERROR" $f | grep -v "fill dst +b00000" | head -60
   grep -q "^RTG_DDR3 TB: PASS" $f || rc=1
   ! grep -q "ERROR" $f || rc=1
 done

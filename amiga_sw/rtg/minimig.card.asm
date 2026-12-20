@@ -172,7 +172,7 @@ MinimigCard:
         dc.b    'minimig.card',0,0
         dc.b    '$VER: '
 IDString:
-        dc.b    'minimig.card 0.3 (20.12.2026)',0
+        dc.b    'minimig.card 0.4 (20.12.2026)',0
         dc.b    0
 expansionLibName:
         dc.b    'expansion.library',0
@@ -1738,9 +1738,19 @@ BLT_WIDTH       EQU     $CC     ; bytes; copy at most BLT_MAXCOPY
 BLT_HEIGHT      EQU     $CE
 BLT_PAT         EQU     $D0     ; long
 BLT_CTRL        EQU     $D4     ; starts: bit 0 copy, bit 1 bottom-up, bit 2 invert
+CTRL_TOPDOWN    EQU     8       ; BltStart: rows top-down even when the destination is
+                                ; below the source (the engine ignores the bit)
 BLT_STAT        EQU     $C0     ; read
 BLT_MAXCOPY     EQU     4080    ; the row buffer
-BLT_MIN         EQU     256     ; smaller rectangles: the CPU is quicker
+; Smaller rectangles: the CPU is quicker.  A call costs about 105 us in
+; Picasso96's routine and 39 us more through the engine (the push, the
+; register writes, the polls), measured on the board (RtgBench 16x16 and
+; 64x64 fills, both passes): break-even n = 39 us / (1/r_cpu - 1/r_engine).
+; Fill: CPU 11.3 MB/s -> 460 bytes; copy: CPU 4.2 MB/s -> 175 bytes.  A
+; faster CPU shortens both the 39 us and 1/r_cpu, so n stays about the same
+; (findings/rtg-review/blit-engine2.md).
+BLT_MINFILL     EQU     512
+BLT_MINCOPY     EQU     256
 
 ; Counters and a switch for RtgBench (amiga_sw/RtgBench/README.md), at the
 ; long CARD_BLTSTATS of the card base.  BltCtl bit 0 (CTL_SOFT): every hook
@@ -1777,6 +1787,8 @@ BlitterInit:
         move.l  a1,PSSO_BoardInfo_BlitRect(a2)
         lea     BlitRectNoMaskComplete(pc),a1
         move.l  a1,PSSO_BoardInfo_BlitRectNoMaskComplete(a2)
+        lea     BlitPattern(pc),a1
+        move.l  a1,PSSO_BoardInfo_BlitPattern(a2)
         lea     WaitBlitter(pc),a1
         move.l  a1,PSSO_BoardInfo_WaitBlitter(a2)
         lea     BltHooked(pc),a1
@@ -1827,7 +1839,7 @@ FillRect:
         mulu.w  d6,d2                   ; bytes per row
         move.l  d2,d1
         mulu.w  d3,d1
-        cmpi.l  #BLT_MIN,d1
+        cmpi.l  #BLT_MINFILL,d1
         blo     .small
         move.l  d0,d1                   ; pixels on their own alignment
         or.l    d4,d1
@@ -1960,6 +1972,85 @@ BlitRectNoMaskComplete:
         rts
 
 ;------------------------------------------------------------------------------
+BlitPattern:
+;------------------------------------------------------------------------------
+;  a0: struct BoardInfo, a1: struct RenderInfo, a2: struct Pattern
+;  d0.w x, d1.w y, d2.w width, d3.w height, d4.b mask, d7 RGBFormat
+;  JAM2 (each pixel one of the two pens, whatever was there before) and
+;  taller than the pattern: Picasso96's routine draws the first period
+;  (1 << Size rows), the engine copies the rest from the rows one period up,
+;  top-down (CTRL_TOPDOWN), so every row it reads is final.  The pattern row
+;  of a screen row repeats every period, so the copy is what Picasso96 would
+;  have drawn.  Everything else, and what the engine will not take (BltCopy),
+;  goes to Picasso96's routine.
+PAT_Size        EQU     16              ; struct Pattern: UBYTE, the height is 1 << Size
+PAT_DrawMode    EQU     17              ; UBYTE: JAM1 0, JAM2 1, COMPLEMENT 2, INVERSVID 4
+        movem.l d0-d7/a0-a3,-(sp)
+        COUNT   BltCnt+4*18
+        btst    #CTL_SOFT,BltCtl+3(pc)
+        bne     .all
+        cmpi.b  #$ff,d4
+        bne     .all
+        move.b  PAT_DrawMode(a2),d5
+        andi.b  #3,d5
+        cmpi.b  #1,d5                   ; JAM2
+        bne     .all
+        moveq   #0,d6
+        move.b  PAT_Size(a2),d6
+        cmpi.w  #8,d6
+        bhi     .all
+        moveq   #1,d5
+        lsl.w   d6,d5                   ; the period in rows
+        cmp.w   d5,d3
+        bls     .all                    ; not taller than one period
+        movea.l PSSO_BoardInfo_RegisterBase(a0),a1
+        bsr     BltIdle                 ; the CPU must not draw under a running blit
+        movem.l (sp),d0-d4              ; (BltIdle trashes d0)
+        movea.l 36(sp),a1
+        move.w  d5,d3                   ; the first period
+        movea.l PSSO_BoardInfo_BlitPatternDefault(a0),a3
+        jsr     (a3)
+        movem.l (sp),d0-d7/a0-a3
+        moveq   #0,d6
+        move.b  PAT_Size(a2),d6
+        moveq   #1,d5
+        lsl.w   d6,d5                   ; the period
+        move.w  d5,-(sp)
+        move.w  d2,d4                   ; BltCopy: width
+        move.w  d3,d6
+        sub.w   d5,d6
+        move.w  d1,d3
+        add.w   d5,d3                   ;   dsty: one period down
+        move.w  d6,d5                   ;   height: the rest
+        move.w  d0,d2                   ;   dstx = srcx
+        movea.l a1,a2                   ;   the same bitmap
+        moveq   #1,d6
+        bset    #CTRL_TOPDOWN,d6        ;   copy, top-down
+        bsr     BltCopy
+        move.w  (sp)+,d6                ; the period
+        tst.l   d0
+        bne.s   .rest
+        COUNT   BltCnt+4*19
+        movem.l (sp)+,d0-d7/a0-a3
+        rts
+.rest:  movem.l (sp),d0-d4              ; the engine said no: the rest by Picasso96
+        movea.l 32(sp),a0
+        movea.l 36(sp),a1
+        movea.l 40(sp),a2
+        move.l  28(sp),d7
+        add.w   d6,d1
+        sub.w   d6,d3
+        movea.l PSSO_BoardInfo_BlitPatternDefault(a0),a3
+        jsr     (a3)
+        movem.l (sp)+,d0-d7/a0-a3
+        rts
+.all:   movea.l PSSO_BoardInfo_RegisterBase(a0),a1
+        bsr     BltIdle
+        movem.l (sp)+,d0-d7/a0-a3
+        move.l  PSSO_BoardInfo_BlitPatternDefault(a0),-(sp)
+        rts
+
+;------------------------------------------------------------------------------
 BltCopy:
 ;------------------------------------------------------------------------------
 ;  a0: BoardInfo, a1: source RenderInfo, a2: destination RenderInfo
@@ -1981,7 +2072,7 @@ BltCopy:
         bhi.s   .wide
         move.l  d4,d7
         mulu.w  d5,d7
-        cmpi.l  #BLT_MIN,d7
+        cmpi.l  #BLT_MINCOPY,d7
         blo.s   .small
         mulu.w  d6,d0
         moveq   #0,d7
@@ -2028,7 +2119,7 @@ BltStart:
         movea.l d6,a3                   ; the destination's span
         bsr     InVram
         tst.l   d6
-        bne.s   .no
+        bne     .no
         btst    #0,d7
         beq.s   .push
         exg     d0,d1
@@ -2050,6 +2141,8 @@ BltStart:
         exg     a1,a2                   ; a2 registers, a1 pattern
         btst    #0,d7
         beq.s   .go
+        btst    #CTRL_TOPDOWN,d7
+        bne.s   .go
         cmp.l   d1,d0                   ; destination after the source:
         bls.s   .go                     ; rows bottom-up, from the last
         bset    #1,d7
@@ -2192,14 +2285,16 @@ BltStats:                               ; RtgBench's view (CARD_BLTSTATS)
 BltHooked:
         dc.w    0                       ; +6 1: the hooks are installed
 BltCtl: dc.l    0                       ; +8 switch bits (CTL_SOFT, CTL_OLDPUSH)
-        dc.l    18                      ; +12 counters that follow
+        dc.l    20                      ; +12 counters that follow
 BltCnt: ; +16: 0 FillRect calls, 1 FillRect engine, 2 InvertRect calls,
         ; 3 InvertRect engine, 4 BlitRect calls, 5 BlitRect engine,
         ; 6 BlitRectNoMaskComplete calls, 7 its engine, 8 WaitBlitter calls,
         ; 9 busy polls, 10 CPUSHA DC, 11 CPUSHL lines; software because of:
         ; 12 CTL_SOFT, 13 mask/minterm, 14 pixel format/alignment,
-        ; 15 under BLT_MIN, 16 over BLT_MAXCOPY, 17 outside the video memory
-        dcb.l   18,0
+        ; 15 under BLT_MINFILL/BLT_MINCOPY, 16 over BLT_MAXCOPY, 17 outside the
+        ; video memory; 18 BlitPattern calls, 19 BlitPattern with the engine
+        ; (RtgBench shows 0-17)
+        dcb.l   20,0
         endc
 
 

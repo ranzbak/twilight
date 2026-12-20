@@ -787,6 +787,9 @@ localparam WCOMB = 1;
 // it onto the SDRAM Zorro III board, with the same RTG_STRIPE).  Needs WCOMB.
 // 0 = not built: akiko's window then reads 0, and the driver stays software.
 localparam BLIT = 1;
+// RTG_DDR3: 1 = rtg_blit2 (findings/rtg-review/blit-engine2.md), the engine
+// straight on the island's rtg_* port; 0 = rtg_blit + rtg_blit_ddr3 as before.
+localparam BLIT2 = 1;
 wire         rtg_blt_we;    // akiko.vhd: blitter registers, $B801C0-$B801DF
 wire [15:0]  rtg_blt_q;
 wire         bl_rd_req, bl_rd_ack, bl_rd_valid, bl_wr_req, bl_wr_ack;
@@ -799,7 +802,25 @@ wire [25:4]  bl_rd_adr, bl_wr_adr;
 wire [15:0]  bl_rd_dat, blt_wr_be, bl_wr_dqm;
 wire [127:0] bl_wr_dat;
 generate
-if (BLIT != 0 && (WCOMB != 0 || RTG_DDR3) && havertg) begin : g_blit
+if (BLIT != 0 && BLIT2 != 0 && RTG_DDR3 && havertg) begin : g_blit2
+    // (sdram_ctrl's bl_* port is tied off below: its BLIT is 0)
+    rtg_blit2 #(.BASE(4'hF)) myblit2 (
+        .clk(CLK_114), .reset_n(tg68_rst_114),
+        .reg_we(rtg_blt_we), .a(tg68_host_addr[4:1]), .d(tg68_host_d),
+        .busy(), .status(rtg_blt_q),
+        .cpu_wr_idle(ddr3_wr_idle), .hold(rtg_vid_low),
+        .req_valid(DDR3_RTG_REQ_VALID), .req_wr(DDR3_RTG_REQ_WR), .req_addr(DDR3_RTG_REQ_ADDR),
+        .req_wdata(DDR3_RTG_REQ_WDATA), .req_accept(DDR3_RTG_REQ_ACCEPT),
+        .resp_valid(DDR3_RTG_RESP_VALID), .resp_rdata(DDR3_RTG_RESP_RDATA)
+    );
+    assign bl_rd_req = 1'b0;
+    assign bl_wr_req = 1'b0;
+    assign bl_fence  = 1'b0;
+    assign bl_rd_adr = 22'd0;
+    assign bl_wr_adr = 22'd0;
+    assign bl_wr_dat = 128'd0;
+    assign bl_wr_dqm = 16'hFFFF;
+end else if (BLIT != 0 && (WCOMB != 0 || RTG_DDR3) && havertg) begin : g_blit
     rtg_blit myblit (
         .clk(CLK_114), .reset_n(tg68_rst_114),
         .reg_we(rtg_blt_we), .a(tg68_host_addr[4:1]), .d(tg68_host_d),

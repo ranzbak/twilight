@@ -250,6 +250,7 @@ add_src $R/rtl/rtg/rtg_sprite.v
 add_src $R/rtl/rtg/rtg_blit.v
 add_src $R/rtl/rtg/rtg_blit_sdram.v
 add_src $R/rtl/rtg/rtg_blit_ddr3.v
+add_src $R/rtl/rtg/rtg_blit2.v
 # The RTG card's own raster minimig_virtual_top instantiates (R9).
 add_src $R/rtl/rtg/rtg_crtc.v
 # The RTG scan-out of R10/R12 (findings/rtg-review/r10-r12-stride-format.md),

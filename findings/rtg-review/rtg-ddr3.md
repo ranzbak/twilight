@@ -128,6 +128,10 @@ p2. Writes are posted, and up to four reads are in flight. p2's ack mixes
 read data and write acks, so the two are never pending at once: `rtg_blit`
 never mixes them anyway. The engine is unchanged.
 
+Since rtg-blit2 the default is `rtl/rtg/rtg_blit2.v` instead (BLIT2 in
+minimig_virtual_top.v): the same registers and rules, straight on p2 with a
+64-bit datapath, copy 2.4x faster without scan-out (findings/rtg-review/blit-engine2.md).
+
 ## 5. What sdram_ctrl gives back
 
 With `RTG_DDR3` there is no RTG fetch slot request (`rtgce = rtg_ramreq =
