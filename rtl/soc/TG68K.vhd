@@ -22,6 +22,76 @@
 ------------------------------------------------------------------------------
 ------------------------------------------------------------------------------
 
+-- BEGIN z3_ddr3_decode (sim/rtg_ddr3/run.sh extracts this entity)
+-- The DDR3 Zorro III fast RAM boards: board 0 (2^size_log2 bytes) and up to
+-- three more after it in the autoconfig chain, each half the size of the one
+-- before (findings/rtg-review/rtg-ddr3.md).  Each is decoded against the base
+-- the OS gave it (A31-A24, base(8k+7 downto 8k)), comparing only the bits
+-- above its size.  The DDR3 map packs them from 0: board 0 at 0, board k at
+-- 2^(size_log2+1) - 2^(size_log2-k+1), each aligned to its size, so the DDR3
+-- address is a constant OR'd with the low address bits.  rtg (TG68K's
+-- sel_rtgddr) selects the 16 MB RTG window at DDR3 $F000000.  With extra = 0
+-- this is the single board decode TG68K had before.
+library ieee;
+use ieee.std_logic_1164.all;
+use ieee.numeric_std.all;
+
+entity z3_ddr3_decode is
+	generic(
+		size_log2 : integer := 24;  -- board 0, 24 (16 MB) .. 28 (256 MB)
+		extra     : integer := 0    -- boards after it, 0..3
+	);
+	port(
+		addr    : in  std_logic_vector(31 downto 0);
+		sel_32  : in  std_logic;
+		base    : in  std_logic_vector(31 downto 0);
+		ena     : in  std_logic_vector(3 downto 0);
+		rtg     : in  std_logic;
+		sel     : out std_logic;
+		ddraddr : out std_logic_vector(27 downto 0)
+	);
+end z3_ddr3_decode;
+
+architecture rtl of z3_ddr3_decode is
+	TYPE addr_t IS ARRAY (1 TO 3) OF std_logic_vector(27 downto 0);
+	SIGNAL s  : std_logic_vector(3 downto 0);
+	SIGNAL ba : addr_t;
+	-- zero fill above board 0's offset (a null range when size_log2 = 28)
+	CONSTANT zero_hi : std_logic_vector(27 downto size_log2) := (others => '0');
+BEGIN
+	ASSERT extra = 0 OR (size_log2 <= 27 AND size_log2 - extra >= 24)
+		REPORT "z3_ddr3_decode: the extra boards must fit below 256 MB and be at least 16 MB"
+		SEVERITY failure;
+
+	g_board : FOR k IN 0 TO 3 GENERATE
+		g_on : IF k <= extra GENERATE
+			CONSTANT lk  : integer := size_log2 - k;
+			CONSTANT off : natural := 2**(size_log2 + 1) - 2**(lk + 1);  -- boards 0..k-1 below it
+		BEGIN
+			s(k) <= '1' WHEN sel_32 = '1' AND ena(k) = '1'
+			                 AND addr(31 downto lk) = base(8*k + 7 downto 8*k + lk - 24) ELSE '0';
+			g_x : IF k > 0 GENERATE
+				ba(k) <= std_logic_vector(to_unsigned(off, 28))
+				         OR (addr(27 downto 0) AND std_logic_vector(to_unsigned(2**lk - 1, 28)));
+			END GENERATE;
+		END GENERATE;
+		g_off : IF k > extra GENERATE
+			s(k) <= '0';
+			g_x : IF k > 0 GENERATE
+				ba(k) <= (others => '0');
+			END GENERATE;
+		END GENERATE;
+	END GENERATE;
+
+	sel     <= s(0) OR s(1) OR s(2) OR s(3);
+	ddraddr <= x"F" & addr(23 downto 0) WHEN rtg = '1' ELSE
+	           ba(1) WHEN s(1) = '1' ELSE
+	           ba(2) WHEN s(2) = '1' ELSE
+	           ba(3) WHEN s(3) = '1' ELSE
+	           zero_hi & addr(size_log2 - 1 downto 0);
+end rtl;
+-- END z3_ddr3_decode
+
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.std_logic_unsigned.all;        -- @suppress "Deprecated package"
@@ -151,6 +221,11 @@ entity TG68K is
 		-- SDRAM Zorro III board is fast RAM in board 2's place, decoded
 		-- against the base the OS gave it (z3ram2_base).  0: as before.
 		rtg_ddr3         : integer := 0;
+		-- DDR3 fast RAM boards after the third ZIII board (z3_ddr3_decode
+		-- above), each half the size of the one before: 0..3.  With
+		-- z3ram3_size_log2 = 27, 3 gives 128+64+32+16 = 240 MB below the RTG
+		-- window.  Needs haveddr3.  0: the one board, as before.
+		ddr3_extra_boards : integer := 0;
 		-- 1: with the AGA chipset, an aligned longword to chip RAM -- or a
 		-- longword READ of the Kickstart ROM with Turbo kick off -- is ONE 7 MHz
 		-- chipset cycle carrying both words, as on the A1200/A4000's 32-bit chip
@@ -234,6 +309,10 @@ entity TG68K is
 		z3ram3_base     : in     std_logic_vector(7 downto 0)  := (others => '0');
 		-- rtg_ddr3: A31-A24 of the SDRAM Zorro III board (autoconfig board 2)
 		z3ram2_base     : in     std_logic_vector(7 downto 0)  := (others => '0');
+		-- ddr3_extra_boards: A31-A24 of the extra DDR3 boards (board k at
+		-- 8k-1 downto 8k-8) and their board_configured bits
+		z3ram3x_base    : in     std_logic_vector(23 downto 0) := (others => '0');
+		ziiiram3x_active: in     std_logic_vector(2 downto 0)  := (others => '0');
 		-- Chipset DMA write snoop, for the AP68040's data cache: sdram_ctrl
 		-- already produces these for cpu_cache_new, and they are in this
 		-- clock domain.
@@ -457,6 +536,9 @@ ARCHITECTURE logic OF TG68K IS
 	SIGNAL z3ram_ena       : std_logic;
 	SIGNAL z3ram2_ena      : std_logic;
 	SIGNAL z3ram3_ena      : std_logic;
+	SIGNAL z3ram3x_ena     : std_logic_vector(2 downto 0);
+	SIGNAL z3_ddr_base     : std_logic_vector(31 downto 0);  -- z3_ddr3_decode's inputs
+	SIGNAL z3_ddr_ena      : std_logic_vector(3 downto 0);
 	-- The board enables and the DDR3 board's base as the AP040 cache sees
 	-- them: registered on clk_cpu.  They come from clk (z*ram_ena) and from
 	-- the autoconfig registers (dll_28) and change only when autoconfig
@@ -475,6 +557,10 @@ ARCHITECTURE logic OF TG68K IS
 	SIGNAL cz3_rtg         : std_logic := '0';
 	SIGNAL cz3_base2       : std_logic_vector(7 downto 0) := (others => '0');
 	SIGNAL cz3_ena2        : std_logic := '0';
+	-- the 256 MB blocks (A31-A28) holding a configured DDR3 board, for the
+	-- faster core's cacheable window
+	SIGNAL z3_blk          : std_logic_vector(15 downto 0);
+	SIGNAL cz3_blk         : std_logic_vector(15 downto 0) := (others => '0');
 	SIGNAL rtg_ddr         : std_logic; -- '1' with rtg_ddr3
 	SIGNAL sel_rtgddr      : std_logic; -- board 1, the RTG card, on the DDR3
 	-- SIGNAL eth_base         : std_logic_vector(7 downto 0);
@@ -498,12 +584,6 @@ ARCHITECTURE logic OF TG68K IS
 	-- DDR3 fast RAM
 	SIGNAL have_ddr        : std_logic; -- '1' when the haveddr3 generic is true
 	SIGNAL sel_z3ram_sdram : std_logic; -- ZIII boards that still live on the SDRAM
-	-- Zero fill above the third board's offset, so that the DDR3 word address
-	-- is one concurrent assignment (two assignments to slices of ddraddr would
-	-- be two drivers).  A null range when z3ram3_size_log2 = 28, where the
-	-- board covers the whole 256 MB the backend can address and the map is the
-	-- identity again; concatenating a null vector is legal and drops out.
-	CONSTANT ddr_zero_hi   : std_logic_vector(27 downto z3ram3_size_log2) := (others => '0');
 	SIGNAL sel_ddr         : std_logic;
 
 	-- Akiko registers
@@ -787,8 +867,7 @@ ARCHITECTURE logic OF TG68K IS
 			z2ram_ena    : in  std_logic;
 			z3ram_base0  : in  std_logic_vector(4 downto 0);
 			z3ram_ena0   : in  std_logic;
-			z3ram_base1  : in  std_logic_vector(3 downto 0);
-			z3ram_ena1   : in  std_logic;
+			z3ram_blk    : in  std_logic_vector(15 downto 0);
 			z3ram_base2  : in  std_logic_vector(7 downto 0);
 			z3ram_ena2   : in  std_logic;
 			ichip_ena    : in  std_logic;
@@ -862,6 +941,7 @@ BEGIN
 			z3ram_ena  <= ziiiram_active;
 			z3ram2_ena <= ziiiram2_active;
 			z3ram3_ena <= ziiiram3_active;
+			z3ram3x_ena <= ziiiram3x_active;
 
 			sel_undecoded_d <= sel_undecoded;
 		END IF;
@@ -879,6 +959,7 @@ BEGIN
 			cz3_rtg   <= z3ram_rtg;
 			cz3_base2 <= z3ram2_base;
 			cz3_ena2  <= z3ram2_ena AND rtg_ddr;
+			cz3_blk   <= z3_blk;
 		END IF;
 	END PROCESS;
 
@@ -922,9 +1003,30 @@ BEGIN
 	-- the custom registers the moment it is enabled, and the machine dies with
 	-- a black screen before it can say why.  It cost a bring-up cycle on
 	-- 2026-09-06 (z3ram3_base left undriven in minimig_virtual_top.v).
-	sel_z3ram3    <= '1' WHEN sel_32 = '1'
-	                          AND x_addr(31 downto z3ram3_size_log2) = z3ram3_base(7 downto z3ram3_size_log2 - 24)
-	                          AND z3ram3_ena = '1' ELSE '0';
+	-- ddr3_extra_boards: the extra DDR3 boards are decoded the same way and
+	-- count as board 3 everywhere below (sel_z3ram3).
+	ASSERT ddr3_extra_boards = 0 OR haveddr3
+		REPORT "ddr3_extra_boards needs haveddr3" SEVERITY failure;
+	z3_ddr_base <= z3ram3x_base & z3ram3_base;
+	z3_ddr_ena  <= z3ram3x_ena & z3ram3_ena;
+	z3_ddr : ENTITY work.z3_ddr3_decode
+		GENERIC MAP(size_log2 => z3ram3_size_log2, extra => ddr3_extra_boards)
+		PORT MAP(
+			addr    => x_addr,
+			sel_32  => sel_32,
+			base    => z3_ddr_base,
+			ena     => z3_ddr_ena,
+			rtg     => sel_rtgddr,
+			sel     => sel_z3ram3,
+			ddraddr => ddraddr
+		);
+	-- the faster core's cacheable window: every 256 MB block holding a board
+	g_blk : FOR i IN 0 TO 15 GENERATE
+		z3_blk(i) <= '1' WHEN (z3ram3_ena = '1' AND z3ram3_base(7 downto 4) = i)
+		                   OR (z3ram3x_ena(0) = '1' AND z3ram3x_base(7 downto 4) = i AND ddr3_extra_boards >= 1)
+		                   OR (z3ram3x_ena(1) = '1' AND z3ram3x_base(15 downto 12) = i AND ddr3_extra_boards >= 2)
+		                   OR (z3ram3x_ena(2) = '1' AND z3ram3x_base(23 downto 20) = i AND ddr3_extra_boards >= 3) ELSE '0';
+	END GENERATE;
 	-- First block of ZIII RAM - 0x40000000 - 0x40ffffff
 	-- Second block of ZIII RAM - 32 meg from 0x42000000 - 0x43ffffff
 	-- Both still assume where the OS puts them, which holds because they are
@@ -1049,13 +1151,10 @@ BEGIN
 	-- DDR3: same sequencer, same gate.  ddr_ready is the island's init/reset-
 	-- done flag: before it an access is simply held (the CPU stalls), never
 	-- released with rubbish and never faulted.
-	-- The DDR3 address is the offset inside board 3, which the OS may have put
-	-- anywhere, so the base bits are dropped and what is left is zero-extended
-	-- (design.md D6, amended by findings/ddr3/z3ram3-on-ddr3-plan.md: identity
-	-- only when the board covers the whole 256 MB).  One assignment, so
-	-- ddraddr has one driver.
-	-- (rtg_ddr3: board 1 is the 16 MB window at DDR3 $F000000)
-	ddraddr <= x"F" & x_addr(23 downto 0) WHEN sel_rtgddr = '1' ELSE ddr_zero_hi & x_addr(z3ram3_size_log2 - 1 downto 0);
+	-- The DDR3 address (ddraddr) is the offset inside board 3, which the OS may
+	-- have put anywhere: z3_ddr3_decode above drops the base bits (design.md
+	-- D6, amended by findings/ddr3/z3ram3-on-ddr3-plan.md), places the extra
+	-- boards after it, and the RTG window (rtg_ddr3) at DDR3 $F000000.
 
 	g_ddr_seq : IF haveddr3 GENERATE
 		SIGNAL ddr_ack_q : std_logic;
@@ -1594,8 +1693,7 @@ BEGIN
 					z2ram_ena    => cz2_ena,
 					z3ram_base0  => "01000",
 					z3ram_ena0   => cz3_ena0,
-					z3ram_base1  => cz3_base1,
-					z3ram_ena1   => cz3_ena1,
+					z3ram_blk    => cz3_blk,
 					z3ram_base2  => cz3_base2,
 					z3ram_ena2   => cz3_ena2,
 					ichip_ena    => cichip_ok,

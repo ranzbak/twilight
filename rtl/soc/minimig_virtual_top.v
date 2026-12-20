@@ -48,6 +48,10 @@ module minimig_virtual_top #(
     // last.  Needs haveddr3 and z3ram3_size_log2 <= 27.  0: RTG on the SDRAM
     // Zorro III board or Zorro II RAM, as before.
     parameter RTG_DDR3 = 0,
+    // DDR3 fast RAM boards after the third ZIII board, each half the size of
+    // the one before (TG68K.vhd z3_ddr3_decode): 0..3, needs haveddr3 and
+    // z3ram3_size_log2 <= 27.  0: the one board.
+    parameter ddr3_extra_boards = 0,
     parameter ap040_has_mmu = 1,
     parameter ap040_has_fpu = 1,
     parameter ap040_enable_cache = 1,
@@ -303,6 +307,8 @@ wire [4:0]     board_configured;
 // haveddr3); minimig latches it during autoconfig, TG68K decodes against it.
 wire [7:0]     z3ram3_base;
 wire [7:0]     z3ram2_base;    // RTG_DDR3: the SDRAM Zorro III board's base
+wire [23:0]    z3ram3x_base;   // ddr3_extra_boards: their bases ...
+wire [2:0]     z3ram3x_cfg;    // ... and configured bits
 wire           ddr3_wr_idle;   // ddr3_fastram: no CPU write pending (the blitter's fence)
 // The first ZIII board (SDRAM) is offered as RTG video memory (OSD System,
 // "SDRAM Z3 board"); minimig_autoconfig.v, TG68K.vhd.
@@ -1006,6 +1012,7 @@ TG68K #(
     .z3ram3_size_log2(z3ram3_size_log2),
     .z3ram_stripe (RTG_STRIPE       ),
     .rtg_ddr3     (RTG_DDR3         ),
+    .ddr3_extra_boards(haveddr3 ? ddr3_extra_boards : 0),
     .ap040_has_mmu(ap040_has_mmu),
     .ap040_has_fpu(ap040_has_fpu),
     .ap040_enable_cache(ap040_enable_cache),
@@ -1094,6 +1101,8 @@ TG68K #(
     .z3ram_rtg    (z3ram_rtg        ), // board 1 is the RTG video memory: write-through
     .z3ram3_base  (z3ram3_base      ),
     .z3ram2_base  (z3ram2_base      ),
+    .z3ram3x_base (z3ram3x_base     ),
+    .ziiiram3x_active(z3ram3x_cfg   ),
     .snoop_stb    (snoop_stb        ), // chipset DMA write snoop, for the
     .snoop_addr   (snoop_addr       ), // AP68040's data cache
     .dbg_pc       (dbg_pc           ),
@@ -1609,6 +1618,7 @@ minimig #(
     .Z3RAM3_DDR3(haveddr3 ? 1'b1 : 1'b0),
     .Z3RAM3_DDR3_LOG2(z3ram3_size_log2),
     .RTG_DDR3(RTG_DDR3 ? 1'b1 : 1'b0),
+    .Z3RAM3_EXTRA(haveddr3 ? ddr3_extra_boards : 0),
     // the SD card engine's Gayle side; clk_114 / clk_28 = 4 (amiga_clk)
     .SD_ENGINE(SD_ENGINE != 0 ? 1'b1 : 1'b0),
     .SD_CLK_RATIO(4)
@@ -1711,6 +1721,8 @@ minimig #(
     .board_configured(board_configured),
     .z3ram3_base  (z3ram3_base      ), // -> TG68K, which decodes board 3 against it
     .z3ram2_base  (z3ram2_base      ), // -> TG68K: RTG_DDR3, the SDRAM board
+    .z3ram3x_base (z3ram3x_base     ), // -> TG68K: the extra DDR3 boards
+    .z3ram3x_cfg  (z3ram3x_cfg      ),
     .z3ram_rtg    (z3ram_rtg        ), // -> TG68K: board 1 is RTG memory
     .turbochipram (turbochipram     ), // turbo chipRAM
     .ichip_ok     (ichip_ok         ), // chip code may be cached (TG68K ap040_fast_ichip)

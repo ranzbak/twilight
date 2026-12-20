@@ -30,9 +30,50 @@ in the DDR3 PHY; everything here is plain RTL.
   `minimig.v` forces `z3ram_rtg`. The RTG card is always offered, and the
   SDRAM board is always fast RAM.
 - "DDR3 only" offers the RTG card and the DDR3 board, with no SDRAM board.
-- 112 MB of the DDR3 are unused (`$8000000-$EFFFFFF`). The board would need
-  to be 128 MB aligned, and a 240 MB board does not exist in Zorro III
-  sizes.
+- 112 MB of the DDR3 were unused (`$8000000-$EFFFFFF`): a 240 MB board does
+  not exist in Zorro III sizes. Section 1a fills them with three more boards.
+
+## 1a. 240 MB: four DDR3 fast RAM boards (DDR3_EXTRA_BOARDS)
+
+Paul, 12-20: "make it 240MB". `DDR3_EXTRA_BOARDS = 3` (default in the
+openaars top with `RTG_DDR3`) adds three DDR3 boards after the 128 MB one,
+each half the size of the one before, biggest first in the chain:
+
+| board (configuration order) | Zorro III ID | DDR3 | Amiga address in the bench (OS packing up) |
+| --- | --- | --- | --- |
+| RTG card, 16 MB, not linked | `$139c`/`$12` | `$F000000` | `$40000000` (fixed decode) |
+| DDR3 board 0, 128 MB | `$1399`/`$11` serial 3 | `$0000000` | `$48000000` |
+| DDR3 board 1, 64 MB | `$1399`/`$11` serial 5 | `$8000000` | `$50000000` |
+| DDR3 board 2, 32 MB | `$1399`/`$11` serial 6 | `$C000000` | `$54000000` |
+| DDR3 board 3, 16 MB | `$1399`/`$11` serial 7 | `$E000000` | `$56000000` |
+| SDRAM board, 16 MB fast RAM, last | `$139c`/`$10` | SDRAM | `$57000000` |
+
+With the 8 MB Zorro II board that is 264 MB of fast RAM; "DDR3 only" gives
+240 MB. `1` = 192 MB (128 + 64), `0` = the single 128 MB board, as before
+(`sim/autoconfig` output for the existing DUTs is unchanged).
+
+- Autoconfig (`minimig_autoconfig.v`, `Z3RAM3_EXTRA`): all DDR3 boards are
+  device `011`; a 2-bit `ddr_idx` counts which one is offered. Boards 1-3
+  are board 0's ROM image with the size code (register 00) and serial
+  (register 24) replaced on the way out, so the ROM is unchanged. Each
+  board latches its own base from register 44 (`z3ram3x_base`, 3 x 8 bits)
+  and has its own configured bit (`z3ram3x_cfg`). A shut-up (register 4C)
+  moves on to the next DDR3 board the same way.
+- Decode (`TG68K.vhd`, entity `z3_ddr3_decode` at the top of the file):
+  each board compares only A31..A(log2 size) with its latched base, the
+  selects are OR'd into `sel_z3ram3`, and the DDR3 address is a constant
+  board offset OR'd with the low address bits (the boards are size aligned
+  in the DDR3). No pipeline stage. With 0 extra boards it is the old
+  decode.
+- Cache window (faster core, `ap68040_minimig.sv`): the board-3 256 MB
+  block compare became a 16-bit mask of the 256 MB blocks (A31-A28) that
+  hold a configured DDR3 board (`cz3_blk`, registered on clk_cpu). With the
+  OS packing boards up, boards 1-3 land in `$5xxxxxxx` and would otherwise
+  be uncached. The pipelined core (`lib/AP68040`, a submodule) still gets
+  only board 0's block: on it boards 1-3 can be uncached (slow, not wrong).
+- Where the OS puts the boards does not matter to the hardware: every base
+  is latched. `sim/rtg_ddr3 boards` runs both a packing-up placement
+  (`$48/$50/$54/$56`) and a hole-filling one (`$48/$44/$42/$41`).
 
 ## 2. CPU access and coherency
 
@@ -110,7 +151,19 @@ BlitRect are untouched.
 
 ## Simulation: sim/rtg_ddr3
 
-`./run.sh [720p32 720p16 wide noscan]`, `MUT=nol2|nofence|norl`.
+`./run.sh [720p32 720p16 wide noscan boards]`, `MUT=nol2|nofence|norl|boff`.
+
+The `boards` leg is a separate build (`-DBOARDS`): `z3_ddr3_decode` is cut
+out of `TG68K.vhd` and turned into Verilog by `ghdl --synth` (128 MB + 3
+extra boards), it drives `ddr3_fastram`'s CPU port, and the memory model
+keeps every line written over the whole 256 MB. Per placement it writes a
+distinct pattern to 126 points (offset 0, the last longword and every
+address bit alone, in each DDR3 board and the RTG window), then reads them
+all back through the controller and checks the model at the DDR3 address
+the map gives. Two points on one DDR3 address therefore fail. It also
+checks that no board answers in the holes, at the SDRAM board, in 24-bit
+space or when unconfigured. Result: 252 points, 0 errors, PASS.
+`MUT=boff` moves board 3 by 16 MB onto the RTG window: 144 errors, FAIL.
 
 The bench (iverilog) runs the real `ddr3_sched` behind a DFI memory model,
 with:
@@ -162,7 +215,9 @@ Mutants, all must fail (720p32):
 Other benches:
 
 - `sim/autoconfig`: the new RTG_DDR3 table passes 4/4, and the existing
-  sweeps are unchanged.
+  sweeps are unchanged. The 240 MB table (section 1a: IDs, sizes, order,
+  every latched base and configured bit, both write orders, DDR3 only, a
+  shut-up 64 MB and 16 MB board) passes 6/6.
 - `sim/ddr3_island` (`./run.sh 4000 -- QUICK`, VM, xsim): all PASS, 0
   ERROR lines.
 - `sim/ddr3_cpu --ap040` (VM, xsim, pipelined core): PASS, "2 passed, 0

@@ -41,6 +41,10 @@ module minimig_openaars_top #(
   // findings/ddr3/z3ram3-on-ddr3-plan.md.  With RTG_DDR3 the board must end
   // below the RTG window: 128 MB (a Zorro III board is a power of two).
   parameter Z3RAM3_SIZE_LOG2 = RTG_DDR3 ? 27 : 28,
+  // Three more DDR3 boards after it, 64 + 32 + 16 MB: 240 MB of DDR3 fast RAM
+  // below the RTG window (findings/rtg-review/rtg-ddr3.md).  1 = 192 MB,
+  // 0 = the one 128 MB board.  Needs Z3RAM3_SIZE_LOG2 = 27.
+  parameter DDR3_EXTRA_BOARDS = RTG_DDR3 ? 3 : 0,
   parameter AP040_HAS_MMU = 1,
   parameter AP040_HAS_FPU = 1,
   parameter AP040_ENABLE_CACHE = 1,
@@ -645,6 +649,7 @@ minimig_virtual_top
   .haveddr3(HAVEDDR3),
   .Z3RAM3_FORCE_OFF(Z3RAM3_FORCE_OFF),
   .z3ram3_size_log2(Z3RAM3_SIZE_LOG2),
+  .ddr3_extra_boards(HAVEDDR3 ? DDR3_EXTRA_BOARDS : 0),
   .RTG_DDR3(RTG_DDR3 && HAVEDDR3),
   .ap040_has_mmu(AP040_HAS_MMU),
   .ap040_has_fpu(AP040_HAS_FPU),

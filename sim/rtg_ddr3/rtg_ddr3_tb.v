@@ -89,24 +89,53 @@ assign fr_accept = p0_accept && !p0_hold;
 
 // ---------------------------------------------------------------- DFI memory model
 // line index = DDR3 address bits 23:4 = {row[9:0], bank, column[9:3]}
-reg [127:0] mem [0:(1 << 20) - 1];
-reg         wrt [0:(1 << 20) - 1];
-integer     li;
-initial for (li = 0; li < (1 << 20); li = li + 1) wrt[li] = 1'b0;
+// (BOARDS: bits 27:4, the whole 256 MB, in a sparse store of the lines written)
 function [127:0] dflt(input [19:0] l);
   integer k;
   for (k = 0; k < 8; k = k + 1) dflt[16 * k +: 16] = pat({l, 4'b0} + 2 * k);
 endfunction
+`ifdef BOARDS
+localparam LIW = 24;
+reg [23:0]  sk [0:4095];
+reg [127:0] sv [0:4095];
+integer     sn = 0;
+function [127:0] mrd(input [23:0] l);
+  integer q;
+  begin
+    mrd = dflt(l[19:0]);
+    for (q = 0; q < sn; q = q + 1) if (sk[q] == l) mrd = sv[q];
+  end
+endfunction
+task mwr(input [23:0] l, input [127:0] v);
+  integer q, f;
+  begin
+    f = sn;
+    for (q = 0; q < sn; q = q + 1) if (sk[q] == l) f = q;
+    sk[f] = l; sv[f] = v;
+    if (f == sn) sn = sn + 1;
+  end
+endtask
+`else
+localparam LIW = 20;
+reg [127:0] mem [0:(1 << 20) - 1];
+reg         wrt [0:(1 << 20) - 1];
+integer     li;
+initial for (li = 0; li < (1 << 20); li = li + 1) wrt[li] = 1'b0;
 function [127:0] mrd(input [19:0] l);
   mrd = wrt[l] ? mem[l] : dflt(l);
 endfunction
+task mwr(input [19:0] l, input [127:0] v);
+  begin mem[l] = v; wrt[l] = 1'b1; end
+endtask
+`endif
 reg  [13:0]  mrow [0:7];
-reg  [19:0]  wq [0:63];
+reg  [LIW-1:0] wq [0:63];
 reg  [127:0] rq [0:63];
 integer      wq_w = 0, wq_r = 0, rq_w = 0, rq_r = 0, wbeat = 0, rbeat = 0;
 reg  [`DLAT:0] rd_en_d = 0;
 wire [3:0]   dcmd = {dfi_cs_n, dfi_ras_n, dfi_cas_n, dfi_we_n};
-wire [19:0]  dli  = {mrow[dfi_ba][9:0], dfi_ba, dfi_a[9:3]};
+wire [23:0]  dli_full = {mrow[dfi_ba], dfi_ba, dfi_a[9:3]};
+wire [LIW-1:0] dli = dli_full[LIW-1:0];
 always @(posedge clk) if (!rst) begin : model
   reg [127:0] v;
   integer b;
@@ -116,7 +145,7 @@ always @(posedge clk) if (!rst) begin : model
   if (dfi_wd_en) begin
     v = mrd(wq[wq_r % 64]);
     for (b = 0; b < 4; b = b + 1) if (!dfi_wm[b]) v[32 * wbeat + 8 * b +: 8] = dfi_wd[8 * b +: 8];
-    mem[wq[wq_r % 64]] = v; wrt[wq[wq_r % 64]] = 1'b1;
+    mwr(wq[wq_r % 64], v);
     wbeat = (wbeat + 1) % 4; if (wbeat == 0) wq_r = wq_r + 1;
   end
   rd_en_d <= {rd_en_d[`DLAT-1:0], dfi_rd_en};
@@ -139,7 +168,7 @@ task bd_wb(input [23:0] o, input [7:0] v);
   begin
     l = mrd(o[23:4]);
     l[16 * o[3:1] + (o[0] ? 0 : 8) +: 8] = v;
-    mem[o[23:4]] = l; wrt[o[23:4]] = 1'b1;
+    mwr(o[23:4], l);
   end
 endtask
 
@@ -166,21 +195,21 @@ ddr3_fastram #(.SYNC(1), .RTG_WIN(`RTGWIN)) fr (
 );
 // one longword unit; the window is DDR3 {F, offset}.  #1: like a registered master
 integer n_bad_cpu = 0;
-task cpu_unit(input we_, input [23:0] o, input [31:0] wv, output [31:0] rv);
+task cpu_unit(input we_, input [27:0] o, input [31:0] wv, output [31:0] rv);
   integer c;
   begin
-    @(posedge clk); #1 cpu_wadr = {4'hF, o[23:1]}; cpu_we = we_; cpu_bs = 4'b1111; cpu_wdat = wv;
+    @(posedge clk); #1 cpu_wadr = o[27:1]; cpu_we = we_; cpu_bs = 4'b1111; cpu_wdat = wv;
     @(posedge clk); #1 cpu_req = 1'b1;
     c = 0;
     @(posedge clk);
     while (cpu_ack !== 1'b1 && c < 4000) begin @(posedge clk); c = c + 1; end
-    if (c >= 4000) begin n_bad_cpu = n_bad_cpu + 1; $display("FAIL CPU timeout at +%06h", o); end
+    if (c >= 4000) begin n_bad_cpu = n_bad_cpu + 1; $display("FAIL CPU timeout at DDR3 %07h", o); end
     rv = cpu_rdat;
     #1 cpu_req = 1'b0; cpu_we = 1'b0;
   end
 endtask
-task cpu_wr(input [23:0] o, input [31:0] v); reg [31:0] d; cpu_unit(1'b1, o, v, d); endtask
-task cpu_rd(input [23:0] o, output [31:0] v); cpu_unit(1'b0, o, 32'd0, v); endtask
+task cpu_wr(input [23:0] o, input [31:0] v); reg [31:0] d; cpu_unit(1'b1, {4'hF, o}, v, d); endtask
+task cpu_rd(input [23:0] o, output [31:0] v); cpu_unit(1'b0, {4'hF, o}, 32'd0, v); endtask
 
 // ---------------------------------------------------------------- p1: the scan-out
 reg          lg_rst_n = 1'b0, lg_we = 1'b0, pre = 1'b0, line_end = 1'b0, rdreq = 1'b0, vs_rst_n = 1'b0;
@@ -437,6 +466,96 @@ always @(posedge clk) begin
 end
 assign p0_valid = fr_valid && !p0_hold;
 
+`ifdef BOARDS
+// ---------------------------------------------------------------- +boards: the DDR3 map
+// TG68K.vhd's z3_ddr3_decode (run.sh: ghdl --synth of the entity, 128 MB +
+// 3 extra boards) in front of the CPU port: the four DDR3 fast RAM boards and
+// the RTG card at Amiga addresses the OS could give them.  Every point (0,
+// the last longword, every address bit alone) gets its own pattern; all are
+// written first and read after, through the controller and in the model at
+// the DDR3 address the map says, so two points on one DDR3 address fail.
+reg  [31:0] dec_a = 32'd0, dec_base = 32'd0;
+reg  [3:0]  dec_ena = 4'b1111;
+wire        dec_sel;
+wire [27:0] dec_d;
+wire        dec_32  = dec_a[31:24] != 8'h00 && dec_a[31:24] != 8'hFF;
+// TG68K.vhd's sel_z3ram with rtg_ddr3 (the RTG card), below the boards
+wire        dec_rtg = dec_a[31:30] == 2'b01 && dec_a[26:24] == 3'b000 && !dec_sel;
+z3_ddr3_decode dec (.addr(dec_a), .sel_32(dec_32), .base(dec_base), .ena(dec_ena), .rtg(dec_rtg),
+                    .sel(dec_sel), .ddraddr(dec_d));
+integer n_brd = 0, n_pts = 0;
+function [31:0] bpat(input integer pass, input [31:0] a);
+  bpat = a ^ (32'h9E3779B9 * (pass + 1));
+endfunction
+// region r: 0..3 the DDR3 boards (128 MB >> r), 4 the RTG card
+function [31:0] r_base(input integer r);
+  r_base = r == 4 ? 32'h40000000 : {dec_base[8 * r +: 8], 24'h0};
+endfunction
+function [27:0] r_ddr(input integer r);
+  r_ddr = r == 0 ? 28'h0 : r == 1 ? 28'h8000000 : r == 2 ? 28'hC000000 : r == 3 ? 28'hE000000 : 28'hF000000;
+endfunction
+function integer r_log2(input integer r);
+  r_log2 = r == 4 ? 24 : 27 - r;
+endfunction
+function [31:0] r_off(input integer r, input integer j);   // j = 0 .. log2 - 1
+  r_off = j == 0 ? 32'd0 : j == 1 ? (32'd1 << r_log2(r)) - 4 : 32'd1 << j;
+endfunction
+function [31:0] ddr_rl(input [27:0] d);   // the model's longword at DDR3 d
+  reg [127:0] l;
+  begin
+    l = mrd(d[27:4]);
+    ddr_rl = {l[16 * d[3:1] +: 16], l[16 * (d[3:1] + 1) +: 16]};
+  end
+endfunction
+task bpoint(input integer pass, input integer r, input integer j, input we_);
+  reg [31:0] a, v;
+  reg [27:0] e;
+  begin
+    a = r_base(r) + r_off(r, j);
+    e = r_ddr(r) | r_off(r, j);
+    dec_a = a; #1;
+    if (dec_sel !== (r < 4) || dec_rtg !== (r == 4) || dec_d !== e) begin
+      n_brd = n_brd + 1;
+      if (n_brd <= 10) $display("FAIL decode %08h: sel %b rtg %b DDR3 %07h, expect DDR3 %07h", a, dec_sel, dec_rtg, dec_d, e);
+    end
+    if (we_) begin cpu_unit(1'b1, dec_d, bpat(pass, a), v); n_pts = n_pts + 1; end
+    else begin
+      cpu_unit(1'b0, dec_d, 32'd0, v);
+      if (v !== bpat(pass, a) || ddr_rl(e) !== bpat(pass, a)) begin
+        n_brd = n_brd + 1;
+        if (n_brd <= 10) $display("FAIL read %08h (DDR3 %07h) = %08h, in DDR3 %07h %08h, expect %08h",
+                                  a, dec_d, v, e, ddr_rl(e), bpat(pass, a));
+      end
+    end
+  end
+endtask
+task bout(input [31:0] a);   // no board here
+  begin
+    dec_a = a; #1;
+    if (dec_sel !== 1'b0) begin
+      n_brd = n_brd + 1;
+      if (n_brd <= 10) $display("FAIL decode %08h: a board answers (DDR3 %07h)", a, dec_d);
+    end
+  end
+endtask
+task boards(input integer pass, input [31:0] bases);
+  integer r, j;
+  begin
+    dec_base = bases;
+    for (r = 0; r < 5; r = r + 1) for (j = 0; j < r_log2(r); j = j + 1) bpoint(pass, r, j, 1'b1);
+    repeat (40) @(posedge clk);   // the combine buffer's idle flush
+    drain;
+    for (r = 0; r < 5; r = r + 1) for (j = 0; j < r_log2(r); j = j + 1) bpoint(pass, r, j, 1'b0);
+    bout(32'h00F80000); bout(32'hFF000000); bout(32'h57000000);   // ROM, vectors, the SDRAM board
+    if (pass == 0) begin bout(32'h41000000); bout(32'h47FFFFFC); end   // the hole below board 0
+    else           begin bout(32'h50000000); bout(32'h5FFFFFFC); end
+    dec_ena = 4'b1011; bout({bases[23:16], 24'h0}); dec_ena = 4'b1111;  // board 2 not configured
+    $display("RTG_DDR3 BOARDS pass %0d, bases $%02x $%02x $%02x $%02x (+ RTG $40): %0d errors so far",
+             pass, bases[7:0], bases[15:8], bases[23:16], bases[31:24], n_brd);
+  end
+endtask
+`endif
+
 reg stress = 1'b0;
 integer n_stress_fill = 0, n_stress_cpu = 0;
 initial begin
@@ -457,6 +576,16 @@ initial begin
   while (!init_done) @(posedge clk);
   sys_rst_n = 1'b1;
   while (!ddr_ready) @(posedge clk);
+`ifdef BOARDS
+  if ($test$plusargs("boards")) begin
+    boards(0, {8'h56, 8'h54, 8'h50, 8'h48});   // the OS packing them up from $48000000
+    boards(1, {8'h41, 8'h42, 8'h44, 8'h48});   // one filling the holes below
+    $display("RTG_DDR3 BOARDS: %0d points written and read back, %0d errors, CPU errors %0d", n_pts, n_brd, n_bad_cpu);
+    if (n_brd == 0 && n_bad_cpu == 0) $display("RTG_DDR3 TB: PASS");
+    else                              $display("RTG_DDR3 TB: FAIL");
+    $finish;
+  end
+`endif
   lg_rst_n = 1'b1;
   // the driver's registers: start $1000000 (bit 24 is dropped), stride, words
   lg_write(8'h00, 16'h0100);

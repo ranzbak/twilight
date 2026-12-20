@@ -64,7 +64,7 @@ logic        halted;
 
 ap68040_minimig #(.ICHIP(`ICHIP)) dut (
 	.clk(clk), .nreset(nreset),
-	.z2ram_ena(1'b1), .z3ram_base0(5'b01000), .z3ram_ena0(1'b0), .z3ram_base1(4'd0), .z3ram_ena1(1'b0), .z3ram_base2(8'd0), .z3ram_ena2(1'b0),
+	.z2ram_ena(1'b1), .z3ram_base0(5'b01000), .z3ram_ena0(1'b0), .z3ram_blk(16'd0), .z3ram_base2(8'd0), .z3ram_ena2(1'b0),
 	.ichip_ena(ichip_ena), .slow_cfg(2'b01),
 	.snoop_stb(snoop_stb), .snoop_addr(snoop_addr),
 	.mem_req(mem_req), .mem_write(mem_write), .mem_instr(mem_instr), .mem_size(mem_size),

@@ -8,6 +8,7 @@
 #   MUT=nol2 ./run.sh 720p32   ddr3_fastram caches the window: C1 MUST FAIL
 #   MUT=nofence ./run.sh 720p32  the blitter does not wait for CPU writes: C2 MUST FAIL
 #   MUT=norl ./run.sh 720p32     the held read line survives blitter writes: C1 MUST FAIL
+#   MUT=boff ./run.sh boards     the 16 MB DDR3 board's offset lands on the RTG window: MUST FAIL
 #   JOBS=2 ./run.sh          two vvp at a time (machine cap: 2 sims)
 #   SIMWRAP="flock <lock>"   prefix for each vvp
 #
@@ -17,6 +18,9 @@
 #   wide    1920 words of 16 bit at one word a clock in a 2200-clock line
 #           (the load of a 1920-wide line at 113 MHz, 227 MB/s, 13 % blank)
 #   noscan  no scan-out
+#   boards  the DDR3 map instead (TG68K.vhd z3_ddr3_decode through ghdl --synth,
+#           128 MB board + 3 extra, a whole-256 MB model): the four fast RAM
+#           boards and the RTG window, no aliasing
 set -e
 cd "$(dirname "$0")"
 mkdir -p build
@@ -27,6 +31,7 @@ case "$MUT" in
   nol2)    DEFS="-DRTGWIN=4'h0" ;;
   nofence) sed 's/^assign fence_ok  = cpu_wr_idle;/assign fence_ok  = 1\x27b1;/' $BD > build/rtg_blit_ddr3_mut.v
            ! cmp -s $BD build/rtg_blit_ddr3_mut.v; BD=build/rtg_blit_ddr3_mut.v ;;
+  boff) ;;
   norl)    sed 's/if (writebuffer_req || rtg_wr) begin/if (writebuffer_req) begin/' $FA > build/ddr3_fastram_mut.v
            ! cmp -s $FA build/ddr3_fastram_mut.v; FA=build/ddr3_fastram_mut.v ;;
   *) echo "unknown MUT=$MUT"; exit 1 ;;
@@ -41,12 +46,26 @@ declare -A L=(
   [720p16]=""
   [wide]="+htot=2200 +act=1920 +cpw=1 +vact=720 +vtot=754"
   [noscan]="+noscan"
+  [boards]="+boards +noscan"
 )
 LEGS=${*:-720p32 wide}
 for l in $LEGS; do [ -n "${L[$l]+x}" ] || { echo "unknown leg $l"; exit 1; }; done
+if [[ " $LEGS " == *" boards "* ]]; then
+  sed -n '/^-- BEGIN z3_ddr3_decode/,/^-- END z3_ddr3_decode/p' $R/soc/TG68K.vhd > build/z3_ddr3_decode.vhd
+  if [ "$MUT" = boff ]; then   # board 3 (k = 3) 16 MB higher: on the RTG window
+    sed -i 's/2\*\*(lk + 1);/2**(lk + 1) + 2**lk * (k \/ 3);/' build/z3_ddr3_decode.vhd
+    grep -q "(k / 3)" build/z3_ddr3_decode.vhd
+  fi
+  ghdl -a --std=08 --workdir=build build/z3_ddr3_decode.vhd
+  ghdl --synth --std=08 --workdir=build -gsize_log2=27 -gextra=3 --out=verilog z3_ddr3_decode > build/z3_ddr3_decode.v
+  iverilog -g2012 -DSOC_SIM -DXILINX_SIMULATOR -DDDR3_SCHED_ASSERT -DBOARDS $DEFS -o ${T}_boards -s rtg_ddr3_tb rtg_ddr3_tb.v \
+    build/z3_ddr3_decode.v $R/ddr3/ddr3_sched.v $FA $R/sdram/cpu_cache_new.v $R/sdram/dpram_inf_256x32.v \
+    $R/sdram/dpram_inf_be_1024x32.v $R/sdram/dpram_inf_generic.v \
+    $R/rtg/rtg_linegen.v $R/rtg/rtg_fetch_ddr3.v $R/rtg/rtg_fifo.v $R/rtg/rtg_blit.v $BD
+fi
 export T
 for l in $LEGS; do echo "$l" ${L[$l]}; done | xargs -P ${JOBS:-1} -L 1 bash -c \
-  'l=$0; nice -n 19 '"$SIMWRAP"' vvp -n $T "$@" > ${T}_$l.log 2>&1 || true'
+  'l=$0; b=$T; [ "$l" = boards ] && b=${T}_boards; nice -n 19 '"$SIMWRAP"' vvp -n $b "$@" > ${T}_$l.log 2>&1 || true'
 rc=0
 for l in $LEGS; do
   f=${T}_$l.log

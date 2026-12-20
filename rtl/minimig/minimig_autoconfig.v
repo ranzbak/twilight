@@ -24,7 +24,13 @@ module minimig_autoconfig #(
 	// DDR3 board (the OS allocates from boards in the order they were
 	// configured), in board 2's place (board 2 itself is for 64 MB SDRAM
 	// platforms, ram_64meg must be 0).  Its base is latched as z3ram2_base.
-	parameter RTG_DDR3 = 1'b0
+	parameter RTG_DDR3 = 1'b0,
+	// More DDR3 boards after the third ZIII board (Z3RAM3_DDR3 only), each
+	// half the size of the one before, all at acdevice 011 (ddr_idx counts
+	// them): product $11, manufacturer $1399, serials 5..7.  0..3; with
+	// Z3RAM3_DDR3_LOG2 = 27, 3 gives 128+64+32+16 MB.  TG68K.vhd
+	// (z3_ddr3_decode) decodes them against z3ram3x_base.
+	parameter Z3RAM3_EXTRA = 0
 ) (
 	input clk,
 	input clk7_en,
@@ -62,6 +68,10 @@ module minimig_autoconfig #(
 	// this instead of assuming an address.
 	output wire [7:0] z3ram3_base,
 	output wire [7:0] z3ram2_base,   // A31-A24 of board 2 (RTG_DDR3: the SDRAM board)
+	// Z3RAM3_EXTRA: A31-A24 of extra DDR3 board k (1..3) at [8k-1:8k-8], and
+	// its configured bit at [k-1]
+	output reg [23:0] z3ram3x_base,
+	output reg  [2:0] z3ram3x_cfg,
 	output reg autoconfig_done
 );
 
@@ -110,6 +120,10 @@ function [2:0] ac_next;
 	end
 endfunction
 reg [3:0] ramsize;
+// which DDR3 board acdevice 011 is offering (0 = the third ZIII board itself)
+localparam [1:0] XB = Z3RAM3_DDR3 ? Z3RAM3_EXTRA : 0;
+reg [1:0] ddr_idx;
+wire ddr_more = acdevice == 3'b011 && ddr_idx != XB;  // another DDR3 board follows
 wire [8:0] roma_rd;
 reg [8:0] roma_wr;
 wire [3:0] rom_q;
@@ -122,7 +136,12 @@ assign roma_rd[5:0] = address_in[6:1];
 // fast RAM entry
 assign roma_rd[8:6] = (acdevice == 3'b001 && z3ram_rtg) ? 3'b110 :
                       (acdevice == 3'b010 && RTG_DDR3)  ? 3'b001 : acdevice;
-assign data_out = sel ? {rom_q,12'hfff} : 16'h0000;
+// the extra DDR3 boards are board 3's ROM image with their own size code
+// (register 00) and serial (register 24, complemented)
+wire       ddr_x = acdevice == 3'b011 && ddr_idx != 2'd0;
+wire [3:0] rom_x = ddr_x && roma_rd[5:0] == 6'h01 ? Z3RAM3_DDR3_LOG2 - 24 - ddr_idx :
+                   ddr_x && roma_rd[5:0] == 6'h13 ? ~(4'd4 + ddr_idx) : rom_q;
+assign data_out = sel ? {rom_x,12'hfff} : 16'h0000;
 
 Autoconfig_ROM #(
 	.Z3RAM3_DDR3(Z3RAM3_DDR3),
@@ -153,6 +172,9 @@ begin
 		ramsize<=4'b1111; // disabled
 		autoconfig_done<=1'b0;
 		z3_base_wr<=1'b0;
+		ddr_idx<=2'd0;
+		z3ram3x_base<=24'h0;
+		z3ram3x_cfg<=3'b000;
 
 		// board_base_addr is [0:4]; entry 4 is the Toccata base that gary.v
 		// compares against A23-A16, so it has to be cleared too.
@@ -240,8 +262,7 @@ begin
 								board_base_addr[2] <= data_in[15:8];
 								acdevice<=ac_next(acdevice);
 							end
-							3'b011 : begin // ZIII RAM 3 - leftover SDRAM, or the DDR3 board.
-								board_configured[3] <= 1'b1;
+							3'b011 : begin // ZIII RAM 3 - leftover SDRAM, or the DDR3 board(s).
 								z3_base_wr <= 1'b1;
 								// Latch the base the OS picked.  A Zorro III PIC
 								// configuring in the Zorro II configuration block takes
@@ -250,8 +271,15 @@ begin
 								// $44 drives the same byte there too.  TG68K.vhd decodes
 								// this board against this value, so the OS is followed
 								// rather than second-guessed.
-								board_base_addr[3] <= data_in[15:8];
-								acdevice<=ac_next(acdevice);
+								if (ddr_idx == 2'd0) begin
+									board_configured[3] <= 1'b1;
+									board_base_addr[3] <= data_in[15:8];
+								end else begin
+									z3ram3x_cfg[ddr_idx - 2'd1] <= 1'b1;
+									z3ram3x_base[8*ddr_idx - 1 -: 8] <= data_in[15:8];
+								end
+								if (ddr_more) ddr_idx <= ddr_idx + 2'd1;
+								else          acdevice<=ac_next(acdevice);
 							end
 							3'b100 : begin // ETH
 								board_configured[3] <= 1'b1;
@@ -281,7 +309,8 @@ begin
 								;
 						endcase
 						// Same successor the 44/48 handlers would have picked.
-						acdevice<=ac_next(acdevice);
+						if (ddr_more) ddr_idx <= ddr_idx + 2'd1;
+						else          acdevice<=ac_next(acdevice);
 					end
 				endcase
 			end

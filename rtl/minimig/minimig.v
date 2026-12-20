@@ -159,6 +159,8 @@ module minimig #(
   // the first ZIII board is always the RTG card (the OSD's "SDRAM Z3 board"
   // setting no longer matters) and the SDRAM board is fast RAM, configured last.
   parameter RTG_DDR3 = 1'b0,
+  // more DDR3 boards after that one, each half the size (minimig_autoconfig.v)
+  parameter Z3RAM3_EXTRA = 0,
   // Which CPU core the SoC around this instance is built with, for the OSD to
   // read back: bit 0 AP68040 fitted, bit 1 selectable, bit 2 FPU, bit 3 MMU.
   parameter [7:0] CORE_CAPS = 8'h00,
@@ -278,6 +280,8 @@ module minimig #(
   output  [4:0] board_configured,
   output  [7:0] z3ram3_base, // A31-A24 the OS gave the third ZIII RAM board
   output  [7:0] z3ram2_base, // ... and the second (RTG_DDR3: the SDRAM board)
+  output [23:0] z3ram3x_base, // ... and the extra DDR3 boards (Z3RAM3_EXTRA)
+  output  [2:0] z3ram3x_cfg,  // ... which are configured
   output  reg   z3ram_rtg,   // the first ZIII board (SDRAM) is RTG video memory, not fast RAM
   output  turbochipram,
   output  ichip_ok,           // chip RAM is 2 MB, no ROM overlay: a CPU may cache code from it
@@ -1306,7 +1310,8 @@ minimig_autoconfig #(
   .Z3RAM3(Z3RAM3),
   .Z3RAM3_DDR3(Z3RAM3_DDR3),
   .Z3RAM3_DDR3_LOG2(Z3RAM3_DDR3_LOG2),
-  .RTG_DDR3(RTG_DDR3)
+  .RTG_DDR3(RTG_DDR3),
+  .Z3RAM3_EXTRA(Z3RAM3_EXTRA)
 ) autoconfig (
   .clk(clk),
   .clk7_en(clk7_en),
@@ -1333,6 +1338,8 @@ minimig_autoconfig #(
   .toccata_base_addr(toccata_base_addr),
   .z3ram3_base(z3ram3_base),
   .z3ram2_base(z3ram2_base),
+  .z3ram3x_base(z3ram3x_base),
+  .z3ram3x_cfg(z3ram3x_cfg),
   .board_shutup(autoconfig_shutup),
   .autoconfig_done(autoconfig_done)
 );
