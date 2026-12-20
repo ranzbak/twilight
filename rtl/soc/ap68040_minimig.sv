@@ -57,6 +57,10 @@
 //  * Byte and word write data come from the 68040's byte lanes (table     //
 //    7-1); read data is replicated on every lane of its size, so the      //
 //    core's own lane select finds it wherever it looks.                   //
+//  * POSTWR: a write to fast RAM (fastram(): the RTG card and the DDR3    //
+//    boards too) gets TA at once and completes behind the core; a        //
+//    transfer started meanwhile waits for it (pq), so order holds.       //
+//    findings/rtg-review/cpu-path.md.                                     //
 //  * BG is held asserted and there is no other master: no bus snooping   //
 //    (the side-band xinv above instead) and no arbitration.  A locked     //
 //    sequence needs nothing: this slave runs one transfer at a time.     //
@@ -77,7 +81,8 @@ module ap68040_minimig
 	parameter logic [2:0] S1_CLASSES   = 3'b011, // the second slot's classes {load, An, Dn}: loads off (core 6985f7d)
 	parameter logic [3:0] S1_LDMASK    = 4'b1111, // ... the loads {TST, ALU, MOVEA.L, MOVE} (a debug switch)
 	parameter bit         S1_LDTK      = 1,      // ... a load companion at a BTB-taken target (a debug switch)
-	parameter bit         ICHIP        = 1       // code from chip/slow RAM and the ROM into the I-cache (0: fast RAM only)
+	parameter bit         ICHIP        = 1,      // code from chip/slow RAM and the ROM into the I-cache (0: fast RAM only)
+	parameter bit         POSTWR       = 1       // fast RAM writes posted: TA at once (0: TA at mem_ack)
 )
 (
 	input  logic        clk,            // the processor clock (clk_cpu)
@@ -248,10 +253,16 @@ logic [1:0] st;
 logic       pend;       // a transfer arrived while berr was being withdrawn
 logic       err_ack;    // the acknowledge being driven is TEA
 logic       cach;       // the transfer's address is in the cacheable window
+logic       post;       // POSTWR: a write with the wrapper whose TA has gone
+logic       pq;         // a transfer's TS came while one was with the wrapper:
+                        // it waits, the core holding its fields until its TA
 
 wire ts   = !ts_n;
 wire iack = (tt == 2'd3);   // interrupt or breakpoint acknowledge
 wire code = (tm == 3'd2) || (tm == 3'd6);   // user, supervisor program space
+// a transfer starts here: its TS now, or the one that waited (pq)
+wire idle_st = (st == C_IDLE) || (st == C_BERR);
+wire take    = idle_st && !iack && (ts || pq);
 
 //--------------------------------------------------------------------------
 // instruction-cache coherency (ICHIP): the page filter and the pushes
@@ -323,12 +334,17 @@ always_ff @(posedge clk) begin
 		mem_wdata <= '0;
 		mem_fc    <= '0;
 		cach      <= 1'b0;
+		post      <= 1'b0;
+		pq        <= 1'b0;
 		d_i       <= '0;
 	end
 	else begin
 		// every memory transfer is latched as it starts (TS lasts one bus
-		// clock); the core holds the address and data until TA
-		if (ts && !iack) begin
+		// clock, or it waited in pq); the core holds the address, attributes
+		// and data until TA
+		if (take) pq <= 1'b0;
+		else if (ts && !iack) pq <= 1'b1;   // (only after a posted write's TA)
+		if (take) begin
 			mem_write <= !rw_n;
 			mem_instr <= (tm == 3'd2) || (tm == 3'd6);   // user, supervisor code
 			mem_size  <= asz(siz);
@@ -346,7 +362,7 @@ always_ff @(posedge clk) begin
 
 		case (st)
 		C_IDLE: begin
-			if (ts && !iack) begin
+			if (take) begin
 				if (mem_berr) begin
 					pend <= 1'b1;
 					st   <= C_BERR;
@@ -354,6 +370,15 @@ always_ff @(posedge clk) begin
 				else begin
 					mem_req <= 1'b1;
 					st      <= C_REQ;
+					// POSTWR: a write to fast RAM (the RTG window included) is
+					// acknowledged now and completes behind the core's back.
+					// Order holds: the next transfer waits in pq for its
+					// mem_ack (findings/rtg-review/cpu-path.md)
+					if (POSTWR && !rw_n &&
+					    fastram(a_o, z2ram_ena, z3ram_base0, z3ram_ena0, z3ram_blk, z3ram_base2, z3ram_ena2)) begin
+						post <= 1'b1;
+						ta_n <= 1'b0;
+					end
 				end
 			end
 		end
@@ -361,15 +386,20 @@ always_ff @(posedge clk) begin
 		C_REQ: begin
 			if (mem_ack) begin
 				mem_req <= 1'b0;
-				d_i     <= rlane(mem_size, mem_rdata);
-				ta_n    <= 1'b0;
-				tci_n   <= cach;      // sampled with the first TA of a line
-				err_ack <= 1'b0;
-				st      <= C_ACK;
+				post    <= 1'b0;
+				if (post) st <= C_IDLE;
+				else begin
+					d_i     <= rlane(mem_size, mem_rdata);
+					ta_n    <= 1'b0;
+					tci_n   <= cach;      // sampled with the first TA of a line
+					err_ack <= 1'b0;
+					st      <= C_ACK;
+				end
 			end
 			else if (mem_berr) begin
 				mem_req <= 1'b0;
-				tea_n   <= 1'b0;
+				post    <= 1'b0;
+				tea_n   <= post;      // (a posted write's error is lost)
 				err_ack <= 1'b1;
 				st      <= C_ACK;
 			end
@@ -378,9 +408,9 @@ always_ff @(posedge clk) begin
 		C_ACK: st <= err_ack ? C_BERR : C_IDLE;
 
 		C_BERR: begin
-			if (ts && !iack) pend <= 1'b1;
+			if (take) pend <= 1'b1;
 			if (!mem_berr) begin
-				if (pend || (ts && !iack)) begin
+				if (pend || take) begin
 					pend    <= 1'b0;
 					mem_req <= 1'b1;
 					st      <= C_REQ;

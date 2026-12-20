@@ -139,6 +139,12 @@ entity TG68K is
 		-- writes and the chipset's DMA (rtl/soc/ap68040_minimig.sv ICHIP;
 		-- findings/aga-perf/fix.md).  0: only fast RAM is cached, as before.
 		ap040_fast_ichip   : integer := 1;
+		-- (faster core) writes to fast RAM -- the RTG window and the DDR3
+		-- boards included -- are posted: the bridge gives TA as it takes
+		-- the write, and the next transfer waits for it (order holds, the
+		-- blitter fence too).  0: TA when the write is done, as before.
+		-- findings/rtg-review/cpu-path.md.
+		ap040_fast_postwr  : integer := 1;
 		-- 1 (pipelined core only; findings/unfreeze/plan.md): the core runs on
 		-- every clk_cpu edge instead of being frozen while an m_* access is
 		-- outstanding.  The answers it takes from the clkena-gated side -- the
@@ -226,6 +232,13 @@ entity TG68K is
 		-- z3ram3_size_log2 = 27, 3 gives 128+64+32+16 = 240 MB below the RTG
 		-- window.  Needs haveddr3.  0: the one board, as before.
 		ddr3_extra_boards : integer := 0;
+		-- 1: the DDR3 sequencer launches its units without waiting for the
+		-- SDRAM phase gate (unit_gate).  The gate exists to keep chip-RAM
+		-- write acknowledges on the SDRAM round's grid; the DDR3 controller
+		-- has no round, so the gate only costs a DDR3 access 1-4 clk.  The
+		-- unit port's setup cycle (RS_LAUNCH's armed) is kept.  0: as before.
+		-- findings/rtg-review/cpu-path.md.
+		ddr_gate_free    : integer := 1;
 		-- 1: with the AGA chipset, an aligned longword to chip RAM -- or a
 		-- longword READ of the Kickstart ROM with Turbo kick off -- is ONE 7 MHz
 		-- chipset cycle carrying both words, as on the A1200/A4000's 32-bit chip
@@ -859,7 +872,8 @@ ARCHITECTURE logic OF TG68K IS
 			DC1_ATC : bit := '1';
 			DUAL    : bit := '1';
 			BTIC    : bit := '1';
-			ICHIP   : bit := '1'
+			ICHIP   : bit := '1';
+			POSTWR  : bit := '1'
 		);
 		PORT(
 			clk          : in  std_logic;
@@ -1158,8 +1172,10 @@ BEGIN
 
 	g_ddr_seq : IF haveddr3 GENERATE
 		SIGNAL ddr_ack_q : std_logic;
+		SIGNAL ddr_gate  : std_logic;
 	BEGIN
 		ddr_ack_q <= ddr_ack AND ddr_ready;
+		ddr_gate  <= '1' WHEN ddr_gate_free /= 0 ELSE unit_gate;
 
 		ram_seq_ddr : entity work.ap040_ram_seq
 			GENERIC MAP(aw => 28)
@@ -1174,7 +1190,7 @@ BEGIN
 				wdata  => x_wdata,
 				ack    => rd_ack,
 				rdata  => rd_rdata,
-				gate   => unit_gate,
+				gate   => ddr_gate,
 				hit    => ddr_hit,
 				u_req  => ddr_req,
 				u_we   => ddr_we,
@@ -1685,7 +1701,8 @@ BEGIN
 					DC1_ATC => to_bit(ap040_fast_dc1atc),
 					DUAL    => to_bit(ap040_fast_dual),
 					BTIC    => to_bit(ap040_fast_btic),
-					ICHIP   => to_bit(ap040_fast_ichip)
+					ICHIP   => to_bit(ap040_fast_ichip),
+					POSTWR  => to_bit(ap040_fast_postwr)
 				)
 				PORT MAP(
 					clk          => clk_cpu,
