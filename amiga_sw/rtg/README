@@ -65,6 +65,12 @@ Rules for a mode on this core (see minimig.card.asm, SetGC):
   should be multiples of that.
 - A frame is VerTotal - 1 lines. Aim for 50 Hz (or 60) on the chipset:
   colour clocks per line x lines = 70900 for 50 Hz.
+  For the HDMI output every mode must make one 750-line HD frame: check
+  with python3 sim/rtg_crtc/frames.py --table Picasso96Settings.txt.
+- VerTotal - Height (the vertical blank) at most 127: SetGC puts it in a
+  7-bit field of the control register (rtg_vbend); more wraps around (the
+  blank lines shown as picture) and from 256 sets the Extend bit.  For a
+  longer frame make the line longer (HorTotal), not the blank.
 - Rows need not be a multiple of 16 bytes any more: the fetch has a stride
   and starts each line at any word (R10), so screens larger than the mode
   scroll (CLUT in two-pixel steps), and screens can be dragged (split line,
