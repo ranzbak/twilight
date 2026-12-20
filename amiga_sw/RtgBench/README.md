@@ -20,7 +20,7 @@ what the cache pushes cost.
 | `SECS=` | seconds a test (default 1) |
 | `ACCEL` | only the engine pass |
 | `SOFT` | only the software pass |
-| `OLDPUSH` | the engine pass with the cache-push rule of minimig.card 0.2 (an A/B of that change) |
+| `OLDPUSH` | the first engine pass with the cache-push rule of minimig.card 0.2 (an A/B of that change) |
 
 CTRL-C stops between two tests. The screen shows coloured rectangles and
 scrolling while it runs, and closes at the end.
@@ -35,11 +35,11 @@ CPU reads the board), so a blit still running is counted.
 
 | test | what one op is | bytes an op |
 |---|---|---|
-| RectFill 16x16, 64x64, 256x256 | `SetAPen` (a new pen) + `RectFill` at (1,1) | w x h x bytes a pixel |
+| RectFill 16x16, 32x32, 64x64, 256x256 | `SetAPen` (a new pen) + `RectFill` at (1,1) | w x h x bytes a pixel |
 | RectFill 640x480 | the whole screen | 307200 x bytes a pixel |
 | ScrollRaster 640x480 dy=1 | the whole screen up one line (a copy, then the line cleared) | 307200 x |
 | ScrollRaster 640x480 dx=8 | the whole screen left 8 pixels | 307200 x |
-| BltBitMap 256x256 | (0,0) to (321,201) in the screen's bitmap, minterm $C0 | 65536 x |
+| BltBitMap 16x16, 32x32, 64x64, 256x256 | (0,0) to (321,201) in the screen's bitmap, minterm $C0 | w x h x |
 | CPU write 640x480 | `MOVE.L` to the whole screen, inside `p96LockBitMap` | 307200 x |
 | CPU read 640x480 | `ADD.L` from the whole screen | 307200 x |
 
@@ -55,6 +55,31 @@ with RectFill 640x480 (engine fill) and with the software pass.
 then the CPU tests once. RtgBench puts the switch back to 0 at the end,
 also after CTRL-C. With an older card (or no counters) there is one pass,
 `-- as installed`: for an A/B, run it once with each card (see below).
+
+With minimig.card 0.5 or later (block layout 2: the tunables `MinFill`,
+`MinCopy`, `PushMax` after the counters) four more engine passes follow the
+software pass, each an A/B of one 0.5 change against the card's defaults:
+
+| pass | BltCtl / tunables | what it answers |
+|---|---|---|
+| `-- engine, 0.4's register path ...` | `CTL_ALLREGS` + `CTL_ALWAYSPOLL` | what writing only the changed registers and skipping the idle status reads saves |
+| `-- engine, CPUSHA for every blit (PUSHMAX 0)` | PushMax 0 | the push cost with CPUSHA, at every size |
+| `-- engine, CPUSHL for every blit (PUSHMAX unlimited)` | PushMax $7FFFFFFF | the push cost with CPUSHL, at every size |
+| `-- engine, no size limit (MINFILL 0, MINCOPY 0)` | MinFill 0, MinCopy 0 | the engine's cost on the small rectangles the defaults send to software |
+
+Then, after the CPU tests, two more sections (0.5 card only):
+
+- `-- one access, timed over many under Forbid`: the raw cost, in ns, of one
+  blitter register write (to $B801D6, where no register is: the same bus
+  cycle, nothing changes), one status read, one CPUSHL of a screen line, one
+  CPUSHA (the cache clean after the first, so this is the scan alone, not
+  what it costs the code that runs next), and one `Supervisor()` call (the
+  card makes one per blit for its push). Inside `p96LockBitMap`, so no blit
+  runs meanwhile.
+- `-- summary: us an op in each pass above`: one row a graphics test, one
+  column a pass, the time an op took (1 / ops/s).
+
+The card's tunables are put back at the end, also after CTRL-C.
 
 ## Output
 
@@ -78,9 +103,10 @@ also after CTRL-C. With an older card (or no counters) there is one pass,
     minterm other than plain copy (BlitRectNoMaskComplete);
   - `format`: 24-bit fill, a format the engine skips, or a 16/32-bit
     rectangle not on its own pixel alignment;
-  - `small`: a fill under 512 bytes (`BLT_MINFILL`), a copy under 256
-    (`BLT_MINCOPY`);
-  - `wide`: a copy row over 4080 bytes (`BLT_MAXCOPY`);
+  - `small`: a fill under MinFill bytes (0.5: 768; 0.4: 512), a copy under
+    MinCopy (256), or an empty rectangle;
+  - `wide`: a copy row over 4080 bytes (`BLT_MAXCOPY`); 0.5 also a row over
+    16383 bytes or a rectangle over 4095 rows (the engine's WIDTH/HEIGHT);
   - `vram`: source or destination not in the video memory (a bitmap
     Picasso96 keeps in fast RAM).
 - `WaitBlitter`: Picasso96's calls of the card's WaitBlitter. About one per op
@@ -94,6 +120,10 @@ also after CTRL-C. With an older card (or no counters) there is one pass,
 - `CPUSHA`, `CPUSHL lines`: the data-cache pushes before each blit (the
   engine is not snooped by the 68040's data cache). A CPUSHA scans the whole
   8 KB cache and writes back every dirty copy-back line.
+- (0.5 card, third line) `BlitPattern` calls/engine; `blitter register
+  writes`: the words written to the engine (CTRL included; 11 a blit in
+  0.4); `status reads skipped`: waits that needed no read because no blit
+  was started since the engine was last seen idle.
 
 The counters are the card's, for the whole system: anything else drawing on
 an RTG screen during a test (a clock, a CPU meter) adds to them. Run it with
@@ -107,9 +137,9 @@ nothing else drawing.
   video memory path itself is slow on the board, not the driver.
 - **RectFill 16x16 ops/s** is the cost of a call: Picasso96 + the card +
   the cache push + the register writes. Compare engine and software: below
-  ~500 bytes of fill (~250 of copy) the CPU should win, which is why the
-  card (0.4) sends those to the software routine (BLT_MINFILL, BLT_MINCOPY;
-  at 8 bit the 16x16 fill is now one of them).
+  some size the CPU wins, which is why the card sends those to the software
+  routine (MinFill, MinCopy; at 8 and 16 bit the 16x16 fill is one of
+  them). The 0.5 summary's `nomin` column shows where that size is.
 - **Calls = engine** in the engine pass means nothing falls back. Any
   `software because of` count other than `switch` in the engine pass shows
   the case that does.
@@ -118,19 +148,29 @@ nothing else drawing.
 - **OLDPUSH** against the default engine pass shows what the per-row cache
   push (minimig.card 0.3, commit "push only the rectangle's lines") gained
   on small rectangles.
+- **The summary** (0.5 card) answers which defaults to keep:
+  - `engine` vs `0.4regs`: the register and status savings, per op;
+  - `CPUSHA` vs `CPUSHL`: for each size, which push is cheaper. The
+    `CPUSHL` pass's counters give the lines a call (CPUSHL lines / calls),
+    so the crossover in lines is PushMax;
+  - `nomin` vs `software` on the 16x16 and 32x32 rows: where the engine
+    starts to beat Picasso96's routine (MinFill for RectFill, MinCopy for
+    BltBitMap; bytes = w x h x bytes a pixel);
+  - the raw lines turn the counters into time: register writes x write ns,
+    CPUSHL lines x CPUSHL ns.
 
 ## Install and run on the Amiga
 
 Copy to the SD card (or the Amiga's disk):
 
 - `amiga_sw/RtgBench/RtgBench` to `C:` (or any directory);
-- `amiga_sw/rtg/minimig.card` (0.3) to `LIBS:Picasso96/minimig.card`.
+- `amiga_sw/rtg/minimig.card` (0.5) to `LIBS:Picasso96/minimig.card`.
   Keep the old one: `Copy LIBS:Picasso96/minimig.card LIBS:Picasso96/minimig.card.old`
   first.
 
 Reboot (the card is loaded at boot), then in a Shell:
 
-    Version LIBS:Picasso96/minimig.card     ; minimig.card 0.3 (20.12.2026)
+    Version LIBS:Picasso96/minimig.card     ; minimig.card 0.5 (21.12.2026)
     RtgBench >RAM:rtgbench.log
     Type RAM:rtgbench.log
 
@@ -173,7 +213,8 @@ and the card:
 
 `make test` runs `test_rtgbench.sh`: a `-DVAMOS=1` build under vamos
 (amitools, python3.10), with no screen and no timer; each test reports
-synthetic counts. It checks the options (bad ones refused with rc 10), the
-passes, and every number printed against a Python model of the 64-bit
-arithmetic. **Only the board can check** the drawing, the timing and the
+synthetic counts from a fake card block (0.5, and 0.4 with `-DFAKEV1`). It
+checks the options (bad ones refused with rc 10), the passes for each card
+and option, and every number printed (the raw costs and the summary too)
+against a Python model of the 64-bit arithmetic. **Only the board can check** the drawing, the timing and the
 counters themselves.

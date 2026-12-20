@@ -16,6 +16,10 @@
 ; reached the engine, why the others did not, the waits and the cache pushes.
 ; ACCEL or SOFT runs one of the two; OLDPUSH runs the engine pass with the
 ; card's push rule of 0.2.  An older card: one pass, as installed.
+; minimig.card 0.5 and later (layout 2: tunables after the counters) also get
+; the A/B passes of PASSTAB (0.4's register path, CPUSHA or CPUSHL for every
+; blit, no size limit), the raw cost of one access, and a table of the time
+; an op takes in each pass.
 ;
 ; -DVAMOS=1 (test_rtgbench.sh): no screen, no timer; each test reports a
 ; synthetic count, so the arithmetic and the output can be checked on a PC.
@@ -51,16 +55,27 @@ RGBFF_CLUT		equ	2
 ; minimig.card's block (minimig.card.asm, BltStats)
 CARD_BLTSTATS	equ	$38		; CARD_SIZEOF: the long after the card base
 BS_MAGIC	equ	0		; 'RTGB'
+BS_VER		equ	4		; word: layout (2: the tunables follow the counters)
 BS_HOOKED	equ	6		; word: 1 = the engine hooks are installed
-BS_CTL		equ	8		; bit 0 SOFT, bit 1 OLDPUSH
+BS_CTL		equ	8		; the switch bits below
+BS_NCNT		equ	12		; counters that follow
 BS_CNT		equ	16
-NCNT		equ	18
+NCNT		equ	18		; every card's counters (0.3 on): two lines a test
+NCNT2		equ	22		; layout 2: + BlitPattern calls/engine, register writes,
+					; status reads skipped (a third line)
+NTUN		equ	3		; layout 2: MinFill, MinCopy (bytes), PushMax (lines)
 CTL_SOFT	equ	1
 CTL_OLDPUSH	equ	2
+CTL_ALLREGS	equ	4		; 0.5: every register at every start (as 0.4)
+CTL_ALWAYSPOLL	equ	8		; 0.5: the status read even when no blit runs (as 0.4)
+BLT_REGS	equ	$B801C0		; the engine's window: a read is the status,
+BLT_NOREG	equ	$B801D6		; a write here goes nowhere (no register at +$16)
 
 SCRW		equ	640
 SCRH		equ	480
 MAXBATCH	equ	4096
+NGFX		equ	11		; tests in tests_gfx
+NPASS		equ	6		; passes in passtab
 SIGBREAKF_CTRL_C equ	1<<12
 
 	section	code,code
@@ -200,6 +215,7 @@ setup:	movem.l	d2/a2/a6,-(sp)
 	ifd	VAMOS			; (vamos refuses a library named .card)
 	lea	fakestats,a0
 	move.l	a0,stats
+	bsr	statsinit
 	move.l	#709379,efreq
 	moveq	#1,d0
 	move.l	d0,bpp
@@ -225,6 +241,7 @@ setup:	movem.l	d2/a2/a6,-(sp)
 	bne.s	.nocard
 	move.l	d0,stats
 .nocard:
+	bsr	statsinit
 	lea	gfxname(pc),a1
 	moveq	#39,d0
 	jsr	_LVOOpenLibrary(a6)
@@ -324,6 +341,8 @@ cleanup:
 	beq.s	.nos
 	move.l	d0,a0
 	clr.l	BS_CTL(a0)
+	lea	deftun(pc),a0		; the card's own tunables
+	bsr	settun
 .nos:	move.l	sysbase,a6
 	move.l	cardbase,d0
 	beq.s	.nc
@@ -353,6 +372,49 @@ closelib:
 	move.l	d0,a1
 	jsr	_LVOCloseLibrary(a6)
 .x:	rts
+
+; stats set (or 0): ncopy = the counters to read; layout 2 also tun = the
+; card's tunables, and tun0 = their values now (put back at the end)
+statsinit:
+	moveq	#NCNT,d0
+	move.l	d0,ncopy
+	move.l	stats,d0
+	beq.s	.x
+	move.l	d0,a0
+	cmp.w	#2,BS_VER(a0)
+	blo.s	.x
+	move.l	BS_NCNT(a0),d0
+	cmp.l	#NCNT2,d0
+	blo.s	.x
+	lsl.l	#2,d0
+	lea	BS_CNT(a0,d0.l),a1
+	cmp.l	#NTUN,(a1)+
+	blo.s	.x
+	move.l	a1,tun
+	moveq	#NCNT2,d0
+	move.l	d0,ncopy
+	lea	tun0,a0
+	moveq	#NTUN-1,d0
+.c:	move.l	(a1)+,(a0)+
+	dbf	d0,.c
+.x:	rts
+
+; a0 = NTUN longs, -1 = the card's own (tun0) -> the card's tunables
+settun:	move.l	a2,-(sp)
+	move.l	tun,d0
+	beq.s	.x
+	move.l	d0,a1
+	lea	tun0,a2
+	moveq	#NTUN-1,d1
+.l:	move.l	(a0)+,d0
+	cmp.l	#-1,d0
+	bne.s	.s
+	move.l	(a2),d0
+.s:	move.l	d0,(a1)+
+	addq.l	#4,a2
+	dbf	d1,.l
+.x:	move.l	(sp)+,a2
+	rts
 
 ;---------------------------------------------------------------- report
 header:	lea	args,a1
@@ -387,52 +449,93 @@ header:	lea	args,a1
 	bra.s	.p
 .nocard:
 	lea	msg_nocard(pc),a0
-.p:	bra	puts
+.p:	bsr	puts
+	tst.l	tun			; a 0.5 card: its tunables
+	beq.s	.r
+	lea	tun0,a1
+	lea	fmt_tun(pc),a0
+	bra	printf
+.r:	rts
 
 ;---------------------------------------------------------------- the passes
 ; -> d0 = 0 (Z set) when every test ran (not broken off with CTRL-C)
-passes:	movem.l	d2/a2,-(sp)
+; With counters: each pass of passtab that the options and the card allow
+; (ACCEL: the engine ones, SOFT: the software one; PF_V2 only with a 0.5
+; card), then the CPU tests; with a 0.5 card the raw costs and the summary.
+passes:	movem.l	d2-d3/a2-a3,-(sp)
 	move.l	stats,d0
 	bne.s	.ab
 	lea	msg_pass_inst(pc),a0	; no switch: the card as installed
 	bsr	puts
 	lea	tests_gfx(pc),a2
 	bsr	runtable
-	bne.s	.x
-	bra.s	.cpu
-.ab:	tst.b	only_soft
-	beq.s	.acc
+	bne	.x
+	bra	.cpu
+.ab:	lea	passtab(pc),a3
+	moveq	#0,d3			; the pass's number
+.pl:	tst.l	P_MSG(a3)
+	beq	.cpu
+	move.l	P_FL(a3),d0
+	btst	#PFB_V2,d0
+	beq.s	.v
+	tst.l	tun
+	beq	.next
+.v:	btst	#PFB_ENG,d0
+	beq.s	.e
+	tst.b	only_soft
+	beq.s	.e
 	tst.b	only_accel
-	beq.s	.soft
-.acc:	moveq	#0,d2
-	lea	msg_pass_eng(pc),a0
+	beq.s	.next
+.e:	btst	#PFB_SOFT,d0
+	beq.s	.go
+	tst.b	only_accel
+	beq.s	.go
+	tst.b	only_soft
+	beq.s	.next
+.go:	move.l	P_CTL(a3),d2
+	move.l	P_MSG(a3),a0
+	move.l	P_SHORT(a3),d0
+	tst.l	d3
+	bne.s	.msg
 	tst.b	oldpush
-	beq.s	.a1
+	beq.s	.msg
 	moveq	#CTL_OLDPUSH,d2
 	lea	msg_pass_old(pc),a0
-.a1:	bsr	puts
-	bsr	setctl
-	lea	tests_gfx(pc),a2
-	bsr	runtable
-	bne.s	.x
-	tst.b	only_accel
-	beq.s	.soft
-	tst.b	only_soft
-	beq.s	.cpu
-.soft:	moveq	#CTL_SOFT,d2
-	bsr	setctl
-	lea	msg_pass_soft(pc),a0
+	lea	sh_old(pc),a1
+	move.l	a1,d0
+.msg:	lea	colname,a1		; the summary's column
+	move.l	d0,(a1,d3.l*4)
 	bsr	puts
+	bsr	setctl
+	lea	P_TUN(a3),a0
+	bsr	settun
+	move.l	d3,d0			; this pass's row of us/op
+	mulu.w	#NGFX*4,d0
+	add.l	#usop,d0
+	move.l	d0,resptr
 	lea	tests_gfx(pc),a2
 	bsr	runtable
+	clr.l	resptr
+	tst.l	d0
 	bne.s	.x
+.next:	addq.l	#1,d3
+	lea	P_SIZE(a3),a3
+	bra	.pl
 .cpu:	moveq	#0,d2
 	bsr	setctl
+	lea	deftun(pc),a0
+	bsr	settun
 	lea	msg_pass_cpu(pc),a0
 	bsr	puts
 	lea	tests_cpu(pc),a2
 	bsr	runtable
-.x:	movem.l	(sp)+,d2/a2
+	bne.s	.x
+	tst.l	tun
+	beq.s	.x
+	bsr	raw
+	bsr	summary
+	moveq	#0,d0
+.x:	movem.l	(sp)+,d2-d3/a2-a3
 	rts
 
 setctl:	move.l	stats,d0		; d2 = the switch bits
@@ -454,7 +557,10 @@ runtable:
 	and.l	#SIGBREAKF_CTRL_C,d0
 	bne.s	.brk
 	bsr	runtest
-	add.w	#T_SIZE,a4
+	tst.l	resptr
+	beq.s	.n
+	addq.l	#4,resptr
+.n:	add.w	#T_SIZE,a4
 	bra.s	.l
 .brk:	lea	msg_break(pc),a0
 	bsr	puts
@@ -465,12 +571,14 @@ runtable:
 	rts
 
 ;---------------------------------------------------------------- one test
-; a4 = the table entry: T_NAME, T_OP, four word parameters, T_PIX pixels an op
+; a4 = the table entry: T_NAME, T_OP, four word parameters, two more (a
+; BltBitMap's size), T_PIX pixels an op
 T_NAME	equ	0
 T_OP	equ	4
 T_P	equ	8
-T_PIX	equ	16
-T_SIZE	equ	20
+T_P2	equ	16
+T_PIX	equ	20
+T_SIZE	equ	24
 
 runtest:
 	movem.l	d2-d7/a2-a6,-(sp)
@@ -487,7 +595,8 @@ runtest:
 	add.l	#709379,d0
 	move.l	d0,ticks
 	lea	fakestats+BS_CNT,a0
-	moveq	#NCNT-1,d1
+	move.l	ncopy,d1
+	subq.l	#1,d1
 	moveq	#0,d2
 .vf:	move.l	vseq,d0
 	mulu.w	#100,d0
@@ -552,9 +661,10 @@ elapsed:
 	sub.l	ev0+EV_LO,d0
 	rts
 
-; a0 = NCNT longs: the card's counters now (zeros without them)
+; a0 = ncopy longs: the card's counters now (zeros without them)
 snap:	move.l	stats,d0
-	moveq	#NCNT-1,d1
+	move.l	ncopy,d1
+	subq.l	#1,d1
 	tst.l	d0
 	beq.s	.z
 	move.l	d0,a1
@@ -593,12 +703,27 @@ report:	movem.l	d2-d3/a2,-(sp)
 	lea	args,a1
 	lea	fmt_line(pc),a0
 	bsr	printf
-	tst.l	stats
+	move.l	resptr,d0		; us an op x 100, for the summary
+	beq.s	.nr
+	move.l	d0,a2
+	move.l	ticks,d0
+	mulu.l	#1000000,d1:d0
+	divu.l	efreq,d1:d0		; us
+	mulu.l	#100,d1:d0
+	move.l	ops,d2
+	bne.s	.o
+	moveq	#1,d2
+.o:	divu.l	d2,d1:d0
+	bvc.s	.st
+	move.l	#99999999,d0
+.st:	move.l	d0,(a2)
+.nr:	tst.l	stats
 	beq.s	.x
 	lea	cnt0,a0			; the counters' differences
 	lea	cnt1,a2
 	lea	args,a1
-	moveq	#NCNT-1,d1
+	move.l	ncopy,d1
+	subq.l	#1,d1
 .d:	move.l	(a2)+,d0
 	sub.l	(a0)+,d0
 	move.l	d0,(a1)+
@@ -608,6 +733,11 @@ report:	movem.l	d2-d3/a2,-(sp)
 	bsr	printf
 	lea	args+4*10,a1
 	lea	fmt_cnt2(pc),a0
+	bsr	printf
+	cmp.l	#NCNT2,ncopy
+	blo.s	.x
+	lea	args+4*18,a1
+	lea	fmt_cnt3(pc),a0
 	bsr	printf
 .x:	movem.l	(sp)+,d2-d3/a2
 	rts
@@ -655,8 +785,7 @@ op_blit:
 	move.l	bm,a0
 	move.l	a0,a1
 	movem.w	T_P(a4),d0-d3		; source x, y, destination x, y
-	move.l	#256,d4
-	move.l	d4,d5
+	movem.w	T_P2(a4),d4-d5		; width, height
 	move.l	#$c0,d6			; copy
 	moveq	#-1,d7			; every plane
 	sub.l	a2,a2
@@ -711,6 +840,178 @@ op_cpu:	movem.l	d2-d5/a2/a6,-(sp)
 .x:	movem.l	(sp)+,d2-d5/a2/a6
 	rts
 
+;---------------------------------------------------------------- raw costs
+; One access timed over many, under Forbid (interrupts still run): a write
+; to the engine's window where no register is (the same bus cycle as a
+; register's, and nothing changes), a status read, CPUSHL of a line of the
+; screen, CPUSHA (the cache clean after the first), and a Supervisor() call
+; (the card makes one per blit for its push).  Inside p96LockBitMap, so no
+; blit runs meanwhile.
+RAW_N	equ	0			; entry: accesses, the routine, its name
+RAW_R	equ	4
+RAW_NM	equ	8
+RAW_SZ	equ	12
+NRAW	equ	5
+raw:	movem.l	d2-d7/a2-a6,-(sp)
+	lea	msg_raw(pc),a0
+	bsr	puts
+	ifnd	VAMOS
+	move.l	p96base,a6
+	clr.l	ri
+	move.l	bm,a0
+	lea	ri,a1
+	moveq	#12,d0
+	jsr	_LVOp96LockBitMap(a6)
+	move.l	d0,d5			; the lock (0: none, no CPUSHL line)
+	move.l	sysbase,a6
+	jsr	_LVOForbid(a6)
+	endc
+	lea	rawtab(pc),a3
+	lea	rawticks,a4
+	moveq	#NRAW-1,d7
+.t:	ifd	VAMOS
+	addq.l	#1,vseq			; synthetic, as runtest
+	move.l	vseq,d0
+	mulu.w	#1234,d0
+	add.l	#709379,d0
+	move.l	d0,(a4)+
+	else
+	lea	ev0,a0
+	bsr	eclock
+	move.l	RAW_N(a3),d1
+	subq.l	#1,d1
+	move.l	RAW_R(a3),a0
+	jsr	(a0)
+	bsr	elapsed
+	move.l	d0,(a4)+
+	endc
+	lea	RAW_SZ(a3),a3
+	dbf	d7,.t
+	ifnd	VAMOS
+	jsr	_LVOPermit(a6)
+	tst.l	d5
+	beq.s	.nl
+	move.l	p96base,a6
+	move.l	bm,a0
+	move.l	d5,d0
+	jsr	_LVOp96UnlockBitMap(a6)
+.nl:
+	endc
+	lea	rawtab(pc),a3		; ns an access = ticks x 10^9 / E / N
+	lea	rawticks,a4
+	moveq	#NRAW-1,d7
+.p:	lea	args,a1
+	move.l	RAW_NM(a3),(a1)
+	move.l	(a4)+,d0
+	move.l	d0,12(a1)
+	mulu.l	#1000000000,d1:d0
+	divu.l	efreq,d1:d0
+	move.l	RAW_N(a3),d2
+	move.l	d2,8(a1)
+	divul.l	d2,d1:d0
+	move.l	d0,4(a1)
+	lea	fmt_raw(pc),a0
+	bsr	printf
+	lea	RAW_SZ(a3),a3
+	dbf	d7,.p
+	movem.l	(sp)+,d2-d7/a2-a6
+	rts
+
+; the timed loops: d1 = accesses - 1, a6 = exec; may change d0-d1/a0-a1/a5
+raw_wr:	lea	BLT_NOREG,a0
+	moveq	#0,d0
+.l:	move.w	d0,(a0)
+	dbf	d1,.l
+	rts
+raw_rd:	lea	BLT_REGS,a0
+.l:	move.w	(a0),d0
+	dbf	d1,.l
+	rts
+raw_cpushl:
+	move.l	ri,d0			; the screen's first lines
+	beq.s	.x
+	move.l	d0,a0
+	lea	sup_cpushl(pc),a5
+	jmp	_LVOSupervisor(a6)
+.x:	rts
+raw_cpusha:
+	lea	sup_cpusha(pc),a5
+	jmp	_LVOSupervisor(a6)
+raw_super:
+	move.l	d2,-(sp)
+	move.l	d1,d2			; (a register Supervisor() keeps)
+	lea	sup_nop(pc),a5
+.l:	jsr	_LVOSupervisor(a6)
+	dbf	d2,.l
+	move.l	(sp)+,d2
+	rts
+sup_cpushl:
+	cpushl	dc,(a0)
+	lea	16(a0),a0
+	dbf	d1,sup_cpushl
+	rte
+sup_cpusha:
+	cpusha	dc
+	dbf	d1,sup_cpusha
+	rte
+sup_nop:
+	rte
+
+;---------------------------------------------------------------- summary
+; us an op of each gfx test (rows) in each pass that ran (columns)
+summary:
+	movem.l	d2-d3/a2-a3,-(sp)
+	lea	msg_sum(pc),a0
+	bsr	puts
+	lea	args,a1
+	lea	s_test(pc),a0
+	move.l	a0,(a1)
+	lea	fmt_name(pc),a0
+	bsr	printf
+	moveq	#0,d3
+.h:	lea	colname,a0
+	move.l	(a0,d3.l*4),d0
+	beq.s	.hn
+	move.l	d0,(a1)
+	lea	fmt_col(pc),a0
+	bsr	printf
+.hn:	addq.l	#1,d3
+	cmp.l	#NPASS,d3
+	blo.s	.h
+	lea	s_nl(pc),a0
+	bsr	puts
+	lea	tests_gfx(pc),a2
+	moveq	#0,d2			; the test's number
+.r:	lea	args,a1
+	move.l	T_NAME(a2),(a1)
+	lea	fmt_name(pc),a0
+	bsr	printf
+	moveq	#0,d3
+.c:	lea	colname,a0
+	tst.l	(a0,d3.l*4)
+	beq.s	.cn
+	move.l	d3,d0
+	mulu.w	#NGFX,d0
+	add.l	d2,d0
+	lea	usop,a0
+	move.l	(a0,d0.l*4),d0
+	lea	args,a1
+	bsr	hund
+	lea	args,a1
+	lea	fmt_val(pc),a0
+	bsr	printf
+.cn:	addq.l	#1,d3
+	cmp.l	#NPASS,d3
+	blo.s	.c
+	lea	s_nl(pc),a0
+	bsr	puts
+	addq.l	#1,d2
+	lea	T_SIZE(a2),a2
+	tst.l	(a2)
+	bne.s	.r
+	movem.l	(sp)+,d2-d3/a2-a3
+	rts
+
 ;---------------------------------------------------------------- output
 ; a0 = format, a1 = arguments; keeps every register
 printf:	movem.l	d0-d2/a0-a1/a6,-(sp)
@@ -728,37 +1029,76 @@ puts:	move.l	a1,-(sp)
 
 ;---------------------------------------------------------------- data
 	cnop	0,4
-tests_gfx:
+tests_gfx:				; NGFX tests
 	dc.l	n_f16,op_fill
-	dc.w	1,1,16,16
+	dc.w	1,1,16,16,0,0
 	dc.l	16*16
+	dc.l	n_f32,op_fill
+	dc.w	1,1,32,32,0,0
+	dc.l	32*32
 	dc.l	n_f64,op_fill
-	dc.w	1,1,64,64
+	dc.w	1,1,64,64,0,0
 	dc.l	64*64
 	dc.l	n_f256,op_fill
-	dc.w	1,1,256,256
+	dc.w	1,1,256,256,0,0
 	dc.l	256*256
 	dc.l	n_ffull,op_fill
-	dc.w	0,0,SCRW,SCRH
+	dc.w	0,0,SCRW,SCRH,0,0
 	dc.l	SCRW*SCRH
 	dc.l	n_sy,op_scroll
-	dc.w	0,1,0,0
+	dc.w	0,1,0,0,0,0
 	dc.l	SCRW*SCRH
 	dc.l	n_sx,op_scroll
-	dc.w	8,0,0,0
+	dc.w	8,0,0,0,0,0
 	dc.l	SCRW*SCRH
+	dc.l	n_b16,op_blit
+	dc.w	0,0,321,201,16,16
+	dc.l	16*16
+	dc.l	n_b32,op_blit
+	dc.w	0,0,321,201,32,32
+	dc.l	32*32
+	dc.l	n_b64,op_blit
+	dc.w	0,0,321,201,64,64
+	dc.l	64*64
 	dc.l	n_blit,op_blit
-	dc.w	0,0,321,201
+	dc.w	0,0,321,201,256,256
 	dc.l	256*256
 	dc.l	0
 tests_cpu:
 	dc.l	n_cwr,op_cpu
-	dc.w	0,0,0,0
+	dc.w	0,0,0,0,0,0
 	dc.l	SCRW*SCRH
 	dc.l	n_crd,op_cpu
-	dc.w	1,0,0,0
+	dc.w	1,0,0,0,0,0
 	dc.l	SCRW*SCRH
 	dc.l	0
+
+; the passes: P_MSG its line, P_SHORT the summary's column, P_CTL BltCtl,
+; P_TUN MinFill, MinCopy, PushMax (-1: the card's own), P_FL flags
+P_MSG	equ	0
+P_SHORT	equ	4
+P_CTL	equ	8
+P_TUN	equ	12
+P_FL	equ	24
+P_SIZE	equ	28
+PFB_ENG	equ	0			; an engine pass (not with SOFT alone)
+PFB_SOFT equ	1			; the software pass (not with ACCEL alone)
+PFB_V2	equ	2			; only with a 0.5 card (layout 2)
+passtab:				; NPASS passes
+	dc.l	msg_pass_eng,sh_eng,0,-1,-1,-1,1<<PFB_ENG
+	dc.l	msg_pass_soft,sh_soft,CTL_SOFT,-1,-1,-1,1<<PFB_SOFT
+	dc.l	msg_pass_regs,sh_regs,CTL_ALLREGS|CTL_ALWAYSPOLL,-1,-1,-1,1<<PFB_ENG|1<<PFB_V2
+	dc.l	msg_pass_pusha,sh_pusha,0,-1,-1,0,1<<PFB_ENG|1<<PFB_V2
+	dc.l	msg_pass_pushl,sh_pushl,0,-1,-1,$7fffffff,1<<PFB_ENG|1<<PFB_V2
+	dc.l	msg_pass_nomin,sh_nomin,0,0,0,-1,1<<PFB_ENG|1<<PFB_V2
+	dc.l	0
+deftun:	dc.l	-1,-1,-1
+rawtab:					; NRAW: accesses, routine, name
+	dc.l	20000,raw_wr,n_rwr
+	dc.l	20000,raw_rd,n_rrd
+	dc.l	8192,raw_cpushl,n_rpl
+	dc.l	1024,raw_cpusha,n_rpa
+	dc.l	4096,raw_super,n_rsu
 
 depths:	dc.w	8,15,16,24,32,0
 
@@ -770,12 +1110,30 @@ timername: dc.b	"timer.device",0
 cardname: dc.b	"minimig.card",0
 template: dc.b	"MODEID/K,DEPTH/K/N,SECS/K/N,ACCEL/S,SOFT/S,OLDPUSH/S",0
 n_f16:	dc.b	"RectFill 16x16",0
+n_f32:	dc.b	"RectFill 32x32",0
 n_f64:	dc.b	"RectFill 64x64",0
 n_f256:	dc.b	"RectFill 256x256",0
 n_ffull: dc.b	"RectFill 640x480",0
 n_sy:	dc.b	"ScrollRaster 640x480 dy=1",0
 n_sx:	dc.b	"ScrollRaster 640x480 dx=8",0
+n_b16:	dc.b	"BltBitMap 16x16",0
+n_b32:	dc.b	"BltBitMap 32x32",0
+n_b64:	dc.b	"BltBitMap 64x64",0
 n_blit:	dc.b	"BltBitMap 256x256",0
+n_rwr:	dc.b	"blitter register write",0
+n_rrd:	dc.b	"blitter status read",0
+n_rpl:	dc.b	"CPUSHL dc, one line",0
+n_rpa:	dc.b	"CPUSHA dc, clean cache",0
+n_rsu:	dc.b	"Supervisor() call",0
+s_test:	dc.b	"test (us an op)",0
+s_nl:	dc.b	10,0
+sh_eng:	dc.b	"engine",0
+sh_old:	dc.b	"oldpush",0
+sh_soft: dc.b	"software",0
+sh_regs: dc.b	"0.4regs",0
+sh_pusha: dc.b	"CPUSHA",0
+sh_pushl: dc.b	"CPUSHL",0
+sh_nomin: dc.b	"nomin",0
 n_cwr:	dc.b	"CPU write 640x480",0
 n_crd:	dc.b	"CPU read 640x480",0
 s_yes:	dc.b	"yes",0
@@ -788,6 +1146,12 @@ fmt_cnt1: dc.b	"   calls/engine: FillRect %ld/%ld InvertRect %ld/%ld BlitRect %l
 	dc.b	" NoMask %ld/%ld; WaitBlitter %ld, busy polls %ld",10,0
 fmt_cnt2: dc.b	"   push: CPUSHA %ld, CPUSHL lines %ld; software because of: switch %ld"
 	dc.b	" mask %ld format %ld small %ld wide %ld vram %ld",10,0
+fmt_cnt3: dc.b	"   BlitPattern %ld/%ld; blitter register writes %ld, status reads skipped %ld",10,0
+fmt_tun: dc.b	"card tunables: MINFILL %ld MINCOPY %ld (bytes), PUSHMAX %ld (lines)",10,0
+fmt_raw: dc.b	"%-26s %8ld ns  (%ld in %ld E ticks)",10,0
+fmt_name: dc.b	"%-26s",0
+fmt_col: dc.b	" %9s",0
+fmt_val: dc.b	" %6ld.%02ld",0
 msg_hooked: dc.b "card counters: yes, engine hooks installed",10,0
 msg_nohooks: dc.b "card counters: yes, but the engine hooks are NOT installed (no engine"
 	dc.b	" in this core, or the video memory is not the SDRAM Z3 board)",10,0
@@ -798,6 +1162,12 @@ msg_pass_eng: dc.b "-- engine",10,0
 msg_pass_old: dc.b "-- engine, push rule of 0.2 (OLDPUSH)",10,0
 msg_pass_soft: dc.b "-- software (every hook to Picasso96's own routine)",10,0
 msg_pass_cpu: dc.b "-- CPU alone, inside p96LockBitMap",10,0
+msg_pass_regs: dc.b "-- engine, 0.4's register path (every register written, the status always read)",10,0
+msg_pass_pusha: dc.b "-- engine, CPUSHA for every blit (PUSHMAX 0)",10,0
+msg_pass_pushl: dc.b "-- engine, CPUSHL for every blit (PUSHMAX unlimited)",10,0
+msg_pass_nomin: dc.b "-- engine, no size limit (MINFILL 0, MINCOPY 0)",10,0
+msg_raw: dc.b	"-- one access, timed over many under Forbid",10,0
+msg_sum: dc.b	"-- summary: us an op in each pass above",10,0
 msg_break: dc.b	"*** Break",10,0
 msg_usage: dc.b	"Usage: RtgBench [MODEID=<hex>] [DEPTH=8|15|16|24|32] [SECS=1..60]"
 	dc.b	" [ACCEL] [SOFT] [OLDPUSH]",10,0
@@ -827,11 +1197,18 @@ scrtags: dc.l	SA_DisplayID,0
 	dc.l	SA_Type,CUSTOMSCREEN
 	dc.l	TAG_DONE
 	ifd	VAMOS
-fakestats:
+fakestats:				; minimig.card 0.5 (FAKEV1: 0.4, layout 1)
 	dc.l	'RTGB'
+	ifd	FAKEV1
 	dc.w	1,1
-	dc.l	0,NCNT
-	dcb.l	NCNT,0
+	dc.l	0,20
+	dcb.l	20,0
+	else
+	dc.w	2,1
+	dc.l	0,NCNT2
+	dcb.l	NCNT2,0
+	dc.l	NTUN,768,256,192
+	endc
 vseq:	dc.l	0
 	endc
 
@@ -863,8 +1240,15 @@ ticks:	ds.l	1
 ev0:	ds.l	2
 ev1:	ds.l	2
 ri:	ds.l	4
-cnt0:	ds.l	NCNT
-cnt1:	ds.l	NCNT
+cnt0:	ds.l	NCNT2
+cnt1:	ds.l	NCNT2
+ncopy:	ds.l	1			; counters read: NCNT, or NCNT2 with a 0.5 card
+tun:	ds.l	1			; 0.5 card: its tunables (MinFill, MinCopy, PushMax)
+tun0:	ds.l	NTUN			; their values before RtgBench
+resptr:	ds.l	1			; a gfx pass: where the next test's us/op goes
+usop:	ds.l	NPASS*NGFX		; us an op x 100, a row of NGFX a pass
+colname: ds.l	NPASS			; the passes that ran: their column's name
+rawticks: ds.l	NRAW
 args:	ds.l	32
 ioreq:	ds.b	IOTV_SIZE
 only_accel: ds.b 1
