@@ -49,6 +49,20 @@
 `ifndef DDRLAT
 `define DDRLAT 2
 `endif
+// BURSTM: a line read above 16 MB (mem_line) is answered as TG68K.vhd's DDR3
+// line port does, four acks with mem_burst in the wrapped order, BGAP clocks
+// apart (1: back to back); 0: the first long word only (TBI).  BMUT=1: the
+// beats after the first come unwrapped (A3:A2 + k past the line end reads
+// the next line) -- a mutant t_ddr3's test 5 must catch.
+`ifndef BURSTM
+`define BURSTM 1
+`endif
+`ifndef BGAP
+`define BGAP 2
+`endif
+`ifndef BMUT
+`define BMUT 0
+`endif
 
 module tb_bridge;
 
@@ -61,7 +75,7 @@ logic clk = 1'b0;
 always #8.8 clk = ~clk;          // 56.8 MHz
 logic nreset = 1'b0;
 
-logic        mem_req, mem_write, mem_instr, mem_ack, mem_cach, xinv_out;
+logic        mem_req, mem_write, mem_instr, mem_ack, mem_cach, xinv_out, mem_line, mem_burst;
 logic  [1:0] mem_size;
 logic [31:0] mem_addr, mem_wdata, mem_rdata;
 logic  [2:0] mem_fc;
@@ -76,8 +90,8 @@ ap68040_minimig #(.ICHIP(`ICHIP)) dut (
 	.z2ram_ena(1'b1), .z3ram_base0(5'b01000), .z3ram_ena0(1'b0), .z3ram_blk(16'(`Z3BLK)), .z3ram_base2(8'd0), .z3ram_ena2(1'b0), .z3ram_rtg(1'b0),
 	.ichip_ena(ichip_ena), .slow_cfg(2'b01),
 	.snoop_stb(snoop_stb), .snoop_addr(snoop_addr),
-	.mem_req(mem_req), .mem_write(mem_write), .mem_instr(mem_instr), .mem_size(mem_size),
-	.mem_addr(mem_addr), .mem_wdata(mem_wdata), .mem_fc(mem_fc), .mem_ack(mem_ack),
+	.mem_req(mem_req), .mem_write(mem_write), .mem_instr(mem_instr), .mem_size(mem_size), .mem_line(mem_line),
+	.mem_addr(mem_addr), .mem_wdata(mem_wdata), .mem_fc(mem_fc), .mem_ack(mem_ack), .mem_burst(mem_burst),
 	.mem_rdata(mem_rdata), .mem_berr(1'b0), .ipl_n(3'b111),
 	.nresetout(), .cacr_out(), .vbr_out(), .cache_maint(), .mem_cach(mem_cach), .xinv_out(xinv_out),
 	.debug_halted(halted), .debug_pc(dbg_pc), .debug_fe()
@@ -101,6 +115,8 @@ int          cnt;
 logic        busy;
 logic [31:0] w_lo, w_hi, fetches, xinvs, pk_data, pk_addr, dreads;
 int          pk_dly, pk_tail;
+int          bk = 0, bg = 0;       // burst beats still to come, clocks to the next
+logic [31:0] ba;                   // the burst's line address and beat (A3:A2)
 // (public: Verilator 5.020 otherwise loses the always_ff updates the initial
 // loop polls -- as tb_ap68040.sv's result)
 logic        done  /*verilator public_flat_rw*/ = 1'b0;
@@ -109,6 +125,7 @@ int          cycles = 0;
 
 always_ff @(posedge clk) begin
 	mem_ack   <= 1'b0;
+	mem_burst <= 1'b0;
 	snoop_stb <= 1'b0;
 	cycles    <= cycles + 1;
 	if (xinv_out) xinvs <= xinvs + 32'd1;
@@ -123,6 +140,21 @@ always_ff @(posedge clk) begin
 	end
 	if (!nreset) begin
 		busy <= 1'b0;
+		bk   <= 0;
+	end
+	else if (bk > 0) begin
+		// the rest of a burst
+		if (bg > 1) bg <= bg - 1;
+		else begin
+			logic [31:0] na;
+			na = `BMUT ? ba + 32'd4 : {ba[31:4], ba[3:2] + 2'd1, 2'b00};
+			ba        <= na;
+			mem_rdata <= mem[na[23:2]];
+			mem_ack   <= 1'b1;
+			mem_burst <= 1'b1;
+			bk        <= bk - 1;
+			bg        <= `BGAP;
+		end
 	end
 	else if (mem_req && !busy && !mem_ack) begin
 		busy <= 1'b1;
@@ -138,6 +170,12 @@ always_ff @(posedge clk) begin
 			mem_ack <= 1'b1;
 			if (mem_instr && !mem_write && a >= w_lo && a < w_hi) fetches <= fetches + 32'd1;
 			if (!mem_instr && !mem_write && a[31:24] != 8'd0) dreads <= dreads + 32'd1;
+			if (`BURSTM && mem_line && a[31:24] != 8'd0) begin
+				mem_burst <= 1'b1;
+				bk        <= 3;
+				bg        <= `BGAP;
+				ba        <= a;
+			end
 			if (a[31:16] == 16'h00DE) begin
 				// bench registers
 				r = 32'd0;

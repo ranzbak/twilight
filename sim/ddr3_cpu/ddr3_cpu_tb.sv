@@ -114,10 +114,10 @@ localparam [31:0] DDRBASE  = 32'h4100_0000;
 // (128 MB) at $48000000 and the three extra boards at $50/$54/$56
 `ifdef RTGWIN
 localparam [ 7:0] Z3RAM3_BASE = 8'h48;
-`define RTG_GENS , .rtg_ddr3(1), .z3ram3_size_log2(27), .ddr3_extra_boards(3), .ddr_gate_free(DDR_GATE_FREE_GEN)
+`define RTG_GENS , .rtg_ddr3(1), .z3ram3_size_log2(27), .ddr3_extra_boards(3), .ddr_gate_free(DDR_GATE_FREE_GEN), .ddr_burst(DDR_BURST_GEN)
 `else
 localparam [ 7:0] Z3RAM3_BASE = 8'h41;   // A31-A24, as the OS would write it
-`define RTG_GENS , .ddr_gate_free(DDR_GATE_FREE_GEN)
+`define RTG_GENS , .ddr_gate_free(DDR_GATE_FREE_GEN), .ddr_burst(DDR_BURST_GEN)
 `endif
 // XDEFS="-d DDRGATE0": the DDR3 sequencer waits for the SDRAM phase gate, as
 // before TG68K's ddr_gate_free (findings/rtg-review/cpu-path.md)
@@ -125,6 +125,13 @@ localparam [ 7:0] Z3RAM3_BASE = 8'h41;   // A31-A24, as the OS would write it
 localparam integer DDR_GATE_FREE_GEN = 0;
 `else
 localparam integer DDR_GATE_FREE_GEN = 1;
+`endif
+// XDEFS="-d DDRBURST0": DDR3 line reads as four long-word transfers (TBI),
+// as before TG68K's ddr_burst (findings/rtg-review/cpu-path.md)
+`ifdef DDRBURST0
+localparam integer DDR_BURST_GEN = 0;
+`else
+localparam integer DDR_BURST_GEN = 1;
 `endif
 // XDEFS="-d POSTWR0": the faster core's fast RAM writes are not posted
 // (TG68K's ap040_fast_postwr 0, as before)
@@ -790,6 +797,8 @@ wire [25:1] ram_wadr;
 wire [ 3:0] ram_bs;
 wire [31:0] ram_wdat, ram_rdat;
 wire        ddr_req, ddr_we, ddr_ir, ddr_ack, ddr_hit;
+wire        ddr_line_req, ddr_line_ack;   // the line port (TG68K ddr_burst)
+wire [127:0] ddr_line_rdat;
 wire [27:1] ddr_wadr;  // TG68K's DDR3 port is 28 bits (256 MB board)
 wire [ 3:0] ddr_bs;
 wire [31:0] ddr_wdat, ddr_rdat;
@@ -979,6 +988,9 @@ TG68K #(.cpu_clk_ratio(`CPU_RATIO), .chip32(CHIP32_GEN), .ap040_free_core(FREE_C
     .ddr_rdat       (ddr_rdat         ),
     .ddr_ack        (ddr_ack          ),
     .ddr_hit        (ddr_hit          ),
+    .ddr_line_req   (ddr_line_req     ),
+    .ddr_line_ack   (ddr_line_ack     ),
+    .ddr_line_rdat  (ddr_line_rdat    ),
     .ddr_ready      (tg68_ddrready    ),
     .ziiram_active  (1'b1             ),   // autoconfig done: 2 MB Zorro-II
 `ifdef RTGWIN
@@ -1094,6 +1106,9 @@ ddr3_fastram #(.SYNC(ISL_CLK114), .RTG_WIN(ISL_RTGWIN)) u_fast (
     .cpu_rdat       (ddr_rdat         ),
     .cpu_ack        (ddr_ack          ),
     .cpu_hit        (ddr_hit          ),
+    .line_req       (ddr_line_req     ),
+    .line_ack       (ddr_line_ack     ),
+    .line_rdat      (ddr_line_rdat    ),
     .clk_mem        (clk100           ),
     .init_done      (init_done        ),
     .req_valid      (req_valid        ),
@@ -1623,7 +1638,9 @@ end
 //             not break it; if this fires, the crossing derivation is void.
 //   fc2_errs  the core took m_ack on two consecutive clk_cpu edges.  No
 //             completion is that fast (q_req is masked for two clk_114 edges
-//             after every take), so two in a row is one answer taken twice.
+//             after every take), so two in a row is one answer taken twice --
+//             except inside a line burst (ddr_burst: x_burst_r with the ack),
+//             whose four beats may come on four consecutive edges.
 //   fc2w_errs the same for the walker's answer (walker_ack or walker_berr).
 //   fc3_errs  FREECORE only: an acknowledge visible to the core with no
 //             request of its own up (e.g. a stale adapter ack left over from
@@ -1650,6 +1667,7 @@ reg        sh_ce = 1'b0, sh_ack = 1'b0, sh_wack = 1'b0, sh_wberr = 1'b0;
 reg        sh_mreq = 1'b0, sh_wkreq = 1'b0, sh_ena = 1'b0;
 reg        sh_a16 = 1'b0, sh_bce = 1'b0, sh_wkgo = 1'b0;
 reg        sh_xack = 1'b0;
+reg        sh_burst = 1'b0;
 reg [68:0] sh_x;
 always @(negedge clk) begin
   sh_ce    <= (`FC_CE    === 1'b1);
@@ -1660,6 +1678,7 @@ always @(negedge clk) begin
   sh_wkreq <= (tg68k.wk_req === 1'b1);
   sh_ena   <= (tg68k.clkena === 1'b1);
   sh_xack  <= (tg68k.x_ack  === 1'b1);   // any answer, unqualified (adapter or router)
+  sh_burst <= (tg68k.x_burst_r === 1'b1);
   sh_x     <= {tg68k.x_req, tg68k.x_we, tg68k.x_instr, tg68k.x_size,
                tg68k.x_addr, tg68k.x_wdata};
 `ifdef FREECORE
@@ -1672,6 +1691,8 @@ end
 reg [68:0] fc_x_prev;
 reg        fc_x_prev_ena = 1'b0, fc_x_prev_v = 1'b0;
 reg        fc_take_prev = 1'b0, fc_wtake_prev = 1'b0;
+reg  [1:0] fc_bn = 2'd0;           // burst beats taken (0: none, or the burst is over)
+integer    fc_bursts = 0;          // line bursts taken whole
 reg        fc_wkgo_prev = 1'b0;
 reg        fc_x_prev_req = 1'b0, fc_x_prev_done = 1'b0;
 wire fc_take  = sh_ce && sh_mreq  && sh_ack;
@@ -1703,7 +1724,7 @@ always @(posedge clk_cpu) begin
     fc_x_prev_ena <= sh_ena;
     fc_x_prev_v   <= 1'b1;
     // FC-2
-    if (fc_take && fc_take_prev) begin
+    if (fc_take && fc_take_prev && fc_bn == 2'd0) begin
       if (fc2_errs < 8)
         $display("FAIL: FC-2 m_ack taken on two consecutive clk_cpu edges (t = %t)", $time);
       fc2_errs = fc2_errs + 1;
@@ -1717,6 +1738,17 @@ always @(posedge clk_cpu) begin
     fc_wtake_prev <= fc_wtake;
     fc_wkgo_prev  <= sh_wkgo;
     if (fc_take) fc_takes = fc_takes + 1;
+    // fc_bn counts the beats of a burst; a burst beat must be one of four
+    if (fc_take && sh_burst) begin
+      fc_bn <= fc_bn + 2'd1;
+      if (fc_bn == 2'd3) fc_bursts = fc_bursts + 1;
+    end
+    else if (fc_take && fc_bn != 2'd0) begin
+      if (fc2_errs < 8)
+        $display("FAIL: FC-2 a burst ended after %0d beats (t = %t)", fc_bn, $time);
+      fc2_errs = fc2_errs + 1;
+      fc_bn <= 2'd0;
+    end
 `ifdef FREECORE
     // FC-3
     // (walker_ack is not judged here: ap040_mmu drops walker_req for one clock after
@@ -2158,8 +2190,8 @@ initial begin : main
     $display("DDR3 CPU TB: FAIL  %0d acknowledges visible with no request (FC-3)", fc3_errs);
     nfail = nfail + 1;
   end
-  $display("INFO: free-core monitors: %0d m_ack takes seen; FC-4 stale adapter acks met by a waiting core: %0d",
-           fc_takes, fc4_stale);
+  $display("INFO: free-core monitors: %0d m_ack takes seen (%0d line bursts); FC-4 stale adapter acks met by a waiting core: %0d",
+           fc_takes, fc_bursts, fc4_stale);
 
   if (snoop_on) begin
     // Quiesce and drain -- see snoop_stop.  A snoop takes at most one clk edge

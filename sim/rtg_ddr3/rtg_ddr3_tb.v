@@ -26,6 +26,11 @@
 //   C2  the CPU writes a line, then at once a copy from it starts while the
 //       controller cannot take the CPU's write for 64 clocks (as with a full
 //       write queue): the copy must carry the CPU's data (the fence)
+//   C3  the CPU writes a longword, then at once reads it back: must see it
+//       (the combine buffer goes out before the read)
+// +lineport: every CPU read is a read of its whole line through ddr3_fastram's
+// line port (TG68K.vhd ddr_burst: how the faster core fills a line), not a
+// longword unit through cpu_cache_new.
 // then +stress: fills and CPU writes at once to the end of the frame.
 // Underruns (a word read from an empty FIFO) and the FIFO's lowest level are
 // counted over the measured frame.
@@ -180,11 +185,14 @@ reg  [31:0] cpu_wdat = 32'd0;
 wire [31:0] cpu_rdat;
 wire        cpu_ack, ddr_ready, cpu_wr_idle;
 reg         sys_rst_n = 1'b0;
+reg         lineport = 1'b0, ln_req = 1'b0;
+wire        ln_ack;
+wire [127:0] ln_rdat;
 ddr3_fastram #(.SYNC(1), .RTG_WIN(`RTGWIN)) fr (
   .sysclk(clk), .reset_in(sys_rst_n), .cache_rst(sys_rst_n), .cacheline_clr(1'b0),
   .cpu_cache_ctrl(4'b0001), .ddr_ready(ddr_ready), .wr_idle(cpu_wr_idle), .rtg_wr(p2_valid && p2_accept && p2_wr != 16'd0),
   .cpu_req(cpu_req), .cpu_we(cpu_we), .cpu_ir(1'b0), .cpu_wadr(cpu_wadr), .cpu_bs(cpu_bs),
-  .cpu_wdat(cpu_wdat), .cpu_rdat(cpu_rdat), .cpu_ack(cpu_ack), .cpu_hit(),
+  .cpu_wdat(cpu_wdat), .cpu_rdat(cpu_rdat), .cpu_ack(cpu_ack), .cpu_hit(), .line_req(ln_req), .line_ack(ln_ack), .line_rdat(ln_rdat),
   .clk_mem(clk), .init_done(init_done),
   .req_valid(fr_valid), .req_wr(p0_wr), .req_addr(p0_addr), .req_wdata(p0_wdata),
   .req_accept(fr_accept), .resp_valid(p0_ack), .resp_rdata(p0_rdata),
@@ -209,7 +217,22 @@ task cpu_unit(input we_, input [27:0] o, input [31:0] wv, output [31:0] rv);
   end
 endtask
 task cpu_wr(input [23:0] o, input [31:0] v); reg [31:0] d; cpu_unit(1'b1, {4'hF, o}, v, d); endtask
-task cpu_rd(input [23:0] o, output [31:0] v); cpu_unit(1'b0, {4'hF, o}, 32'd0, v); endtask
+task cpu_rd(input [23:0] o, output [31:0] v);
+  integer c;
+  begin
+    if (lineport) begin
+      // the line port: address and request on one edge (ap040_ram_seq RS_IDLE)
+      @(posedge clk); #1 cpu_wadr = {4'hF, o[23:1]}; ln_req = 1'b1;
+      c = 0;
+      @(posedge clk);
+      while (ln_ack !== 1'b1 && c < 4000) begin @(posedge clk); c = c + 1; end
+      if (c >= 4000) begin n_bad_cpu = n_bad_cpu + 1; $display("FAIL CPU line timeout at %06h", o); end
+      v = {ln_rdat[32 * o[3:2] +: 16], ln_rdat[32 * o[3:2] + 16 +: 16]};
+      #1 ln_req = 1'b0;
+    end
+    else cpu_unit(1'b0, {4'hF, o}, 32'd0, v);
+  end
+endtask
 
 // ---------------------------------------------------------------- p1: the scan-out
 reg          lg_rst_n = 1'b0, lg_we = 1'b0, pre = 1'b0, line_end = 1'b0, rdreq = 1'b0, vs_rst_n = 1'b0;
@@ -435,6 +458,18 @@ task c1(input [23:0] o);
     end
   end
 endtask
+// C3: CPU write, then at once a read of it
+task c3(input [23:0] o);
+  reg [31:0] r;
+  begin
+    cpu_wr(o, 32'hC3C30000 ^ o);
+    cpu_rd(o, r);
+    if (r !== (32'hC3C30000 ^ o)) begin
+      n_coh = n_coh + 1;
+      if (n_coh <= 10) $display("FAIL C3 CPU read after its write +%06h = %08h, expect %08h", o, r, 32'hC3C30000 ^ o);
+    end
+  end
+endtask
 // C2: CPU write, then at once a copy from it, the CPU's write held off p0
 task c2(input [23:0] o);
   integer q;
@@ -567,6 +602,7 @@ initial begin
   y = vact;   // start in the blank: the scan-out starts from a frame reset
   bpp32  = $test$plusargs("bpp32");
   noscan = $test$plusargs("noscan");
+  lineport = $test$plusargs("lineport");
   words  = act / cpw * (bpp32 ? 2 : 1);
   if (!$value$plusargs("stride=%d", stride)) stride = words * 2;
   $display("RTG_DDR3 raster %0d/%0d clocks x %0d/%0d lines, %0d clocks a word%0s, %0d words a line, stride %0d, DLAT %0d%0s",
@@ -612,6 +648,7 @@ initial begin
   blit(5, 24'h90A001, 24'h90A001, 300, 5, 2560, 2560, 0, mbs);                    // invert
   for (i = 0; i < 4; i = i + 1) c1(24'hA00000 + i * 24'h1230);
   for (i = 0; i < 4; i = i + 1) c2(24'hA80000 + i * 24'h340);
+  for (i = 0; i < 4; i = i + 1) c3(24'hAC0004 + i * 24'h1238);
   // to the end of the frame: fills and CPU writes at once
   if (!$test$plusargs("nostress")) begin
     stress = 1'b1;

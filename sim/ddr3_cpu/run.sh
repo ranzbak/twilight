@@ -32,6 +32,9 @@
 #   XDEFS="-d OLDCLK" RUNTAG=old ./run.sh --ap040   the old async 100 MHz DDR3 island (ddr3_cdc) as a baseline
 #   FASTCHIP=1 ./run.sh --ap040 --chipbus   Chip slots "Fast" (findings/fastslot)
 #   FREECORE=1 FCMUTANT=ack|walk|data ./run.sh ...  one free-core qualification undone; MUST fail
+#   BURSTMUT=1 FASTER=1 CPU_RATIO=2 ./run.sh --rtg   a DDR3 line burst repeats its first long word
+#                                   (ap040_ram_seq does not advance the beat); MUST fail (code 40/41)
+#   XDEFS="-d DDRBURST0" ...        DDR3 line reads as four long-word transfers, as before TG68K's ddr_burst
 #   XDEFS="-d STOREBUF=1 -d SBMMU -d POSTCHIP=1 -d POSTCI=1 -d CWFF ..." ./run.sh ...  extra xelab defines (core switches;
 #                                   see the localparams in ddr3_cpu_tb.sv); give such a run a RUNTAG
 #
@@ -242,6 +245,7 @@ else
 fi
 # RUNTAG=<word> gives a run its own directory and log, so legs that differ only
 # in environment switches (CPU_RATIO, CPU_PHASE, ...) do not overwrite each other.
+if [ "${BURSTMUT:-0}" = "1" ]; then IS_MUTANT=1; VARIANT="${VARIANT}_burstmut"; fi
 if [ -n "$RUNTAG" ]; then VARIANT="${VARIANT}_$RUNTAG"; fi
 
 # RUNBASE=<dir>: the run directory and the log go there instead of here.
@@ -359,6 +363,17 @@ else
     TG68K_SRC="$R/rtl/soc/TG68K.vhd"
 fi
 
+RAMSEQ_SRC="$R/rtl/soc/ap040_ram_seq.vhd"
+if [ "${BURSTMUT:-0}" = "1" ]; then
+    # Generated: a line burst's beats all carry the first long word.
+    RAMSEQ_SRC="$W/ap040_ram_seq_burstmut.vhd"
+    sed "s|rbuf <= lword(l_rdat, bidx + 1);|rbuf <= lword(l_rdat, bidx);|" \
+        "$R/rtl/soc/ap040_ram_seq.vhd" > "$RAMSEQ_SRC"
+    if cmp -s "$R/rtl/soc/ap040_ram_seq.vhd" "$RAMSEQ_SRC"; then
+        echo "BURSTMUT: the beat advance moved; fix the sed in run.sh" >&2; exit 2
+    fi
+fi
+
 cd "$W"
 
 PRJ=project.prj
@@ -367,7 +382,7 @@ PRJ=project.prj
 # ---- VHDL, in dependency order -------------------------------------------
 echo "vhdl work \"$R/rtl/akiko/cornerturn.vhd\""        >> $PRJ
 echo "vhdl work \"$R/rtl/akiko/akiko.vhd\""             >> $PRJ
-echo "vhdl work \"$R/rtl/soc/ap040_ram_seq.vhd\""       >> $PRJ
+echo "vhdl work \"$RAMSEQ_SRC\""                        >> $PRJ
 echo "vhdl work \"$TG68K_SRC\""                         >> $PRJ
 
 # ---- SystemVerilog --------------------------------------------------------

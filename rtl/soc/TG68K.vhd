@@ -246,6 +246,13 @@ entity TG68K is
 		-- unit port's setup cycle (RS_LAUNCH's armed) is kept.  0: as before.
 		-- findings/rtg-review/cpu-path.md.
 		ddr_gate_free    : integer := 1;
+		-- 1 (faster core, haveddr3): a line read the core makes from the DDR3
+		-- (fast RAM, the RTG window) is one request on ddr3_fastram's line
+		-- port and comes back as a 68040 burst, four TAs on four kernel edges;
+		-- everywhere else the wrapper answers the first long word and the
+		-- bridge asserts TBI, as before.  0: every line as four long-word
+		-- transfers.  findings/rtg-review/cpu-path.md.
+		ddr_burst        : integer := 1;
 		-- 1: with the AGA chipset, an aligned longword to chip RAM -- or a
 		-- longword READ of the Kickstart ROM with Turbo kick off -- is ONE 7 MHz
 		-- chipset cycle carrying both words, as on the A1200/A4000's 32-bit chip
@@ -313,6 +320,12 @@ entity TG68K is
 		ddr_rdat        : in     std_logic_vector(31 downto 0) := (others => '0');
 		ddr_ack         : in     std_logic                     := '0';
 		ddr_hit         : in     std_logic                     := '0';
+		-- the line port (ddr_burst): ddr_line_req a level until ddr_line_ack,
+		-- the line address on ddr_wadr(27:4); ddr_line_rdat the whole line
+		-- (ddr3_fastram's line_*)
+		ddr_line_req    : out    std_logic;
+		ddr_line_ack    : in     std_logic                     := '0';
+		ddr_line_rdat   : in     std_logic_vector(127 downto 0) := (others => '0');
 		-- the DDR3 island's init-done flag: before it an access is held
 		ddr_ready       : in     std_logic                     := '0';
 		ziiram_active   : in     std_logic;
@@ -656,6 +669,7 @@ ARCHITECTURE logic OF TG68K IS
 	SIGNAL x_we       : std_logic;
 	SIGNAL x_instr    : std_logic;
 	SIGNAL x_size     : std_logic_vector(1 downto 0);
+	SIGNAL x_line     : std_logic;                      -- a line read the DDR3 may burst
 	SIGNAL x_addr     : std_logic_vector(31 downto 0);
 	SIGNAL x_wdata    : std_logic_vector(31 downto 0);
 	SIGNAL x_ack      : std_logic;                      -- clkena-shaped
@@ -697,7 +711,9 @@ ARCHITECTURE logic OF TG68K IS
 	-- the completion, category 2: a pulse on the kernel's edge, data with it
 	SIGNAL x_done     : std_logic;
 	SIGNAL x_ack_r    : std_logic := '0';
+	SIGNAL x_burst_r  : std_logic := '0';               -- x_ack_r is a burst beat
 	SIGNAL x_rdata_r  : std_logic_vector(31 downto 0) := (others => '0');
+	SIGNAL rd_burst   : std_logic := '0';               -- the DDR3 sequencer's beats
 
 	-- the adapter's side of the core handshake
 	SIGNAL a16_ack    : std_logic;
@@ -742,6 +758,7 @@ ARCHITECTURE logic OF TG68K IS
 	SIGNAL m_write     : std_logic;
 	SIGNAL m_instr     : std_logic;
 	SIGNAL m_size      : std_logic_vector(1 downto 0);
+	SIGNAL m_line      : std_logic;
 	SIGNAL m_addr      : std_logic_vector(31 downto 0);
 	SIGNAL m_wdata     : std_logic_vector(31 downto 0);
 	SIGNAL m_fc        : std_logic_vector(2 downto 0);
@@ -881,7 +898,8 @@ ARCHITECTURE logic OF TG68K IS
 			BTIC    : bit := '1';
 			ICHIP   : bit := '1';
 			POSTWR  : bit := '1';
-			STOREBUF : integer := 4
+			STOREBUF : integer := 4;
+			BURST   : bit := '1'
 		);
 		PORT(
 			clk          : in  std_logic;
@@ -901,10 +919,12 @@ ARCHITECTURE logic OF TG68K IS
 			mem_write    : out std_logic;
 			mem_instr    : out std_logic;
 			mem_size     : out std_logic_vector(1 downto 0);
+			mem_line     : out std_logic;
 			mem_addr     : out std_logic_vector(31 downto 0);
 			mem_wdata    : out std_logic_vector(31 downto 0);
 			mem_fc       : out std_logic_vector(2 downto 0);
 			mem_ack      : in  std_logic;
+			mem_burst    : in  std_logic;
 			mem_rdata    : in  std_logic_vector(31 downto 0);
 			mem_berr     : in  std_logic;
 			ipl_n        : in  std_logic_vector(2 downto 0);
@@ -1186,7 +1206,7 @@ BEGIN
 		ddr_gate  <= '1' WHEN ddr_gate_free /= 0 ELSE unit_gate;
 
 		ram_seq_ddr : entity work.ap040_ram_seq
-			GENERIC MAP(aw => 28)
+			GENERIC MAP(aw => 28, line_burst => ddr_burst)
 			PORT MAP(
 				clk    => clk,
 				reset  => reset,
@@ -1207,7 +1227,13 @@ BEGIN
 				u_bs   => ddr_bs,
 				u_wdat => ddr_wdat,
 				u_rdat => ddr_rdat,
-				u_ack  => ddr_ack_q
+				u_ack  => ddr_ack_q,
+				line   => x_line,
+				take   => x_ack_r,
+				burst  => rd_burst,
+				l_req  => ddr_line_req,
+				l_ack  => ddr_line_ack,
+				l_rdat => ddr_line_rdat
 			);
 	END GENERATE;
 
@@ -1220,6 +1246,8 @@ BEGIN
 		ddr_wdat <= (OTHERS => '0');
 		rd_ack   <= '0';
 		rd_rdata <= (OTHERS => '0');
+		ddr_line_req <= '0';
+		rd_burst <= '0';
 	END GENERATE;
 
 	--------------------------------------------------------------------------
@@ -1683,6 +1711,7 @@ BEGIN
 					m_ack             => pc_ack,
 					m_rdata           => pc_rdata
 				);
+			m_line <= '0';   -- (line bursts: the faster core's bridge only)
 		END GENERATE;
 
 		-- The faster core.  It walks its own translation tables over its own
@@ -1711,7 +1740,8 @@ BEGIN
 					BTIC    => to_bit(ap040_fast_btic),
 					ICHIP   => to_bit(ap040_fast_ichip),
 					POSTWR  => to_bit(ap040_fast_postwr),
-					STOREBUF => ap040_fast_storebuf
+					STOREBUF => ap040_fast_storebuf,
+					BURST   => to_bit(ddr_burst)
 				)
 				PORT MAP(
 					clk          => clk_cpu,
@@ -1733,10 +1763,12 @@ BEGIN
 					mem_write    => m_write,
 					mem_instr    => m_instr,
 					mem_size     => m_size,
+					mem_line     => m_line,
 					mem_addr     => m_addr,
 					mem_wdata    => m_wdata,
 					mem_fc       => m_fc,
 					mem_ack      => pc_ack,
+					mem_burst    => x_burst_r,
 					mem_rdata    => pc_rdata,
 					mem_berr     => '0',
 					ipl_n        => cpuIPL,
@@ -1798,6 +1830,7 @@ BEGIN
 		x_we    <= wk_we   WHEN wk_go = '1' ELSE m_write;
 		x_instr <= '0'     WHEN wk_go = '1' ELSE m_instr;
 		x_size  <= "10"    WHEN wk_go = '1' ELSE m_size;    -- AP040_SZ_L
+		x_line  <= '0'     WHEN wk_go = '1' ELSE m_line;
 		x_addr  <= wk_addr WHEN wk_go = '1' ELSE m_addr;
 		x_wdata <= wk_wdat WHEN wk_go = '1' ELSE m_wdata;
 
@@ -2186,6 +2219,7 @@ BEGIN
 			clkena_r <= cpu_ph AND bus_release;
 			x_fresh  <= clkena_r;
 			x_ack_r  <= '0';
+			x_burst_r <= '0';
 			IF (cpu_ph AND bus_release) = '1' THEN
 				-- capture the read data with the grant; see datatg68_r
 				datatg68_r <= datatg68_c;
@@ -2195,6 +2229,7 @@ BEGIN
 						x_rdata_r <= rs_rdata;
 					ELSIF rd_ack = '1' THEN
 						x_rdata_r <= rd_rdata;
+						x_burst_r <= rd_burst;
 					ELSIF c32_done = '1' THEN
 						x_rdata_r <= r_data & r_data2;
 					ELSE
