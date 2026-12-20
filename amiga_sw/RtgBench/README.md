@@ -40,6 +40,10 @@ CPU reads the board), so a blit still running is counted.
 | ScrollRaster 640x480 dy=1 | the whole screen up one line (a copy, then the line cleared) | 307200 x |
 | ScrollRaster 640x480 dx=8 | the whole screen left 8 pixels | 307200 x |
 | BltBitMap 16x16, 32x32, 64x64, 256x256 | (0,0) to (321,201) in the screen's bitmap, minterm $C0 | w x h x |
+| Text 80 chars | `SetAPen` + `Move` + `Text` of 80 characters in the screen's font (Picasso96: `BlitTemplate`) | 80 x 8 x 8 x (an estimate) |
+| Draw 400 pixels | `SetAPen` + `Move` + `Draw` (10,20) to (410,220) (`DrawLine`) | 401 x |
+| RectFill 256x256 pattern | RectFill 256x256 with a 16-row area pattern (`SetAfPt`; `BlitPattern`) | 65536 x |
+| BltBitMap planar 256x128 | a planar bitmap of the screen's depth (at most 8) to the screen (8 bit: `BlitPlanar2Chunky`; deeper: `BlitPlanar2Direct`, software) | 32768 x |
 | CPU write 640x480 | `MOVE.L` to the whole screen, inside `p96LockBitMap` | 307200 x |
 | CPU read 640x480 | `ADD.L` from the whole screen | 307200 x |
 
@@ -66,6 +70,7 @@ software pass, each an A/B of one 0.5 change against the card's defaults:
 | `-- engine, CPUSHA for every blit (PUSHMAX 0)` | PushMax 0 | the push cost with CPUSHA, at every size |
 | `-- engine, CPUSHL for every blit (PUSHMAX unlimited)` | PushMax $7FFFFFFF | the push cost with CPUSHL, at every size |
 | `-- engine, no size limit (MINFILL 0, MINCOPY 0)` | MinFill 0, MinCopy 0 | the engine's cost on the small rectangles the defaults send to software |
+| `-- engine, 0.6's hooks off ...` (0.6 card: 30 counters) | BltCtl bits 4-7 | the engine's template, pattern, planar-to-chunky and line modes against 0.5's paths |
 
 Then, after the CPU tests, two more sections (0.5 card only):
 
@@ -124,6 +129,11 @@ The card's tunables are put back at the end, also after CTRL-C.
   writes`: the words written to the engine (CTRL included; 11 a blit in
   0.4); `status reads skipped`: waits that needed no read because no blit
   was started since the engine was last seen idle.
+- (0.6 card, fourth line) `Template`, `Planar2Chunky`, `DrawLine`
+  calls/engine; `engine patterns`: BlitPattern calls the engine's pattern
+  mode drew (also in the third line's engine count); `lines in another
+  convention`: DrawLine calls whose Bresenham work variable did not match
+  the card's stepping (sent to Picasso96; should stay 0).
 
 The counters are the card's, for the whole system: anything else drawing on
 an RTG screen during a test (a clock, a CPU meter) adds to them. Run it with
@@ -164,13 +174,13 @@ nothing else drawing.
 Copy to the SD card (or the Amiga's disk):
 
 - `amiga_sw/RtgBench/RtgBench` to `C:` (or any directory);
-- `amiga_sw/rtg/minimig.card` (0.5) to `LIBS:Picasso96/minimig.card`.
+- `amiga_sw/rtg/minimig.card` (0.6) to `LIBS:Picasso96/minimig.card`.
   Keep the old one: `Copy LIBS:Picasso96/minimig.card LIBS:Picasso96/minimig.card.old`
   first.
 
 Reboot (the card is loaded at boot), then in a Shell:
 
-    Version LIBS:Picasso96/minimig.card     ; minimig.card 0.5 (21.12.2026)
+    Version LIBS:Picasso96/minimig.card     ; minimig.card 0.6 (21.12.2026)
     RtgBench >RAM:rtgbench.log
     Type RAM:rtgbench.log
 
@@ -213,7 +223,7 @@ and the card:
 
 `make test` runs `test_rtgbench.sh`: a `-DVAMOS=1` build under vamos
 (amitools, python3.10), with no screen and no timer; each test reports
-synthetic counts from a fake card block (0.5, and 0.4 with `-DFAKEV1`). It
+synthetic counts from a fake card block (0.6, 0.5 with `-DFAKEV2`, 0.4 with `-DFAKEV1`). It
 checks the options (bad ones refused with rc 10), the passes for each card
 and option, and every number printed (the raw costs and the summary too)
 against a Python model of the 64-bit arithmetic. **Only the board can check** the drawing, the timing and the

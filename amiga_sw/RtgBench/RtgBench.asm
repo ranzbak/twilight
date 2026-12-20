@@ -7,8 +7,11 @@
 ; (default 1) with timer.device's E clock, through graphics.library as any
 ; program draws: RectFill 16x16, 64x64, 256x256 and 640x480; ScrollRaster of
 ; the whole screen by one line and by 8 pixels; BltBitMap 256x256 within the
-; screen.  Then the CPU alone writes and reads the whole screen (inside
-; p96LockBitMap), the memory's own rate.
+; screen; Text of 80 characters, a 400-pixel line (Draw), RectFill 256x256
+; with a 16-row area pattern, BltBitMap of a planar 256x128 bitmap to the
+; screen (minimig.card 0.6's BlitTemplate, DrawLine, BlitPattern,
+; BlitPlanar2Chunky).  Then the CPU alone writes and reads the whole screen
+; (inside p96LockBitMap), the memory's own rate.
 ;
 ; minimig.card 0.3 and later keep counters and a switch (CARD_BLTSTATS in
 ; minimig.card.asm): the tests run once with the engine and once with every
@@ -19,7 +22,8 @@
 ; minimig.card 0.5 and later (layout 2: tunables after the counters) also get
 ; the A/B passes of PASSTAB (0.4's register path, CPUSHA or CPUSHL for every
 ; blit, no size limit), the raw cost of one access, and a table of the time
-; an op takes in each pass.
+; an op takes in each pass.  minimig.card 0.6 (30 counters): a fourth
+; counter line, and a pass with its new hooks off (as 0.5).
 ;
 ; -DVAMOS=1 (test_rtgbench.sh): no screen, no timer; each test reports a
 ; synthetic count, so the arithmetic and the output can be checked on a PC.
@@ -63,19 +67,22 @@ BS_CNT		equ	16
 NCNT		equ	18		; every card's counters (0.3 on): two lines a test
 NCNT2		equ	22		; layout 2: + BlitPattern calls/engine, register writes,
 					; status reads skipped (a third line)
+NCNT3		equ	30		; 0.6: + Template, Planar2Chunky, DrawLine calls/engine,
+					; BlitPattern's engine pattern, line convention (a fourth)
 NTUN		equ	3		; layout 2: MinFill, MinCopy (bytes), PushMax (lines)
 CTL_SOFT	equ	1
 CTL_OLDPUSH	equ	2
 CTL_ALLREGS	equ	4		; 0.5: every register at every start (as 0.4)
 CTL_ALWAYSPOLL	equ	8		; 0.5: the status read even when no blit runs (as 0.4)
+CTL_NO06	equ	$f0		; 0.6: BlitTemplate, BlitPattern, P2C, DrawLine hooks off
 BLT_REGS	equ	$B801C0		; the engine's window: a read is the status,
 BLT_NOREG	equ	$B801D6		; a write here goes nowhere (no register at +$16)
 
 SCRW		equ	640
 SCRH		equ	480
 MAXBATCH	equ	4096
-NGFX		equ	11		; tests in tests_gfx
-NPASS		equ	6		; passes in passtab
+NGFX		equ	15		; tests in tests_gfx
+NPASS		equ	7		; passes in passtab
 SIGBREAKF_CTRL_C equ	1<<12
 
 	section	code,code
@@ -309,6 +316,17 @@ setup:	movem.l	d2/a2/a6,-(sp)
 	moveq	#P96BMA_BYTESPERPIXEL,d0
 	jsr	_LVOp96GetBitMapAttr(a6)
 	move.l	d0,bpp
+	move.l	gfxbase,a6		; op_p2c's planar bitmap (none: the test does nothing)
+	move.l	#256,d0
+	move.l	#128,d1
+	move.l	depth,d2
+	cmp.l	#8,d2
+	bls.s	.pd
+	moveq	#8,d2
+.pd:	moveq	#BMF_CLEAR,d3
+	sub.l	a0,a0
+	jsr	_LVOAllocBitMap(a6)
+	move.l	d0,pbm
 	moveq	#0,d0
 	bra.s	.x
 .nolib:	lea	msg_nolib(pc),a0
@@ -348,7 +366,14 @@ cleanup:
 	beq.s	.nc
 	move.l	d0,a1
 	jsr	_LVOCloseLibrary(a6)
-.nc:	move.l	screen,d0
+.nc:	move.l	pbm,d0
+	beq.s	.npb
+	move.l	gfxbase,a6
+	jsr	_LVOWaitBlit(a6)
+	move.l	pbm,a0
+	jsr	_LVOFreeBitMap(a6)
+	move.l	sysbase,a6
+.npb:	move.l	screen,d0
 	beq.s	.nscr
 	move.l	intbase,a6
 	move.l	d0,a0
@@ -392,7 +417,10 @@ statsinit:
 	blo.s	.x
 	move.l	a1,tun
 	moveq	#NCNT2,d0
-	move.l	d0,ncopy
+	cmp.l	#NCNT3,BS_NCNT(a0)
+	blo.s	.n2
+	moveq	#NCNT3,d0
+.n2:	move.l	d0,ncopy
 	lea	tun0,a0
 	moveq	#NTUN-1,d0
 .c:	move.l	(a1)+,(a0)+
@@ -480,7 +508,11 @@ passes:	movem.l	d2-d3/a2-a3,-(sp)
 	beq.s	.v
 	tst.l	tun
 	beq	.next
-.v:	btst	#PFB_ENG,d0
+.v:	btst	#PFB_V3,d0
+	beq.s	.v3
+	cmp.l	#NCNT3,ncopy
+	blo	.next
+.v3:	btst	#PFB_ENG,d0
 	beq.s	.e
 	tst.b	only_soft
 	beq.s	.e
@@ -739,6 +771,11 @@ report:	movem.l	d2-d3/a2,-(sp)
 	lea	args+4*18,a1
 	lea	fmt_cnt3(pc),a0
 	bsr	printf
+	cmp.l	#NCNT3,ncopy
+	blo.s	.x
+	lea	args+4*22,a1
+	lea	fmt_cnt4(pc),a0
+	bsr	printf
 .x:	movem.l	(sp)+,d2-d3/a2
 	rts
 ; d0 = value x 100 -> (a1)+ whole, (a1)+ hundredths
@@ -791,6 +828,70 @@ op_blit:
 	sub.l	a2,a2
 	jsr	_LVOBltBitMap(a6)
 	movem.l	(sp)+,d2-d7/a2/a6
+	rts
+
+; Text: T_P x, y (the baseline), 80 characters in the screen's font
+op_text:
+	movem.l	d2/a6,-(sp)
+	move.l	gfxbase,a6
+	move.l	rp,a1
+	move.l	iter,d0
+	and.l	#255,d0
+	jsr	_LVOSetAPen(a6)
+	move.l	rp,a1
+	movem.w	T_P(a4),d0-d1
+	jsr	_LVOMove(a6)
+	move.l	rp,a1
+	lea	textstr(pc),a0
+	moveq	#80,d0
+	jsr	_LVOText(a6)
+	movem.l	(sp)+,d2/a6
+	rts
+
+; a line: T_P x0, y0, x1, y1 (Picasso96: DrawLine, not horizontal or vertical)
+op_line:
+	movem.l	d2/a6,-(sp)
+	move.l	gfxbase,a6
+	move.l	rp,a1
+	move.l	iter,d0
+	and.l	#255,d0
+	jsr	_LVOSetAPen(a6)
+	move.l	rp,a1
+	movem.w	T_P(a4),d0-d1
+	jsr	_LVOMove(a6)
+	move.l	rp,a1
+	movem.w	T_P+4(a4),d0-d1
+	jsr	_LVODraw(a6)
+	movem.l	(sp)+,d2/a6
+	rts
+
+; RectFill with a one-colour area pattern of 16 rows (Picasso96: BlitPattern)
+op_patfill:
+	move.l	rp,a0
+	move.l	#areapat,rp_AreaPtrn(a0)
+	move.b	#4,rp_AreaPtSz(a0)
+	bsr	op_fill
+	move.l	rp,a0
+	clr.l	rp_AreaPtrn(a0)
+	clr.b	rp_AreaPtSz(a0)
+	rts
+
+; BltBitMap from a planar bitmap of the screen's depth (Picasso96 on an 8-bit
+; screen: BlitPlanar2Chunky; else BlitPlanar2Direct, software): T_P2 the size
+op_p2c:
+	movem.l	d2-d7/a2/a6,-(sp)
+	move.l	pbm,d0
+	beq.s	.x
+	move.l	gfxbase,a6
+	move.l	d0,a0
+	move.l	bm,a1
+	movem.w	T_P(a4),d0-d3
+	movem.w	T_P2(a4),d4-d5
+	move.l	#$c0,d6
+	moveq	#-1,d7
+	sub.l	a2,a2
+	jsr	_LVOBltBitMap(a6)
+.x:	movem.l	(sp)+,d2-d7/a2/a6
 	rts
 
 ; the CPU over the whole screen, longwords, four a loop: T_P = 0 write, 1 read
@@ -1063,6 +1164,18 @@ tests_gfx:				; NGFX tests
 	dc.l	n_blit,op_blit
 	dc.w	0,0,321,201,256,256
 	dc.l	256*256
+	dc.l	n_text,op_text
+	dc.w	0,300,0,0,0,0
+	dc.l	80*8*8
+	dc.l	n_line,op_line
+	dc.w	10,20,410,220,0,0
+	dc.l	401
+	dc.l	n_patf,op_patfill
+	dc.w	1,1,256,256,0,0
+	dc.l	256*256
+	dc.l	n_p2c,op_p2c
+	dc.w	0,0,321,201,256,128
+	dc.l	256*128
 	dc.l	0
 tests_cpu:
 	dc.l	n_cwr,op_cpu
@@ -1084,6 +1197,7 @@ P_SIZE	equ	28
 PFB_ENG	equ	0			; an engine pass (not with SOFT alone)
 PFB_SOFT equ	1			; the software pass (not with ACCEL alone)
 PFB_V2	equ	2			; only with a 0.5 card (layout 2)
+PFB_V3	equ	3			; only with a 0.6 card (30 counters)
 passtab:				; NPASS passes
 	dc.l	msg_pass_eng,sh_eng,0,-1,-1,-1,1<<PFB_ENG
 	dc.l	msg_pass_soft,sh_soft,CTL_SOFT,-1,-1,-1,1<<PFB_SOFT
@@ -1091,6 +1205,7 @@ passtab:				; NPASS passes
 	dc.l	msg_pass_pusha,sh_pusha,0,-1,-1,0,1<<PFB_ENG|1<<PFB_V2
 	dc.l	msg_pass_pushl,sh_pushl,0,-1,-1,$7fffffff,1<<PFB_ENG|1<<PFB_V2
 	dc.l	msg_pass_nomin,sh_nomin,0,0,0,-1,1<<PFB_ENG|1<<PFB_V2
+	dc.l	msg_pass_no06,sh_no06,CTL_NO06,-1,-1,-1,1<<PFB_ENG|1<<PFB_V2|1<<PFB_V3
 	dc.l	0
 deftun:	dc.l	-1,-1,-1
 rawtab:					; NRAW: accesses, routine, name
@@ -1120,6 +1235,11 @@ n_b16:	dc.b	"BltBitMap 16x16",0
 n_b32:	dc.b	"BltBitMap 32x32",0
 n_b64:	dc.b	"BltBitMap 64x64",0
 n_blit:	dc.b	"BltBitMap 256x256",0
+n_text:	dc.b	"Text 80 chars",0
+n_line:	dc.b	"Draw 400 pixels",0
+n_patf:	dc.b	"RectFill 256x256 pattern",0
+n_p2c:	dc.b	"BltBitMap planar 256x128",0
+textstr: dc.b	"RtgBench: the quick brown fox jumps over the lazy dog 0123456789 ()[]{}<>+-*/=!?",0
 n_rwr:	dc.b	"blitter register write",0
 n_rrd:	dc.b	"blitter status read",0
 n_rpl:	dc.b	"CPUSHL dc, one line",0
@@ -1134,6 +1254,7 @@ sh_regs: dc.b	"0.4regs",0
 sh_pusha: dc.b	"CPUSHA",0
 sh_pushl: dc.b	"CPUSHL",0
 sh_nomin: dc.b	"nomin",0
+sh_no06: dc.b	"0.5hooks",0
 n_cwr:	dc.b	"CPU write 640x480",0
 n_crd:	dc.b	"CPU read 640x480",0
 s_yes:	dc.b	"yes",0
@@ -1147,6 +1268,8 @@ fmt_cnt1: dc.b	"   calls/engine: FillRect %ld/%ld InvertRect %ld/%ld BlitRect %l
 fmt_cnt2: dc.b	"   push: CPUSHA %ld, CPUSHL lines %ld; software because of: switch %ld"
 	dc.b	" mask %ld format %ld small %ld wide %ld vram %ld",10,0
 fmt_cnt3: dc.b	"   BlitPattern %ld/%ld; blitter register writes %ld, status reads skipped %ld",10,0
+fmt_cnt4: dc.b	"   Template %ld/%ld Planar2Chunky %ld/%ld DrawLine %ld/%ld; engine patterns %ld,"
+	dc.b	" lines in another convention %ld",10,0
 fmt_tun: dc.b	"card tunables: MINFILL %ld MINCOPY %ld (bytes), PUSHMAX %ld (lines)",10,0
 fmt_raw: dc.b	"%-26s %8ld ns  (%ld in %ld E ticks)",10,0
 fmt_name: dc.b	"%-26s",0
@@ -1166,6 +1289,7 @@ msg_pass_regs: dc.b "-- engine, 0.4's register path (every register written, the
 msg_pass_pusha: dc.b "-- engine, CPUSHA for every blit (PUSHMAX 0)",10,0
 msg_pass_pushl: dc.b "-- engine, CPUSHL for every blit (PUSHMAX unlimited)",10,0
 msg_pass_nomin: dc.b "-- engine, no size limit (MINFILL 0, MINCOPY 0)",10,0
+msg_pass_no06: dc.b "-- engine, 0.6's hooks off (BlitTemplate, BlitPattern, BlitPlanar2Chunky, DrawLine as 0.5)",10,0
 msg_raw: dc.b	"-- one access, timed over many under Forbid",10,0
 msg_sum: dc.b	"-- summary: us an op in each pass above",10,0
 msg_break: dc.b	"*** Break",10,0
@@ -1183,6 +1307,8 @@ msg_notrtg: dc.b "RtgBench: mode $%08lx is not an RTG mode",10,0
 	even
 
 	section	data,data
+areapat: dc.w	$ffff,$8001,$8001,$8001,$8181,$8241,$8421,$8811
+	dc.w	$8811,$8421,$8241,$8181,$8001,$8001,$8001,$ffff
 bidtags: dc.l	P96BIDTAG_NominalWidth,SCRW
 	dc.l	P96BIDTAG_NominalHeight,SCRH
 	dc.l	P96BIDTAG_Depth,8
@@ -1204,10 +1330,17 @@ fakestats:				; minimig.card 0.5 (FAKEV1: 0.4, layout 1)
 	dc.l	0,20
 	dcb.l	20,0
 	else
+	ifd	FAKEV2				; 0.5
 	dc.w	2,1
 	dc.l	0,NCNT2
 	dcb.l	NCNT2,0
 	dc.l	NTUN,768,256,192
+	else					; 0.6
+	dc.w	2,1
+	dc.l	0,NCNT3
+	dcb.l	NCNT3,0
+	dc.l	5,768,256,192,128,16
+	endc
 	endc
 vseq:	dc.l	0
 	endc
@@ -1240,9 +1373,10 @@ ticks:	ds.l	1
 ev0:	ds.l	2
 ev1:	ds.l	2
 ri:	ds.l	4
-cnt0:	ds.l	NCNT2
-cnt1:	ds.l	NCNT2
-ncopy:	ds.l	1			; counters read: NCNT, or NCNT2 with a 0.5 card
+cnt0:	ds.l	NCNT3
+cnt1:	ds.l	NCNT3
+ncopy:	ds.l	1			; counters read: NCNT, NCNT2 with a 0.5 card, NCNT3 0.6
+pbm:	ds.l	1			; op_p2c's planar bitmap
 tun:	ds.l	1			; 0.5 card: its tunables (MinFill, MinCopy, PushMax)
 tun0:	ds.l	NTUN			; their values before RtgBench
 resptr:	ds.l	1			; a gfx pass: where the next test's us/op goes
