@@ -136,7 +136,7 @@ Clock 113.44 MHz, row-hit read latency DLAT 4.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 720p32 (1280x720 32 bit, 1504x754) | 127 MB/s | 87 MB/s | 78.9 MB/s | 28.4 MB/s | 0 | 451 | PASS |
 | wide (1920 words a line at 1/clk, 2200x754) | 110 MB/s | 86 MB/s | 78.9 MB/s | 28.3 MB/s | 0 | 446 | PASS |
-| 720p16 | see run | | | | | | |
+| 720p16 | 251 MB/s | 87 MB/s | 78.9 MB/s | 29.0 MB/s | 0 | 944 | PASS |
 | noscan | 432 MB/s | 89 MB/s | 89.4 MB/s | 29.8 MB/s | - | - | PASS |
 
 Notes on the figures:
@@ -163,7 +163,16 @@ Other benches:
 
 - `sim/autoconfig`: the new RTG_DDR3 table passes 4/4, and the existing
   sweeps are unchanged.
-- `ddr3_island` quick and `sim/ddr3_cpu --ap040`: see the hand-back (VM).
+- `sim/ddr3_island` (`./run.sh 4000 -- QUICK`, VM, xsim): all PASS, 0
+  ERROR lines.
+- `sim/ddr3_cpu --ap040` (VM, xsim, pipelined core): PASS, "2 passed, 0
+  failed". The `FASTER=1 CPU_RATIO=2` variant stops at once with "fetch:
+  the table predecode of xxxx". It does the same on the base commit
+  d164236c, so it is a bench problem and not this change.
+
+`MUT=nol2` also shows why write combining matters: without the window
+(no combining) the scan-out under-runs (113,593 underruns), and CPU writes
+fall to 45 MB/s.
 
 ## Amiga side
 
@@ -184,3 +193,36 @@ Other benches:
   the `wc_merged` mux at 113 MHz.
 - The real 68040 store pattern into the window (the bench's CPU is a task).
 - Picasso96 with the new `$8321` ID, and the `.alloc` refusal path.
+
+## Resources (Vivado 2023.2 OOC synthesis, xc7a100t-2)
+
+The figures come from a module-level OOC synthesis (`synth_design -mode
+out_of_context`). The Altera RAM wrappers are black boxes there, so the
+block RAMs are the same on both sides of each comparison.
+
+| module | LUT (of which LUTRAM) | FF |
+| --- | --- | --- |
+| sdram_ctrl WCOMB=1 BLIT=1 (old image) | 1814 | 1160 |
+| sdram_ctrl WCOMB=1 BLIT=0 (RTG_DDR3) | 1608 | 1148 |
+| sdram_ctrl WCOMB=0 BLIT=0 (option) | 1279 | 775 |
+| ddr3_fastram RTG_WIN=0 | 1159 | 615 |
+| ddr3_fastram RTG_WIN=F | 1310 | 814 |
+| rtg_fetch_ddr3 (replaces rtg_fetch_sdram, 51 / 42) | 198 (94) | 59 |
+| rtg_blit_ddr3 (replaces rtg_blit_sdram, 18 / 0) | 177 (88) | 14 |
+
+Changes relative to the old image:
+
+- sdram_ctrl gives back 206 LUT and 12 FF (its blitter port). Its RTG
+  fetch slot is also gone, which only shows in the full image, because
+  `rtgce` is a port here.
+- The new DDR3 side costs:
+  - ddr3_fastram: +151 LUT, +199 FF;
+  - fetch: +147 LUT, +17 FF;
+  - blit: +159 LUT, +14 FF.
+- Net estimate: about +250 LUT (180 of them LUTRAM) and +220 FF.
+
+`WCOMB = 0` would save a further 329 LUT and 373 FF. The cost is the
+Zorro II and SDRAM-board CPU write rate. r11 measured the SDRAM path
+without scan-out at 75.6 MB/s with combining and 27.8 MB/s without.
+
+The full-image delta comes from the image build of the commit.
