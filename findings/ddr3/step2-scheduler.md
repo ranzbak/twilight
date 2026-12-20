@@ -86,11 +86,137 @@ OSERDES clock, not the data rate.
 So the 400 MB/s target is reached for the scan-out shape, not for random or
 mixed traffic.
 
-## Size
+## Size (OOC, `tools/vivado/ooc_ddr3`, xc7a100tfgg676-2, VM)
 
-The estimate before building was ~+700-900 LUT over step 1. The OOC numbers
-are below.
+The estimate before building was ~+700-900 LUT over step 1. Each row below
+is the whole OOC design (MMCM, island, `ddr3_fastram` + `cpu_cache_new`, LFSR
+stimulus). `run.tcl` takes `<outdir> 1 <newctrl> <rtgports>`.
+
+| design | LUT | FF | slices | clk_ddr WNS / WHS | clk_114 WNS |
+|---|---|---|---|---|---|
+| vendored core (NEWCTRL 0) = step 1 | 1728 | 1319 | 587 | +2.009 / 0.105 | 1.208 |
+| ddr3_sched, RTG ports tied off (today's image) | 2391 (+663) | 1801 (+482) | 795 (+208) | +0.234 / 0.091 | 0.849 |
+| ddr3_sched, RTG ports driven (once RTG moves) | 2458 (+730) | 1808 (+489) | 832 (+245) | +0.237 / 0.092 | 1.163 |
+
+- `ddr3_sched` alone: 1026-1088 LUT (128 of them LUTRAM: the write data
+  FIFO and `b_row`, which Vivado builds as a 3-read-port RAM32M). Its FF
+  count is 790-797. The vendored core + seq was 444 LUT / 372 FF.
+- The budget was +1500 LUT; this uses about half.
+- The worst clk_ddr path is the scheduler: `wr_mode_q` -> the row LUTRAM ->
+  the 14-bit row compare -> the command choice -> the bank-timer CE, 10
+  levels.
+- Two cuts are already in:
+  - `b_row` is written a clock after the ACT, from the DFI flops. This is
+    safe without a bypass: tRCD and tRAS block the only two uses of `b_row`
+    in that clock.
+  - The WAR check is a clock late: a write waits at least one clock.
+
+  Without them the slack was +0.015 ns.
+- If the full image misses clk_ddr, the next cut is registered per-entry
+  row-hit flags, about +30 FF.
 
 ## Results
 
-(filled in below)
+### Island bench (sim/ddr3_island, xsim + Micron 2 Gb model, refresh live)
+
+The bandwidth legs are `bw_tests` in the bench. They run in QUICK and full
+runs, or alone with `+BWONLY`. Every read is checked against the pattern its
+address was written with. MB/s = lines x 16 B over first request .. last
+response.
+
+| leg (4000 ps skew) | MB/s | % of 453.75 |
+|---|---|---|
+| sequential write, rtg port, 2048 lines | 438.2 | 96.6 |
+| sequential stream read, vid port, 2048 lines (scan-out shape) | **434.5** | 95.8 |
+| random line write in 16 MB, 1024 lines | 285.4 | 62.9 |
+| random line read in 16 MB, 1024 lines (another order) | 370.0 | 81.5 |
+| mix: stream read 2048 + random write 1024 + CPU port write/read, all at once | 321.9 | 70.9 |
+
+Notes on the legs:
+- The ordering leg checks, on one port: RAW (write then read at once), WAR
+  (read then write at once) and a byte-enable partial write. It passes.
+- Random writes are slower than random reads because WRITE->PRE is 12
+  clocks against 4 for reads. With random banks, a bank comes back before
+  that time more often than the 2-entry lookahead can hide.
+
+Latency (`ext_read`, CPU port, idle):
+
+| access | clocks | ns | step 1 |
+|---|---|---|---|
+| row hit | 18 | 158 | 18 |
+| row miss | 22 | | 30 |
+
+Under the mix load, a CPU read waits 151 clocks on average and 182 at most
+(1.6 us). The leg's limit check is 300.
+
+Starvation bug, found and fixed in the mix leg: the first version let a
+writer that keeps the write queue full hold write mode. Every read then
+waited ~7000 clocks, for the whole 1024-write run. Now:
+- a batch stops after 8 writes while reads wait;
+- a full write queue waits for 8 reads before the next batch;
+- `check "no CPU read waits longer than 300 clocks"` guards it.
+
+| leg | result |
+|---|---|
+| 4000 ps QUICK (all step-1 tests + BW legs) | 26 passed, 0 failed, 0 ERROR lines |
+| `SCHEDMUTANT=1` BWONLY (row-hit check ignores the row: "an open bank is a hit") | **3 failed** as it must (stream, random, mix data) |
+| `OLDCTRL=1` QUICK (vendored core, still selectable) | 20 passed, 0 failed |
+| `CALSTUCK` | 4 passed (calibration fails, init_done low) |
+| `MUTANT=1` QUICK (calibration one beat late) | 25 passed, **1 failed** as it must |
+| full 1000 ps (grid, 64 KB patterns, DM, BW) | 28 passed, 0 failed; window P 49..52 = grid's widest run (as step 1) |
+| full 4000 ps | 28 passed, 0 failed; window P 51..54 = grid (as step 1) |
+| full 8000 ps | 28 passed, 0 failed; window P 55..58 = grid (as step 1) |
+
+At every skew the BW numbers are within 1 % of the 4000 ps table. At
+8000 ps (calibrated rdlat 7) the idle row hit is 19 clocks; that run's
+row-miss probe read 38 clocks, probably a refresh in the way.
+
+`run.sh` now fails a run with any "ERROR" line in its log. That covers the
+Micron model's timing checks and the `DDR3_SCHED_ASSERT` checks in
+`ddr3_sched` (a column command to a closed bank, read data with nothing in
+flight, write data with an empty FIFO). No run of the final code has any.
+
+### Other benches
+
+| bench | result |
+|---|---|
+| sim/ddr3 (iverilog, mem_stub) | 10 passed, 0 failed |
+| sim/ddr3_cpu `--ap040` (pipelined core, RUNTAG s2b, final code) | 2 passed, 0 failed |
+
+On the ddr3_cpu leg, CPU release -> phase 8 takes 1025.2 us. Step 1 took
+1020.1 us, so this is +0.5 %. The program is cache-bound with one line in
+flight. The extra clock a write waits for the WAR check, and the W->R
+turnaround after a write drains, eat what posting the writes gained.
+`XDEFS="-d OLDCTRL"` selects the vendored core in that bench.
+
+## Not tested
+
+- The board.
+- The full image's fit and timing. The main session is building it.
+- The RTG ports with the real RTG clients: the bench drives them directly,
+  and there is no `rtg_fetch_ddr3` yet.
+- The p0/p1/p2 priority under real scan-out deadlines.
+- Temperature drift.
+- tRFC 33 is conservative for a 2 Gb part (19 is enough, +1.5 %); it is
+  kept until the board is proven.
+- DLL-off read-to-write spacing: READ->WRITE is 8 clocks, 2 more than
+  JEDEC, for DLL-off tDQSCK up to 10 ns. Only the model has seen this.
+
+## Board test
+
+The steps are the same as step 1's ("Board test" in
+[step1-clk114.md](step1-clk114.md)). The BIST and calibration go through
+the new controller's port 0 unchanged, and the VIO bundle and
+`ddr3_bist.tcl` output are unchanged.
+
+1. BIST image: `tools/vivado/viv -mode batch -source tools/vivado/build_bist.tcl -tclargs <dir>`.
+   Then `ddr3_bist.tcl <bit> "0 1 2 3 4 5 6" 28 program`. Expect:
+   - the calibration `done 1 fail 0` with a window of several samples;
+   - all 7 patterns clean over 256 MB.
+
+   Repeat cold and after 30 min warm.
+2. The normal image (NEWCTRL = 1 is the default), with fast RAM on DDR3
+   (board 3), booting a COPY of the HDF: memory test and xSysInfo.
+3. Fallback without other changes: `ddr3_top #(.NEWCTRL(0))` in
+   `minimig_openaars_top.v` (the vendored core). The BIST/VIO is unchanged
+   either way.
