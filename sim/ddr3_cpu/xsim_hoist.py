@@ -14,7 +14,9 @@ in the run directory's copy only (run.sh, FASTER=1).  `wire x = expr;`
 becomes a declaration up there and an `assign` where it was.  Every name in
 NAMES must be found, so a moved line in a new core version fails loudly.
 
-It first refuses a continuous assignment (`assign`, `wire x = expr`) that
+It first refuses an always_comb that reads a variable before writing it
+(it drops out of the sensitivity: rrd, findings/rtg-review/storebuf-bug.md)
+and a continuous assignment (`assign`, `wire x = expr`) that
 calls a module function reading module signals: xsim does not evaluate it
 again when only those signals change (the LRM's operands are the call's
 arguments), so it keeps a stale value -- AG's operand read D0 as 0 in the
@@ -63,10 +65,66 @@ def fn_globals(d):
     return out
 
 
+KW = set('begin end if else for case casez unique priority endcase default int logic bit integer '
+         'return automatic signed unsigned foreach while do break continue'.split())
+
+
+def comb_rbw(d):
+    """always_comb blocks that read a variable before they write it.  A
+    variable written within the block leaves its implicit sensitivity (IEEE
+    1800 9.2.2.2.1), so a read of a value driven elsewhere goes stale: the
+    back end's rrd block read frd[5] (the register file's port) and zeroed it
+    in a dead `if (!DUAL)`, and xsim kept rrd[5] stale (storebuf-bug.md).
+    Verilator calls it ALWCOMBORDER."""
+    out = []
+    for p in sorted(glob.glob(d + '/*.sv')):
+        s = re.sub(r'//[^\n]*', '', re.sub(r'/\*.*?\*/', '', open(p).read(), flags=re.S))
+        for m in re.finditer(r'\balways_comb\b', s):
+            i = m.end()
+            t = re.match(r'\s*begin\b', s[i:])
+            if t:   # the block up to its matching end
+                depth, j = 0, i
+                for w in re.finditer(r'\b(begin|end)\b', s[i:]):
+                    depth += 1 if w.group(1) == 'begin' else -1
+                    if depth == 0:
+                        j = i + w.end()
+                        break
+                body = s[i:j]
+            else:   # one statement (a for header's ';' are inside parentheses)
+                depth, j = 0, i
+                while j < len(s):
+                    c = s[j]
+                    depth += (c == '(') - (c == ')')
+                    j += 1
+                    if c == ';' and depth == 0:
+                        break
+                body = s[i:j]
+            local = set()   # the block's own declarations: logic [3:0] a, b = 0, c [4];
+            for dm in re.finditer(r'\b(?:logic|bit|int|integer|\w+_t)\b(?:\s+(?:un)?signed\b)?(?:\s*\[[^\]]*\])*\s+([^;]+);', body):
+                local |= {re.match(r'\s*(\w*)', v).group(1) for v in dm.group(1).split(',')}
+            first, wrote = {}, set()
+            for w in re.finditer(r'(?<![.\w\'$`])([A-Za-z_]\w*)', body):
+                n = w.group(1)
+                if n in KW or n in local:
+                    continue
+                wr = re.match(r'(?:\s*\[[^\]]*\]|\s*\.\w+)*\s*=(?!=)', body[w.end():]) is not None
+                first.setdefault(n, 'w' if wr else 'r')
+                if wr:
+                    wrote.add(n)
+            for n in sorted(wrote):
+                if first[n] == 'r':
+                    line = s[:m.start()].count('\n') + 1
+                    out.append(f"{p.split('/')[-1]}:{line}: always_comb reads {n} before writing it")
+    return out
+
+
 d = sys.argv[1]
 bad = fn_globals(d)
 if bad:
     sys.exit('xsim_hoist: continuous assignments xsim keeps stale (make them always_comb):\n  ' + '\n  '.join(bad))
+bad = comb_rbw(d)
+if bad:
+    sys.exit('xsim_hoist: always_comb blocks xsim keeps stale (write before read, or split them):\n  ' + '\n  '.join(bad))
 for f, names in NAMES.items():
     p = f'{d}/{f}'
     lines = open(p).read().split('\n')

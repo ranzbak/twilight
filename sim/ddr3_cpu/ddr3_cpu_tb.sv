@@ -2443,6 +2443,39 @@ end
 `endif
 
 //-----------------------------------------------------------------
+// AGTRACE (faster core, +AGTRACE): one line per core clock in phase FTPH
+// (default 5), AGMAX lines (default 400), then $finish: the back end's AG
+// base operand, the EX writes, and the DMU's store buffer.
+// findings/rtg-review/storebuf-bug.md
+//-----------------------------------------------------------------
+`ifdef AP040_FASTER
+`ifndef GLNET
+integer ag_n = 0, ag_max = 400;
+reg     ag_on = 1'b0;
+initial begin
+  ag_on = $test$plusargs("AGTRACE");
+  if (!$value$plusargs("AGMAX=%d", ag_max)) ag_max = 400;
+end
+always @(posedge `FBR.clk) if (ag_on && phase_seen == ft_ph && tg68_rst) begin
+  $display("AG %0d ag=%b pc=%08x b=%0d agb=%08x st=%b%b cap=%b er=%b yw=%h upd=%08x | ain=%b pc=%08x b=%0d tk=%b | exw=%b r%0d=%08x exw1=%b r%0d=%08x | wb=%b pc=%08x | sb n=%0d push=%b req=%b e=%0d",
+           ag_n, `FBE.ag_v, `FBE.ag_u.pc, `FBE.ag_u.base, `FBE.agb_q, `FBE.stale_b, `FBE.stale_b1, `FBE.cap_b, `FBE.erb,
+           `FBE.yw_b, `FBE.ag_updv,
+           `FBE.ain_v, `FBE.ain_u.pc, `FBE.ain_u.base, `FBE.ag_take,
+           `FBE.exw_ag, `FBE.exw_reg, `FBE.exw_val, `FBE.exw1_v, `FBE.exw1_reg, `FBE.exw1_val,
+           `FBE.adv_wb, `FBE.wb_u.pc,
+           `FBR.core.dmu.sb_n, `FBR.core.dmu.sb_push, `FBR.core.dmu.sb_req, `FBR.core.dmu.e_st);
+  $display("A2 %0d ains v=%b agop=%b a=%0d d=%0d | rra5=%0d fv8=%b frd5=%08x brd5=%08x rrd5=%08x flvt8=%0d | ag_a1q=%08x ags v=%b a=%0d d=%0d | stall=%b flush=%b stop=%b skv=%b inv=%b fwe=%b fwa1=%0d fwd1=%08x",
+           ag_n, `FBE.ain_s.v, `FBE.ain_s.agop, `FBE.ain_s.a_reg, `FBE.ain_s.d_reg,
+           `FBE.rra[5], `FBE.fv[8], `FBE.frd[5], `FBE.brd[5], `FBE.rrd[5], `FBE.rff.lvt[8],
+           `FBE.ag_a1q, `FBE.ag_s.v, `FBE.ag_s.a_reg, `FBE.ag_s.d_reg,
+           `FBE.stall_ag, `FBE.flush, `FBE.stopped, `FBE.sk_v, `FBE.in_v, `FBE.fwe, `FBE.fwa[1], `FBE.fwd[1]);
+  ag_n = ag_n + 1;
+  if (ag_n >= ag_max) $finish;
+end
+`endif
+`endif
+
+//-----------------------------------------------------------------
 // RTGTRACE (+RTGTRACE, findings/rtg-review/cpu-path.md): the CPU path one
 // clk line at a time, RTTRMAX lines from RTTRSKIP clk into each phase in
 // 2..7: the bridge (ts/ta at clk_cpu), the master request, the router's
