@@ -24,8 +24,9 @@
 // Open page; a row is closed only on a conflict or for refresh.  Reads have
 // priority; writes are batched: write mode when the write queue holds WQ_HI,
 // when there is no read, or on a RAW hit; back to waiting reads at <= WQ_LO
-// or after WB_MAX writes (not while the RAW hit is still queued); a full
-// write queue then waits for WB_MAX reads before the next batch.
+// or after WB_MAX writes or once a read has waited RD_AGE clocks (not while
+// the RAW hit is still queued); a full write queue then waits for WB_MAX
+// reads before the next batch.
 // Refresh is postponed (up to REF_URG intervals) while either queue is busy.
 //-----------------------------------------------------------------
 `timescale 1ns / 1ps
@@ -38,8 +39,10 @@ module ddr3_sched
     ,parameter REF_URG   = 4     // postponed refreshes before refresh preempts traffic (DDR3 max 8)
     ,parameter WQ_HI     = 6
     ,parameter WQ_LO     = 2
-    ,parameter WB_MAX    = 8     // writes per batch while reads wait (a writer refilling
-                                 // the queue would otherwise starve every read)
+    ,parameter WB_MAX    = 16    // writes per batch while reads wait (a writer refilling
+                                 // the queue would otherwise starve every read); was 8
+    ,parameter RD_AGE    = 32    // a batch also ends when a read has waited this long in it
+                                 // (0: off, as before; findings/rtg-review/sched-tuning.md)
 )
 (
      input           clk_i
@@ -203,8 +206,9 @@ reg [ 9:0] ref_t_q;
 reg [ 3:0] ref_pend_q;
 reg        ref_go_q;
 reg        wr_mode_q;
-reg [3:0]  wb_q;           // writes issued in this batch
-reg [3:0]  rb_q;           // reads issued since the last batch
+reg [4:0]  wb_q;           // writes issued in this batch
+reg [4:0]  rb_q;           // reads issued since the last batch
+reg [5:0]  rage_q;         // write mode: clocks a read has waited (saturating)
 
 //-----------------------------------------------------------------
 // The three candidate entries of the active queue
@@ -320,6 +324,18 @@ end
 wire pop_rd = is_col && !wr_mode_q;
 wire pop_wr = is_col &&  wr_mode_q;
 
+// mode: batch writes
+// - read mode: a full write queue waits for WB_MAX reads first, or a writer that
+//   keeps it full would leave the reads one clock between batches
+// - write mode: RD_AGE bounds a waiting read's delay, so WB_MAX can be long.  The
+//   scan-out's fetch has only 8 lines in flight, at 720p 32 bit exactly its rate:
+//   a late read is a gap in its FIFO until the line blank
+wire wr_mode_d = !wr_mode_q
+    ? wq_n != 4'd0 && ((wq_n >= WQ_HI && rb_q >= WB_MAX) || rq_n == 3'd0 || raw)
+    : !(wq_n == 4'd0 ||
+        (rq_n != 3'd0 && !raw && (wq_n <= WQ_LO || wb_q >= WB_MAX || (RD_AGE != 0 && rage_q >= RD_AGE))) ||
+        (pop_wr && wq_n == 4'd1));
+
 //-----------------------------------------------------------------
 // State update
 //-----------------------------------------------------------------
@@ -332,7 +348,7 @@ begin
     rq_n <= 3'd0; wq_n <= 4'd0; wd_n <= 4'd0; wd_wp <= 3'd0;
     b_open <= 8'd0; rrd_q <= 2'd0; ccnt_q <= 4'hF; clast_wr_q <= 1'b0;
     rfc_q <= 6'd0; ref_t_q <= TREFI - 1; ref_pend_q <= 4'd1; ref_go_q <= 1'b0;
-    wr_mode_q <= 1'b0; wb_q <= 4'd0; rb_q <= 4'd0; wack0_q <= 1'b0; wack2_q <= 1'b0;
+    wr_mode_q <= 1'b0; wb_q <= 5'd0; rb_q <= 5'd0; rage_q <= 6'd0; wack0_q <= 1'b0; wack2_q <= 1'b0;
     for (i = 0; i < 8; i = i + 1) begin b_t[i] <= 3'd0; b_p[i] <= 4'd0; end
 end
 else
@@ -364,21 +380,19 @@ begin
     wack2_q <= (g2 && !rd2) || (wack2_q && rd_ret2);
 
     // mode: batch writes
+    wr_mode_q <= wr_mode_d;
     if (!wr_mode_q)
     begin
-        // a full write queue waits for WB_MAX reads first, or a writer that
-        // keeps it full would leave the reads one clock between batches
-        wr_mode_q <= wq_n != 4'd0 && ((wq_n >= WQ_HI && rb_q >= WB_MAX) || rq_n == 3'd0 || raw);
-        wb_q      <= 4'd0;
-        if (pop_rd && rb_q != 4'hF) rb_q <= rb_q + 4'd1;
+        wb_q      <= 5'd0;
+        if (pop_rd && rb_q != 5'h1F) rb_q <= rb_q + 5'd1;
     end
     else
     begin
-        wr_mode_q <= !(wq_n == 4'd0 || (rq_n != 3'd0 && !raw && (wq_n <= WQ_LO || wb_q >= WB_MAX)) ||
-                       (pop_wr && wq_n == 4'd1));
-        wb_q      <= wb_q + pop_wr;
-        rb_q      <= 4'd0;
+        if (pop_wr && wb_q != 5'h1F) wb_q <= wb_q + 5'd1;
+        rb_q      <= 5'd0;
     end
+    if (!wr_mode_q || rq_n == 3'd0) rage_q <= 6'd0;
+    else if (rage_q != 6'h3F)       rage_q <= rage_q + 6'd1;
 
     // bank timers
     for (i = 0; i < 8; i = i + 1)

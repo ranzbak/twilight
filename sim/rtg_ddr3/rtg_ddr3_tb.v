@@ -91,6 +91,11 @@ ddr3_sched sch (
   .dfi_rddata_valid_i(dfi_rd_valid), .dfi_rddata_dnv_i(2'b00)
 );
 assign fr_accept = p0_accept && !p0_hold;
+// scheduler parameter sweeps (run.sh XDEFS="-DSCHED_WB_MAX=16 ...")
+`ifdef SCHED_WQ_HI  defparam sch.WQ_HI  = `SCHED_WQ_HI;  `endif
+`ifdef SCHED_WQ_LO  defparam sch.WQ_LO  = `SCHED_WQ_LO;  `endif
+`ifdef SCHED_WB_MAX defparam sch.WB_MAX = `SCHED_WB_MAX; `endif
+`ifdef SCHED_RD_AGE defparam sch.RD_AGE = `SCHED_RD_AGE; `endif
 
 // ---------------------------------------------------------------- DFI memory model
 // line index = DDR3 address bits 23:4 = {row[9:0], bank, column[9:3]}
@@ -405,6 +410,18 @@ task blit_check(input integer op, input [23:0] dst, input [23:0] src, input inte
     n_blits = n_blits + 1;
   end
 endtask
+// scheduler statistics over a blit (printed for the two SUMMARY blits)
+reg     st_on = 1'b0, st_pm = 1'b0;
+integer st_clk, st_rd1, st_rd2, st_rd0, st_wr, st_w2r, st_low, st_lvl;
+always @(posedge clk) st_pm <= sch.wr_mode_q;
+always @(posedge clk) if (st_on) begin
+  st_clk = st_clk + 1;
+  if (sch.is_col && sch.wr_mode_q) st_wr = st_wr + 1;
+  if (sch.is_col && !sch.wr_mode_q) case (sch.rq_id[0]) 0: st_rd0 = st_rd0 + 1; 1: st_rd1 = st_rd1 + 1; default: st_rd2 = st_rd2 + 1; endcase
+  if (st_pm && !sch.wr_mode_q) st_w2r = st_w2r + 1;
+  if (vid_low) st_low = st_low + 1;
+  if (f_level < st_lvl && !noscan) st_lvl = f_level;
+end
 task blit(input integer op, input [23:0] dst, input [23:0] src, input integer w, input integer h,
           input integer dstr, input integer sstr, input [31:0] pt, output real mbs);
   integer t0;
@@ -413,9 +430,15 @@ task blit(input integer op, input [23:0] dst, input [23:0] src, input integer w,
     blit_setup(op, dst, src, w, h, dstr, sstr, pt);
     up = op != 0 && dst > src;
     t0 = $time / T;
+    st_clk = 0; st_rd0 = 0; st_rd1 = 0; st_rd2 = 0; st_wr = 0; st_w2r = 0; st_low = 0; st_lvl = 2047; st_on = 1'b1;
     bl_reg(4'hA, op | (up ? 2 : 0));
     while (bl_busy !== 1'b0) @(posedge clk);
+    st_on = 1'b0;
     mbs = (1.0 * w * h) / (($time / T - t0) * T * 1.0e-6);
+    if (w * h >= 100000)
+      $display("RTG_DDR3 STATS %0s: %0d clk, bus %0.1f %% (rd p0 %0d p1 %0d p2 %0d, wr %0d), %0d wr->rd turns, low %0.1f %%, FIFO lowest %0d",
+               op == 0 ? "fill" : "copy", st_clk, 400.0 * (st_rd0 + st_rd1 + st_rd2 + st_wr) / st_clk,
+               st_rd0, st_rd1, st_rd2, st_wr, st_w2r, 100.0 * st_low / st_clk, st_lvl);
     drain;
     blit_check(op, dst, src, w, h, dstr, sstr, mbs);
   end

@@ -14,6 +14,8 @@
 #   OLD=1 ./run.sh           the old engine (rtg_blit + rtg_blit_ddr3) instead of rtg_blit2
 #   JOBS=2 ./run.sh          two vvp at a time (machine cap: 2 sims)
 #   SIMWRAP="flock <lock>"   prefix for each vvp
+#   XDEFS="-DSCHED_WB_MAX=16" RUNTAG=wb16 ./run.sh   scheduler parameters (SCHED_<param>, see the
+#                            defparams in the bench); give such a run its own RUNTAG
 #
 # Legs (plusargs, see the bench):
 #   720p32  1280x720 32 bit at 56.72 MHz, 1504x754 (227 MB/s in the line)
@@ -47,7 +49,8 @@ case "$MUT" in
   *) echo "unknown MUT=$MUT"; exit 1 ;;
 esac
 if [ -n "$OLD" ]; then BL="$R/rtg/rtg_blit.v $BD"; DEFS="$DEFS -DOLDBLIT"; else BL=$B2; fi
-T=build/tb${OLD:+_old}${MUT:+_$MUT}
+T=build/tb${OLD:+_old}${MUT:+_$MUT}${RUNTAG:+_$RUNTAG}
+DEFS="$DEFS $XDEFS"
 iverilog -g2012 -DSOC_SIM -DXILINX_SIMULATOR -DDDR3_SCHED_ASSERT $DEFS -o $T -s rtg_ddr3_tb rtg_ddr3_tb.v \
   $R/ddr3/ddr3_sched.v $FA $R/sdram/cpu_cache_new.v $R/sdram/dpram_inf_256x32.v \
   $R/sdram/dpram_inf_be_1024x32.v $R/sdram/dpram_inf_generic.v \
