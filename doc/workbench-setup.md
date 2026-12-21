@@ -113,7 +113,9 @@ install steps above): it holds the modes that work best with the current
 code. Since 2026-12-21 it also has 320x240 and 320x256 in 256 colours,
 HiColor and TrueAlpha for games and demos that ask for a small screen
 (shown 3x / 2.8x, like an AGA lowres screen; not yet tried on the board;
-values and reasons in findings/rtg-review/lores-modes.md). The tables
+values and reasons in findings/rtg-review/lores-modes.md), and 640x400,
+512x384, 400x300 and 640x360 in the same three depths (scaled to fill the
+720 lines with square pixels; not yet tried on the board either). The tables
 below are older notes. These worked on Paul's display
 (enter them in Picasso96Mode):
 

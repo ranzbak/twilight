@@ -171,3 +171,77 @@ touches them. Every other old leg (m0..m21, sw, off, pal, nomux) passes.
 
 The RTL is unchanged (no LUTs, no build), so scaler_run.sh and run.sh
 were not re-run.
+
+## 7. Mid-size modes: 640x400, 512x384, 400x300, 640x360
+
+Added the same day, each in 256 colours, HiColor and TrueAlpha (12 modes,
+display IDs 0x500e1000 .. 0x50111000). Again settings only: no driver
+change, no RTL change.
+
+**Rules used:**
+- **Clock 28.36 MHz** (4 clk_114 a pixel) in all three depths: `$8007`
+  CLUT (clock=0x80 divide=0x7), `$0003` HiColor and A8R8G8B8 (divide=0x3).
+  It is the one clock on the driver's list that the board has already run
+  in all three formats (640x480, 720x480, 800x600, 832x480). So one raster
+  serves each resolution.
+- **Zero drift.** The scaler fills the 720 lines with square pixels, d = H
+  / 720. N lines a frame make q = T_HD / T = N / 750 input lines per HD
+  line. So the zero-drift frame has N = 750 H / 720 lines, about H x 1.04.
+- **HorTotal a multiple of 8**, so the DUAL fallback (HTOTAL = HorTotal / 8
+  colour clocks) runs the same frame as the CRTC, also within +-1 HD line.
+  That costs one HD line on 640x400 and 640x360: their best CRTC-only
+  frames (HorTotal 1359 / 1511) would be 750 lines, but under DUAL they would
+  be 3.8 / 3.5 lines off. 751-line HD frames are already normal (800x600,
+  720x480, 832x480 and 960x540 make them too).
+- **Blank and sync:** hsync 16 / 64 pixels as the tuned modes. The vertical
+  blank is only 12..17 lines, so vsync starts 3 lines after the active
+  area, 5 lines long. VerTotal - Height is 18 at most (<= 127).
+
+| resolution | HorTotal x VerTotal (lines) | T clk_114 | line / frame | HD picture | HD frame | drift 720 (q - d) | DUAL |
+|---|---|---|---|---|---|---|---|
+| 640x400 | 1360 x 418 (417) | 5440 | 20.85 kHz / 50.01 Hz | 1152x720 (1.8x), x 64..1215 | +0.65 line (751) | -0.01 (band 26) | 170 cc x 417 = same |
+| 512x384 | 1417 x 401 (400) | 5668 | 20.01 kHz / 50.03 Hz | 960x720 (1.875x), x 160..1119 | +0.23 (750) | -0.10 (band 58) | 177 cc x 400, -0.30 line |
+| 400x300 | 1816 x 313 (312) | 7264 | 15.62 kHz / 50.05 Hz | 960x720 (2.4x), x 160..1119 | -0.05 (750) | -0.45 (band 58) | 227 cc x 312 = same |
+| 640x360 | 1512 x 376 (375) | 6048 | 18.76 kHz / 50.02 Hz | 1280x720 (2x), x 0..1279 | +0.49 (751) | -0.22 (band 26) | 189 cc x 375 = same |
+
+(400x300 has the PAL chipset's line exactly, 7264 clk_114 = 64 us.)
+
+**Simulation.** crtc_run.sh's pN rule is now "W < 640 or H < 480". That
+adds the four new resolutions (p28..p39) and no old mode: all the old modes
+640 wide are 640x480. The ring bound of the pN legs is now the mode's D - 1
+(31 for the 640-wide ones), not a fixed 63. Results (Verilator, on the
+Hetzner VM):
+- m28..m39: HD frames as in the table every frame, 0 vsync faults, writer
+  W x H right every frame, every pixel written once (0 bad), ring lag 2..3.
+- p28..p39: **0 codes** off nat_model.py (bit exact); nat_check PASS; lit
+  areas as in the table, rows 0..719.
+- 640x360 first failed nat_check (a)/(c) on source column 0: HD column 0
+  is black in every mode (signal_generator.sv; nat_model.py compare and
+  rtg_check.py already allow for it), and only a picture exactly 1280 wide
+  reaches it. nat_check.py now leaves a run starting at HD x 1 out of (a)
+  and (c). Both lo mutants still fail nat_check (and compare).
+- The full crtc_run.sh (all 64 legs) after that: 279 checks pass, and the
+  only failures are the five baseline ones (m6, m7, m14, m19, m20, as in
+  section 6). p22..p27, sw, off, pal pass; nomux, lo312 and lo31 fail as
+  they must.
+- sim/rtg_crtc/run.sh (the CRTC beside Agnus, DUAL mutant) was still
+  running when this was committed: its result is in section 8.
+
+**Settings file:** md5 e71ba8b46486a54cdecb8ebe738606a1, 2646 bytes. The
+check that only the modes were added:
+- the previous file (28874d1d..., 1966 bytes) is rebuilt byte-identical
+  from its text;
+- the new file has its 45 chunks byte-identical as a prefix, plus 4 x
+  (RSHD, 3 MIHD);
+- the FORM size is 2638 = 2646 - 8.
+
+**Install:** as section 5 (copy the file to `DEVS:Picasso96Settings`,
+reboot). The new resolutions appear as Minimig:640x400, Minimig:512x384,
+Minimig:400x300 and Minimig:640x360. By hand in Picasso96Mode: Clock
+28.36 MHz, no flags; horizontal FrameSize = HorTotal from the table,
+BorderSize 0, Position 16, SyncSize 64; vertical FrameSize = VerTotal,
+BorderSize 0, Position 3, SyncSize 5.
+
+**Only the board can prove:** that P96 offers and opens them, and that
+the 751-line HD frames of 640x400 / 640x360 suit Paul's TV like those of
+800x600 do. The DUAL fallback was simulated by sim/rtg_crtc only.

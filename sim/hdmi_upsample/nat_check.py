@@ -23,6 +23,9 @@ s = the intended HD px per source px (MODE's dx, dy).
       px (superhires: it aliases, Paul's Q3 answer is "use Area")
   (d) the picture's centre (X0 + width s / 2) at MODE's centre, HD x 640,
       y 360 within 0.5 px
+A column run that starts at HD x 1 is left out of (a) and (c): HD column 0
+is black in every mode (signal_generator, as nat_model.py compare has it),
+so a picture 1280 wide loses half its first column there.
 Per axis and resolution prints the extremes; exit 1 on any failure.
 
 Tolerances: one Area run has up to two partly lit pixels, each within half
@@ -73,7 +76,7 @@ def measure(L):
     out = []
     for a, b in runs(L > 0):
         e = L[a:b].sum()
-        out.append((e, (np.arange(a, b) + 0.5) @ L[a:b] / e))
+        out.append((e, (np.arange(a, b) + 0.5) @ L[a:b] / e, a))
     return out
 
 
@@ -114,8 +117,9 @@ def check(mname, kern, fn):
             if len(ms) != len(xs):
                 fails.append('b: res %d band %d: %d columns, want %d' % (r, p, len(ms), len(xs)))
                 continue
+            keep = [i for i, (_, _, a) in enumerate(ms) if a != 1]   # HD column 0 (docstring)
             per.setdefault(r, ([], []))
-            per[r][0].extend(xs); per[r][1].extend(ms)
+            per[r][0].extend(xs[i] for i in keep); per[r][1].extend(ms[i] for i in keep)
         for r, (js, ms) in sorted(per.items()):
             name = {1: 'x', 2: 'x hires', 4: 'x shres'}[r] if m['chip'] else 'x'
             judge(name, js, ms, float(m['px'] / r / m['dx']), m['npx'] * r, m['centre'][0], kern, fails)

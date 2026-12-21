@@ -17,8 +17,8 @@
 #            A mode whose frame is not 750 +- 1 HD lines (the 15 untuned
 #            ones, sim/rtg_crtc/frames.py --table) reports its failures
 #            as xfail: wrong on HDMI before R9 too, until it is retuned.
-#   pN       the modes narrower than 640 (the lores 320x240 / 320x256,
-#            findings/rtg-review/lores-modes.md): mode N's raster with
+#   pN       the modes narrower than 640 or lower than 480 (the lores and
+#            small modes, findings/rtg-review/lores-modes.md): mode N's raster with
 #            the native scaler's cols pattern as the picture (nat_model.py
 #            pattern rtgWxH): HD frame 10 = nat_model.py's (square pixels
 #            filling the height, centred) within +-1 code, nat_check.py
@@ -54,7 +54,8 @@ while IFS='|' read -r n w h a i; do
 	ARGS[m$n]="+crtc $a +crtcon=1 +first=10 +frames=2"
 	INFO[m$n]="$w $h $i"
 	[ "$w" = 1280 ] && ARGS[m$n]="${ARGS[m$n]} +out=$B/m$n"
-	[ "$w" -lt 640 ] && { ARGS[p$n]="+crtc $a +crtcon=1 +first=10 +frames=1 +rtgimg=build/nat_rtg${w}x$h.hex +out=$B/p$n"; INFO[p$n]="$w $h"; }
+	read d _ <<< "$i"
+	[ "$w" -lt 640 -o "$h" -lt 480 ] && { ARGS[p$n]="+crtc $a +crtcon=1 +first=10 +frames=1 +rtgimg=build/nat_rtg${w}x$h.hex +out=$B/p$n"; INFO[p$n]="$w $h $d"; }
 done < <(python3 - ../../amiga_sw/rtg/Picasso96Settings.txt <<'PY'
 import re, sys
 n = 0
@@ -79,7 +80,7 @@ for l in open(sys.argv[1]):
 PY
 )
 MODES=$(for k in "${!INFO[@]}"; do echo $k; done | sort -V | tr '\n' ' ')
-for k in $MODES; do [[ $k == p* ]] && python3 nat_model.py pattern rtg${INFO[$k]/ /x} build/nat_rtg${INFO[$k]/ /x}.hex; done
+for k in $MODES; do [[ $k == p* ]] && { read w h _ <<< "${INFO[$k]}"; python3 nat_model.py pattern rtg${w}x$h build/nat_rtg${w}x$h.hex; }; done
 [ -f build/nat_rtg320x240.hex ] || python3 nat_model.py pattern rtg320x240 build/nat_rtg320x240.hex
 LO="+crtc +p96w=320 +p96h=240 +p96hss=16 +p96hsz=64 +p96vss=12 +p96vsz=5 +p96cw=6 +crtcon=1 +first=10 +frames=1 +rtgimg=build/nat_rtg320x240.hex"
 ARGS[lo312]="$LO +p96ht=1038 +p96vt=313 +out=$B/lo312"
@@ -126,11 +127,11 @@ for l in "${legs[@]}"; do
 		fi
 		;;
 	p[0-9]*)
-		read w h <<< "${INFO[$l]}"
+		read w h d <<< "${INFO[$l]}"
 		m=$(python3 nat_model.py compare rtg${w}x$h sharp cols $B/${l}_10.hex) && pass "$l ${w}x$h: $m" || bad "$l ${w}x$h: $m"
 		m=$(python3 nat_check.py rtg${w}x$h sharp $B/${l}_10.hex) && pass "$l: nat_check $(echo "$m" | tail -1 | sed 's/^ *//')" \
 			|| bad "$l: nat_check $m"
-		m=$(python3 scl_check.py ring $log 8 2 63) && pass "$l: ring $m" || bad "$l: ring $m"
+		m=$(python3 scl_check.py ring $log 8 2 $((d - 1))) && pass "$l: ring $m" || bad "$l: ring $m"
 		m=$(grep '^vsync check' $log); [[ $m =~ \ 0\ faults$ ]] && pass "$l: $m" || bad "$l: $m"
 		python3 -c "import nat_check as C, sys; from PIL import Image; Image.fromarray(C.load(sys.argv[1])).save(sys.argv[2])" \
 			$B/${l}_10.hex $B/$l.png
