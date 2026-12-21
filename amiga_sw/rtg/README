@@ -155,4 +155,9 @@ every-register path, the push decisions):
 also runs test/test_hooks.sh: 0.6's engine hooks (BlitTemplate, BlitPattern,
 BlitPlanar2Chunky, DrawLine) under vamos; their register writes replayed on a
 Python model of rtg_blit2 and the pixels compared with Picasso96's semantics
-(findings/rtg-review/hw-hooks.md).
+(findings/rtg-review/hw-hooks.md).  Both also check 0.8's cache push: by default an
+engine blit only records its destination, WaitBlitter and every software
+fallback push the batch (one Supervisor() call) before they read the status
+or call Picasso96's routine; BltCtl bits 8 (CTL_PUSHFIRST, 0.7's push
+before the start) and 9 (CTL_PUSHAFTER, right after the start) for an A/B
+(findings/rtg-review/card-08.md).

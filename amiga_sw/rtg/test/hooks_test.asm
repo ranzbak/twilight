@@ -2,9 +2,13 @@
 ;
 ; The card's source is included whole (-DCARDTEST): its long-word register
 ; writes (FBW) go to FbLog, which appends <offset.w value.l> to a log, and
-; HwStart logs the rectangle it pushes (offsets $F00-$F0C).  Every op (hops.i,
-; made by test_hooks.sh, with the templates, patterns, bitmaps and lines it
-; points at) is framed by <$FFF0 n> and <$FFF4 calls of Picasso96's routine>.
+; the card logs (CARDTEST) each blit's destination rectangle ($F00-$F0C),
+; CPUSHL lines ($F10), CPUSHA ($F14), status reads ($F1C) and word-window
+; starts ($F20); this file Supervisor() calls ($F18) and calls of
+; Picasso96's routine ($F24).  Every op (hops.i, made by test_hooks.sh, with
+; the templates, patterns, bitmaps and lines it points at; also WaitBlitter
+; and BltCtl changes) is framed by <$FFF0 n> and <$FFF4 calls of Picasso96's
+; routine>.
 ; The log goes to the file fb.log; test_hooks.sh runs a model of the engine
 ; on it and compares the pixels with Picasso96's semantics.
 
@@ -14,6 +18,7 @@ _LVOOpen        equ     -30             ; dos.library (the card includes no dos 
 _LVOClose       equ     -36
 _LVOWrite       equ     -48
 OP_HOOK equ     0                       ; 0 BlitTemplate 1 BlitPattern 2 BlitPlanar2Chunky 3 DrawLine
+                                        ; 4 WaitBlitter 5 BltCtl = d0 6 WaitBlitter, SH_RUN cleared
 OP_D    equ     4                       ; d0-d7 as the hook gets them
 OP_A1   equ     36                      ; BlitPlanar2Chunky: the BitMap (else the RenderInfo)
 OP_A2   equ     40                      ; the struct (BlitPlanar2Chunky: unused)
@@ -52,7 +57,7 @@ main:   move.l  4.w,a6
         move.l  a1,PSSO_BoardInfo_BlitRectDefault(a0)   ; (0.5's BlitPattern path)
         lea     BltFeat,a0
         move.b  #$3e,(a0)               ; FT_FAST .. FT_LINE
-        bsr.s   runops
+        bsr     runops
         move.l  dosb,a6                 ; the log to fb.log
         move.l  #logn,d1
         move.l  #1006,d2                ; MODE_NEWFILE
@@ -73,10 +78,26 @@ main:   move.l  4.w,a6
         rts
 
 fakesuper:
+        move.l  a5,-(sp)
+        move.w  #$F18,-(sp)
+        jsr     FbLog
+        addq.l  #6,sp
         jmp     (a5)
 
 stub:   addq.l  #1,softc                ; Picasso96's routine (a call of it)
+        move.l  softc,-(sp)
+        move.w  #$F24,-(sp)
+        jsr     FbLog
+        addq.l  #6,sp
         rts
+
+SetCtl: move.l  d0,BltCtl
+        rts
+
+WaitNoRun:                              ; as if the engine had been seen idle since the last start
+        lea     BltShadow+SH_RUN,a1
+        sf      (a1)
+        jmp     WaitBlitter
 
 FbLog:  move.l  a0,-(sp)                ; FBW: 8(sp) the offset, 10(sp) the value
         movea.l logp,a0
@@ -136,6 +157,7 @@ runops: movem.l d2-d7/a2-a6,-(sp)
         rts
 
 hooks:  dc.w    BlitTemplate-hooks,BlitPattern-hooks,BlitPlanar2Chunky-hooks,DrawLine-hooks
+        dc.w    WaitBlitter-hooks,SetCtl-hooks,WaitNoRun-hooks
 
 dosn:   dc.b    "dos.library",0
 logn:   dc.b    "fb.log",0

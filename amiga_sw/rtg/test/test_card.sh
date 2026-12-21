@@ -3,9 +3,13 @@
 #
 # card_test.asm includes the card's source (-DCARDTEST) and runs a list of
 # hook calls (made here: fixed edge cases, then random fills, copies,
-# inverts, NoMask copies and pattern fills, some repeated at another x) twice:
-#   1. CTL_ALLREGS: every register written at each start (0.4, the reference);
-#   2. the defaults: only the changed words (the register shadow).
+# inverts, NoMask copies and pattern fills, some repeated at another x), each
+# followed by WaitBlitter as Picasso96 calls it, three times:
+#   1. CTL_ALLREGS + CTL_PUSHFIRST: every register written at each start
+#      (0.4), the cache push before the start (0.7): the reference;
+#   2. the defaults: only the changed words (the register shadow), the push
+#      deferred to WaitBlitter (0.8);
+#   3. CTL_PUSHAFTER: the push right after the start, in the hook.
 # Checked for every call:
 #   * started or not, as a Python model of the hook's rules says (thresholds
 #     from the source's EQUs, mask, minterm, format, alignment, WIDTH/HEIGHT
@@ -13,8 +17,10 @@
 #   * the engine's registers after run 2 equal run 1's (the source and its
 #     stride for copies, the pattern for fills);
 #   * the cache push: CPUSHL lines as the model counts them, or one CPUSHA;
+#     in the hook for runs 1 and 3, none there and one deferred push in
+#     WaitBlitter for run 2 (test_hooks.sh checks the order and the lines);
 #   * the calls of Picasso96's routine;
-#   * run 2 writes fewer registers in total, never more than 11 a start.
+#   * runs 2 and 3 write fewer registers in total, never more than 11 a start.
 # What it does NOT check: the pixels (no engine here), the status polls (the
 # registers are memory), the real cache instructions (vamos is user mode).
 #
@@ -86,12 +92,13 @@ tmp = sys.argv[1]
 J = json.load(open(f"{tmp}/ops.json")); ops, T = J["ops"], J["T"]
 rows = [l.split()[1:] for l in open(f"{tmp}/out") if l.startswith("op ")]
 n = len(ops)
-if len(rows) != 2 * n:
-    print("test_card: FAIL: %d lines, want %d" % (len(rows), 2 * n)); sys.exit(1)
-K = ["i", "started", "ctrl", "dst", "src", "dstr", "sstr", "w", "h", "pat", "pusha", "pushl", "writes", "soft"]
+if len(rows) != 3 * n:
+    print("test_card: FAIL: %d lines, want %d" % (len(rows), 3 * n)); sys.exit(1)
+K = ["i", "started", "ctrl", "dst", "src", "dstr", "sstr", "w", "h", "pat", "pusha", "pushl", "writes", "soft",
+     "hookpush", "batches"]
 HEX = {"ctrl", "dst", "src", "pat"}
 R = [{k: int(v, 16 if k in HEX else 10) for k, v in zip(K, r)} for r in rows]
-ref, new = R[:n], R[n:]
+ref, new, aft = R[:n], R[n:2 * n], R[2 * n:]
 BPP = [0, 1, 3, 3, 2, 2, 4, 4, 4, 4, 2, 2, 2, 2, 0, 0]
 fail = []
 
@@ -137,28 +144,34 @@ def model(o):
     return 1, 0, (doff + y * bpr + x * bpp, wb, h)
 
 skipped = 0
-for i, (o, a, b) in enumerate(zip(ops, ref, new)):
+for i, (o, a, b, c) in enumerate(zip(ops, ref, new, aft)):
     st, soft, p = model(o)
-    for run, x in (("ref", a), ("new", b)):
+    for run, x in (("ref", a), ("new", b), ("after", c)):
         if x["started"] != st or x["soft"] != soft:
             fail.append(f"op {i} {run}: started {x['started']} soft {x['soft']}, model {st} {soft}: {o}")
-        if st:
-            pa, pl = push(p[0], p[1], p[2], o["bpr"])
-            if (x["pusha"], x["pushl"]) != (pa, pl):
-                fail.append(f"op {i} {run}: push {x['pusha']}/{x['pushl']}, model {pa}/{pl}: {o}")
+        pa, pl = push(p[0], p[1], p[2], o["bpr"]) if st else (0, 0)
+        if (x["pusha"], x["pushl"]) != (pa, pl):
+            fail.append(f"op {i} {run}: push {x['pusha']}/{x['pushl']}, model {pa}/{pl}: {o}")
+        # where: in the hook (PUSHFIRST, PUSHAFTER) or in WaitBlitter (the default)
+        inhook, batches = (0, st) if run == "new" else (pa + pl, 0 if run == "ref" else st)
+        if (x["hookpush"], x["batches"]) != (inhook, batches):
+            fail.append(f"op {i} {run}: pushed in the hook {x['hookpush']}, deferred pushes "
+                        f"{x['batches']}, model {inhook} {batches}: {o}")
     if st:
         keys = ["ctrl", "dst", "dstr", "w", "h"] + (["src", "sstr"] if a["ctrl"] & 1 else ["pat"])
-        bad = [k for k in keys if a[k] != b[k]]
-        if bad: fail.append(f"op {i}: registers differ {bad}: ref {a} new {b}")
-        if a["writes"] != 11 or b["writes"] > 11 or b["writes"] < 1:
-            fail.append(f"op {i}: writes ref {a['writes']} new {b['writes']}")
+        for run, x in (("new", b), ("after", c)):
+            bad = [k for k in keys if a[k] != x[k]]
+            if bad: fail.append(f"op {i}: registers differ {bad}: ref {a} {run} {x}")
+            if x["writes"] > 11 or x["writes"] < 1:
+                fail.append(f"op {i}: writes {run} {x['writes']}")
+        if a["writes"] != 11: fail.append(f"op {i}: writes ref {a['writes']}")
         skipped += a["writes"] - b["writes"]
-    elif a["writes"] or b["writes"]:
+    elif a["writes"] or b["writes"] or c["writes"]:
         fail.append(f"op {i}: writes without a start")
 started = sum(x["started"] for x in new)
 if skipped <= 0: fail.append("no register write was skipped")
 if fail:
     print("test_card: FAIL"); print("\n".join(fail[:20])); sys.exit(1)
-print("test_card: PASS (%d calls twice, %d started, %d of %d register writes skipped)"
+print("test_card: PASS (%d calls three times, %d started, %d of %d register writes skipped)"
       % (n, started, skipped, 11 * started))
 EOF

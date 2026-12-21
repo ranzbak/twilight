@@ -172,7 +172,7 @@ MinimigCard:
         dc.b    'minimig.card',0,0
         dc.b    '$VER: '
 IDString:
-        dc.b    'minimig.card 0.7 (21.12.2026)',0
+        dc.b    'minimig.card 0.8 (21.12.2026)',0
         dc.b    0
 expansionLibName:
         dc.b    'expansion.library',0
@@ -1773,6 +1773,18 @@ CTL_NOTMPL      EQU     4               ; 0.6 hooks off one by one (Picasso96's 
 CTL_NOHWPAT     EQU     5               ;   BlitTemplate, BlitPattern's engine pattern (0.5's copy trick
 CTL_NOP2C       EQU     6               ;   then), BlitPlanar2Chunky, DrawLine
 CTL_NOLINE      EQU     7
+CTL_PUSHFIRST   EQU     8               ; 0.8: the cache push before each engine start, nothing
+                                        ;   deferred (0.7; for an A/B)
+CTL_PUSHAFTER   EQU     9               ; 0.8: the push right after each engine start, in the same
+                                        ;   call (the overlap without the batching)
+; Both 0 (0.8's default): an engine blit records its destination (PendAdd)
+; and pushes nothing; WaitBlitter and every software fallback push the whole
+; batch with one Supervisor() call (PendFlush), then wait for the engine.
+; Up to PEND_MAX rectangles and PushMax lines a batch, else one CPUSHA.
+PEND_MAX        EQU     8
+PD_N            EQU     0               ; Pend: word, rectangles in the batch (-1: CPUSHA)
+PD_LINES        EQU     4               ;   long, their lines (PushDC's count)
+PD_LIST         EQU     8               ;   PEND_MAX x first byte, bytes a row, rows, stride
 ; 0.6 hooks: smaller ones go to Picasso96's routine.  Estimates, not
 ; measured (RtgBench's 0.5hooks pass is the A/B): ~5-10 us of register
 ; writes and cache push against the CPU's ~0.05 us a template pixel and
@@ -1780,6 +1792,21 @@ CTL_NOLINE      EQU     7
 ; PushMax): long lines win less than their pixel count says.
 HW_MINHOOK      EQU     128             ; pixels: BlitTemplate, BlitPattern, BlitPlanar2Chunky
 HW_MINLINE      EQU     32              ; pixels: DrawLine
+; the engine's long-word register write (CARDTEST: logged, test/hooks_test.asm)
+        ifnd    CARDTEST
+FBW     MACRO                           ; \1 a data register, \2 FB_*; a5 RegisterBase
+        move.l  \1,\2(a5)
+        ENDM
+        else
+FBW     MACRO
+        move.l  \1,-(sp)
+        move.w  #\2,-(sp)
+        jsr     FbLog
+        addq.l  #6,sp
+        ENDM
+        endc
+; (CARDTEST also logs at $F00-$F28: the pushed rectangle, CPUSHL, CPUSHA,
+; status reads, word-window starts; test/test_hooks.py reads them)
 COUNT   MACRO                           ; bump counter \1; changes no register
         move.l  a0,-(sp)
         lea     \1(pc),a0
@@ -1833,14 +1860,20 @@ WaitBlitter:
 ;  a0: struct BoardInfo
         COUNT   BltCnt+4*8
         movea.l PSSO_BoardInfo_RegisterBase(a0),a1
-BltIdle:                                ; a1: RegisterBase; trashes d0
+BltSync:                                ; before the CPU touches the video memory: the
+        bsr     PendFlush               ; pending push first (it overlaps the engine's work),
+BltIdle:                                ; then the engine idle.  a1: RegisterBase; trashes d0
         btst    #CTL_ALWAYSPOLL,BltCtl+3(pc)
         bne.s   .wait
         tst.b   BltShadow+SH_RUN(pc)
         bne.s   .wait
         COUNT   BltCnt+4*21             ; no blit started since the engine was seen idle
         rts
-.wait:  move.w  BLT_STAT(a1),d0
+.wait:
+        ifd     CARDTEST
+        FBW     d0,$F1C                 ; a status read, for the test
+        endc
+        move.w  BLT_STAT(a1),d0
         btst    #0,d0
         beq.s   .idle
         COUNT   BltCnt+4*9              ; a poll that found the engine busy
@@ -1920,7 +1953,7 @@ FillRect:
         bra.s   .soft
 .small: COUNT   BltCnt+4*15
 .soft:  movea.l PSSO_BoardInfo_RegisterBase(a0),a1
-        bsr     BltIdle
+        bsr     BltSync
         movem.l (sp)+,d0-d7/a0-a3
         move.l  PSSO_BoardInfo_FillRectDefault(a0),-(sp)
         rts
@@ -1953,7 +1986,7 @@ InvertRect:
         bra.s   .soft
 .mask:  COUNT   BltCnt+4*13
 .soft:  movea.l PSSO_BoardInfo_RegisterBase(a0),a1
-        bsr     BltIdle
+        bsr     BltSync
         movem.l (sp)+,d0-d7/a0-a3
         move.l  PSSO_BoardInfo_InvertRectDefault(a0),-(sp)
         rts
@@ -1982,7 +2015,7 @@ BlitRect:
         bra.s   .soft
 .mask:  COUNT   BltCnt+4*13
 .soft:  movea.l PSSO_BoardInfo_RegisterBase(a0),a1
-        bsr     BltIdle
+        bsr     BltSync
         movem.l (sp)+,d0-d7/a0-a3
         move.l  PSSO_BoardInfo_BlitRectDefault(a0),-(sp)
         rts
@@ -2010,7 +2043,7 @@ BlitRectNoMaskComplete:
         bra.s   .soft
 .mask:  COUNT   BltCnt+4*13
 .soft:  movea.l PSSO_BoardInfo_RegisterBase(a0),a1
-        bsr     BltIdle
+        bsr     BltSync
         movem.l (sp)+,d0-d7/a0-a3
         move.l  PSSO_BoardInfo_BlitRectNoMaskCompleteDefault(a0),-(sp)
         rts
@@ -2051,7 +2084,7 @@ PAT_DrawMode    EQU     17              ; UBYTE: JAM1 0, JAM2 1, COMPLEMENT 2, I
         cmp.w   d5,d3
         bls     .all                    ; not taller than one period
         movea.l PSSO_BoardInfo_RegisterBase(a0),a1
-        bsr     BltIdle                 ; the CPU must not draw under a running blit
+        bsr     BltSync                 ; the CPU must not draw under a running blit
         movem.l (sp),d0-d4              ; (BltIdle trashes d0)
         movea.l 36(sp),a1
         move.w  d5,d3                   ; the first period
@@ -2092,7 +2125,7 @@ PAT_DrawMode    EQU     17              ; UBYTE: JAM1 0, JAM2 1, COMPLEMENT 2, I
         movem.l (sp)+,d0-d7/a0-a3
         rts
 .all:   movea.l PSSO_BoardInfo_RegisterBase(a0),a1
-        bsr     BltIdle
+        bsr     BltSync
         movem.l (sp)+,d0-d7/a0-a3
         move.l  PSSO_BoardInfo_BlitPatternDefault(a0),-(sp)
         rts
@@ -2190,7 +2223,7 @@ BltStart:
         tst.l   d6
         bne     .no
 .push:  move.l  a3,d6
-        bsr     PushDC
+        bsr     DstPush
         movea.l PSSO_BoardInfo_RegisterBase(a0),a2
         exg     a1,a2
         move.l  d0,d6
@@ -2258,7 +2291,11 @@ BltStart:
         move.l  a1,BLT_PAT-BLT_DST(a3)
         st      SH_OK(a3)
 .ctrl:  move.w  d7,BLT_CTRL(a2)
+        ifd     CARDTEST
+        FBW     d7,$F20                 ; a start, for the test
+        endc
         st      SH_RUN(a3)              ; BltIdle reads the status again
+        bsr     PendAfter
         addq.l  #1,d6
         lea     BltCnt+4*20(pc),a3
         add.l   d6,(a3)
@@ -2290,7 +2327,8 @@ InVram:
         rts
 
 ; The privileged pieces of PushDC.  CARDTEST (amiga_sw/rtg/test, under
-; vamos, which runs in user mode): none of them, the counters still count.
+; vamos, which runs in user mode): none of them, the counters still count;
+; each CPUSHL (its line) and CPUSHA is logged.
         ifnd    CARDTEST
 PUSHL   MACRO
         cpushl  dc,(a0)
@@ -2303,8 +2341,13 @@ SRTE    MACRO
         ENDM
         else
 PUSHL   MACRO
+        move.l  a0,-(sp)
+        move.w  #$F10,-(sp)
+        jsr     FbLog
+        addq.l  #6,sp
         ENDM
 PUSHA   MACRO
+        FBW     d0,$F14
         ENDM
 SRTE    MACRO
         rts
@@ -2312,24 +2355,113 @@ SRTE    MACRO
         endc
 
 ;------------------------------------------------------------------------------
+DstPush:
+;------------------------------------------------------------------------------
+;  An engine blit's destination (a0 BoardInfo, d0.l first byte, d2.l bytes
+;  a row, d3.l rows, d4.l stride, d6.l span), before its start: CTL_PUSHFIRST
+;  pushes it now (0.7), else it waits in the batch (PendAdd) for the next
+;  BltSync, or for PendAfter right after the start (CTL_PUSHAFTER).  Keeps
+;  every register.
+        ifd     CARDTEST
+        FBW     d0,$F00                 ; the rectangle, for the test
+        FBW     d2,$F04
+        FBW     d3,$F08
+        FBW     d4,$F0C
+        endc
+        btst    #CTL_PUSHFIRST-8,BltCtl+2(pc)
+        bne     PushDC
+;------------------------------------------------------------------------------
+PendAdd:
+;------------------------------------------------------------------------------
+;  d0.l first byte, d2.l bytes a row, d3.l rows, d4.l stride -> into the
+;  batch; past PEND_MAX rectangles or PushMax lines (PushDC's count) the
+;  batch becomes one CPUSHA.  No Supervisor(), no cache instruction.  The
+;  count PD_N is written last, from the value read first: a PendFlush from
+;  another task in between (WaitBlitter may come outside the board lock)
+;  then pushes the old entries again and this one, it never loses it.
+;  Keeps every register.
+        movem.l d1/d5/a1,-(sp)
+        COUNT   BltCnt+4*31
+        lea     Pend(pc),a1
+        move.w  PD_N(a1),d5
+        bmi.s   .x                      ; a CPUSHA is pending: it covers this one
+        bsr     PushLines
+        add.l   PD_LINES(a1),d1
+        cmp.l   PushMax(pc),d1
+        bhi.s   .all
+        cmpi.w  #PEND_MAX,d5
+        bhs.s   .all
+        move.l  d1,PD_LINES(a1)
+        move.w  d5,d1
+        lsl.w   #4,d1
+        movem.l d0/d2-d4,PD_LIST(a1,d1.w)
+        addq.w  #1,d5
+        move.w  d5,PD_N(a1)
+        bra.s   .x
+.all:   move.w  #-1,PD_N(a1)
+.x:     movem.l (sp)+,d1/d5/a1
+        rts
+
+;------------------------------------------------------------------------------
+PendAfter:
+;------------------------------------------------------------------------------
+;  Right after an engine start: CTL_PUSHAFTER pushes the batch (only this
+;  blit's rectangle in that mode) now.  Keeps every register.
+        btst    #CTL_PUSHAFTER-8,BltCtl+2(pc)
+        bne.s   PendFlush
+        rts
+
+;------------------------------------------------------------------------------
+PendFlush:
+;------------------------------------------------------------------------------
+;  The pending batch, if any: one Supervisor() call, CPUSHL over each
+;  recorded rectangle (PushDC's rule, CTL_OLDPUSH's too) or one CPUSHA.
+;  68020/030: CacheClearE of the whole data cache.  Keeps every register.
+;  Safe after the start, while the engine still writes: the window is
+;  write-through (no dirty line to write back over the engine's bytes), and
+;  the CPU reads no video memory until BltSync returns (Picasso96 calls
+;  WaitBlitter first), so a line it read during the blit goes here.
+        tst.w   Pend+PD_N(pc)
+        bne.s   .go
+        rts
+.go:    movem.l d0-d6/a0-a2/a5-a6,-(sp)
+        movea.l $4.w,a6
+        move.w  AttnFlags(a6),d1
+        andi.w  #(1<<3)|(1<<7),d1       ; AFF_68040 | AFF_68060
+        bne.s   .sup
+        lea     Pend(pc),a0             ; the batch taken first: one added meanwhile stays
+        clr.w   PD_N(a0)
+        clr.l   PD_LINES(a0)
+        COUNT   BltCnt+4*30
+        suba.l  a0,a0
+        moveq   #-1,d0
+        move.l  #$800,d1                ; CACRF_ClearD
+        jsr     _LVOCacheClearE(a6)
+        bra.s   .x
+.sup:   lea     PendPush(pc),a5
+        jsr     _LVOSupervisor(a6)
+.x:     movem.l (sp)+,d0-d6/a0-a2/a5-a6
+        rts
+
+;------------------------------------------------------------------------------
 PushDC:
 ;------------------------------------------------------------------------------
 ;  d0.l first byte, d2.l bytes per row, d3.l rows, d4.l stride, d6.l span.
 ;  The 68040's data cache keeps the video memory (write-through) and the
 ;  engine cannot reach it (the core is snooped only through the instruction
-;  cache), so its lines of the destination go before the engine writes:
-;  CPUSHL per line of each row while the rectangle has at most PushMax
-;  lines, else CPUSHA DC.  (CPUSHA scans all 512 lines and pushes every dirty
-;  copyback line of fast RAM too, and leaves the cache empty; a 16 x 16 fill
-;  needs 16-32 lines.)  The count is the first row's lines times the rows,
-;  plus one a row when the stride is not a multiple of 16 (0.4: (bytes+31)/16
-;  a row, at most 128).  The source needs nothing: the window is
-;  write-through in the core (dc_wt), so memory holds every byte the CPU
-;  wrote, and the store buffer and the engine's fence order it.
+;  cache), so its lines of the destination must go before the CPU reads what
+;  the engine wrote: CPUSHL per line of each row while the rectangle has at
+;  most PushMax lines, else CPUSHA DC.  (CPUSHA scans all 512 lines and
+;  pushes every dirty copyback line of fast RAM too, and leaves the cache
+;  empty; a 16 x 16 fill needs 16-32 lines.)  The count is the first row's
+;  lines times the rows, plus one a row when the stride is not a multiple of
+;  16 (0.4: (bytes+31)/16 a row, at most 128).  The source needs nothing: the
+;  window is write-through in the core (dc_wt), so memory holds every byte
+;  the CPU wrote, and the store buffer and the engine's fence order it.
 ;  CTL_OLDPUSH: the rule of 0.2, CPUSHL over the whole span up to 1 KB (one
 ;  or two rows), else CPUSHA.
 ;  Picasso96 calls WaitBlitter before the CPU touches board memory again.
-;  68020/030: CacheClearE.
+;  68020/030: CacheClearE.  0.8: only with CTL_PUSHFIRST (DstPush).
         movem.l d0-d1/d6/a0-a1/a5-a6,-(sp)
         movea.l $4.w,a6
         move.w  AttnFlags(a6),d1
@@ -2344,9 +2476,15 @@ PushDC:
         jsr     _LVOSupervisor(a6)
 .x:     movem.l (sp)+,d0-d1/d6/a0-a1/a5-a6
         rts
-        machine 68040
-.push:  btst    #CTL_OLDPUSH,BltCtl+3(pc)
-        bne.s   .old
+.push:  bsr     PushRange
+        SRTE
+
+;------------------------------------------------------------------------------
+PushLines:
+;------------------------------------------------------------------------------
+;  d0.l first byte, d2.l bytes a row, d3.l rows, d4.l stride -> d1.l the
+;  lines PushDC's rule counts.  Keeps the rest.
+        move.l  d6,-(sp)
         moveq   #15,d1
         and.l   d0,d1
         add.l   d2,d1
@@ -2357,8 +2495,46 @@ PushDC:
         beq.s   .al
         addq.l  #1,d1                   ; rows on other alignments: at most one more
 .al:    mulu.w  d3,d1
+        move.l  (sp)+,d6
+        rts
+
+        machine 68040
+;------------------------------------------------------------------------------
+PendPush:
+;------------------------------------------------------------------------------
+;  Supervisor (PendFlush): the batch, then empty
+        COUNT   BltCnt+4*30
+        lea     Pend(pc),a2
+        move.w  PD_N(a2),d5
+        clr.w   PD_N(a2)
+        clr.l   PD_LINES(a2)
+        tst.w   d5
+        bmi.s   .all
+        beq.s   .x
+        subq.w  #1,d5
+        lea     PD_LIST(a2),a2
+.r:     movem.l (a2)+,d0/d2-d4
+        move.l  d3,d6
+        subq.l  #1,d6
+        mulu.w  d4,d6
+        add.l   d2,d6                   ; the span (CTL_OLDPUSH)
+        bsr     PushRange
+        tst.l   d1
+        dbmi    d5,.r                   ; after a CPUSHA nothing is left
+.x:     SRTE
+.all:   bsr     PushAll
+        SRTE
+
+;------------------------------------------------------------------------------
+PushRange:
+;------------------------------------------------------------------------------
+;  Supervisor: d0.l first byte, d2.l bytes a row, d3.l rows, d4.l stride,
+;  d6.l span -> d1.l -1 after a CPUSHA, else 0; trashes d0 d6 a0 a1 a5
+        btst    #CTL_OLDPUSH,BltCtl+3(pc)
+        bne.s   .old
+        bsr     PushLines
         cmp.l   PushMax(pc),d1
-        bhi.s   .all
+        bhi     PushAll
         suba.l  a5,a5                   ; lines pushed
         move.l  d3,d1
         subq.l  #1,d1
@@ -2377,9 +2553,10 @@ PushDC:
         lea     BltCnt+4*11(pc),a1
         move.l  a5,d6
         add.l   d6,(a1)
-        SRTE
+        moveq   #0,d1
+        rts
 .old:   cmpi.l  #1024,d6
-        bhi.s   .all
+        bhi     PushAll
         add.l   d0,d6                   ; the end
         andi.w  #$fff0,d0
         movea.l d0,a0
@@ -2393,11 +2570,14 @@ PushDC:
         lea     16(a0),a0
         cmpa.l  d6,a0
         blo.s   .line
-        SRTE
-.all:   lea     BltCnt+4*10(pc),a1
+        moveq   #0,d1
+        rts
+PushAll:                                ; supervisor: CPUSHA -> d1.l -1; trashes a1
+        lea     BltCnt+4*10(pc),a1
         addq.l  #1,(a1)
         PUSHA
-        SRTE
+        moveq   #-1,d1
+        rts
         machine 68020
 
 ;==============================================================================
@@ -2467,19 +2647,6 @@ BM_BytesPerRow  EQU     0
 BM_Depth        EQU     5
 BM_Planes       EQU     8
 RI_RGBFormat    EQU     8       ; struct RenderInfo
-; the engine's long-word register write (CARDTEST: logged, test/hooks_test.asm)
-        ifnd    CARDTEST
-FBW     MACRO                           ; \1 a data register, \2 FB_*; a5 RegisterBase
-        move.l  \1,\2(a5)
-        ENDM
-        else
-FBW     MACRO
-        move.l  \1,-(sp)
-        move.w  #\2,-(sp)
-        jsr     FbLog
-        addq.l  #6,sp
-        ENDM
-        endc
 
 ;------------------------------------------------------------------------------
 HwInit:
@@ -2659,21 +2826,15 @@ HwPen:
 HwStart:
 ;------------------------------------------------------------------------------
 ;  a0 BoardInfo, d0.l first byte, d2.l bytes a row, d3.l rows, d4.l stride:
-;  push the destination's cache lines (PushDC), wait for the engine (its
+;  the destination's cache lines (DstPush), wait for the engine (its
 ;  registers and the template RAM are written only while it is idle) -> a5
 ;  RegisterBase.  BltShadow is no longer what the engine holds.
         movem.l d0/d6/a1,-(sp)
-        ifd     CARDTEST
-        FBW     d0,$F00                 ; the pushed rectangle, for the test
-        FBW     d2,$F04
-        FBW     d3,$F08
-        FBW     d4,$F0C
-        endc
         move.l  d3,d6
         subq.l  #1,d6
         mulu.w  d4,d6
         add.l   d2,d6
-        bsr     PushDC
+        bsr     DstPush
         movea.l PSSO_BoardInfo_RegisterBase(a0),a5
         movea.l a5,a1
         bsr     BltIdle
@@ -2688,6 +2849,7 @@ HWRUN   MACRO
         lea     BltShadow+SH_RUN(pc),a1
         st      (a1)
         movea.l (sp)+,a1
+        bsr     PendAfter
         ENDM
 
 ;------------------------------------------------------------------------------
@@ -2801,7 +2963,7 @@ BlitTemplate:
         rts
 .soft:  unlk    a6
         movea.l PSSO_BoardInfo_RegisterBase(a0),a1
-        bsr     BltIdle
+        bsr     BltSync
         movem.l (sp)+,d0-d7/a0-a6
         move.l  PSSO_BoardInfo_BlitTemplateDefault(a0),-(sp)
         rts
@@ -3013,7 +3175,7 @@ BlitPlanar2Chunky:
         rts
 .soft:  unlk    a6
         movea.l PSSO_BoardInfo_RegisterBase(a0),a1
-        bsr     BltIdle
+        bsr     BltSync
         movem.l (sp)+,d0-d7/a0-a6
         move.l  PSSO_BoardInfo_BlitPlanar2ChunkyDefault(a0),-(sp)
         rts
@@ -3224,7 +3386,7 @@ DrawLine:
 .conv:  COUNT   BltCnt+4*29
 .soft:  unlk    a6
         movea.l PSSO_BoardInfo_RegisterBase(a0),a1
-        bsr     BltIdle
+        bsr     BltSync
         movem.l (sp)+,d0-d7/a0-a6
         move.l  PSSO_BoardInfo_DrawLineDefault(a0),-(sp)
         rts
@@ -3247,8 +3409,8 @@ BltStats:                               ; RtgBench's view (CARD_BLTSTATS)
         dc.w    2                       ; +4 layout version (2: the tunables after the counters)
 BltHooked:
         dc.w    0                       ; +6 1: the hooks are installed
-BltCtl: dc.l    0                       ; +8 switch bits (CTL_SOFT, CTL_OLDPUSH, CTL_ALLREGS, CTL_ALWAYSPOLL)
-        dc.l    30                      ; +12 counters that follow
+BltCtl: dc.l    0                       ; +8 switch bits (CTL_*: bits 0-9)
+        dc.l    32                      ; +12 counters that follow
 BltCnt: ; +16: 0 FillRect calls, 1 FillRect engine, 2 InvertRect calls,
         ; 3 InvertRect engine, 4 BlitRect calls, 5 BlitRect engine,
         ; 6 BlitRectNoMaskComplete calls, 7 its engine, 8 WaitBlitter calls,
@@ -3260,8 +3422,11 @@ BltCnt: ; +16: 0 FillRect calls, 1 FillRect engine, 2 InvertRect calls,
         ; 21 status reads skipped (no blit running); 0.6: 22 BlitTemplate
         ; calls, 23 its engine, 24 BlitPlanar2Chunky calls, 25 its engine,
         ; 26 DrawLine calls, 27 its engine, 28 BlitPattern's engine pattern
-        ; (also in 18), 29 DrawLine: work variable in another convention
-        dcb.l   30,0
+        ; (also in 18), 29 DrawLine: work variable in another convention;
+        ; 0.8: 30 deferred pushes done (batches: one Supervisor() or
+        ; CacheClearE each), 31 engine blits put in a batch (31 / 30: blits
+        ; a batch; CTL_PUSHFIRST: neither counts)
+        dcb.l   32,0
         dc.l    5                       ; tunables that follow (longs, RtgBench may write them)
 MinFill:
         dc.l    BLT_MINFILL             ; bytes: a smaller fill goes to Picasso96's routine
@@ -3282,6 +3447,10 @@ SH_RUN  EQU     SH_OK+1                 ; byte: a blit was started since the eng
         dc.b    0,0
 BltFeat:
         dc.b    0,0                     ; byte: STATUS 7:0 at BlitterInit (FT_* the 0.6 hooks)
+Pend:                                   ; 0.8: the deferred push (PendAdd, PendFlush)
+        dc.w    0,0
+        dc.l    0
+        dcb.l   4*PEND_MAX,0
         dcb.l   4,0                     ; (the counters and the shadow are written on every
         endc                            ; call: keep code out of their lines)
 

@@ -4,12 +4,16 @@
 ; privileged instructions, its counters still count).  The registers are
 ; plain memory: before each op every blitter word is set to $FEFE (a value
 ; the card never writes there, and an idle status), afterwards the words the
-; card wrote are merged into a model of what the engine holds.  The ops
-; (ops.i, made by test_card.sh) run twice: with CTL_ALLREGS (every register,
-; the 0.4 path, the reference) and with the card's defaults.  One line an op:
+; card wrote are merged into a model of what the engine holds.  After each
+; op WaitBlitter, as Picasso96 calls it.  The ops (ops.i, made by
+; test_card.sh) run three times: with CTL_ALLREGS + CTL_PUSHFIRST (every
+; register, the 0.4 path, the push before the start: the reference), with
+; the card's defaults (the push deferred to WaitBlitter), and with
+; CTL_PUSHAFTER.  One line an op:
 ;   op <n> <started> <ctrl> <dst> <src> <dstride> <sstride> <width> <height>
 ;      <pat> <CPUSHA> <CPUSHL lines> <register writes> <software calls>
-; test_card.sh compares the two runs and checks the push decisions.
+;      <CPUSHA + CPUSHL lines in the hook itself> <deferred pushes done>
+; test_card.sh compares the runs and checks the push decisions.
 
 ; (minimig.card.asm ends with END: it comes last, in this code section)
         section test,code
@@ -48,10 +52,13 @@ main:   move.l  4.w,a6
         move.l  a1,PSSO_BoardInfo_BlitRectNoMaskCompleteDefault(a0)
         move.l  a1,PSSO_BoardInfo_BlitPatternDefault(a0)
         lea     BltCtl,a0
-        move.l  #1<<CTL_ALLREGS,(a0)
+        move.l  #(1<<CTL_ALLREGS)|(1<<CTL_PUSHFIRST),(a0)
         bsr.s   runops
         lea     BltCtl,a0
         clr.l   (a0)
+        bsr.s   runops
+        lea     BltCtl,a0
+        move.l  #1<<CTL_PUSHAFTER,(a0)
         bsr.s   runops
         movea.l dosb,a1
         jsr     _LVOCloseLibrary(a6)
@@ -116,6 +123,11 @@ runops: movem.l d2-d7/a2-a6,-(sp)
         move.w  d1,(a1)
 .k:     addq.l  #2,a1
         dbf     d0,.m
+        lea     snapm,a0                ; the hook's own pushes
+        bsr     snap
+        clr.w   regs+BLT_STAT           ; (BLT_DST's high word: an odd one polls as busy)
+        lea     bi,a0
+        jsr     WaitBlitter
         lea     snap1,a0
         bsr     snap
         lea     args,a1
@@ -147,6 +159,14 @@ runops: movem.l d2-d7/a2-a6,-(sp)
         sub.l   (a0)+,d0
         move.l  d0,(a1)+
         dbf     d1,.d
+        move.l  snapm,d0                ; CPUSHA + CPUSHL lines before WaitBlitter
+        add.l   snapm+4,d0
+        sub.l   snap0,d0
+        sub.l   snap0+4,d0
+        move.l  d0,(a1)+
+        move.l  snap1+16,d0             ; deferred pushes done
+        sub.l   snap0+16,d0
+        move.l  d0,(a1)+
         move.l  dosb,a6
         move.l  #fmt,d1
         move.l  #args,d2
@@ -157,17 +177,18 @@ runops: movem.l d2-d7/a2-a6,-(sp)
 .done:  movem.l (sp)+,d2-d7/a2-a6
         rts
 
-snap:   move.l  BltCnt+4*10,(a0)+       ; CPUSHA, CPUSHL lines, register writes, software calls
-        move.l  BltCnt+4*11,(a0)+
+snap:   move.l  BltCnt+4*10,(a0)+       ; CPUSHA, CPUSHL lines, register writes, software calls,
+        move.l  BltCnt+4*11,(a0)+       ; deferred pushes
         move.l  BltCnt+4*20,(a0)+
         move.l  softc,(a0)+
+        move.l  BltCnt+4*30,(a0)+
         rts
 
 hooks:  dc.w    FillRect-hooks,InvertRect-hooks,BlitRect-hooks
         dc.w    BlitRectNoMaskComplete-hooks,BlitPattern-hooks
 
 dosn:   dc.b    "dos.library",0
-fmt:    dc.b    "op %ld %ld %lx %lx %lx %ld %ld %ld %ld %lx %ld %ld %ld %ld",10,0
+fmt:    dc.b    "op %ld %ld %lx %lx %lx %ld %ld %ld %ld %lx %ld %ld %ld %ld %ld %ld",10,0
         even
 
         section data,data
@@ -184,8 +205,9 @@ ri2:    ds.l    3
 pat:    ds.b    20
 regs:   ds.b    256
 engm:   ds.w    NREG
-snap0:  ds.l    4
-snap1:  ds.l    4
+snap0:  ds.l    5
+snapm:  ds.l    5
+snap1:  ds.l    5
 args:   ds.l    16
 vram:   ds.b    VRAMSZ+16
 

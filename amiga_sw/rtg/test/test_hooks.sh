@@ -2,7 +2,9 @@
 # minimig.card 0.6's engine hooks (BlitTemplate, BlitPattern, BlitPlanar2Chunky,
 # DrawLine) under vamos (amitools, python3.10), no board: hooks_test.asm logs
 # the register writes, test_hooks.py replays them on a model of the engine and
-# compares the pixels with Picasso96's (see test_hooks.py).
+# compares the pixels with Picasso96's, and checks 0.8's deferred cache push
+# (its order against the starts, status reads and Picasso96's routine, and
+# the lines it pushes) from the same log (see test_hooks.py).
 #
 #   INC_ASM=<NDK include_i> ./test_hooks.sh
 set -u
