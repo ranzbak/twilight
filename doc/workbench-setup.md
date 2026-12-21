@@ -115,7 +115,9 @@ HiColor and TrueAlpha for games and demos that ask for a small screen
 (shown 3x / 2.8x, like an AGA lowres screen; not yet tried on the board;
 values and reasons in findings/rtg-review/lores-modes.md), and 640x400,
 512x384, 400x300 and 640x360 in the same three depths (scaled to fill the
-720 lines with square pixels; not yet tried on the board either). The tables
+720 lines with square pixels; not yet tried on the board either), and
+320x200 (1152x720; only with an FPGA image from rtg-lores 2026-12-21 or
+later, whose scaler measures lines up to 16383 clk_114). The tables
 below are older notes. These worked on Paul's display
 (enter them in Picasso96Mode):
 

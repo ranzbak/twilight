@@ -1,4 +1,4 @@
-# RTG lores modes: 320x240 and 320x256 (2026-12-21)
+# RTG lores modes: 320x240, 320x256, 320x200 and mid-size (2026-12-21)
 
 Branch `rtg-lores` (from rtg-push, card 0.8). Why: Metropolice (Ghostown &
 RNO, 2010) finds the card, then dies with guru #80000005 (divide by zero) on
@@ -8,6 +8,9 @@ Paul: "add the modes".
 
 **Result:** six new modes, settings file only. No driver change (the card
 stays 0.8) and no FPGA rebuild. Proven in simulation, not yet on the board.
+Later the same day (sections 7 and 8): 640x400, 512x384, 400x300 and
+640x360 (settings only), then 320x200. 320x200 needs the scaler's line
+time widened from 13 to 14 bits, so it needs a new FPGA image.
 
 ## 1. How a P96 mode reaches the HDMI picture
 
@@ -39,7 +42,7 @@ stays 0.8) and no FPGA rebuild. Proven in simulation, not yet on the board.
      (D = 64 lines for W <= 512), otherwise the sequencer clamps d and the
      picture comes out the wrong size.
   2. **T <= 8190.** `r_vp_cyc` / `r_tlen` (the line time) are 13 bits and
-     saturate at 8191.
+     saturate at 8191. (Since section 8: 14 bits, T <= 16382.)
 
   So with 15 kHz-class lines the picture fills the height exactly. At
   31 kHz q is twice d and the picture is clamped to about half size.
@@ -187,8 +190,10 @@ change, no RTL change.
 - **Zero drift.** The scaler fills the 720 lines with square pixels, d = H
   / 720. N lines a frame make q = T_HD / T = N / 750 input lines per HD
   line. So the zero-drift frame has N = 750 H / 720 lines, about H x 1.04.
-- **HorTotal a multiple of 8**, so the DUAL fallback (HTOTAL = HorTotal / 8
-  colour clocks) runs the same frame as the CRTC, also within +-1 HD line.
+- **HorTotal chosen for DUAL too:** the DUAL fallback has HTOTAL = HorTotal
+  / 8 colour clocks. A multiple of 8 runs the same frame as the CRTC
+  (640x400, 400x300, 640x360). 512x384 keeps 1417, and its DUAL frame is
+  0.30 HD line short; both are within +-1 HD line.
   That costs one HD line on 640x400 and 640x360: their best CRTC-only
   frames (HorTotal 1359 / 1511) would be 750 lines, but under DUAL they would
   be 3.8 / 3.5 lines off. 751-line HD frames are already normal (800x600,
@@ -225,7 +230,10 @@ Hetzner VM):
   section 6). p22..p27, sw, off, pal pass; nomux, lo312 and lo31 fail as
   they must.
 - sim/rtg_crtc/run.sh (the CRTC beside Agnus, DUAL mutant) was still
-  running when this was committed: its result is in section 8.
+  running when this was committed. It passed later, on the file of
+  section 8 (43 modes, see there): CRTC frame = the wanted frame for every
+  new mode, and the DUAL frame is the same for 640x400 / 400x300 / 640x360
+  (512x384: 2265600, 0.30 line short).
 
 **Settings file:** md5 e71ba8b46486a54cdecb8ebe738606a1, 2646 bytes. The
 check that only the modes were added:
@@ -245,3 +253,93 @@ BorderSize 0, Position 3, SyncSize 5.
 **Only the board can prove:** that P96 offers and opens them, and that
 the 751-line HD frames of 640x400 / 640x360 suit Paul's TV like those of
 800x600 do. The DUAL fallback was simulated by sim/rtg_crtc only.
+
+## 8. 320x200 and the 14-bit line time
+
+320x200 (8 / 16 / 32 bit, display ID 0x50121000) needs a line longer than
+8191 clk_114. The square fit is d = 200 / 720 = 0.278 lines per HD row,
+and the band only allows q = T_HD / T within d +- 58 / 720. That means T
+from 8436 to 15340: a 320x200 frame of 208 lines has T = 10880. Each
+shorter T that the 13-bit scaler could measure drifts 66 lines or more a
+frame. So the scaler's line time is now 14 bits.
+
+**RTL** (pal_to_hd_upsample.sv, plain SystemVerilog, no vendor parts):
+r_vp_cyc, r_vp_p0, r_vp_p1, r_vp_ph and r_tlen are 14 bits, saturating
+at 14'h3FFF; the P0 / T division's numerator pads 10 zero bits, not 11.
+Nothing else depends on the width:
+- the divider's denominator is 27 bits already;
+- q = QHD50 / T stays inside its 26-bit saturation for every T;
+- the comparisons (r_vp_cyc >= r_vp_ph) are between two 14-bit values.
+
+**Cost** (tools/vivado/ooc_upsample.tcl: OOC synthesis, place and route of
+pal_to_hd_upsample alone, xc7a100tfgg676-2, clk_in 113.4375 MHz, clk_out
+148.5 MHz, Vivado 2023.2 on the VM):
+
+| | LUTs | FFs | slices | BRAM | DSP | WNS clk_in | WNS clk_out |
+|---|---|---|---|---|---|---|---|
+| 13-bit (before) | 1803 | 2827 | 1040 | 24 | 7 | +2.844 ns | +0.675 ns |
+| 14-bit (after) | 1814 | 2835 | 1021 | 24 | 7 | +3.271 ns | +0.761 ns |
+
++11 LUTs and +8 FFs. Timing is met at both clocks (the WNS moves are
+place-and-route noise). The slice count of the full image can only be
+checked by the full build.
+
+**Timing chosen:** 28.36 MHz in all depths (as section 7), HorTotal 2698 x
+VerTotal 211: a line of 10792 clk_114 (10.51 kHz), 210 lines, 50.05 Hz,
+749.94 HD lines (750 every frame in the sim). The picture is 1152x720
+(3.6x, square pixels, x 64..1215). Drift is +1.6 lines in a band of 58.
+The zero-drift 208 lines (HorTotal 2724, -0.3 lines) would leave 8 blank
+lines; 210 leave 10, enough for vsync 3 / 5. VerTotal - Height = 11.
+**No DUAL fallback:** 2698 / 8 = 337 colour clocks, Agnus HTOTAL has 8
+bits. On a NOCRTC image this mode is wrong; every CRTC image shows it
+right only once it has this RTL.
+
+**Simulation:**
+- m40..m42 / p40..p42 (crtc_run.sh, the pN rule picks them up as W <
+  640): HD frames 750 every frame, 0 vsync faults, writer W 320 H 200, 0
+  bad writes, ring lag 2..5. HD frame 10 is **0 codes** off nat_model.py
+  and nat_check PASS.
+- **Mutant**, the same legs with the 13-bit RTL (the committed file before
+  this change, in a copy of the tree): p40..p42 **fail** every picture
+  check. The picture is 1110x694 at x 85, rows 13..706 (q saturates at T =
+  8191 and the band clamps d to 0.288), 400,905 pixels off the model,
+  nat_check (a)(b)(c) fail. The ring fails too: lag 0..82, 182,768
+  overwritten reads.
+- **Full bench set**, run on the VM with the 14-bit RTL, and the same
+  benches on a copy of the tree with the 13-bit RTL as the baseline:
+
+| bench | 14-bit | 13-bit baseline |
+|---|---|---|
+| crtc_run.sh (all 67 legs) | 306 pass; only m6, m7, m14, m19, m20 fail (the baseline five); lo312, lo31, nomux fail as they must | (p40, m40 only: fail, the mutant) |
+| scaler_run.sh | ALL TESTS PASSED (157) | the same, line for line |
+| golden.sh check | ALL TESTS PASSED (23 legs vs golden/) | the same |
+| crt_run.sh | 89 pass, beamalign w2b0 / w3b2 FAIL | the same two FAIL, line for line: pre-existing |
+| run.sh (genlock, frame_freq) | ALL TESTS PASSED | the same |
+| pins_diff_test.sh | ALL TESTS PASSED | the same |
+| sim/rtg_crtc/run.sh (43 modes) | ALL TESTS PASSED; both mutants fail on all 43 | (no scaler in it) |
+
+  rtg_crtc for 320x200: CRTC frame 2,266,320 clk_114 (50.054 Hz), active
+  200 lines x 1280 clk. The DUAL path would be 2,264,640, but its 337
+  colour clocks do not fit Agnus (see above).
+
+**Settings file:** md5 cd224aa178024de83cc9944a542bb6ed, 2816 bytes. The
+previous file (e71ba8b4..., 2646 bytes) is rebuilt byte-identical from its
+text. Its 61 chunks are a byte-identical prefix, plus RSHD and 3 MIHD.
+The FORM size is 2808 = 2816 - 8.
+
+**Install:**
+1. FPGA image built from rtg-lores with this commit (the main session's
+   build). Older images show 320x200 at the clamped size (1110x694 in the
+   sim) with tearing from the ring, and every other mode as before.
+2. Copy `amiga_sw/rtg/Picasso96Settings` to `DEVS:Picasso96Settings` and
+   reboot. Minimig:320x200 is in the list in 256 colours, HiColor and
+   TrueAlpha. By hand in Picasso96Mode: Clock 28.36 MHz, no flags;
+   horizontal 2698 / 0 / 16 / 64, vertical 211 / 0 / 3 / 5.
+3. minimig.card stays 0.8 (no driver change).
+
+**Only the board can prove:**
+- that P96 opens 320x200 and the TV takes it (same 720p50 out);
+- that the 14-bit build still fits and meets timing in the full image
+  (99.64 % slices before; the OOC delta is +11 LUTs and +8 FFs);
+- the 10.5 kHz CRTC line on the real VideoStream fetch: the line is only
+  longer, the fetch per line is the same.

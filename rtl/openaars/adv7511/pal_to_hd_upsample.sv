@@ -337,11 +337,11 @@ logic [7:0]  r_vp_s     = 8'd0;     // VPOS, taken at each input hsync
 logic [1:0]  r_vp_seen  = 2'd0;     // real vsync negedges seen (to 3)
 logic [1:0]  r_vp_seenl = 2'd0;     // ... taken at each input hsync
 logic [10:0] r_vp_cnt   = 11'd0;    // input hsyncs since the real negedge
-logic [12:0] r_vp_cyc   = 13'h1FFF; // clk_in since the last input hsync
+logic [13:0] r_vp_cyc   = 14'h3FFF; // clk_in since the last input hsync
 logic [10:0] r_vp_n1    = 11'd0;    // input hsyncs in the last field
 logic [10:0] r_vp_n2    = 11'd0;    // ... in the one before
-logic [12:0] r_vp_p0    = 13'd0;    // this field's negedge, clk_in after its line's hsync
-logic [12:0] r_vp_p1    = 13'd0;    // ... the last field's
+logic [13:0] r_vp_p0    = 14'd0;    // this field's negedge, clk_in after its line's hsync
+logic [13:0] r_vp_p1    = 14'd0;    // ... the last field's
 logic [10:0] r_vp_n     = 11'd0;    // r_vp_n1 taken at each input hsync
 logic [10:0] r_vp_since = 11'h7FF;  // input hsyncs since the restart's line
 logic        r_vp_fline = 1'b0;     // a restart happened in this input line
@@ -350,7 +350,7 @@ logic        r_vp_hsd   = 1'b0;     // the clock after an input hsync
 logic        r_vp_real  = 1'b1;     // the next restart is the real negedge
 logic        r_vp_vlast = 1'b0;     // the last restart was a virtual one
 logic signed [11:0] r_vp_tgt = 12'sd0;  // target: input hsyncs since the negedge
-logic [12:0] r_vp_ph    = 13'd0;    // ... and clk_in after that hsync
+logic [13:0] r_vp_ph    = 14'd0;    // ... and clk_in after that hsync
 logic        r_vp_lvl   = 1'b0;     // at or past the target
 logic        r_vp_fire  = 1'b0;     // a restart other than the real negedge
 logic        r_vp_nf    = 1'b0;     // ... at an RTG field-length change's negedge (move 0)
@@ -407,9 +407,9 @@ end
 // Measure: where the input is (hsyncs since the real negedge, clk_in since
 // the hsync), and at each real negedge the last two fields
 always_ff @(posedge clk_in) begin
-  r_vp_cyc <= (r_vp_cyc != 13'h1FFF) ? r_vp_cyc + 13'd1 : r_vp_cyc;
+  r_vp_cyc <= (r_vp_cyc != 14'h3FFF) ? r_vp_cyc + 14'd1 : r_vp_cyc;
   if (r_pal_hneg_in) begin
-    r_vp_cyc <= 13'd0;
+    r_vp_cyc <= 14'd0;
     if (r_vp_cnt != 11'h7FF) r_vp_cnt <= r_vp_cnt + 11'd1;
   end
   if (r_pal_vneg_in) begin
@@ -535,9 +535,9 @@ localparam logic signed [37:0] LMAX = 38'sd100;
 localparam logic [25:0] DMIN = 26'd4194304, DMAX = 26'd33554432;   // 0.25, 2.0
 
 // T: clk_in per input line, the last one
-logic [12:0] r_tlen = 13'd0;
+logic [13:0] r_tlen = 14'd0;
 always_ff @(posedge clk_in)
-  if (r_pal_hneg_in) r_tlen <= (r_vp_cyc == 13'h1FFF) ? r_vp_cyc : r_vp_cyc + 13'd1;
+  if (r_pal_hneg_in) r_tlen <= (r_vp_cyc == 14'h3FFF) ? r_vp_cyc : r_vp_cyc + 14'd1;
 
 // outputs (static between commits)
 logic [25:0]        r_sd   = 26'd16777216;   // d
@@ -609,7 +609,7 @@ always_ff @(posedge clk_in) begin
     5'd1:  begin `SEQ_DIV(w_hz60_in ? QHD60 : QHD50, 27'(r_tlen)) end
     5'd2:  begin
              if (!r_dvb) r_q <= w_qsat;
-             `SEQ_DIV({11'd0, r_vp_p0, 24'd0}, 27'(r_tlen))
+             `SEQ_DIV({10'd0, r_vp_p0, 24'd0}, 27'(r_tlen))
            end
     5'd3:  begin
              if (!r_dvb) r_p <= (r_dvn[47:24] != 24'd0) ? 28'sd0 : 28'sd16777216 - $signed({4'd0, r_dvn[23:0]});

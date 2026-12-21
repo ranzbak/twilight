@@ -56,13 +56,17 @@ Rules for a mode on this core (see minimig.card.asm, SetGC):
   256 colours clock=0x80 divide=0xd), a 15 kHz line of 1148 pixels and
   VerTotal 283, so the scaler enlarges them like the AGA lowres picture.
   A frame much longer than 282 lines of a small mode is shown too small
-  (the genlock band), and a line over 8191 clk_114 (1170 pixels at
-  16.2 MHz) breaks the scaler's line measurement: see
+  (the genlock band), and a line over 16383 clk_114 (8191 before the
+  scaler's 14-bit line time) breaks the scaler's line measurement: see
   findings/rtg-review/lores-modes.md.
+- 320x200: 28.36 MHz, HorTotal 2698 x VerTotal 211 (a 10.5 kHz line of
+  10792 clk_114): needs the FPGA image with the 14-bit line time, and has
+  no DUAL fallback (337 colour clocks, Agnus has 255 at most).
 - Mid-size modes (640x400, 512x384, 400x300, 640x360): 28.36 MHz in every
   depth (divide=0x3, 256 colours clock=0x80 divide=0x7), as many lines a
   frame as fill the 720 HD lines without drift (VerTotal 418 / 401 / 313 /
-  376), HorTotal a multiple of 8 so the DUAL fallback keeps 50 Hz too.
+  376), HorTotal chosen so the DUAL fallback (HorTotal / 8 colour clocks)
+  also keeps the frame within one HD line of 50 Hz.
 - 32-bit (depth=32, A8R8G8B8, "TrueAlpha"): 37.81 MHz (divide=0x2) or
   28.36 MHz (divide=0x3), no faster: two words a pixel. The scan-out gets
   at most one 16-byte burst per SDRAM round, less refresh: a 32-bit line
