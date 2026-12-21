@@ -110,7 +110,11 @@ in Zorro II fast RAM (mark `$200000`-`$9FFFFF` write-through with
 The quickest start is the settings file
 [amiga_sw/rtg/Picasso96Settings](../amiga_sw/rtg/Picasso96Settings) (see the
 install steps above): it holds the modes that work best with the current
-code. The tables below are older notes. These worked on Paul's display
+code. Since 2026-12-21 it also has 320x240 and 320x256 in 256 colours,
+HiColor and TrueAlpha for games and demos that ask for a small screen
+(shown 3x / 2.8x, like an AGA lowres screen; not yet tried on the board;
+values and reasons in findings/rtg-review/lores-modes.md). The tables
+below are older notes. These worked on Paul's display
 (enter them in Picasso96Mode):
 
 | Resolution | Depth   | Width | Height | Clock | il  | ds  | or   | Framesize | BorderSize | pos | syncsize | syncpol | freq  |

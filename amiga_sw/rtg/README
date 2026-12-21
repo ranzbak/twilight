@@ -52,6 +52,13 @@ turned back into text with "dump".
 Rules for a mode on this core (see minimig.card.asm, SetGC):
 - 16-bit pixel clocks: 56.72 MHz (divide=0x1) or 28.36 MHz (divide=0x3);
   256 colours add clock=0x80 (56.72 MHz: divide=0x3).
+- Small modes (320x240, 320x256): 16.2 MHz in every depth (divide=0x6,
+  256 colours clock=0x80 divide=0xd), a 15 kHz line of 1148 pixels and
+  VerTotal 283, so the scaler enlarges them like the AGA lowres picture.
+  A frame much longer than 282 lines of a small mode is shown too small
+  (the genlock band), and a line over 8191 clk_114 (1170 pixels at
+  16.2 MHz) breaks the scaler's line measurement: see
+  findings/rtg-review/lores-modes.md.
 - 32-bit (depth=32, A8R8G8B8, "TrueAlpha"): 37.81 MHz (divide=0x2) or
   28.36 MHz (divide=0x3), no faster: two words a pixel. The scan-out gets
   at most one 16-byte burst per SDRAM round, less refresh: a 32-bit line
