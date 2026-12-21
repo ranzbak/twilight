@@ -1,0 +1,9 @@
+# ./sweep.sh sweep.txt [legs]: the chosen default (WB_MAX 16, RD_AGE 32) and its
+# neighbours; old = the scheduler before findings/rtg-review/sched-tuning.md
+old    -DSCHED_WB_MAX=8 -DSCHED_RD_AGE=0
+new
+a24    -DSCHED_RD_AGE=24
+a28    -DSCHED_RD_AGE=28
+a48    -DSCHED_RD_AGE=48
+b12    -DSCHED_WB_MAX=12
+b24    -DSCHED_WB_MAX=24
