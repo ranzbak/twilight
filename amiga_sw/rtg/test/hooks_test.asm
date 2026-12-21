@@ -99,6 +99,8 @@ runops: movem.l d2-d7/a2-a6,-(sp)
         jsr     FbLog
         addq.l  #6,sp
         clr.l   softc
+        clr.w   regs+BLT_STAT           ; the registers are memory, and this is BLT_DST's
+                                        ; high word too: an odd one polls as busy for ever
         lea     bi,a0
         lea     ri,a1
         move.l  PSSO_BoardInfo_MemoryBase(a0),d0

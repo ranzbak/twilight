@@ -46,7 +46,7 @@ def bresenham(x0, y0, x1, y1):
     """-> [(x, y, e before the step)] of the whole line, hz, l, sd"""
     dx, dy = x1 - x0, y1 - y0
     sx, sy = (-1 if dx < 0 else 1), (-1 if dy < 0 else 1)
-    hz = abs(dx) > abs(dy)
+    hz = abs(dx) >= abs(dy)         # rtg.library 40.3945: a 45 degree line is horizontal
     l, sd = (abs(dx), abs(dy)) if hz else (abs(dy), abs(dx))
     e, x, y, pts = 2 * sd - l, x0, y0, []
     for n in range(l + 1):
@@ -86,8 +86,10 @@ def gen(tmp, src):
         return bpr, off
 
     FMTS = [1, 1, 10, 4, 9, 6, 2, 12]
-    for i in range(420):
-        kind = r.choice([0, 0, 1, 1, 2, 3, 3])
+    # then P96Speed's line test: solid lines from the centre to the edges
+    star = [(x, y) for x in range(0, 200, 13) for y in (0, 99)] + [(x, y) for y in range(5, 99, 9) for x in (0, 199)]
+    for i in range(420 + 2 * len(star)):
+        kind = r.choice([0, 0, 1, 1, 2, 3, 3]) if i < 420 else 3
         if kind in (0, 1):
             fmt = r.choice(FMTS); bpp = BPP[fmt] or 1
             bpr, off = surface(bpp, 0)
@@ -157,17 +159,24 @@ def gen(tmp, src):
                 if r.random() < 0.1: y1 = y0 + (x1 - x0) // 2 if 0 <= y0 + (x1 - x0) // 2 < 100 else y1
                 if r.random() < 0.05: x1 = x0 + (y1 - y0) if 0 <= x0 + (y1 - y0) < maxx else x1
                 if (x0, y0) != (x1, y1) or r.random() < 0.1: break
+            if i >= 420:
+                fmt = (1, 10)[i & 1]; bpp = BPP[fmt]; bpr, off = 640, 0x100
+                (x0, y0), (x1, y1) = (100, 50), star[(i - 420) // 2]
             pts, hz, l, sd = bresenham(x0, y0, x1, y1)
             k0 = r.choice([0, 0, r.randrange(0, l + 1)])
             k1 = r.choice([l, l, r.randrange(k0, l + 1)])
             X, Y, e = pts[k0]
             dX, dY = x1 - x0, y1 - y0
+            # rtg.library 40.3945 passes magnitudes, the direction is dX/dY's sign;
+            # the P96 driver docs say signed deltas: the card must draw both
             ld, sdl = (dX, dY) if hz else (dY, dX)
+            if r.random() < 0.8: ld, sdl = abs(ld), abs(sdl)
             if r.random() < 0.05: e += 1                     # another convention: Picasso96
             ptrn = r.choice([0xffff] * 6 + [0, 0x5555])
             dm = r.choice([0, 0, 1, 1, 4, 5, 2, 0x80])
             fg, bg = r.getrandbits(32), r.getrandbits(32)
             mask = r.choice([0xff] * 6 + [0x0f])
+            if i >= 420: k0, k1, (X, Y, e), ptrn, dm, mask = 0, l, pts[0], 0xffff, 0, 0xff
             lab[0] += 1; s = "s%d" % lab[0]
             data.append("%s:\tdc.w\t%d,%d,%d,%d,%d,%d,%d,%d,$%x,0\n\tdc.l\t$%x,$%x\n\tdc.w\t%d\n\tdc.b\t%d,0\n\tdc.w\t%d,%d\n\teven"
                         % (s, X, Y, k1 - k0, dX & 0xffff, dY & 0xffff, sdl & 0xffff, ld & 0xffff, e & 0xffff,

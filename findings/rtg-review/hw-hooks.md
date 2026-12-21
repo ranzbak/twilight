@@ -195,6 +195,11 @@ draw modes, an area-patterned fill at odd X, icons, a star of lines.
 
 - **Fit**: +692 LUT on a 97.97 %-slice image; may not place. Order to drop:
   LINE (185), P2C (85), PATT (55); TMPL+FASTREG are the text path.
+- **DrawLine's direction** (fixed in 0.7, board-checked with P96Speed 2026-12-21): the sign of dX/dY. The P96 docs say
+  sDelta/lDelta carry the sign; rtg.library 40.3945 passes them as magnitudes
+  (hunk 4 $70F2-$7132) and its own routine steps by dX/dY (hunk 1 $BDCE). 0.6
+  used their signs, so every line went right and down (P96Speed's line test);
+  the work variable check below does not see it.
 - **DrawLine's stepping** follows the P96 wiki: "for each move in the major
   direction 2 sDelta is added; for a move in the minor direction lDelta is
   additionally subtracted" with twoSDminusLD = 2s - l. The card uses

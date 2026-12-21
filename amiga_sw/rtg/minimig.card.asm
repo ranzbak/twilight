@@ -172,7 +172,7 @@ MinimigCard:
         dc.b    'minimig.card',0,0
         dc.b    '$VER: '
 IDString:
-        dc.b    'minimig.card 0.6 (21.12.2026)',0
+        dc.b    'minimig.card 0.7 (21.12.2026)',0
         dc.b    0
 expansionLibName:
         dc.b    'expansion.library',0
@@ -2451,7 +2451,9 @@ PAT_BgPen       EQU     12
 LN_X            EQU     0
 LN_Y            EQU     2
 LN_Length       EQU     4       ; pixels - 1
-LN_sDelta       EQU     10      ; WORD, signed
+LN_dX           EQU     6       ; WORD, signed: the direction
+LN_dY           EQU     8
+LN_sDelta       EQU     10      ; WORD, a magnitude (rtg.library 40.3945; the docs say signed)
 LN_lDelta       EQU     12
 LN_twoSDminusLD EQU     14
 LN_LinePtrn     EQU     16
@@ -3024,7 +3026,9 @@ DrawLine:
 ;  JAM1 and JAM2, with or without INVERSVID.  The engine steps as the P96
 ;  driver docs say (the Amiga blitter's line mode): draw, a major step, and
 ;  a minor one too when the work variable is not negative; +2|sDelta| a
-;  step, -2|lDelta| a minor step; Length + 1 pixels.  COMPLEMENT and
+;  step, -2|lDelta| a minor step; Length + 1 pixels.  The direction is the
+;  sign of dX and dY, as in Picasso96's own routine: rtg.library passes
+;  sDelta and lDelta as magnitudes, not signed as the docs say.  COMPLEMENT and
 ;  patterns: Picasso96's routine.
         movem.l d0-d7/a0-a6,-(sp)
         link    a6,#-16
@@ -3126,10 +3130,15 @@ DrawLine:
         cmp.l   d0,d7
         bls.s   .m
         move.l  d0,d7
-.m:     tst.w   LN_lDelta(a2)
+.m:     move.w  LN_dX(a2),d1            ; the directions: major, minor
+        move.w  LN_dY(a2),d2
+        tst.w   LN_Horizontal(a2)
+        bne.s   .mh
+        exg     d1,d2
+.mh:    tst.w   d1
         bpl.s   .a
         neg.l   d0
-.a:     tst.w   LN_sDelta(a2)
+.a:     tst.w   d2
         bpl.s   .b
         neg.l   d7
 .b:     moveq   #0,d1
@@ -3186,16 +3195,16 @@ DrawLine:
         move.l  -4(a6),d0
         FBW     d0,FB_PAT
         move.l  d6,d1                   ; x step
-        move.l  d4,d2                   ; y step
-        tst.w   LN_Horizontal(a2)
-        bne.s   .hs
-        exg     d1,d2
-.hs:    tst.w   LN_lDelta(a2)
-        bpl.s   .ms
+        tst.w   LN_dX(a2)
+        bpl.s   .xs
         neg.l   d1
-.ms:    tst.w   LN_sDelta(a2)
-        bpl.s   .ns
+.xs:    move.l  d4,d2                   ; y step
+        tst.w   LN_dY(a2)
+        bpl.s   .ys
         neg.l   d2
+.ys:    tst.w   LN_Horizontal(a2)
+        bne.s   .ns
+        exg     d1,d2
 .ns:    FBW     d1,FB_LMAJ
         FBW     d2,FB_LMIN
         move.w  LN_twoSDminusLD(a2),d0
