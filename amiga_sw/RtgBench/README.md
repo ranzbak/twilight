@@ -71,6 +71,16 @@ software pass, each an A/B of one 0.5 change against the card's defaults:
 | `-- engine, CPUSHL for every blit (PUSHMAX unlimited)` | PushMax $7FFFFFFF | the push cost with CPUSHL, at every size |
 | `-- engine, no size limit (MINFILL 0, MINCOPY 0)` | MinFill 0, MinCopy 0 | the engine's cost on the small rectangles the defaults send to software |
 | `-- engine, 0.6's hooks off ...` (0.6 card: 30 counters) | BltCtl bits 4-7 | the engine's template, pattern, planar-to-chunky and line modes against 0.5's paths |
+| `-- engine, cache push before each start (PUSHFIRST, as 0.7)` (0.8 card: 32 counters) | BltCtl bit 8 `CTL_PUSHFIRST` | 0.7's push: CPUSHL/CPUSHA in a `Supervisor()` call before every engine start, serially |
+| `-- engine, cache push right after each start (PUSHAFTER, not batched)` (0.8 card) | BltCtl bit 9 `CTL_PUSHAFTER` | the same push, but after the start: it overlaps the engine, one `Supervisor()` a blit |
+
+The default engine pass of a 0.8 card is the third push mode: the push is
+deferred. A blit records its destination and starts the engine at once;
+`WaitBlitter` (and any software fallback) pushes everything recorded since
+the last wait in one `Supervisor()` call, then reads the status. Up to 8
+rectangles and `PushMax` lines a batch, else one CPUSHA. `engine` vs
+`pushafter` is what the batching gains, `pushafter` vs `pushfirst` what the
+overlap gains (findings/rtg-review/card-08.md).
 
 Then, after the CPU tests, two more sections (0.5 card only):
 
@@ -79,8 +89,8 @@ Then, after the CPU tests, two more sections (0.5 card only):
   cycle, nothing changes), one status read, one CPUSHL of a screen line, one
   CPUSHA (the cache clean after the first, so this is the scan alone, not
   what it costs the code that runs next), and one `Supervisor()` call (the
-  card makes one per blit for its push). Inside `p96LockBitMap`, so no blit
-  runs meanwhile.
+  card makes one per blit for its push up to 0.7, one per batch in 0.8).
+  Inside `p96LockBitMap`, so no blit runs meanwhile.
 - `-- summary: us an op in each pass above`: one row a graphics test, one
   column a pass, the time an op took (1 / ops/s).
 
@@ -122,9 +132,10 @@ The card's tunables are put back at the end, also after CTRL-C.
   (an estimate: a status read through the Akiko sequencer, the counter and
   the loop), so polls x 0.4 us is about how long the CPU waited for the
   engine.
-- `CPUSHA`, `CPUSHL lines`: the data-cache pushes before each blit (the
-  engine is not snooped by the 68040's data cache). A CPUSHA scans the whole
-  8 KB cache and writes back every dirty copy-back line.
+- `CPUSHA`, `CPUSHL lines`: the data-cache pushes of the blits'
+  destinations (the engine is not snooped by the 68040's data cache): before
+  each blit up to 0.7, in 0.8 in batches (fifth line). A CPUSHA scans the
+  whole 8 KB cache and writes back every dirty copy-back line.
 - (0.5 card, third line) `BlitPattern` calls/engine; `blitter register
   writes`: the words written to the engine (CTRL included; 11 a blit in
   0.4); `status reads skipped`: waits that needed no read because no blit
@@ -134,6 +145,12 @@ The card's tunables are put back at the end, also after CTRL-C.
   mode drew (also in the third line's engine count); `lines in another
   convention`: DrawLine calls whose Bresenham work variable did not match
   the card's stepping (sent to Picasso96; should stay 0).
+- (0.8 card, fifth line) `deferred pushes`: the batches pushed (one
+  `Supervisor()` call each, in WaitBlitter, a software fallback, or right
+  after the start with PUSHAFTER); `blits in them`: the engine blits
+  recorded. Blits / pushes is the batch size; about 1 means Picasso96 waits
+  after every blit and the gain is the overlap alone. Both stay 0 in the
+  PUSHFIRST pass.
 
 The counters are the card's, for the whole system: anything else drawing on
 an RTG screen during a test (a clock, a CPU meter) adds to them. Run it with
@@ -174,13 +191,13 @@ nothing else drawing.
 Copy to the SD card (or the Amiga's disk):
 
 - `amiga_sw/RtgBench/RtgBench` to `C:` (or any directory);
-- `amiga_sw/rtg/minimig.card` (0.6) to `LIBS:Picasso96/minimig.card`.
+- `amiga_sw/rtg/minimig.card` (0.8) to `LIBS:Picasso96/minimig.card`.
   Keep the old one: `Copy LIBS:Picasso96/minimig.card LIBS:Picasso96/minimig.card.old`
   first.
 
 Reboot (the card is loaded at boot), then in a Shell:
 
-    Version LIBS:Picasso96/minimig.card     ; minimig.card 0.6 (21.12.2026)
+    Version LIBS:Picasso96/minimig.card     ; minimig.card 0.8 (21.12.2026)
     RtgBench >RAM:rtgbench.log
     Type RAM:rtgbench.log
 
@@ -223,7 +240,7 @@ and the card:
 
 `make test` runs `test_rtgbench.sh`: a `-DVAMOS=1` build under vamos
 (amitools, python3.10), with no screen and no timer; each test reports
-synthetic counts from a fake card block (0.6, 0.5 with `-DFAKEV2`, 0.4 with `-DFAKEV1`). It
+synthetic counts from a fake card block (0.8, 0.6 with `-DFAKEV3`, 0.5 with `-DFAKEV2`, 0.4 with `-DFAKEV1`). It
 checks the options (bad ones refused with rc 10), the passes for each card
 and option, and every number printed (the raw costs and the summary too)
 against a Python model of the 64-bit arithmetic. **Only the board can check** the drawing, the timing and the

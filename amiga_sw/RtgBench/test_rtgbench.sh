@@ -4,11 +4,12 @@
 # vamos has no graphics, no Picasso96 and no timer.device.  RtgBench built with
 # -DVAMOS skips the screen and the timer; each test reports a synthetic op
 # count, tick count and counter differences instead, from a fake card block:
-# minimig.card 0.6 (layout 2, 30 counters), 0.5 with -DFAKEV2 (22), or 0.4
-# with -DFAKEV1.  This checks:
+# minimig.card 0.8 (layout 2, 32 counters), 0.6 with -DFAKEV3 (30), 0.5 with
+# -DFAKEV2 (22), or 0.4 with -DFAKEV1.  This checks:
 #   * ReadArgs: the options are understood, bad values are refused (rc 10)
 #   * the passes for each card and option (0.5: the A/B passes too; 0.6:
-#     its fourth counter line and the pass with its hooks off)
+#     its fourth counter line and the pass with its hooks off; 0.8: the fifth
+#     line and the PUSHFIRST / PUSHAFTER passes)
 #   * every number printed (ops/s, MB/s, seconds, the counters, the raw
 #     costs, the summary's us an op) against a Python model of the 64-bit
 #     arithmetic
@@ -20,7 +21,7 @@ cd "$(dirname "$0")"
 INC_ASM=${INC_ASM:-$HOME/NDK_3.9/Include/include_i/}
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
-for v in RtgBench:"" RtgBench2:"-DFAKEV2=1" RtgBench1:"-DFAKEV1=1"; do
+for v in RtgBench:"" RtgBench3:"-DFAKEV3=1" RtgBench2:"-DFAKEV2=1" RtgBench1:"-DFAKEV1=1"; do
   vasmm68k_mot -quiet -m68040 -Fhunkexe -kick1hunks -nosym -DVAMOS=1 ${v#*:} -I "$INC_ASM" \
     -o "$TMP/${v%%:*}" RtgBench.asm || { echo "test_rtgbench: FAIL (assembly)"; exit 1; }
 done
@@ -36,8 +37,11 @@ run RtgBench2 both2
 run RtgBench2 accel2 ACCEL
 run RtgBench2 soft2 SOFT
 run RtgBench2 old2 ACCEL OLDPUSH
-run RtgBench both3
-run RtgBench accel3 ACCEL
+run RtgBench3 both3
+run RtgBench3 accel3 ACCEL
+run RtgBench both4
+run RtgBench accel4 ACCEL
+run RtgBench old4 ACCEL OLDPUSH
 run RtgBench mode MODEID=0x5002100A
 run RtgBench baddepth DEPTH=7
 run RtgBench badsecs SECS=0
@@ -67,12 +71,15 @@ REGS = "-- engine, 0.4's register path (every register written, the status alway
 PA, PL = "-- engine, CPUSHA for every blit (PUSHMAX 0)", "-- engine, CPUSHL for every blit (PUSHMAX unlimited)"
 NOMIN = "-- engine, no size limit (MINFILL 0, MINCOPY 0)"
 NO06 = "-- engine, 0.6's hooks off (BlitTemplate, BlitPattern, BlitPlanar2Chunky, DrawLine as 0.5)"
+PFST = "-- engine, cache push before each start (PUSHFIRST, as 0.7)"
+PAFT = "-- engine, cache push right after each start (PUSHAFTER, not batched)"
 RAWH, SUMH = "-- one access, timed over many under Forbid", "-- summary: us an op in each pass above"
-COL = {ENG: "engine", OLD: "oldpush", SOFT: "software", REGS: "0.4regs", PA: "CPUSHA", PL: "CPUSHL", NOMIN: "nomin", NO06: "0.5hooks"}
+COL = {ENG: "engine", OLD: "oldpush", SOFT: "software", REGS: "0.4regs", PA: "CPUSHA", PL: "CPUSHL", NOMIN: "nomin", NO06: "0.5hooks",
+       PFST: "pushfirst", PAFT: "pushafter"}
 
 def tick(k): return 1000 + 37 * k, E + 1234 * k            # synthetic ops, ticks of the k-th test
 
-def expect(passes, v2, v3=False):
+def expect(passes, v2, v3=False, v4=False):
     """passes: the gfx passes' headers in order -> every line RtgBench prints after the card lines"""
     lines, k, usop = [], 0, []
     def test(name, pix):
@@ -84,7 +91,7 @@ def expect(passes, v2, v3=False):
         sec = ticks * 100 // E
         lines.append("%-26s %6d.%02d ops/s %4d.%02d MB/s  (%d ops in %d.%02d s)"
                      % (name, r // 100, r % 100, mb // 100, mb % 100, ops, sec // 100, sec % 100))
-        d = [100 * k + i for i in range(30 if v3 else 22 if v2 else 18)]
+        d = [100 * k + i for i in range(32 if v4 else 30 if v3 else 22 if v2 else 18)]
         lines.append("   calls/engine: FillRect %d/%d InvertRect %d/%d BlitRect %d/%d"
                      " NoMask %d/%d; WaitBlitter %d, busy polls %d" % tuple(d[:10]))
         lines.append("   push: CPUSHA %d, CPUSHL lines %d; software because of: switch %d"
@@ -95,6 +102,8 @@ def expect(passes, v2, v3=False):
         if v3:
             lines.append("   Template %d/%d Planar2Chunky %d/%d DrawLine %d/%d; engine patterns %d,"
                          " lines in another convention %d" % tuple(d[22:30]))
+        if v4:
+            lines.append("   deferred pushes %d, blits in them %d" % tuple(d[30:32]))
         return (ticks * 10**6 // E) * 100 // ops
     for p in passes:
         lines.append(p)
@@ -113,12 +122,12 @@ def expect(passes, v2, v3=False):
             lines.append("%-26s" % n + "".join(" %6d.%02d" % (u[i] // 100, u[i] % 100) for u in usop))
     return lines
 
-def check(name, passes, v2, v3=False):
+def check(name, passes, v2, v3=False, v4=False):
     o = out(name)
     if rc(name) != 0: fail.append(f"{name}: rc {rc(name)}")
     got = o.splitlines()
     got = got[next(i for i, l in enumerate(got) if l.startswith("-- ")):]
-    exp = expect(passes, v2, v3)
+    exp = expect(passes, v2, v3, v4)
     if got != exp:
         for g, e in zip(got + ["<none>"] * len(exp), exp):
             if g != e:
@@ -140,11 +149,14 @@ n += check("soft2", [SOFT], True)
 n += check("old2", [OLD, REGS, PA, PL, NOMIN], True)
 n += check("both3", [ENG, SOFT, REGS, PA, PL, NOMIN, NO06], True, True)
 n += check("accel3", [ENG, REGS, PA, PL, NOMIN, NO06], True, True)
+n += check("both4", [ENG, SOFT, REGS, PA, PL, NOMIN, NO06, PFST, PAFT], True, True, True)
+n += check("accel4", [ENG, REGS, PA, PL, NOMIN, NO06, PFST, PAFT], True, True, True)
+n += check("old4", [OLD, REGS, PA, PL, NOMIN, NO06, PFST, PAFT], True, True, True)
 if "mode $5002100a 640x480" not in out("mode").lower(): fail.append("mode: MODEID not taken")
 for nm, msg in (("baddepth", "DEPTH must be"), ("badsecs", "SECS must be"), ("badmode", "MODEID must be")):
     if rc(nm) != 10 or msg not in out(nm): fail.append(f"{nm}: rc {rc(nm)} {out(nm)[:200]!r}")
 
 if fail:
     print("test_rtgbench: FAIL"); print("\n".join(fail)); sys.exit(1)
-print("test_rtgbench: PASS (13 runs, %d report lines checked)" % n)
+print("test_rtgbench: PASS (16 runs, %d report lines checked)" % n)
 EOF

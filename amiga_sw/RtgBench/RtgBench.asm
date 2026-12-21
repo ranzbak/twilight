@@ -23,7 +23,9 @@
 ; the A/B passes of PASSTAB (0.4's register path, CPUSHA or CPUSHL for every
 ; blit, no size limit), the raw cost of one access, and a table of the time
 ; an op takes in each pass.  minimig.card 0.6 (30 counters): a fourth
-; counter line, and a pass with its new hooks off (as 0.5).
+; counter line, and a pass with its new hooks off (as 0.5).  minimig.card
+; 0.8 (32 counters): a fifth line (deferred pushes, blits in them), and the
+; passes with the cache push before each start (0.7) and right after it.
 ;
 ; -DVAMOS=1 (test_rtgbench.sh): no screen, no timer; each test reports a
 ; synthetic count, so the arithmetic and the output can be checked on a PC.
@@ -69,12 +71,15 @@ NCNT2		equ	22		; layout 2: + BlitPattern calls/engine, register writes,
 					; status reads skipped (a third line)
 NCNT3		equ	30		; 0.6: + Template, Planar2Chunky, DrawLine calls/engine,
 					; BlitPattern's engine pattern, line convention (a fourth)
+NCNT4		equ	32		; 0.8: + deferred pushes done, blits put in them (a fifth)
 NTUN		equ	3		; layout 2: MinFill, MinCopy (bytes), PushMax (lines)
 CTL_SOFT	equ	1
 CTL_OLDPUSH	equ	2
 CTL_ALLREGS	equ	4		; 0.5: every register at every start (as 0.4)
 CTL_ALWAYSPOLL	equ	8		; 0.5: the status read even when no blit runs (as 0.4)
 CTL_NO06	equ	$f0		; 0.6: BlitTemplate, BlitPattern, P2C, DrawLine hooks off
+CTL_PUSHFIRST	equ	$100		; 0.8: the cache push before each start (as 0.7)
+CTL_PUSHAFTER	equ	$200		; 0.8: the push right after each start, not batched
 BLT_REGS	equ	$B801C0		; the engine's window: a read is the status,
 BLT_NOREG	equ	$B801D6		; a write here goes nowhere (no register at +$16)
 
@@ -82,7 +87,7 @@ SCRW		equ	640
 SCRH		equ	480
 MAXBATCH	equ	4096
 NGFX		equ	15		; tests in tests_gfx
-NPASS		equ	7		; passes in passtab
+NPASS		equ	9		; passes in passtab
 SIGBREAKF_CTRL_C equ	1<<12
 
 	section	code,code
@@ -420,6 +425,9 @@ statsinit:
 	cmp.l	#NCNT3,BS_NCNT(a0)
 	blo.s	.n2
 	moveq	#NCNT3,d0
+	cmp.l	#NCNT4,BS_NCNT(a0)
+	blo.s	.n2
+	moveq	#NCNT4,d0
 .n2:	move.l	d0,ncopy
 	lea	tun0,a0
 	moveq	#NTUN-1,d0
@@ -512,7 +520,11 @@ passes:	movem.l	d2-d3/a2-a3,-(sp)
 	beq.s	.v3
 	cmp.l	#NCNT3,ncopy
 	blo	.next
-.v3:	btst	#PFB_ENG,d0
+.v3:	btst	#PFB_V4,d0
+	beq.s	.v4
+	cmp.l	#NCNT4,ncopy
+	blo	.next
+.v4:	btst	#PFB_ENG,d0
 	beq.s	.e
 	tst.b	only_soft
 	beq.s	.e
@@ -750,7 +762,7 @@ report:	movem.l	d2-d3/a2,-(sp)
 	move.l	#99999999,d0
 .st:	move.l	d0,(a2)
 .nr:	tst.l	stats
-	beq.s	.x
+	beq	.x
 	lea	cnt0,a0			; the counters' differences
 	lea	cnt1,a2
 	lea	args,a1
@@ -775,6 +787,11 @@ report:	movem.l	d2-d3/a2,-(sp)
 	blo.s	.x
 	lea	args+4*22,a1
 	lea	fmt_cnt4(pc),a0
+	bsr	printf
+	cmp.l	#NCNT4,ncopy
+	blo.s	.x
+	lea	args+4*30,a1
+	lea	fmt_cnt5(pc),a0
 	bsr	printf
 .x:	movem.l	(sp)+,d2-d3/a2
 	rts
@@ -1198,6 +1215,7 @@ PFB_ENG	equ	0			; an engine pass (not with SOFT alone)
 PFB_SOFT equ	1			; the software pass (not with ACCEL alone)
 PFB_V2	equ	2			; only with a 0.5 card (layout 2)
 PFB_V3	equ	3			; only with a 0.6 card (30 counters)
+PFB_V4	equ	4			; only with a 0.8 card (32 counters)
 passtab:				; NPASS passes
 	dc.l	msg_pass_eng,sh_eng,0,-1,-1,-1,1<<PFB_ENG
 	dc.l	msg_pass_soft,sh_soft,CTL_SOFT,-1,-1,-1,1<<PFB_SOFT
@@ -1206,6 +1224,8 @@ passtab:				; NPASS passes
 	dc.l	msg_pass_pushl,sh_pushl,0,-1,-1,$7fffffff,1<<PFB_ENG|1<<PFB_V2
 	dc.l	msg_pass_nomin,sh_nomin,0,0,0,-1,1<<PFB_ENG|1<<PFB_V2
 	dc.l	msg_pass_no06,sh_no06,CTL_NO06,-1,-1,-1,1<<PFB_ENG|1<<PFB_V2|1<<PFB_V3
+	dc.l	msg_pass_pf,sh_pf,CTL_PUSHFIRST,-1,-1,-1,1<<PFB_ENG|1<<PFB_V2|1<<PFB_V4
+	dc.l	msg_pass_pa,sh_pa,CTL_PUSHAFTER,-1,-1,-1,1<<PFB_ENG|1<<PFB_V2|1<<PFB_V4
 	dc.l	0
 deftun:	dc.l	-1,-1,-1
 rawtab:					; NRAW: accesses, routine, name
@@ -1255,6 +1275,8 @@ sh_pusha: dc.b	"CPUSHA",0
 sh_pushl: dc.b	"CPUSHL",0
 sh_nomin: dc.b	"nomin",0
 sh_no06: dc.b	"0.5hooks",0
+sh_pf:	dc.b	"pushfirst",0
+sh_pa:	dc.b	"pushafter",0
 n_cwr:	dc.b	"CPU write 640x480",0
 n_crd:	dc.b	"CPU read 640x480",0
 s_yes:	dc.b	"yes",0
@@ -1270,6 +1292,7 @@ fmt_cnt2: dc.b	"   push: CPUSHA %ld, CPUSHL lines %ld; software because of: swit
 fmt_cnt3: dc.b	"   BlitPattern %ld/%ld; blitter register writes %ld, status reads skipped %ld",10,0
 fmt_cnt4: dc.b	"   Template %ld/%ld Planar2Chunky %ld/%ld DrawLine %ld/%ld; engine patterns %ld,"
 	dc.b	" lines in another convention %ld",10,0
+fmt_cnt5: dc.b	"   deferred pushes %ld, blits in them %ld",10,0
 fmt_tun: dc.b	"card tunables: MINFILL %ld MINCOPY %ld (bytes), PUSHMAX %ld (lines)",10,0
 fmt_raw: dc.b	"%-26s %8ld ns  (%ld in %ld E ticks)",10,0
 fmt_name: dc.b	"%-26s",0
@@ -1290,6 +1313,8 @@ msg_pass_pusha: dc.b "-- engine, CPUSHA for every blit (PUSHMAX 0)",10,0
 msg_pass_pushl: dc.b "-- engine, CPUSHL for every blit (PUSHMAX unlimited)",10,0
 msg_pass_nomin: dc.b "-- engine, no size limit (MINFILL 0, MINCOPY 0)",10,0
 msg_pass_no06: dc.b "-- engine, 0.6's hooks off (BlitTemplate, BlitPattern, BlitPlanar2Chunky, DrawLine as 0.5)",10,0
+msg_pass_pf: dc.b "-- engine, cache push before each start (PUSHFIRST, as 0.7)",10,0
+msg_pass_pa: dc.b "-- engine, cache push right after each start (PUSHAFTER, not batched)",10,0
 msg_raw: dc.b	"-- one access, timed over many under Forbid",10,0
 msg_sum: dc.b	"-- summary: us an op in each pass above",10,0
 msg_break: dc.b	"*** Break",10,0
@@ -1323,7 +1348,7 @@ scrtags: dc.l	SA_DisplayID,0
 	dc.l	SA_Type,CUSTOMSCREEN
 	dc.l	TAG_DONE
 	ifd	VAMOS
-fakestats:				; minimig.card 0.5 (FAKEV1: 0.4, layout 1)
+fakestats:				; minimig.card 0.8 (FAKEV3: 0.6, FAKEV2: 0.5, FAKEV1: 0.4, layout 1)
 	dc.l	'RTGB'
 	ifd	FAKEV1
 	dc.w	1,1
@@ -1335,11 +1360,18 @@ fakestats:				; minimig.card 0.5 (FAKEV1: 0.4, layout 1)
 	dc.l	0,NCNT2
 	dcb.l	NCNT2,0
 	dc.l	NTUN,768,256,192
-	else					; 0.6
+	else
+	ifd	FAKEV3				; 0.6
 	dc.w	2,1
 	dc.l	0,NCNT3
 	dcb.l	NCNT3,0
 	dc.l	5,768,256,192,128,16
+	else					; 0.8
+	dc.w	2,1
+	dc.l	0,NCNT4
+	dcb.l	NCNT4,0
+	dc.l	5,768,256,192,128,32
+	endc
 	endc
 	endc
 vseq:	dc.l	0
@@ -1373,9 +1405,9 @@ ticks:	ds.l	1
 ev0:	ds.l	2
 ev1:	ds.l	2
 ri:	ds.l	4
-cnt0:	ds.l	NCNT3
-cnt1:	ds.l	NCNT3
-ncopy:	ds.l	1			; counters read: NCNT, NCNT2 with a 0.5 card, NCNT3 0.6
+cnt0:	ds.l	NCNT4
+cnt1:	ds.l	NCNT4
+ncopy:	ds.l	1			; counters read: NCNT, NCNT2 with a 0.5 card, NCNT3 0.6, NCNT4 0.8
 pbm:	ds.l	1			; op_p2c's planar bitmap
 tun:	ds.l	1			; 0.5 card: its tunables (MinFill, MinCopy, PushMax)
 tun0:	ds.l	NTUN			; their values before RtgBench
