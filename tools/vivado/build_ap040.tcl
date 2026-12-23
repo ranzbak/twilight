@@ -809,6 +809,40 @@ if {[info exists ::env(STOP_AFTER_ROUTE)] && $::env(STOP_AFTER_ROUTE) eq "1"} {
     set last_step "route_design"
     puts "build_ap040.tcl: STOP_AFTER_ROUTE=1, no bitstream will be written"
 }
+# A name used before its declaration inside a generate block becomes a new wire
+# without a driver (Synth 8-11241 + 8-3848), only INFO and WARNING to Vivado,
+# while Verilator finds the later declaration: on 2026-12-23 that kept every
+# AMMX register from being written on the board with all simulations passing.
+# undriven_implicit <synthesis log>: the nets Vivado made up for a name it had
+# not seen declared (Synth 8-11241) that have no driver (Synth 8-3848)
+proc undriven_implicit {log} {
+    set fh [open $log r]; set txt [read $fh]; close $fh
+    set made {}
+    foreach {- n} [regexp -all -inline {\[Synth 8-11241\] undeclared symbol '([^']+)'} $txt] { dict set made $n 1 }
+    set bad {}
+    foreach {- net} [regexp -all -inline {\[Synth 8-3848\] Net (\S+) in module} $txt] {
+        # the name without its generate blocks and bit selects
+        set leaf [regsub -all {\[[^\]]*\]} [lindex [split $net .] end] {}]
+        if {[dict exists $made $leaf]} { lappend bad $net }
+    }
+    return [lsort -unique $bad]
+}
+set_msg_config -id {Synth 8-3848} -limit 10000
+set_msg_config -id {Synth 8-11241} -limit 10000
+if {[get_property PROGRESS $synthrun] ne "100%"} {
+    launch_runs synth_1 -jobs 8
+    wait_on_run synth_1
+}
+set synthlog [get_property DIRECTORY $synthrun]/runme.log
+set bad {}
+if {[file exists $synthlog]} {
+    set bad [undriven_implicit $synthlog]
+} else {
+    puts "build_ap040.tcl: WARNING no $synthlog, undriven nets not checked"
+}
+if {[llength $bad]} {
+    error "build_ap040.tcl: used before their declaration and left undriven: $bad"
+}
 launch_runs impl_1 -to_step $last_step -jobs 8
 wait_on_run impl_1
 open_run impl_1
