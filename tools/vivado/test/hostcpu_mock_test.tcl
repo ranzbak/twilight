@@ -335,7 +335,7 @@ proc state {kind} {
 set SWITCHES {RV_DEBUG AP040_PIPE_DIR AP040_PIPE_MMU AP040_PIPE_FPU FREE_CORE STORE_BUF FWD RAS
               PRECISE MISPLIT SB_MMU COPYBACK BTB LDX BTFN DFP_MIS WALLOC XC7 POST_CHIP POST_CI
               CWF FASTRAM_ILA CHIP32 IMPL_EFFORT STOP_AFTER_ROUTE SDC_ILA SDC_ILA_DEPTH
-              FASTER FAST_DUAL FAST_DC1ATC FAST_BTIC FAST_ICHIP}
+              FASTER FAST_DUAL FAST_DC1ATC FAST_BTIC FAST_ICHIP FAST_AMMX}
 
 # run <st> <envdict> <body>: a fresh interpreter with the mock loaded with
 # state <st> and the environment <envdict>, then <body>.  Returns a dict

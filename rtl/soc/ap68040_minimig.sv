@@ -92,6 +92,7 @@ module ap68040_minimig
 	parameter logic [3:0] S1_LDMASK    = 4'b1111, // ... the loads {TST, ALU, MOVEA.L, MOVE} (a debug switch)
 	parameter bit         S1_LDTK      = 1,      // ... a load companion at a BTB-taken target (a debug switch)
 	parameter bit         ICHIP        = 1,      // code from chip/slow RAM and the ROM into the I-cache (0: fast RAM only)
+	parameter bit         AMMX         = 0,      // the 68080's AMMX subset (the core's doc/AMMX.md); 0: line F
 	parameter bit         POSTWR       = 1,      // fast RAM writes posted: TA at once (0: TA at mem_ack)
 	parameter bit         POSTBLT      = 1,      // RTG blitter register writes posted too (blitwin)
 	parameter int         STOREBUF     = 4,      // the core's store buffer entries, Zorro III space only (0: none)
@@ -171,7 +172,7 @@ always_ff @(posedge clk) ipl_r <= ipl_n;
 ap68040 #(
 	.FPU_REVISION(FPU_REVISION), .FPU_PIPE(FPU_PIPE), .LOOP_PRED(LOOP_PRED),
 	.EARLY_RES(EARLY_RES), .DC1_ATC(DC1_ATC), .SKID(SKID), .DIV_STEPS(DIV_STEPS),
-	.DUAL(DUAL), .BTIC(BTIC), .S1_CLASSES(S1_CLASSES), .S1_LDMASK(S1_LDMASK), .S1_LDTK(S1_LDTK),
+	.AMMX(AMMX), .DUAL(DUAL), .BTIC(BTIC), .S1_CLASSES(S1_CLASSES), .S1_LDMASK(S1_LDMASK), .S1_LDTK(S1_LDTK),
 	// (ICHIP: the ROM and chip RAM change while the processor is held in
 	// reset -- a Kickstart or an image loaded by the OSD -- and nothing
 	// snoops that: reset empties the instruction cache)

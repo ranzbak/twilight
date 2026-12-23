@@ -568,7 +568,7 @@ if {$faster} {
     foreach n {ap68040_pkg.sv gen/ap68040_upkg.sv ap68040_alu.sv ap68040_alu_slow.sv
                ap68040_muldiv.sv ap68040_biu.sv ap68040_ram.sv ap68040_atc.sv
                ap68040_dmu.sv ap68040_predec.sv ap68040_fetch.sv ap68040_decode.sv
-               ap68040_useq.sv fpu/ap040_fpu.v ap68040_fpif.sv ap68040_backend.sv
+               ap68040_useq.sv fpu/ap040_fpu.v ap68040_fpif.sv ap68040_ammx.sv ap68040_backend.sv
                ap68040_snoop.sv ap68040.sv} {
         lappend pf $P/$n
     }
@@ -590,9 +590,11 @@ if {$faster} {
     # FAST_ICHIP=0: code from chip/slow RAM and the ROM stays out of the
     # instruction cache, as before (the A/B leg; findings/aga-perf/fix.md)
     set fichip [expr {[info exists ::env(FAST_ICHIP)] && $::env(FAST_ICHIP) eq "0" ? 0 : 1}]
+    # FAST_AMMX=1: the 68080's AMMX subset (default 0)
+    set fammx [expr {[info exists ::env(FAST_AMMX)] && $::env(FAST_AMMX) eq "1" ? 1 : 0}]
     set free_core 1
-    set pipe_gen " AP040_FASTER=1 AP040_FREE_CORE=1 AP040_FAST_DUAL=$fdual AP040_FAST_DC1ATC=$fdc1 AP040_FAST_BTIC=$fbtic AP040_FAST_ICHIP=$fichip"
-    puts "build_ap040.tcl: FASTER core from $P (DUAL=$fdual DC1_ATC=$fdc1 BTIC=$fbtic ICHIP=$fichip, CPU_CLK_DIVIDE $cpudiv, [llength $pipe_off] lib/AP68040 files disabled)"
+    set pipe_gen " AP040_FASTER=1 AP040_FREE_CORE=1 AP040_FAST_DUAL=$fdual AP040_FAST_DC1ATC=$fdc1 AP040_FAST_BTIC=$fbtic AP040_FAST_ICHIP=$fichip AP040_FAST_AMMX=$fammx"
+    puts "build_ap040.tcl: FASTER core from $P (DUAL=$fdual DC1_ATC=$fdc1 BTIC=$fbtic ICHIP=$fichip AMMX=$fammx, CPU_CLK_DIVIDE $cpudiv, [llength $pipe_off] lib/AP68040 files disabled)"
 } else {
     if {![file isdirectory $pipe_dir/rtl]} {
         error "build_ap040.tcl: no CPU core sources in $pipe_dir/rtl (git submodule update --init lib/AP68040-pipelined, or AP040_PIPE_DIR=<checkout>)"

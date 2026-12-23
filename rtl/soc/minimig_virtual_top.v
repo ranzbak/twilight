@@ -81,6 +81,7 @@ module minimig_virtual_top #(
     parameter ap040_fast_dc1atc = 1,
     parameter ap040_fast_btic = 1,
     parameter ap040_fast_ichip = 1,
+    parameter ap040_fast_ammx = 0,
     parameter cpu_clk_divide = 30,
     parameter integer sdram_clk_lead_x10 = 1215, // amiga_clk_xilinx.v
     // 1: an aligned longword to chip RAM is one chipset cycle, as on the AGA
@@ -1071,6 +1072,7 @@ TG68K #(
     .ap040_fast_dc1atc(ap040_fast_dc1atc),
     .ap040_fast_btic(ap040_fast_btic),
     .ap040_fast_ichip(ap040_fast_ichip),
+    .ap040_fast_ammx(ap040_fast_ammx),
     // The island's clock RATIO, which the phase marker needs; the MMCM
     // divider is clk_114's (10) times it.
     .cpu_clk_ratio(cpu_clk_divide/10),

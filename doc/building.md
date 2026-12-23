@@ -188,6 +188,7 @@ the script quietly builds the pipelined core instead (section 2).
 | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `FASTER=0`                                                    | build the pipelined core (`lib/AP68040-pipelined`, the CPU switches below) instead of the faster core; pass divider `30`                                |
 | `FAST_DUAL=0`, `FAST_DC1ATC=0`, `FAST_BTIC=0`, `FAST_ICHIP=0` | the faster core without dual issue, the data ATC's own port, the BTIC, or code from chip RAM and ROM in the instruction cache (A/B legs; all default 1) |
+| `FAST_AMMX=1` | the faster core with the 68080's AMMX subset (`lib/AP68040-faster/doc/AMMX.md`; default 0: those instructions take the line F trap) |
 | `RV_DEBUG=1`                                                  | the LAB bitstream: the OSD host CPU with its RISC-V debug module                                                                                        |
 | `SDC_ILA=1`                                                   | adds the SD card path ILA; `SDC_ILA_DEPTH` (default 2048) is its depth                                                                                  |
 | `IMPL_EFFORT=high`                                            | stronger placement and routing directives for this run                                                                                                  |

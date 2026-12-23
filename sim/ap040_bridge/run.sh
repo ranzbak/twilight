@@ -54,7 +54,7 @@ verilator --binary --timing -j 8 --build-jobs 8 -O3 \
 	+define+BURSTM=$BURSTM +define+BGAP=$BGAP +define+BMUT=$BMUT \
 	$C/ap68040_pkg.sv $C/gen/ap68040_upkg.sv $C/ap68040_alu.sv $C/ap68040_alu_slow.sv $C/ap68040_muldiv.sv \
 	$C/ap68040_biu.sv $C/ap68040_ram.sv $C/ap68040_atc.sv $C/ap68040_dmu.sv $C/ap68040_predec.sv $C/ap68040_fetch.sv \
-	$C/ap68040_decode.sv $C/ap68040_useq.sv $C/fpu/ap040_fpu.v $C/ap68040_fpif.sv $C/ap68040_backend.sv \
+	$C/ap68040_decode.sv $C/ap68040_useq.sv $C/fpu/ap040_fpu.v $C/ap68040_fpif.sv $C/ap68040_ammx.sv $C/ap68040_backend.sv \
 	$C/ap68040_snoop.sv $C/ap68040.sv "$BRIDGE" "$D/tb_bridge.sv" > "$B/verilator.log" 2>&1 \
 	|| { tail -30 "$B/verilator.log"; exit 1; }
 "$B/obj/tb_bridge" +prog="$B/$PROG.hex" | tee "$B/run.log" | grep -E "^(PASS|FAIL|test|  fetch|  data)"

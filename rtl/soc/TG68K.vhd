@@ -139,6 +139,9 @@ entity TG68K is
 		-- writes and the chipset's DMA (rtl/soc/ap68040_minimig.sv ICHIP;
 		-- findings/aga-perf/fix.md).  0: only fast RAM is cached, as before.
 		ap040_fast_ichip   : integer := 1;
+		-- (faster core) the 68080's AMMX subset (doc/AMMX.md of the core).
+		-- 0: those words take the line F trap, as on a 68040.
+		ap040_fast_ammx    : integer := 0;
 		-- (faster core) writes to fast RAM -- the RTG window and the DDR3
 		-- boards included -- are posted: the bridge gives TA as it takes
 		-- the write, and the next transfer waits for it (order holds, the
@@ -908,6 +911,7 @@ ARCHITECTURE logic OF TG68K IS
 			DUAL    : bit := '1';
 			BTIC    : bit := '1';
 			ICHIP   : bit := '1';
+			AMMX    : bit := '0';
 			POSTWR  : bit := '1';
 			POSTBLT : bit := '1';
 			STOREBUF : integer := 4;
@@ -1766,6 +1770,7 @@ BEGIN
 					DUAL    => to_bit(ap040_fast_dual),
 					BTIC    => to_bit(ap040_fast_btic),
 					ICHIP   => to_bit(ap040_fast_ichip),
+					AMMX    => to_bit(ap040_fast_ammx),
 					POSTWR  => to_bit(ap040_fast_postwr),
 					POSTBLT => to_bit(rtg_blt_fast),
 					STOREBUF => ap040_fast_storebuf,

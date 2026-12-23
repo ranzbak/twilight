@@ -23,7 +23,7 @@ foreach f [list \
   $R/ap68040_pkg.sv $R/gen/ap68040_upkg.sv $R/ap68040_alu.sv $R/ap68040_alu_slow.sv \
   $R/ap68040_muldiv.sv $R/ap68040_biu.sv $R/ap68040_ram.sv $R/ap68040_atc.sv \
   $R/ap68040_dmu.sv $R/ap68040_predec.sv $R/ap68040_fetch.sv $R/ap68040_decode.sv \
-  $R/ap68040_useq.sv $R/ap68040_fpif.sv $R/ap68040_backend.sv $R/ap68040_snoop.sv $R/ap68040.sv \
+  $R/ap68040_useq.sv $R/ap68040_fpif.sv $R/ap68040_ammx.sv $R/ap68040_backend.sv $R/ap68040_snoop.sv $R/ap68040.sv \
   $REPO/rtl/soc/ap68040_minimig.sv] {
   read_verilog -sv $f
 }

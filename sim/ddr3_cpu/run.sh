@@ -421,7 +421,7 @@ if [ "${FASTER:-0}" = "1" ]; then
     for f in ap68040_pkg.sv gen/ap68040_upkg.sv ap68040_alu.sv ap68040_alu_slow.sv \
              ap68040_muldiv.sv ap68040_biu.sv ap68040_ram.sv ap68040_atc.sv \
              ap68040_dmu.sv ap68040_predec.sv ap68040_fetch.sv ap68040_decode.sv \
-             ap68040_useq.sv fpu/ap040_fpu.v ap68040_fpif.sv ap68040_backend.sv \
+             ap68040_useq.sv fpu/ap040_fpu.v ap68040_fpif.sv ap68040_ammx.sv ap68040_backend.sv \
              ap68040_snoop.sv ap68040.sv; do
         echo "sv work \"$FR/$f\""                       >> $PRJ
     done
