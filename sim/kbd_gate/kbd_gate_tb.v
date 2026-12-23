@@ -9,7 +9,7 @@ module kbd_gate_tb;
   wire pa, pb;
   kbd_release_gate dut(.clk(clk), .clk7_en(clk7_en), .reset(reset), .disabled(dis),
                        .strobe_a(sa), .code_a(ca), .strobe_b(sb), .code_b(cb),
-                       .pass_a(pa), .pass_b(pb));
+                       .pass_a(pa), .pass_b(pb), .clr(1'b0), .clr_idx(7'd0), .down_o());
   always #5 clk = ~clk;
   integer errs = 0;
   // one event on source a; check whether it passed
