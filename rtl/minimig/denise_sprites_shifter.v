@@ -31,8 +31,9 @@ parameter DATB = 2'b11;
 // local signals
 reg    [63:0] datla;    // data register A
 reg    [63:0] datlb;    // data register B
-reg    [63:0] shifta;    // shift register A
-reg    [63:0] shiftb;    // shift register B
+reg    [63:0] shadowa;   // the word being shifted out, A
+reg    [63:0] shadowb;   // the word being shifted out, B
+reg     [6:0] cnt = 7'd64; // pixels shifted out of it (64: empty)
 reg    [8:0] hstart;    // horizontal start value
 reg    armed;        // sprite "armed" signal
 reg    load;        // load shift register signal
@@ -107,21 +108,20 @@ always @(posedge clk)
 
 //--------------------------------------------------------------------------------------
 
-// sprite shift register
+// sprite shift register: the loaded words stay put and a count picks the
+// pixel (a shift register needs a load multiplexer for each of its bits)
 always @(posedge clk)
-  if (clk7_en && load_del) // load new data into shift register
+  if (clk7_en && load_del) // load new data
   begin
-    shifta[63:0] <= datla[63:0];
-    shiftb[63:0] <= datlb[63:0];
+    shadowa[63:0] <= datla[63:0];
+    shadowb[63:0] <= datlb[63:0];
+    cnt <= 7'd0;
   end
-  else if (shift)
-  begin
-    shifta[63:0] <= {shifta[62:0],1'b0};
-    shiftb[63:0] <= {shiftb[62:0],1'b0};
-  end
+  else if (shift && !cnt[6])
+    cnt <= cnt + 7'd1;
 
 // assign serialized output data
-assign sprdata[1:0] = {shiftb[63],shifta[63]};
+assign sprdata[1:0] = cnt[6] ? 2'b00 : {shadowb[~cnt[5:0]], shadowa[~cnt[5:0]]};
 
 //--------------------------------------------------------------------------------------
 

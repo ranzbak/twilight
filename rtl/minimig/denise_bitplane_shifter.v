@@ -36,6 +36,7 @@ module denise_bitplane_shifter
   input  wire [  2-1:0] fmode,    // AGA fetch mode
   input  wire           aga,      // AGA enabled
   input  wire [ 64-1:0] data_in,  // parallel load data input
+  input  wire [  7-1:0] cnt,      // pixels shifted out since the load (64: empty)
   input  wire [  8-1:0] scroll,   // scrolling value
   output wire           out       // shift register output
 );
@@ -43,7 +44,7 @@ module denise_bitplane_shifter
 
 // local signals
 reg  [ 6-1:0] fmode_mask;         // fetchmode mask
-reg  [64-1:0] shifter;            // main shifter
+reg  [64-1:0] shadow;             // the word being shifted out
 reg  [64-1:0] scroller;           // scroller shifter
 reg           shift;              // shifter enable
 reg  [ 6-1:0] select;             // shifter pixel select
@@ -81,15 +82,12 @@ always @ (*) begin
 end
 
 
-// main shifter
+// main shifter: the loaded word stays put and cnt (denise_bitplanes, one for
+// all planes) picks the pixel; a shift register needs a load multiplexer for
+// each of its bits
+wire shifter_out = !cnt[6] && shadow[~cnt[5:0]];
 always @ (posedge clk) begin
-  if (load && !c1 && !c3) begin
-    // load new data into shifter
-    shifter[63:0] <= data_in[63:0];
-  end else if (shift) begin
-    // shift already loaded data
-    shifter[63:0] <= {shifter[62:0],1'b0};
-  end
+  if (load && !c1 && !c3) shadow <= data_in;
 end
 
 
@@ -97,7 +95,7 @@ end
 always @ (posedge clk) begin
   if (shift) begin
     // shift scroller data
-    scroller[63:0] <= {scroller[62:0],shifter[63]};
+    scroller[63:0] <= {scroller[62:0],shifter_out};
   end
 end
 

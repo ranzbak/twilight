@@ -231,6 +231,14 @@ always @(posedge clk)
 
 //--------------------------------------------------------------------------------------
 
+// pixels the planes' main shifters have shifted out since their load (the
+// shift condition is denise_bitplane_shifter's)
+wire       bpl_shift = shres ? 1'b1 : hires ? (~c1 ^ c3) : (~c1 & ~c3);
+reg  [6:0] bpl_cnt = 7'd64;
+always @(posedge clk)
+  if (load && !c1 && !c3) bpl_cnt <= 7'd0;
+  else if (bpl_shift && !bpl_cnt[6]) bpl_cnt <= bpl_cnt + 7'd1;
+
 //instantiate bitplane 1 parallel to serial converters, this plane is loaded directly from bus
 denise_bitplane_shifter bplshft1
 (
@@ -243,6 +251,7 @@ denise_bitplane_shifter bplshft1
   .shres(shres),
   .fmode(fmode[1:0]),
   .aga(aga),
+  .cnt(bpl_cnt),
   .data_in(bpl1dat),
   .scroll(pf1h_del),
   .out(bpldata[1])
@@ -260,6 +269,7 @@ denise_bitplane_shifter bplshft2
   .shres(shres),
   .fmode(fmode[1:0]),
   .aga(aga),
+  .cnt(bpl_cnt),
   .data_in(bpl2dat),
   .scroll(pf2h_del),
   .out(bpldata[2])
@@ -276,6 +286,7 @@ denise_bitplane_shifter bplshft3
   .shres(shres),
   .fmode(fmode[1:0]),
   .aga(aga),
+  .cnt(bpl_cnt),
   .data_in(bpl3dat),
   .scroll(pf1h_del),
   .out(bpldata[3])
@@ -292,6 +303,7 @@ denise_bitplane_shifter bplshft4
   .shres(shres),
   .fmode(fmode[1:0]),
   .aga(aga),
+  .cnt(bpl_cnt),
   .data_in(bpl4dat),
   .scroll(pf2h_del),
   .out(bpldata[4])
@@ -308,6 +320,7 @@ denise_bitplane_shifter bplshft5
   .shres(shres),
   .fmode(fmode[1:0]),
   .aga(aga),
+  .cnt(bpl_cnt),
   .data_in(bpl5dat),
   .scroll(pf1h_del),
   .out(bpldata[5])
@@ -324,6 +337,7 @@ denise_bitplane_shifter bplshft6
   .shres(shres),
   .fmode(fmode[1:0]),
   .aga(aga),
+  .cnt(bpl_cnt),
   .data_in(bpl6dat),
   .scroll(pf2h_del),
   .out(bpldata[6])
@@ -340,6 +354,7 @@ denise_bitplane_shifter bplshft7
   .shres(shres),
   .fmode(fmode[1:0]),
   .aga(aga),
+  .cnt(bpl_cnt),
   .data_in(bpl7dat),
   .scroll(pf1h_del),
   .out(bpldata[7])
@@ -356,6 +371,7 @@ denise_bitplane_shifter bplshft8
   .shres(shres),
   .fmode(fmode[1:0]),
   .aga(aga),
+  .cnt(bpl_cnt),
   .data_in(bpl8dat),
   .scroll(pf2h_del),
   .out(bpldata[8])
