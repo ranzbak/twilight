@@ -24,6 +24,10 @@ their EightThirtyTwo OSD host CPU ([fpga/README.md](fpga/README.md)).
   [AP68040](https://github.com/ranzbak/AP68040) (branch `minimig-56mhz`) at
   56.7 MHz; `FASTER=0` builds the earlier
   [AP68040-pipelined](https://github.com/ranzbak/AP68040-pipelined) at 37.8 MHz.
+- **AMMX (optional):** a part of the Apollo 68080's 64-bit vector instructions,
+  built in with `FAST_AMMX=1` and off by default. It holds the instructions we
+  found in existing 68080 software, as far as they fit on the FPGA; it does not
+  make the CPU a 68080 ([doc/workbench-setup.md](doc/workbench-setup.md#8-ammx-programs)).
 - **Chipset:** OCS, ECS or AGA, PAL or NTSC.
 - **Memory:** up to 2 MB chip RAM, 1.5 MB slow RAM, 8 MB Zorro II fast RAM,
   and Zorro III fast RAM on the SDRAM and, 256 MB, on the core board's DDR3.
