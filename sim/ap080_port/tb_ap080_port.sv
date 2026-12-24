@@ -1,0 +1,147 @@
+//--------------------------------------------------------------------------//
+// tb_ap080_port.sv - the AP68080 in the real TG68K.vhd (GHDL's Verilog of  //
+// it), on models of what the wrapper talks to: the SDRAM unit port, the    //
+// DDR3 unit and line ports, and the 7 MHz chipset bus.  Chip RAM is one    //
+// memory behind both the SDRAM port and the chipset bus, so +turbo and     //
+// +aga choose the way the program goes:                                    //
+//   +turbo=1          SDRAM unit port                                      //
+//   +turbo=0 +aga=1   chipset bus, long words in one cycle (CHIP32)        //
+//   +turbo=0 +aga=0   chipset bus through the 16-bit adapter               //
+// The program writes $600D to $F102 (PASS) or anything else (FAIL, its     //
+// number in $F100).  +minline=<n>: at least n line reads on the DDR3.      //
+//--------------------------------------------------------------------------//
+`timescale 1ns/1ps
+module tb_ap080_port;
+logic clk = 0; always #4 clk = ~clk;
+logic reset = 0;
+int turbo = 1, aga = 1, minline = 0, timeout = 20000000, seed = 1;
+string prog;
+
+logic [15:0] chip [0:524287];           // 1 MB of chip RAM
+logic [15:0] ddr  [0:524287];           // 1 MB of the DDR3 board (repeats)
+function automatic int rnd(int n); return int'($urandom_range(n)); endfunction
+
+// chipset bus: a round of 16 clocks, ena7RDreg in phase 6, ena7WRreg in 14, clkena_in one clock in four
+logic [3:0] ph = 0; always @(posedge clk) ph <= ph + 1;
+wire ena7RD = ph == 6, ena7WR = ph == 14, ena28 = ph[1:0] == 2;
+logic [31:0] addr; logic [15:0] dw, dw2; logic as, uds, lds, uds2, lds2, rw;
+logic dtack = 1; int dwait = 0;
+wire [18:0] ca = addr[19:1];
+wire [15:0] dr  = as ? 16'hDEAD : chip[ca];
+wire [15:0] dr2 = as ? 16'hBEEF : chip[ca + 1];
+
+logic ram_req, ram_we, ram_ir, ram_ack = 0; logic [24:0] ram_wadr; logic [3:0] ram_bs; logic [31:0] ram_wdat, ram_rdat = 0;
+logic ddr_req, ddr_we, ddr_ir, ddr_ack = 0; logic [26:0] ddr_wadr; logic [3:0] ddr_bs; logic [31:0] ddr_wdat, ddr_rdat = 0;
+logic l_req, l_ack = 0; logic [127:0] l_rdat = 0;
+int rw8 = 0, dw8 = 0, lw8 = 0;
+logic [31:0] dbg_pc;
+
+TG68K dut (
+	.clk, .clk_cpu(clk), .reset, .clkena_in(ena28), .IPL(3'b111), .dtack, .vpa(1'b1), .ein(1'b1),
+	.data_read(dr), .data_read2(dr2), .ena7RDreg(ena7RD), .ena7WRreg(ena7WR),
+	.ram_rdat, .ram_ack, .ram_hit(1'b0), .ddr_rdat, .ddr_ack, .ddr_hit(1'b0), .ddr_line_ack(l_ack), .ddr_line_rdat(l_rdat), .ddr_ready(1'b1),
+	.ziiram_active(1'b0), .ziiiram_active(1'b0), .ziiiram2_active(1'b0), .ziiiram3_active(1'b1), .z3ram_rtg(1'b0),
+	.z3ram3_base(8'h50), .z3ram2_base(8'h00), .z3ram3x_base(24'd0), .ziiiram3x_active(3'd0), .snoop_stb(1'b0), .snoop_addr(32'd0),
+	.eth_en(1'b1), .frometh(16'd0), .ethready(1'b0), .slow_config(2'b00), .aga(aga[0]), .turbochipram(turbo[0]), .turbokick(1'b0),
+	.fastchip(1'b0), .ichip_ok(1'b1), .rtg_clut_idx(8'd0), .rtg_blt_q(16'd0), .rtg_crtc_q(16'd0), .audio_buf(1'b0), .host_ack(1'b0), .host_q(16'd0),
+	.addr, .data_write(dw), .data_write2(dw2), .as, .uds, .lds, .uds2, .lds2, .rw, .vma(), .wrd(),
+	.ram_req, .ram_we, .ram_ir, .ram_wadr, .ram_bs, .ram_wdat, .ddr_req, .ddr_we, .ddr_ir, .ddr_wadr, .ddr_bs, .ddr_wdat, .ddr_line_req(l_req),
+	.dbg_pc, .dbg_fault_addr(), .dbg_ir(), .dbg_sr(), .dbg_exc_vec(), .dbg_flags(), .dbg_phist(), .dbg_rtg(), .sel_eth(), .cache_inhibit(), .cacheline_clr(),
+	.nResetOut(), .skipFetch(), .CACR_out(), .VBR_out(), .rtg_addr(), .rtg_vbend(), .rtg_ext(), .rtg_pixelclock(), .rtg_clut(), .rtg_16bit(),
+	.rtg_clut_r(), .rtg_clut_g(), .rtg_clut_b(), .rtg_spr_we(), .rtg_blt_we(), .rtg_blt_we32(), .rtg_blt_a32(), .rtg_blt_d32(), .rtg_crtc_we(),
+	.audio_ena(), .audio_int(), .host_req(), .host_addr(), .host_d(), .host_wr()
+);
+
+int result = 0, nline = 0, nram = 0, nchip = 0, nc32 = 0, errors = 0;
+function automatic void wrote(logic [18:0] a, logic [15:0] d);    // a word of chip RAM was written
+	if (a == 19'(32'hF102 >> 1)) result = d == 16'h600D ? 1 : 2;
+	if (a == 19'(32'hF100 >> 1)) $display("test %0d failed (pc %h)", d, dbg_pc);
+endfunction
+function automatic logic [15:0] mix(logic [15:0] o, logic [15:0] d, logic hi, logic lo); return {hi ? d[15:8] : o[15:8], lo ? d[7:0] : o[7:0]}; endfunction
+function automatic void complain(string s); if (errors++ < 5) $display("ERROR %s at %0t", s, $time); endfunction
+
+// chipset bus slave: dtack after 0 to 3 rounds, in phase 8, until AS goes up
+always @(posedge clk) begin
+	if (as) begin dtack <= 1; dwait <= rnd(3); end
+	else if (ph == 8 && dtack) begin
+		if (dwait != 0) dwait <= dwait - 1;
+		else begin
+			dtack <= 0; nchip++;
+			if (!uds2 || !lds2) nc32++;
+			if (addr[31:20] != 0) complain("chipset cycle outside chip RAM");
+			if (!rw) begin
+				chip[ca] = mix(chip[ca], dw, !uds, !lds); wrote(ca, chip[ca]);
+				if (!uds2 || !lds2) chip[ca + 1] = mix(chip[ca + 1], dw2, !uds2, !lds2);
+				if (!uds2 || !lds2) wrote(ca + 1, chip[ca + 1]);
+			end
+		end
+	end
+end
+// unit ports: the answer 2 to 9 clocks after the request, a level until the request drops
+wire [18:0] ra = ram_wadr[18:0], da = ddr_wadr[18:0];
+always @(posedge clk) begin
+	if (!ram_req) begin ram_ack <= 0; rw8 <= 1 + rnd(7); ram_rdat <= 32'hDEADDEAD; end
+	else if (rw8 != 0) rw8 <= rw8 - 1;
+	else if (!ram_ack) begin
+		ram_ack <= 1; nram++;
+		if (ram_wadr[24:19] != 0) complain("SDRAM request outside chip RAM");
+		if (ram_we) begin
+			chip[ra] = mix(chip[ra], ram_wdat[31:16], ram_bs[3], ram_bs[2]);
+			chip[ra + 1] = mix(chip[ra + 1], ram_wdat[15:0], ram_bs[1], ram_bs[0]);
+			if (ram_bs[3:2] != 0) wrote(ra, chip[ra]);
+			if (ram_bs[1:0] != 0) wrote(ra + 1, chip[ra + 1]);
+		end
+		ram_rdat <= {chip[ra], chip[ra + 1]};
+	end
+	if (!ddr_req) begin ddr_ack <= 0; dw8 <= 1 + rnd(7); ddr_rdat <= 32'hDEADDEAD; end
+	else if (dw8 != 0) dw8 <= dw8 - 1;
+	else if (!ddr_ack) begin
+		ddr_ack <= 1;
+		if (ddr_we) begin
+			ddr[da] = mix(ddr[da], ddr_wdat[31:16], ddr_bs[3], ddr_bs[2]);
+			ddr[da + 1] = mix(ddr[da + 1], ddr_wdat[15:0], ddr_bs[1], ddr_bs[0]);
+		end
+		ddr_rdat <= {ddr[da], ddr[da + 1]};
+	end
+	if (!l_req) begin l_ack <= 0; lw8 <= 1 + rnd(7); end   // the line stays until the next one
+	else if (lw8 != 0) lw8 <= lw8 - 1;
+	else if (!l_ack) begin
+		l_ack <= 1; nline++;
+		for (int i = 0; i < 8; i++) l_rdat[16 * i +: 16] <= ddr[{da[18:3], 3'(i)}];
+	end
+end
+
+// What the image's timing exceptions rest on: `addr` moves only on the clock after ena7WRreg (cpu_r1.xdc), and the
+// fields of a unit request stand still until its answer.  +trace: every request of the core with its answer.
+bit monrd; initial monrd = $test$plusargs("monrd") != 0;   // the wrong strobe: the check must complain
+logic [31:0] addr_q; logic ena7WR_q, rq_q, dq_q; logic [61:0] rf_q; logic [63:0] df_q;
+always @(posedge clk) begin
+	addr_q <= addr; ena7WR_q <= monrd ? ena7RD : ena7WR;
+	rq_q <= ram_req && !ram_ack; rf_q <= {ram_we, ram_wadr, ram_bs, ram_wdat};
+	dq_q <= ddr_req && !ddr_ack; df_q <= {ddr_we, ddr_wadr, ddr_bs, ddr_wdat};
+	if (reset && addr !== addr_q && !ena7WR_q) complain("addr moved without ena7WRreg");
+	if (rq_q && ram_req && rf_q !== {ram_we, ram_wadr, ram_bs, ram_wdat}) complain("SDRAM request moved");
+	if (dq_q && ddr_req && df_q !== {ddr_we, ddr_wadr, ddr_bs, ddr_wdat}) complain("DDR3 request moved");
+end
+
+`define CPU dut.g_ap040_g_080_cpu
+bit trace; initial trace = $test$plusargs("trace") != 0;
+always @(posedge clk) if (trace && `CPU.mem_ack)
+	$display("%0t %s%s%s size %0d fc %0d %h read %h write %h pc %h", $time, `CPU.mem_write ? "W" : "R", `CPU.mem_line ? "L" : " ", `CPU.mem_burst ? "b" : " ",
+		`CPU.mem_size, `CPU.mem_fc, `CPU.mem_addr, `CPU.mem_rdata, `CPU.mem_wdata, dbg_pc);
+
+initial begin
+	void'($value$plusargs("turbo=%d", turbo)); void'($value$plusargs("aga=%d", aga));
+	void'($value$plusargs("minline=%d", minline)); void'($value$plusargs("timeout=%d", timeout));
+	if (!$value$plusargs("prog=%s", prog)) $fatal(1, "+prog=<hex>");
+	for (int i = 0; i < 524288; i++) begin chip[i] = 0; ddr[i] = 16'(i * 7 + 3); end
+	$readmemh(prog, chip);
+	repeat (40) @(posedge clk); reset <= 1;
+	while (result == 0 && timeout > 0) begin @(posedge clk); timeout--; end
+	$display("%0d SDRAM units, %0d chipset cycles (%0d long), %0d DDR3 lines, pc %h", nram, nchip, nc32, nline, dbg_pc);
+	if (timeout == 0) $display("time limit");
+	if (nline < minline) $display("ERROR only %0d DDR3 line reads", nline);
+	if (result == 1 && errors == 0 && nline >= minline) $display("AP080 PORT: PASS"); else $display("AP080 PORT: FAIL");
+	$finish;
+end
+endmodule

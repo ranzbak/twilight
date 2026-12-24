@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+#-----------------------------------------------------------------------------
+# sim/ap080_port -- the AP68080 (lib/AP68080) behind rtl/soc/ap68080_minimig.sv
+# in the real rtl/soc/TG68K.vhd (ap080 = 1, cpu_clk_ratio = 1), GHDL's Verilog
+# of it under Verilator, on models of the SDRAM and DDR3 ports and of the
+# chipset bus (tb_ap080_port.sv).
+#
+#   sdram    the core's t_skel through the SDRAM unit port:        must PASS
+#   chip16   the same through the 7 MHz bus and 16-bit adapter:    must PASS
+#   chip32   the same, long words in one chipset cycle:            must PASS
+#   ddr3     t_port: data and code on the DDR3 ports, line bursts: must PASS
+#   mut_ph   clkena_r decided on every clock instead of every other one,
+#            chip16:                                               MUST FAIL
+#   mut_line   the core's line reads not marked as such, ddr3:     MUST FAIL
+#   mut_addr   the check that TG68K.vhd's `addr` moves only after ena7WRreg
+#              (what cpu_r1.xdc rests on), given the wrong strobe:  MUST FAIL
+#
+# Needs GHDL 5, Verilator 5, vasmm68k_mot (VASM=...), lib/AP68080 and
+# lib/AP68040's 16-bit adapter (LIB040=<dir>, default lib/AP68040/rtl, else the
+# copy tools/vivado/image_080.sh prep makes).  About a minute.
+#-----------------------------------------------------------------------------
+set -euo pipefail
+cd "$(dirname "$0")"
+R=$(cd ../.. && pwd) C=$R/lib/AP68080
+VASM=${VASM:-/opt/vbcc/bin/vasmm68k_mot}
+LIB040=${LIB040:-$R/lib/AP68040/rtl}
+[ -f "$LIB040/ap040_bus16_adapter.v" ] || LIB040=$R/project_1/vm_lib/AP68040/rtl
+mkdir -p build
+for t in "$C/tb/asm/t_skel.s" asm/t_port.s; do
+	b=build/$(basename "$t" .s)
+	"$VASM" -quiet -Fbin -m68040 -no-opt -L "$b.lst" -o "$b.bin" "$t"
+	python3 "$C/tb/bin2hex.py" "$b.bin" "$b.hex"
+done
+ghdl --synth --std=08 -fsynopsys --out=verilog -gap080=1 -gcpu_clk_ratio=1 -gap040_free_core=1 -gap040_has_mmu=0 -gz3ram_stripe=8 \
+	"$R/rtl/soc/ap040_ram_seq.vhd" "$R/rtl/akiko/cornerturn.vhd" "$R/rtl/akiko/akiko.vhd" "$R/rtl/soc/TG68K.vhd" -e TG68K \
+	> build/tg68k.v 2> build/ghdl.log || { tail build/ghdl.log; exit 1; }
+CORE=$(cd "$C" && for f in $(bash tools/rtl_files.sh); do echo "$C/$f"; done)
+build() { # name, tg68k.v, wrapper
+	verilator --binary --timing -j "${JOBS:-2}" -O3 -Wno-fatal -Werror-PINMISSING -Werror-IMPLICIT \
+		-Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-UNUSEDSIGNAL -Wno-PINCONNECTEMPTY -Wno-DECLFILENAME \
+		--top-module tb_ap080_port --Mdir "build/obj_$1" -o tb -I"$C/rtl" -I"$C/rtl/fpu" -I"$C/rtl/gen" -CFLAGS -O1 \
+		$CORE "$3" "$LIB040/ap040_bus16_adapter.v" "$2" tb_ap080_port.sv > "build/verilate_$1.log" 2>&1 \
+		|| { grep -A3 "%Error" "build/verilate_$1.log" | head -30; exit 1; }
+}
+leg() { # leg, build, must, plusargs
+	local n=$1 b=$2 must=$3; shift 3
+	"build/obj_$b/tb" "$@" > "build/$n.log" 2>&1 || true
+	local got=FAIL; grep -q "^AP080 PORT: PASS" "build/$n.log" && got=PASS
+	echo "$n: $got (must $must) $(grep -h "SDRAM units" "build/$n.log")"
+	[ $got = $must ] || { rc=1; head -5 "build/$n.log"; }
+}
+rc=0
+W=$R/rtl/soc/ap68080_minimig.sv
+build pass build/tg68k.v "$W"
+leg sdram  pass PASS +prog=build/t_skel.hex +turbo=1
+leg chip32 pass PASS +prog=build/t_skel.hex +turbo=0 +aga=1
+leg chip16 pass PASS +prog=build/t_skel.hex +turbo=0 +aga=0
+leg ddr3   pass PASS +prog=build/t_port.hex +turbo=1 +minline=100
+if [ "${MUT:-1}" = 1 ]; then
+	sed "s/= ~cpu_ph;/= 1'b1;/" build/tg68k.v > build/tg68k_ph.v
+	cmp -s build/tg68k.v build/tg68k_ph.v && { echo "mut_ph: the edit found nothing"; exit 1; }
+	sed 's/\.mem_line *(mem_line)/.mem_line()/' "$W" > build/ap68080_minimig_line.sv
+	cmp -s "$W" build/ap68080_minimig_line.sv && { echo "mut_line: the edit found nothing"; exit 1; }
+	build ph build/tg68k_ph.v "$W"
+	build line build/tg68k.v build/ap68080_minimig_line.sv
+	leg mut_ph    ph    FAIL +prog=build/t_skel.hex +turbo=0 +aga=0 +timeout=3000000
+	leg mut_line  line  FAIL +prog=build/t_port.hex +turbo=1 +timeout=3000000 +minline=100
+	leg mut_addr  pass  FAIL +prog=build/t_skel.hex +turbo=0 +aga=0 +monrd
+fi
+[ $rc = 0 ] && echo "=== AP080 PORT BENCH OK" || echo "=== AP080 PORT BENCH FAILED"
+exit $rc

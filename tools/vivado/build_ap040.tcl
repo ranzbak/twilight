@@ -92,6 +92,17 @@ set faster [expr {[file isdirectory $R/lib/AP68040-faster/rtl] &&
 if {[info exists ::env(FASTER)] && $::env(FASTER) eq "1" && !$faster} {
     error "build_ap040.tcl: FASTER=1 but $R/lib/AP68040-faster is not checked out"
 }
+# AP080=1 in the environment: the AP68080 (lib/AP68080) behind
+# rtl/soc/ap68080_minimig.sv instead (TG68K.vhd ap080), on clk_114 itself:
+# CPU_CLK_DIVIDE 10, CPU constraints cpu_r1.xdc, extra reports
+# (ap080_reports.tcl).  For timing and size only: that core cannot boot yet.
+set ap080 [expr {[info exists ::env(AP080)] && $::env(AP080) eq "1"}]
+if {$ap080} {
+    set faster 0
+    if {![file exists $R/lib/AP68080/tools/rtl_files.sh]} { error "build_ap040.tcl: AP080=1 but $R/lib/AP68080 is not checked out" }
+    if {$cpudiv_arg ne "" && $cpudiv_arg != 10} { error "build_ap040.tcl: AP080=1 runs on clk_114 itself: CPU_CLK_DIVIDE 10, not $cpudiv_arg" }
+    set cpudiv_arg 10
+}
 set cpudiv [expr {$cpudiv_arg ne "" ? $cpudiv_arg : ($faster ? 20 : 30)}]
 # BOARD: core board and IO board.  qmtech (default) is the pair the project
 # was made for (the older QMTech core board, OpenAARS v5).  Any other board
@@ -166,7 +177,10 @@ if {$sdc_ila} {
 # single-cycle and cpu_r2.xdc says so.  The one not used is disabled for the
 # run and re-enabled at the end (xdc_off).
 set xdc_off {}
-if {$cpudiv == 20} {
+if {$ap080} {
+    set cpu_xdc_on  $R/fpga/openaars/aars_v5.0/xc7a100t/cpu_r1.xdc
+    set cpu_xdc_off [list $R/fpga/openaars/aars_v5.0/xc7a100t/cpu.xdc $R/fpga/openaars/aars_v5.0/xc7a100t/cpu_r2.xdc]
+} elseif {$cpudiv == 20} {
     set cpu_xdc_on  $R/fpga/openaars/aars_v5.0/xc7a100t/cpu_r2.xdc
     set cpu_xdc_off $R/fpga/openaars/aars_v5.0/xc7a100t/cpu.xdc
 } else {
@@ -175,8 +189,10 @@ if {$cpudiv == 20} {
 }
 add_xdc $cpu_xdc_on
 set_property IS_ENABLED true [get_files -of_objects [get_filesets XC7A100T] $cpu_xdc_on]
-foreach f [get_files -quiet -of_objects [get_filesets XC7A100T] $cpu_xdc_off] {
-    if {[get_property IS_ENABLED $f]} { set_property IS_ENABLED false $f; lappend xdc_off $f }
+foreach x $cpu_xdc_off {
+    foreach f [get_files -quiet -of_objects [get_filesets XC7A100T] $x] {
+        if {[get_property IS_ENABLED $f]} { set_property IS_ENABLED false $f; lappend xdc_off $f }
+    }
 }
 puts "build_ap040.tcl: CPU constraints [file tail $cpu_xdc_on] (CPU_CLK_DIVIDE $cpudiv)"
 # The board's files are only in the project for the run; the default build
@@ -187,6 +203,7 @@ puts "build_ap040.tcl: CPU constraints [file tail $cpu_xdc_on] (CPU_CLK_DIVIDE $
 # board_off, not xdc_off: the faster build's restore below empties xdc_off.
 set board_xdc {}
 set board_off {}
+if {$ap080} { lappend board_xdc $cpu_xdc_on }
 if {$board ne "qmtech"} {
     set bdir $R/fpga/openaars/[dict get $board_dirs $board]
     foreach x [lsort [glob $bdir/*.xdc]] {
@@ -550,7 +567,38 @@ if {[info exists ::env(AP040_PIPE_DIR)] && $::env(AP040_PIPE_DIR) ne ""} {
 } else {
     set pipe_dir $R/lib/AP68040-pipelined
 }
-if {$faster} {
+if {$ap080} {
+    # The AP68080: the files its own tools name (packages first), the wrapper,
+    # and lib/AP68040's 16-bit adapter.  Its ap68040_* units carry the faster
+    # core's module names, so every AP68040 file is off for the run.
+    set L [file normalize $R/lib/AP68080]
+    set P $L/rtl
+    add_src $R/lib/AP68040/rtl/ap040_bus16_adapter.v
+    foreach pat [list $R/lib/AP68040/rtl/*.v *AP68040-pipelined/rtl/* *AP68040-faster/rtl/* $R/rtl/soc/ap68040_minimig.sv] {
+        foreach f [get_files -quiet -of_objects [get_filesets sources_1] $pat] {
+            if {[file tail $f] eq "ap040_bus16_adapter.v"} { continue }
+            if {[get_property IS_ENABLED $f]} { set_property IS_ENABLED false $f; lappend pipe_off $f }
+        }
+    }
+    set_property IS_ENABLED true [get_files -of_objects [get_filesets sources_1] $R/lib/AP68040/rtl/ap040_bus16_adapter.v]
+    set pf {}
+    foreach f [exec bash $L/tools/rtl_files.sh] { lappend pf $L/$f }
+    lappend pf $R/rtl/soc/ap68080_minimig.sv
+    foreach f $pf {
+        add_src $f
+        set_property file_type SystemVerilog [get_files -of_objects [get_filesets sources_1] $f]
+        set_property IS_ENABLED true [get_files -of_objects [get_filesets sources_1] $f]
+    }
+    # first, so that no other core's file of the same name is included
+    set inc [list $P $P/fpu $P/gen]
+    foreach d [get_property include_dirs [get_filesets sources_1]] { if {[lsearch -exact $inc $d] < 0} { lappend inc $d } }
+    set_property include_dirs $inc [get_filesets sources_1]
+    # HAS_MMU=0 only takes the MMU out of what the OSD's capability word says
+    set pipe_gen " AP080=1 AP040_FASTER=0 AP040_FREE_CORE=1 AP040_HAS_MMU=0"
+    # every message syn/check_log.sh of the core counts, not the first hundred
+    foreach i {8-3331 8-7129 8-3332 8-3333 8-6014 8-223 8-7257 8-327} { set_msg_config -id "Synth $i" -limit 1000000 }
+    puts "build_ap040.tcl: AP68080 from $L ([llength $pf] files, CPU_CLK_DIVIDE $cpudiv), TIMING ONLY: cannot boot"
+} elseif {$faster} {
     # The faster core: its SystemVerilog sources in the order of its own
     # bench (tb/build_sim.sh: packages first), the bridge, and lib/AP68040's
     # and the pipelined core's files off for the run (a crashed pipelined run
@@ -894,7 +942,7 @@ proc try_report {name body} {
     }
 }
 try_report util_hier.rpt {
-    report_utilization -hierarchical -hierarchical_depth 4 -file $out/util_hier.rpt
+    report_utilization -hierarchical -hierarchical_depth [expr {$ap080 ? 12 : 4}] -file $out/util_hier.rpt
 }
 try_report util_hostcpu.rpt {
     report_utilization -cells [get_cells openaars_virtual_top/hostcpu] \
@@ -943,6 +991,7 @@ try_report failing.rpt {
 try_report drc.rpt {
     report_drc -file $out/drc.rpt
 }
+if {$ap080} { source $R/tools/vivado/ap080_reports.tcl }
 # RV_DEBUG=1: the debug module's evidence in one file -- the BSCANE2 cell(s)
 # and their JTAG_CHAIN (4 = USER4, what OpenOCD's BSCAN tunnel scans), the
 # VexOsd_DMT cell count (1; VexOsd 0), the rv_tck clock rv_debug.xdc creates,
@@ -1029,6 +1078,9 @@ set_property generic {} [get_filesets sources_1]
 foreach f $pipe_off { set_property IS_ENABLED true $f }
 if {$pipe_gen ne ""} {
     foreach f [get_files -quiet -of_objects [get_filesets sources_1] $P/*] { set_property IS_ENABLED false $f }
+    if {$ap080} {
+        set_property IS_ENABLED false [get_files -of_objects [get_filesets sources_1] $R/rtl/soc/ap68080_minimig.sv]
+    }
     if {$faster} {
         foreach f [get_files -quiet -of_objects [get_filesets sources_1] $R/rtl/soc/ap68040_minimig.sv] {
             set_property IS_ENABLED false $f
@@ -1046,7 +1098,7 @@ if {$pipe_gen ne ""} {
         }
         set xdc_off {}
     }
-    puts "build_ap040.tcl: lib/AP68040 re-enabled, [expr {$faster ? {faster} : {pipelined}}] sources disabled"
+    puts "build_ap040.tcl: lib/AP68040 re-enabled, [expr {$ap080 ? {AP68080} : $faster ? {faster} : {pipelined}}] sources disabled"
 }
 foreach f $xdc_off { set_property IS_ENABLED true $f }
 foreach f $board_off { set_property IS_ENABLED true $f }

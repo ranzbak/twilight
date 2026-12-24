@@ -162,6 +162,12 @@ entity TG68K is
 		-- is buffered.  0: every such store waits for its bus write, as
 		-- before.  findings/rtg-review/cpu-path.md.
 		ap040_fast_storebuf : integer := 4;
+		-- 1: the AP68080 (lib/AP68080) behind rtl/soc/ap68080_minimig.sv, in
+		-- place of both AP68040s; the ap040_* switches do nothing then, but
+		-- ap040_free_core must be 1.  It runs on clk itself: cpu_clk_ratio 1,
+		-- clk_cpu the same net as clk (CPU_CLK_DIVIDE 10), constraints
+		-- cpu_r1.xdc.  For timing only so far: that core has no exceptions.
+		ap080              : integer := 0;
 		-- 1 (pipelined core only; findings/unfreeze/plan.md): the core runs on
 		-- every clk_cpu edge instead of being frozen while an m_* access is
 		-- outstanding.  The answers it takes from the clkena-gated side -- the
@@ -216,7 +222,8 @@ entity TG68K is
 		-- clk / clk_cpu, the AP68040 island's clock ratio.  3 is stage D3 as
 		-- shipped (37.8125 MHz); 4 runs the same architecture at the pre-D3 CPU
 		-- rate; 2 is the faster core's 56.72 MHz (ap040_faster, and see
-		-- cpu.xdc: the island's crossings are single-cycle there).  THE PHASE MARKER BELOW DEPENDS ON THIS AND IS NOT RATIO-AGNOSTIC
+		-- cpu.xdc: the island's crossings are single-cycle there); 1 is the
+		-- AP68080 on clk itself (ap080).  THE PHASE MARKER BELOW DEPENDS ON THIS AND IS NOT RATIO-AGNOSTIC
 		-- -- getting that wrong produces a core that never executes an
 		-- instruction, because clkena lands one clk cycle before the kernel's
 		-- edge instead of on it.  Must match amiga_clk's CPU_CLK_DIVIDE / 10.
@@ -956,6 +963,40 @@ ARCHITECTURE logic OF TG68K IS
 		);
 	END COMPONENT;
 
+	-- The AP68080 on the same master port (rtl/soc/ap68080_minimig.sv).
+	COMPONENT ap68080_minimig IS
+		PORT(
+			clk          : in  std_logic;
+			nreset       : in  std_logic;
+			z2ram_ena    : in  std_logic;
+			z3ram_base0  : in  std_logic_vector(4 downto 0);
+			z3ram_ena0   : in  std_logic;
+			z3ram_blk    : in  std_logic_vector(15 downto 0);
+			z3ram_base2  : in  std_logic_vector(7 downto 0);
+			z3ram_ena2   : in  std_logic;
+			ichip_ena    : in  std_logic;
+			slow_cfg     : in  std_logic_vector(1 downto 0);
+			z3ram_rtg    : in  std_logic;
+			mem_req      : out std_logic;
+			mem_write    : out std_logic;
+			mem_instr    : out std_logic;
+			mem_size     : out std_logic_vector(1 downto 0);
+			mem_line     : out std_logic;
+			mem_addr     : out std_logic_vector(31 downto 0);
+			mem_wdata    : out std_logic_vector(31 downto 0);
+			mem_fc       : out std_logic_vector(2 downto 0);
+			mem_ack      : in  std_logic;
+			mem_burst    : in  std_logic;
+			mem_rdata    : in  std_logic_vector(31 downto 0);
+			ipl_n        : in  std_logic_vector(2 downto 0);
+			nresetout    : out std_logic;
+			vbr_out      : out std_logic_vector(31 downto 0);
+			cache_maint  : out std_logic;
+			debug_halted : out std_logic;
+			debug_pc     : out std_logic_vector(31 downto 0)
+		);
+	END COMPONENT;
+
 	FUNCTION to_bit(i : integer) RETURN bit IS
 	BEGIN
 		IF i /= 0 THEN RETURN '1'; ELSE RETURN '0'; END IF;
@@ -1588,6 +1629,21 @@ BEGIN
 		g_phn : IF cpu_clk_ratio > 2 GENERATE
 			cpu_ph <= ph_sr(cpu_clk_ratio - 3);
 		END GENERATE;
+		-- Ratio 1 (the AP68080 on clk itself): every clk edge is a kernel edge
+		-- and there is nothing to align to.  clkena_r is still a register
+		-- decided a clock early, so it may only be decided every other clock:
+		-- on two in a row the adapter would step, and a completion be answered,
+		-- twice.  The core itself runs on every clock.
+		-- shortcut: up to one clock more per answer; decide it from the
+		-- request alone when memory latency is tuned (T040, T045).
+		g_ph1 : IF cpu_clk_ratio = 1 GENERATE
+			PROCESS(clk)
+			BEGIN
+				IF rising_edge(clk) THEN
+					cpu_ph <= NOT cpu_ph;
+				END IF;
+			END PROCESS;
+		END GENERATE;
 
 		-- The snoop holder; see the note beside its signals.
 		PROCESS(clk)
@@ -1602,8 +1658,9 @@ BEGIN
 			END IF;
 		END PROCESS;
 
-		-- The core: the pipelined one, or the faster one (ap040_faster).
-		g_pipe : IF ap040_faster = 0 GENERATE
+		-- The core: the pipelined one, the faster one (ap040_faster), or the
+		-- AP68080 (ap080).
+		g_pipe : IF ap040_faster = 0 AND ap080 = 0 GENERATE
 			ap040 : COMPONENT ap040_pipe_tg68k_compat
 				GENERIC MAP(
 					AP040_HAS_MMU      => ap040_has_mmu,
@@ -1857,6 +1914,54 @@ BEGIN
 			ap040_dbg2  <= (OTHERS => '0');
 		END GENERATE;
 
+		-- The AP68080: no MMU, so no walker either (wk_req low: wk_go never
+		-- rises), and its own bus unit speaks this port, so no bridge.  The
+		-- chipset's writes do not reach its instruction cache yet (T022).
+		g_080 : IF ap080 /= 0 GENERATE
+			SIGNAL f_pc : std_logic_vector(31 downto 0);
+		BEGIN
+			cpu : COMPONENT ap68080_minimig
+				PORT MAP(
+					clk          => clk_cpu,
+					nreset       => reset,
+					z2ram_ena    => cz2_ena,
+					z3ram_base0  => "01000",
+					z3ram_ena0   => cz3_ena0,
+					z3ram_blk    => cz3_blk,
+					z3ram_base2  => cz3_base2,
+					z3ram_ena2   => cz3_ena2,
+					ichip_ena    => cichip_ok,
+					slow_cfg     => cslow_cfg,
+					z3ram_rtg    => cz3_rtg,
+					mem_req      => m_req,
+					mem_write    => m_write,
+					mem_instr    => m_instr,
+					mem_size     => m_size,
+					mem_line     => m_line,
+					mem_addr     => m_addr,
+					mem_wdata    => m_wdata,
+					mem_fc       => m_fc,
+					mem_ack      => pc_ack,
+					mem_burst    => x_burst_r,
+					mem_rdata    => pc_rdata,
+					ipl_n        => cpuIPL,
+					nresetout    => nResetOut_w,
+					vbr_out      => VBR_out_w,
+					cache_maint  => ap040_maint,
+					debug_halted => ap040_halt,
+					debug_pc     => f_pc
+				);
+
+			wk_req      <= '0';
+			wk_we       <= '0';
+			wk_addr     <= (OTHERS => '0');
+			wk_wdat     <= (OTHERS => '0');
+			ap040_busy  <= m_req;
+			ap040_fault <= '0';
+			ap040_dbg1  <= (255 DOWNTO 32 => '0') & f_pc;
+			ap040_dbg2  <= (OTHERS => '0');
+		END GENERATE;
+
 		-- The master mux.  The walker owns it from the ce edge it raises wk_go
 		-- to the ce edge it takes its answer; m_req is idle for all of that.
 		x_req   <= '1'     WHEN wk_go = '1' ELSE m_req;
@@ -2035,7 +2140,8 @@ BEGIN
 	-- is ALWAYS high on an idle bus and the ratio-3 test would never let the
 	-- switches latch at all (sim/ddr3_cpu FASTER leg: Turbo chip RAM on, every
 	-- chip access still on the 7 MHz bus).
-	g_sw2 : IF cpu_clk_ratio = 2 GENERATE
+	-- (Ratio 1 decides clkena_r every other clock too: the same.)
+	g_sw2 : IF cpu_clk_ratio <= 2 GENERATE
 		sw_ok <= '1' WHEN x_req = '0' AND state = "01" ELSE '0';
 	END GENERATE;
 	g_swn : IF cpu_clk_ratio > 2 GENERATE
@@ -2279,6 +2385,12 @@ BEGIN
 	-- with ap040_free_core = 1 (m_ack, the level, otherwise).
 	ASSERT ap040_faster = 0 OR ap040_free_core /= 0
 		REPORT "TG68K: ap040_faster = 1 needs ap040_free_core = 1"
+		SEVERITY failure;
+	ASSERT (ap080 /= 0) = (cpu_clk_ratio = 1)
+		REPORT "TG68K: ap080 = 1 and cpu_clk_ratio = 1 (CPU_CLK_DIVIDE 10) go together"
+		SEVERITY failure;
+	ASSERT ap080 = 0 OR (ap040_free_core /= 0 AND ap040_faster = 0)
+		REPORT "TG68K: ap080 = 1 needs ap040_free_core = 1 and ap040_faster = 0"
 		SEVERITY failure;
 
 	-- The phase gate; see unit_gate's declaration.  Open for one clk cycle on

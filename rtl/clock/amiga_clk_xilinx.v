@@ -10,6 +10,7 @@ module amiga_clk_xilinx #(
     //        architecture otherwise untouched -- the single-variable bisect
     //        for "is this a rate-dependent window or a structural fault",
     //        findings/ap68040/sdd-d3/d3-snoop-coherency.md)
+    //   10 -> clk_114 itself, on its own buffer (the AP68080)
     // Everything downstream is ratio-agnostic: the phase marker derives
     // cpu_ph from a toggle, so it produces a one-in-N pulse for any N.
     parameter CPU_CLK_DIVIDE = 30,
@@ -93,7 +94,13 @@ assign locked = locked_sync_reg[1];
 BUFG  BUFG_114 (.I(dll_114),  .O(c0));
 BUFG  BUFG_28  (.I(dll_28),   .O(c1));
 BUFG  BUFG_SDR (.I(pll_114),  .O(c2));
-BUFG  BUFG_38  (.I(dll_38),   .O(c3));
+generate
+    if (CPU_CLK_DIVIDE == 10) begin : g_cpu114
+        assign c3 = c0;
+    end else begin : g_cpu
+        BUFG  BUFG_38  (.I(dll_38),   .O(c3));
+    end
+endgenerate
 //BUFG  BUFG_7   (.I(clk_7[1]), .O(c3));
 
 

@@ -909,6 +909,40 @@ foreach {fcase envd} [list default {} lab [dict create RV_DEBUG 1 SDC_ILA 1]] {
 }
 file delete -force $R/lib/AP68040-faster
 
+#-----------------------------------------------------------------------------
+# ap080: AP080=1, the AP68080 (its real file list, rtl/ not read)
+#-----------------------------------------------------------------------------
+file mkdir $R/lib/AP68080/tools $R/lib/AP68080/rtl/fpu
+foreach f {tools/rtl_files.sh} { file copy $repo/lib/AP68080/$f $R/lib/AP68080/$f }
+foreach f {ap68080_pkg.sv ap68080.sv ap68040_alu.sv fpu/ap040_fpu.v} { close [open $R/lib/AP68080/rtl/$f w] }
+file mkdir $R/tools/vivado
+file copy -force $repo/tools/vivado/ap080_reports.tcl $R/tools/vivado/
+set CPU_R1 $xdcdir/cpu_r1.xdc
+foreach kind {fresh pre} {
+    set case ap080_$kind
+    set st [state $kind]
+    set r [run_build $NEW_BUILD $st [dict create AP080 1 AREA_BLOCKS 1] 0 $tmp/out/$case]
+    save $case $r
+    check "$case: ran clean" [expr {[dict get $r err] eq ""}] [dict get $r err]
+    set g [generic_of $r]
+    check "$case: generic" [expr {[string first " AP080=1 AP040_FASTER=0 AP040_FREE_CORE=1 " $g] >= 0 && [string first "CPU_CLK_DIVIDE=10 " $g] >= 0}] $g
+    set al [dict get $r at_launch]
+    set on {}
+    if {$al ne ""} {
+        foreach x [list $CPU $CPU_R2 $CPU_R1] { lappend on [expr {[in_fs $al XC7A100T $x] && [prop $al $x IS_ENABLED] eq "1"}] }
+        set cpuf {}
+        foreach f [dict get $al files sources_1] {
+            if {[string match *AP68040*/rtl/* $f] && [prop $al $f IS_ENABLED] eq "1" && [file tail $f] ne "ap040_bus16_adapter.v"} { lappend cpuf $f }
+        }
+        check "$case: at launch_runs no file of another core on" [expr {$cpuf eq ""}] $cpuf
+        check "$case: at launch_runs the core and its wrapper on" [expr {[in_fs $al sources_1 $R/lib/AP68080/rtl/ap68080.sv] && [prop $al $R/lib/AP68080/rtl/ap68080.sv IS_ENABLED] eq "1" && [prop $al $R/rtl/soc/ap68080_minimig.sv IS_ENABLED] eq "1"}]
+    }
+    check "$case: at launch_runs of cpu, cpu_r2, cpu_r1.xdc only the last on" [expr {$on eq "0 0 1"}] $on
+    set v [left_as_found $st [dict get $r state]]
+    check "$case: project left as found" [expr {$v eq ""}] $v
+}
+file delete -force $R/lib/AP68080
+
 file delete -force $tmp
 if {$n_fail == 0} {
     puts "=== HOSTCPU MOCK PASS ($n_checks checks)"
