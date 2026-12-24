@@ -115,6 +115,8 @@ int          cnt;
 logic        busy;
 logic [31:0] w_lo, w_hi, fetches, xinvs, pk_data, pk_addr, dreads;
 int          pk_dly, pk_tail;
+int          sngap = 0, sn_cnt = 0;
+logic  [5:0] sn_line = 6'd0;
 int          bk = 0, bg = 0;       // burst beats still to come, clocks to the next
 logic [31:0] ba;                   // the burst's line address and beat (A3:A2)
 // (public: Verilator 5.020 otherwise loses the always_ff updates the initial
@@ -137,6 +139,17 @@ always_ff @(posedge clk) begin
 			snoop_addr <= {pk_addr[31:1], 1'b0};
 			pk_tail    <= PKTAIL;
 		end
+	end
+	// +sngap=N: a chipset write every N clocks as well, to $800-$BF0 (a page the
+	// program runs from), whose data the program does not look at
+	if (nreset && sngap != 0 && pk_dly != 1) begin
+		if (sn_cnt >= sngap - 1) begin
+			sn_cnt     <= 0;
+			sn_line    <= sn_line + 6'd1;
+			snoop_stb  <= 1'b1;
+			snoop_addr <= 32'h800 + {22'd0, sn_line, 4'd0};
+		end
+		else sn_cnt <= sn_cnt + 1;
 	end
 	if (!nreset) begin
 		busy <= 1'b0;
@@ -262,6 +275,7 @@ initial begin
 		$display("FAIL: +prog=<hex>");
 		$finish;
 	end
+	void'($value$plusargs("sngap=%d", sngap));
 	$readmemh(prog, img);
 	for (int i = 0; i < 32768; i++) mem[i] = {img[2 * i], img[2 * i + 1]};
 	w_lo = 32'd0; w_hi = 32'd0; fetches = 32'd0; dreads = 32'd0; xinvs = 32'd0; pk_dly = 0; pk_tail = 0;

@@ -11,6 +11,10 @@
 #                            slow RAM is fetched every time; nothing pushed)
 #   MUTANT=noxinv ./run.sh   ICHIP=1 with the bridge's pushes tied off:
 #                            tests 2, 3 and 10 fail (stale code runs)
+#   SNGAP=32 ./run.sh        a chipset write every 32 clocks as well, to a page
+#                            the program runs from: KNOWN BUG, the processor
+#                            stops (doc/backlog.md); from 64 on only test 10
+#                            fails, which counts the pushes
 #
 # Needs Verilator 5 and vasmm68k_mot (VASM=..., default /opt/vbcc/bin).
 # Takes about two minutes, most of it Verilating the core.
@@ -57,4 +61,4 @@ verilator --binary --timing -j 8 --build-jobs 8 -O3 \
 	$C/ap68040_decode.sv $C/ap68040_useq.sv $C/fpu/ap040_fpu.v $C/ap68040_fpif.sv $C/ap68040_ammx.sv $C/ap68040_backend.sv \
 	$C/ap68040_snoop.sv $C/ap68040.sv "$BRIDGE" "$D/tb_bridge.sv" > "$B/verilator.log" 2>&1 \
 	|| { tail -30 "$B/verilator.log"; exit 1; }
-"$B/obj/tb_bridge" +prog="$B/$PROG.hex" | tee "$B/run.log" | grep -E "^(PASS|FAIL|test|  fetch|  data)"
+"$B/obj/tb_bridge" +prog="$B/$PROG.hex" +sngap=${SNGAP:-0} | tee "$B/run.log" | grep -E "^(PASS|FAIL|test|  fetch|  data)"
