@@ -8,6 +8,24 @@ Release 0.1 ships with these open (see doc/release-0.1.md).
 
 ## Stability and correctness
 
+### CPU stops while the chipset writes into a page with cached code (found in simulation, 2026-12-24)
+
+While the blitter writes at full speed (a word every ~32 CPU clocks) into a 4 KB chip RAM page the CPU has
+run code from, and the CPU runs code from chip RAM, the CPU stands still until the writes stop. No wrong data, only
+lost time. Not seen on the board yet; there since chip RAM code is cached (ICHIP, 2026-10-25), with 8 and 16 KB caches.
+Cause: `lib/AP68040-faster/rtl/ap68040_snoop.sv` queues two instruction-cache invalidations; a third one during a
+slow line fill clears the whole cache, the line just fetched included, so it is fetched again, and so on.
+First step: a deeper queue (a line fill from chip RAM is ~110 clocks: 8 entries).
+Bench: `SNGAP=32 sim/ap040_bridge/run.sh` (branch `lutsave`), also the `--snoop` leg of `sim/ddr3_cpu` with FASTER=1.
+
+### HRTmon: no keyboard on the Amiga after leaving it (Paul, 2026-12-23) -- FIXED (667f498e, board-verified by Paul 2026-12-23)
+
+Cause: the freeze key is Ctrl+Break. AmigaOS saw Ctrl go down, but its release
+went to HRTmon, which polls CIA-A itself, so AmigaOS kept Ctrl held and letters
+arrived as control codes. Fix: `freeze_release` in `rtl/minimig/amiga_keyboard.v`
+sends AmigaOS the release of every key it holds before the freeze goes out.
+Bench: `sim/hrtmon/run.sh`.
+
 ### HDF RDB hunt looks only at blocks 0, 512, 1024, ... (pre-existing; known, left by Paul 2026-10-25)
 
 `fw/ctrl/hdd.c` (the RDB hunt, `FileSeek(&rdbfile, 512, SEEK_CUR)`) steps 512 sectors instead of one: an RDB in block 0 is found, one in blocks 1-15 is missed and the HDF is taken as a plain partition image. Changing it changes which HDFs are seen as RDB disks (Amiga-visible); Paul 2026-10-25: leave (final review of the SD card peripheral, ledger Task 10).
@@ -59,7 +77,7 @@ Open: the wait loops still have no exit when the Amiga abandons a command.
   lines switching at once). RTG: watch the OSD HDMI page's INT count and
   status while sync is lost; compare with an image from before 2026-09-25.
 
-### The Cure: music stutters / scroll texts flicker without turbo chip RAM (2026-10-11)
+### The Cure: music stutters / scroll texts flicker without turbo chip RAM (2026-10-11) -- SOLVED (Paul, 2026-12-23)
 
 - Symptom: RETREAM's The Cure (beam-locked, no interrupts) stutters when its
   frame work misses line $E4; scroll texts in other demos flicker. Turbo
@@ -118,7 +136,7 @@ Open: the wait loops still have no exit when the Amiga abandons a command.
   (52.9 ns, intra +19.2 ns, crossings to clk_114 +7.3 ns), clk_114 +0.101 ns;
   Paul: boots into Workbench, demos run, SPI/floppy path verified.
 
-### Demos: garbage in TBL "Ocean Machine" and the Roots2 rotozoomer (2026-10-03)
+### Demos: garbage in TBL "Ocean Machine" and the Roots2 rotozoomer (2026-10-03) -- SOLVED (Paul, 2026-12-23)
 
 - Symptom: Ocean Machine shows garbage after a few effects while the music
   keeps playing (CPU and Paula's interrupts/DMA still run); Roots2's
@@ -161,7 +179,7 @@ Open: the wait loops still have no exit when the Amiga abandons a command.
   at that pitch and how it is cleared on a mode change (border lines are
   never written, so they keep whatever was there).
 
-### Reset and boot: a corrupted firmware survives the board reset (2026-10-02)
+### Reset and boot: a corrupted firmware survives the board reset (2026-10-02) -- SOLVED (Paul, 2026-12-23)
 
 - 2026-10-21: written for the 832 host CPU, now retired; restated for the
   RISC-V host CPU on 2026-10-25 (the 832-era files are in tag
@@ -210,7 +228,7 @@ Open: the wait loops still have no exit when the Amiga abandons a command.
   Write-protecting the boot code catches it; moving the stack or bounding it
   is the fix.
 
-### SD card gone after Ctrl-Amiga-Amiga (2026-10-02)
+### SD card gone after Ctrl-Amiga-Amiga (2026-10-02) -- SOLVED (Paul, 2026-12-23)
 
 - Symptom: after a keyboard reset the SD card does not show up; an OSD menu
   reboot brings it back. Also with CopyBack off.
@@ -275,7 +293,7 @@ Open: the wait loops still have no exit when the Amiga abandons a command.
   A buffered UART (Paula FIFO option, or a 16C550 clockport card) is under
   "Could have".
 
-### DDR3-only fast RAM shows 10 MB (2026-10-02)
+### DDR3-only fast RAM shows 10 MB (2026-10-02) -- SOLVED (Paul, 2026-12-23: the full 256 MB shows)
 
 - With only the DDR3 board configured, AmigaOS sees 10 MB of 16 MB.
 - 2026-10-30 diagnosis: the core is correct. A scratch copy of sim/autoconfig
@@ -489,6 +507,22 @@ order suggested: 8, then 1 and 4, then 5 and 6.
   the hdd.c packet path, then the OSD.
 
 ## Could have (not urgent)
+
+### RTG video memory on DDR3 at ~400 MB/s (Paul's decision, 2026-12-19) -- DONE (ddr3_sched NEWCTRL=1, RTG_DDR3=1; Paul, 2026-12-23)
+
+Decided route (route A): the chipset stays on the SDRAM; only the RTG frame buffer moves, and only after the DDR3 runs at about 400 MB/s. The full "SDRAM removed" route (`findings/ddr3/ddr3-only-plan.md`, chip bus locked to the 16-phase round, 227 MB/s, 6-8 weeks) is not taken.
+
+- End state:
+  - 16 MB of the DDR3 = RTG video memory.
+  - The 16 MB SDRAM Z3 board 1 ($40000000, banks 2+3) = Fast RAM again, placed last in the memory list (lowest priority), since it is the slower RAM.
+  - The rest of the DDR3 stays Fast RAM, as board 3 is today.
+- Order:
+  1. DDR3 PHY at 113.4 MHz, clocked from clk_114 (gate A: steps S2.1-S2.4 of the existing plan; read window found at start-up).
+  2. New free-running scheduling controller: several requests in flight, bank interleave, hidden refresh, batched writes, a guaranteed scan-out stream plus a CPU port; replaces `ddr3_cdc.v` and the vendored controller. Target about 400 MB/s, measured before step 3.
+  3. Move the RTG window to DDR3; track B's Z3 RTG switch goes away and board 1 becomes Fast RAM.
+- Rough effort 4-6 weeks; risk: LUT/slice room (80% LUT, 97% slices before R11/R8).
+- Today: the vendored ultra-embedded DLL-off controller at 100 MHz CK, behind `rtl/ddr3/ddr3_cdc.v` with one 16-byte request in flight, about 80 MB/s for all clients (inferred).
+- Ceiling at 113.4 MHz DLL-off: 454 MB/s peak, about 390-410 MB/s with a scheduler that batches reads and writes (calculated, not measured). R11's 16-byte lines map onto one BL8 burst with byte masks.
 
 ### Serial at 115200 under load (2026-10-11)
 
