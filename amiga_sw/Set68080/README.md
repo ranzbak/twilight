@@ -22,6 +22,10 @@ anything else (other AMMX instructions, the extra register banks, the SAGA
 chipset) can crash or show nothing where it used to run its 68040 code. Run
 `Set68080 OFF` for such a program.
 
+Run one AMMX program at a time. A 68080 system has an AmigaOS patched to save the
+AMMX registers at a task switch; a normal Kickstart does not, so two programs that
+use them together can spoil each other's data.
+
 ## Build
 
 vasm with the Motorola syntax and the hunk output (http://sun.hasenbraten.de/vasm/):
