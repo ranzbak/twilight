@@ -343,6 +343,41 @@ Things to know:
 - **HRTmon:** put `HRTMON.ROM` on the card, enable HRTmon on the Memory page,
   press Ctrl + Pause to enter it.
 
+## 8. AMMX programs
+
+Only for a bitstream built with `FAST_AMMX=1` ([building.md](building.md)); the
+default build has no AMMX.
+
+AMMX is the vector unit of the Apollo 68080: one instruction works on eight bytes
+or four words at once, which helps with pictures, sound and video. This core has a part of it.
+
+**How the part was chosen.** All of AMMX does not fit on the FPGA. We counted the
+instructions in published 68080 programs and took the ones they use most, as long
+as they cost little space. Instructions that only drive hardware a Minimig does
+not have (the SAGA graphics chip, the Maggie 3D chip), or that hardly any program uses, were
+left out. The full list, the counts and the reason for each omission are in the
+CPU core's [AMMX.md](https://github.com/ranzbak/AP68040/blob/minimig-56mhz/doc/AMMX.md).
+
+**Let programs find it.** AmigaOS reports a 68040. Many 68080 programs look at a
+flag first and use their 68040 code, or refuse to start, when it is not set. The command
+[Set68080](../amiga_sw/Set68080) sets that flag. Copy it to `C:` and add this to
+`S:Startup-Sequence`, after `SetPatch`:
+
+```
+C:Set68080 >NIL:
+```
+
+`Set68080 OFF` takes the flag back. *Not yet checked on the board.*
+
+**What to expect:**
+
+- A program that uses a part of the 68080 this core does not have can crash or
+  show nothing. Run `Set68080 OFF` first and it can use its 68040 code, if it
+  has any.
+- Run one AMMX program at a time. A normal Kickstart does not save the AMMX
+  registers when it switches between programs, so two of them can spoil each
+  other's data.
+
 ## Checklist
 
 - [ ] HDF under 4 GB, IDE on, Master = the HDF, configuration saved
