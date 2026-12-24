@@ -9,3 +9,6 @@
 	path = lib/AP68040-faster
 	url = https://github.com/ranzbak/AP68040.git
 	branch = minimig-56mhz
+[submodule "lib/AP68080"]
+	path = lib/AP68080
+	url = https://github.com/ranzbak/AP68080.git
