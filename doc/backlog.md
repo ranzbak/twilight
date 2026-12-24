@@ -8,15 +8,16 @@ Release 0.1 ships with these open (see doc/release-0.1.md).
 
 ## Stability and correctness
 
-### CPU stops while the chipset writes into a page with cached code (found in simulation, 2026-12-24)
+### CPU stops while the chipset writes into a page with cached code (found in simulation, 2026-12-24) -- FIXED (branch queue12, 2026-12-24; not on the board yet)
 
 While the blitter writes at full speed (a word every ~32 CPU clocks) into a 4 KB chip RAM page the CPU has
 run code from, and the CPU runs code from chip RAM, the CPU stands still until the writes stop. No wrong data, only
 lost time. Not seen on the board yet; there since chip RAM code is cached (ICHIP, 2026-10-25), with 8 and 16 KB caches.
 Cause: `lib/AP68040-faster/rtl/ap68040_snoop.sv` queues two instruction-cache invalidations; a third one during a
 slow line fill clears the whole cache, the line just fetched included, so it is fetched again, and so on.
-First step: a deeper queue (a line fill from chip RAM is ~110 clocks: 8 entries).
-Bench: `SNGAP=32 sim/ap040_bridge/run.sh` (branch `lutsave`), also the `--snoop` leg of `sim/ddr3_cpu` with FASTER=1.
+Fix: the queue holds 16 lines (LUT RAM); only the lines written are dropped. Runs with a write every 16 clocks;
+at 8 (faster than the chip bus) the queue still overflows and the processor waits.
+Bench: `SNGAP=16 sim/ap040_bridge/run.sh`, also the `--snoop` leg of `sim/ddr3_cpu` with FASTER=1.
 
 ### HRTmon: no keyboard on the Amiga after leaving it (Paul, 2026-12-23) -- FIXED (667f498e, board-verified by Paul 2026-12-23)
 

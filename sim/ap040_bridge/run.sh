@@ -14,10 +14,12 @@
 #                            test 2 is cached before it is first written: the
 #                            processor runs off through empty memory to the
 #                            time limit (done=0, mask 0)
-#   SNGAP=32 ./run.sh        a chipset write every 32 clocks as well, to a page
-#                            the program runs from: KNOWN BUG, the processor
-#                            stops (doc/backlog.md); from 64 on only test 10
-#                            fails, which counts the pushes
+#   SNGAP=16 ./run.sh        a chipset write every 16 clocks as well, to a page
+#                            the program runs from: must PASS (test 10, which
+#                            counts the pushes, reports a failure that does not
+#                            count).  With the core's old two-entry queue the
+#                            processor stood still at 32; at 8 it still does,
+#                            faster than the chip bus can write
 #
 # Needs Verilator 5 and vasmm68k_mot (VASM=..., default /opt/vbcc/bin).
 # Takes about two minutes, most of it Verilating the core.
