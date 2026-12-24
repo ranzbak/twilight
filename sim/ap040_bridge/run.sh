@@ -9,8 +9,11 @@
 #   ICHIP=0 ./run.sh         the old bridge (only fast RAM cached): tests 1,
 #                            6, 7 and 10 fail (code from chip RAM, the ROM and
 #                            slow RAM is fetched every time; nothing pushed)
-#   MUTANT=noxinv ./run.sh   ICHIP=1 with the bridge's pushes tied off:
-#                            tests 2, 3 and 10 fail (stale code runs)
+#   MUTANT=noxinv ./run.sh   ICHIP=1 with the bridge's pushes tied off: must
+#                            FAIL.  With the core's 12-word queue the routine of
+#                            test 2 is cached before it is first written: the
+#                            processor runs off through empty memory to the
+#                            time limit (done=0, mask 0)
 #   SNGAP=32 ./run.sh        a chipset write every 32 clocks as well, to a page
 #                            the program runs from: KNOWN BUG, the processor
 #                            stops (doc/backlog.md); from 64 on only test 10
