@@ -201,6 +201,15 @@ if {$board ne "qmtech"} {
     puts "build_ap040.tcl: board $board ([join $names {, }] from $bdir)"
 }
 add_xdc $R/fpga/openaars/aars_v5.0/xc7a100t/ddr3.xdc
+# AREA_BLOCKS=1: the blocks of area_blocks.xdc synthesised for area, this run
+# only (removed with the board's constraints at the end)
+set area_blocks [expr {[info exists ::env(AREA_BLOCKS)] && $::env(AREA_BLOCKS) eq "1"}]
+if {$area_blocks} {
+    set x $R/fpga/openaars/aars_v5.0/xc7a100t/area_blocks.xdc
+    add_xdc $x
+    set_property USED_IN synthesis [get_files -of_objects [get_filesets XC7A100T] $x]
+    lappend board_xdc $x
+}
 # The SD card's timing (an unmanaged Tcl constraint file: it picks the SD card
 # engine's constraints or today's false paths by what the netlist holds), after
 # the XDC files that define the clocks.
@@ -699,7 +708,9 @@ set sdph [expr {[string match *-aars-v4 $board] ? -1440 : -1215}]
 if {[info exists ::env(SDRAM_PHASE_X10)] && $::env(SDRAM_PHASE_X10) ne ""} { set sdph $::env(SDRAM_PHASE_X10) }
 if {![string is integer -strict $sdph] || $sdph > 0 || $sdph % 45} { error "build_ap040.tcl: SDRAM_PHASE_X10='$sdph': tenths of a degree, <= 0, a multiple of 45" }
 puts "build_ap040.tcl: SDRAM clock phase [expr {$sdph / 10.0}] deg"
-set_property generic "HAVEDDR3=1 DDR3_BIST_VIO=0 DDR3_FASTRAM_ILA=$fila CPU040_DEBUG_ILA=$ila AP040_POST_STORES=$post CPU_CLK_DIVIDE=$cpudiv CHIP32=$chip32 SDRAM_CLK_LEAD_X10=[expr {-$sdph}]$pipe_gen$rv_gen" \
+# DDR3_L2=0: no second-level cache in front of the DDR3 fast RAM
+set ddr3_l2  [expr {[info exists ::env(DDR3_L2)] && $::env(DDR3_L2) eq "0" ? 0 : 1}]
+set_property generic "HAVEDDR3=1 DDR3_BIST_VIO=0 DDR3_L2=$ddr3_l2 DDR3_FASTRAM_ILA=$fila CPU040_DEBUG_ILA=$ila AP040_POST_STORES=$post CPU_CLK_DIVIDE=$cpudiv CHIP32=$chip32 SDRAM_CLK_LEAD_X10=[expr {-$sdph}]$pipe_gen$rv_gen" \
     [get_filesets sources_1]
 
 # The host CPU's sources in, retired ones out, for this run only (restored below).
@@ -784,7 +795,14 @@ if {[info exists ::env(IMPL_EFFORT)] && $::env(IMPL_EFFORT) eq "high"} {
 set synthrun [get_runs synth_1]
 set_property AUTO_INCREMENTAL_CHECKPOINT 0 $synthrun
 set_property INCREMENTAL_CHECKPOINT {} $synthrun
-set gen_now  [get_property generic [get_filesets sources_1]]
+# SYNTH_DIRECTIVE / OPT_DIRECTIVE: synth_design's and opt_design's directive for
+# this run (default: Default); part of the string that decides on re-synthesis
+set syn_dir [expr {[info exists ::env(SYNTH_DIRECTIVE)] ? $::env(SYNTH_DIRECTIVE) : "Default"}]
+set opt_dir [expr {[info exists ::env(OPT_DIRECTIVE)] ? $::env(OPT_DIRECTIVE) : "Default"}]
+set_property STEPS.SYNTH_DESIGN.ARGS.DIRECTIVE $syn_dir $synthrun
+set_property STEPS.OPT_DESIGN.ARGS.DIRECTIVE $opt_dir $impl
+puts "build_ap040.tcl: synth_design $syn_dir, opt_design $opt_dir, DDR3_L2=$ddr3_l2"
+set gen_now  "[get_property generic [get_filesets sources_1]] SYNTH_DIRECTIVE=$syn_dir AREA_BLOCKS=$area_blocks"
 set gen_file $R/project_1/.last_generics
 set gen_was  ""
 if {[file exists $gen_file]} {

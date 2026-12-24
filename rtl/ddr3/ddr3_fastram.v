@@ -119,7 +119,12 @@ module ddr3_fastram #(
   // RTG video memory in the DDR3 window {RTG_WIN, 24'h0} (0 = none;
   // findings/rtg-review/rtg-ddr3.md): cache-inhibited here, because the RTG
   // blitter writes it behind this cache.
-  parameter [3:0] RTG_WIN = 4'h0
+  parameter [3:0] RTG_WIN = 4'h0,
+  // 1: cpu_cache_new in front.  0: no cache, for a CPU whose caches fill
+  // through the line port: single reads and writes go straight to the backend,
+  // and reads inside the last line read are answered from the line the
+  // controller holds (port_rdata).
+  parameter L2 = 1
 ) (
   // ---- system, clk_sys (113.4375 MHz) -------------------------------------
   input  wire           sysclk,
@@ -210,6 +215,7 @@ reg  [28-1:1] cpuAddr_r;      // registered CPU address, see header
 
 // cache backend handshake
 wire          cache_req;      // sdr_read_req  from the cache
+wire          fr_hit;         // L2 = 0: the current read is inside the held line
 reg           readcache_fill; // sdr_read_ack  to   the cache
 reg  [16-1:0] sdr_dat_r;      // read data     to   the cache
 wire [28-1:1] writebufferAddr;// sdr_adr       from the cache
@@ -246,6 +252,9 @@ reg  [ 2-1:0] bstate;
 reg  [ 3-1:0] burst_cnt;
 reg  [ 3-1:0] burst_first;
 reg           ln_rd;          // the read in flight is the line port's
+// the line the controller holds ("RTG window reads" below)
+reg           rl_v = 1'b0, rl_ok = 1'b0;   // rl_ok: no write since the read was issued
+reg  [27:4]   rl_la;
 
 
 
@@ -283,37 +292,79 @@ assign ddr_ready = reset;
 // identical parameters and wiring to the instance in rtl/sdram/sdram_ctrl.v,
 // with the snoop port tied off and the cache never inhibited.
 
-cpu_cache_new #(.AW(28)) cpu_cache (
-    // No unposted writes here: the Zorro III DDR3 board is CPU-private, no
-    // chipset DMA reads it, so a buffered write can never be read stale.
-  .clk              (sysclk),                     // clock
-  .rst              (!reset || !cache_rst),       // cache reset
-  .cache_en         (1'b1),                       // cache enable
-  .cpu_cache_ctrl   (cpu_cache_ctrl),             // CPU cache control
-  .cache_inhibit    (RTG_WIN != 4'h0 && cpu_wadr[27:24] == RTG_WIN), // the RTG window
-  .cacheline_clr    (cacheline_clr),
-  .cpu_req          (cpu_req),
-  .cpu_we           (cpu_we),
-  .cpu_ir           (cpu_ir),
-  .cpu_wadr         (cpu_wadr),
-  .cpu_bs           (cpu_bs),
-  .cpu_wdat         (cpu_wdat),
-  .cpu_rdat         (cpu_rdat),
-  .cpu_ack          (ccachehit),
-  .cpu_hit          (cpu_hit),
-  .sdr_dat_r        (sdr_dat_r),                  // memory read data
-  .sdr_read_req     (cache_req),                  // memory read request
-  .sdr_read_ack     (readcache_fill),             // memory read acknowledge
-  .sdr_adr          (writebufferAddr),
-  .sdr_dat_w        (writebufferWR),
-  .sdr_dqm_w        (writebuffer_dqm),
-  .sdr_write_req    (writebuffer_req),
-  .sdr_write_ack    (writebuffer_ack),
-  .snoop_act        (1'b0),                       // no chipset snooping here
-  .snoop_adr        (28'd0),
-  .snoop_dat_w      (32'd0),
-  .snoop_bs         (4'b0000)
-);
+generate if (L2 != 0) begin : g_l2
+  cpu_cache_new #(.AW(28)) cpu_cache (
+      // No unposted writes here: the Zorro III DDR3 board is CPU-private, no
+      // chipset DMA reads it, so a buffered write can never be read stale.
+    .clk              (sysclk),                     // clock
+    .rst              (!reset || !cache_rst),       // cache reset
+    .cache_en         (1'b1),                       // cache enable
+    .cpu_cache_ctrl   (cpu_cache_ctrl),             // CPU cache control
+    .cache_inhibit    (RTG_WIN != 4'h0 && cpu_wadr[27:24] == RTG_WIN), // the RTG window
+    .cacheline_clr    (cacheline_clr),
+    .cpu_req          (cpu_req),
+    .cpu_we           (cpu_we),
+    .cpu_ir           (cpu_ir),
+    .cpu_wadr         (cpu_wadr),
+    .cpu_bs           (cpu_bs),
+    .cpu_wdat         (cpu_wdat),
+    .cpu_rdat         (cpu_rdat),
+    .cpu_ack          (ccachehit),
+    .cpu_hit          (cpu_hit),
+    .sdr_dat_r        (sdr_dat_r),                  // memory read data
+    .sdr_read_req     (cache_req),                  // memory read request
+    .sdr_read_ack     (readcache_fill),             // memory read acknowledge
+    .sdr_adr          (writebufferAddr),
+    .sdr_dat_w        (writebufferWR),
+    .sdr_dqm_w        (writebuffer_dqm),
+    .sdr_write_req    (writebuffer_req),
+    .sdr_write_ack    (writebuffer_ack),
+    .snoop_act        (1'b0),                       // no chipset snooping here
+    .snoop_adr        (28'd0),
+    .snoop_dat_w      (32'd0),
+    .snoop_bs         (4'b0000)
+  );
+  assign fr_hit = 1'b0;
+end else begin : g_front
+  // The requester's rules (ap040_ram_seq): the fields stand a clock before
+  // cpu_req and until the acknowledge, a level that falls with cpu_req.
+  reg           ack = 1'b0;
+  reg  [32-1:0] rdat;
+  reg           same;             // the current line is the held one
+  reg           live = 1'b0;      // the read in flight has not seen a CPU reset
+  reg           wreq = 1'b0;
+  reg  [28-1:1] wadr;
+  reg  [32-1:0] wdat;
+  reg  [ 4-1:0] wdqm;
+  wire [ 3-1:0] blk_b = cpu_wadr[3:1] + 3'd1;
+  // a write not yet with the backend, or acknowledged in this clock
+  wire          wbusy = wreq || writebuffer_ack;
+  assign fr_hit    = SYNC && rl_v && same && !wreq;
+  assign cache_req = cpu_req && !cpu_we && !ack && !fr_hit;
+  always @ (posedge sysclk) begin
+    // (0 while a read runs: rl_la changes with port_rdata, this a clock later)
+    same <= #1 rl_la == cpu_wadr[27:4] && bstate == B_IDLE;
+    rdat <= #1 {port_rdata[{cpu_wadr[3:1], 4'b0000} +: 16], port_rdata[{blk_b, 4'b0000} +: 16]};
+    if (writebuffer_ack) wreq <= #1 1'b0;
+    if (cpu_req && cpu_we && !ack && !wbusy) begin
+      wreq <= #1 1'b1;
+      wadr <= #1 cpu_wadr;
+      wdat <= #1 {cpu_wdat[15:0], cpu_wdat[31:16]};
+      wdqm <= #1 ~{cpu_bs[1:0], cpu_bs[3:2]};
+    end
+    if (bstate == B_IDLE) live <= #1 1'b1;
+    if (!cache_rst)       live <= #1 1'b0;
+    ack <= #1 cpu_req && (ack || (cpu_we ? !wbusy : fr_hit || (bstate == B_DELIVER && live)));
+    if (!reset) begin wreq <= #1 1'b0; ack <= #1 1'b0; end
+  end
+  assign ccachehit       = ack && cpu_req;
+  assign cpu_rdat        = rdat;
+  assign cpu_hit         = 1'b0;        // (this port runs ungated: ddr_gate_free)
+  assign writebuffer_req = wreq;
+  assign writebufferAddr = wadr;
+  assign writebufferWR   = wdat;
+  assign writebuffer_dqm = wdqm;
+end endgenerate
 
 
 //// byte enables for a write ////
@@ -382,9 +433,7 @@ assign wr_idle = !writebuffer_req && bstate != B_WRITE && !wc_v;
 // SYNC), so further units of it are delivered from there until a write to
 // the window (the CPU's, or rtg_wr: the blitter's) -- an L1 line fill is four
 // units, otherwise four DDR3 reads.
-reg           rl_v = 1'b0, rl_ok = 1'b0;   // rl_ok: no write since the read was issued
-reg  [27:4]   rl_la;
-wire          rl_hit = SYNC && RTG_WIN != 4'h0 && rl_v && rl_la == cpuAddr_r[27:4];
+wire          rl_hit = L2 != 0 && SYNC && RTG_WIN != 4'h0 && rl_v && rl_la == cpuAddr_r[27:4];
 
 always @ (posedge sysclk) begin
   if (!reset) begin
@@ -471,7 +520,7 @@ always @ (posedge sysclk) begin
 
       B_READ : begin
         if (port_done) begin
-          rl_v      <= #1 rl_ok && RTG_WIN != 4'h0 && cdc_addr[27:24] == RTG_WIN;
+          rl_v      <= #1 rl_ok && (L2 == 0 || (RTG_WIN != 4'h0 && cdc_addr[27:24] == RTG_WIN));
           rl_la     <= #1 cdc_addr[27:4];
           burst_cnt <= #1 3'd0;
           bstate    <= #1 ln_rd ? B_IDLE : B_DELIVER;  // port_rdata is valid from next cycle
@@ -485,7 +534,8 @@ always @ (posedge sysclk) begin
         sdr_dat_r      <= #1 port_rdata[{deliver_idx, 4'b0000} +: 16];
         readcache_fill <= #1 1'b1;
         burst_cnt      <= #1 burst_cnt + 3'd1;
-        if (burst_cnt == 3'd7) bstate <= #1 B_IDLE;
+        // (L2 = 0: one clock, the front end takes its words out of port_rdata)
+        if (L2 == 0 || burst_cnt == 3'd7) bstate <= #1 B_IDLE;
       end
 
       default : bstate <= #1 B_IDLE;

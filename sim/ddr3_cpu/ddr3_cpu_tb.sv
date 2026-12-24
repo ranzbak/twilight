@@ -1088,7 +1088,13 @@ localparam [3:0] ISL_RTGWIN = 4'hF;
 `else
 localparam [3:0] ISL_RTGWIN = 4'h0;
 `endif
-ddr3_fastram #(.SYNC(ISL_CLK114), .RTG_WIN(ISL_RTGWIN)) u_fast (
+// -d NOL2D: no second-level cache in front of the DDR3
+`ifdef NOL2D
+localparam ISL_L2 = 0;
+`else
+localparam ISL_L2 = 1;
+`endif
+ddr3_fastram #(.SYNC(ISL_CLK114), .RTG_WIN(ISL_RTGWIN), .L2(ISL_L2)) u_fast (
     .sysclk         (clk              ),
     .reset_in       (sdctl_rst        ),
     .cache_rst      (tg68_rst         ),

@@ -34,6 +34,7 @@
 #   FREECORE=1 FCMUTANT=ack|walk|data ./run.sh ...  one free-core qualification undone; MUST fail
 #   BURSTMUT=1 FASTER=1 CPU_RATIO=2 ./run.sh --rtg   a DDR3 line burst repeats its first long word
 #                                   (ap040_ram_seq does not advance the beat); MUST fail (code 40/41)
+#   PROG=l2_speed.asm ...           another program of asm/, e.g. the speed of the second-level caches
 #   XDEFS="-d DDRBURST0" ...        DDR3 line reads as four long-word transfers, as before TG68K's ddr_burst
 #   XDEFS="-d STOREBUF=1 -d SBMMU -d POSTCHIP=1 -d POSTCI=1 -d CWFF ..." ./run.sh ...  extra xelab defines (core switches;
 #                                   see the localparams in ddr3_cpu_tb.sv); give such a run a RUNTAG
@@ -246,6 +247,7 @@ fi
 # RUNTAG=<word> gives a run its own directory and log, so legs that differ only
 # in environment switches (CPU_RATIO, CPU_PHASE, ...) do not overwrite each other.
 if [ "${BURSTMUT:-0}" = "1" ]; then IS_MUTANT=1; VARIANT="${VARIANT}_burstmut"; fi
+if [ -n "$PROG" ]; then VARIANT="${VARIANT}_${PROG%.asm}"; fi
 if [ -n "$RUNTAG" ]; then VARIANT="${VARIANT}_$RUNTAG"; fi
 
 # RUNBASE=<dir>: the run directory and the log go there instead of here.
@@ -267,9 +269,11 @@ CACRVAL='$80008003'
 # fetch and data access through the MMU's pass path (findings/unfreeze).
 if [ "$IS_MMU" = "1" ] && [ -n "$MMU_CACR" ]; then CACRVAL="$MMU_CACR"; fi
 
-if [ "$IS_MMU" = "1" ]; then
+if [ -n "$PROG" ]; then
+    BIN="$W/prog.bin" SRC=$PROG "$D/asm/build_68k_test.sh" -m68040
+elif [ "$IS_MMU" = "1" ]; then
     BIN="$W/prog.bin" SRC=mmu_walk_test.asm "$D/asm/build_68k_test.sh" \
-        -DCACRVAL="$CACRVAL"
+        -DCACRVAL="$CACRVAL" $( [ "${FASTER:-0}" = "1" ] && echo -DNOBERR )
 elif [ "$IS_FC" = "1" ]; then
     BIN="$W/prog.bin" SRC=freecore_test.asm "$D/asm/build_68k_test.sh"
 elif [ "$IS_RTG" = "1" ]; then
@@ -284,7 +288,7 @@ PLUS="+PATBYTES=$PATBYTES +MISLINES=$MISLINES +CNTN=$CNTN +TURBOCHIP=$TURBOCHIP"
 # The MMU program writes no pattern, so the backdoor check of the DDR3 array
 # has nothing to compare against and is skipped; the program's own phases are
 # the check.
-if [ "$IS_MMU" = "1" ]; then PLUS="$PLUS +MMUTEST"; fi
+if [ "$IS_MMU" = "1" ] || [ -n "$PROG" ]; then PLUS="$PLUS +MMUTEST"; fi
 if [ "$IS_FC" = "1" ]; then PLUS="$PLUS +FCTEST"; fi
 if [ "$IS_RTG" = "1" ]; then PLUS="$PLUS +RTGTEST"; fi
 if [ "$IS_SNOOP" = "1" ]; then PLUS="$PLUS +SNOOP"; fi

@@ -189,6 +189,9 @@ the script quietly builds the pipelined core instead (section 2).
 | `FASTER=0`                                                    | build the pipelined core (`lib/AP68040-pipelined`, the CPU switches below) instead of the faster core; pass divider `30`                                |
 | `FAST_DUAL=0`, `FAST_DC1ATC=0`, `FAST_BTIC=0`, `FAST_ICHIP=0` | the faster core without dual issue, the data ATC's own port, the BTIC, or code from chip RAM and ROM in the instruction cache (A/B legs; all default 1) |
 | `FAST_AMMX=1` | the faster core with the 68080's AMMX subset (`lib/AP68040-faster/doc/AMMX.md`; default 0: those instructions take the line F trap) |
+| `DDR3_L2=0` | no second-level cache in front of the DDR3 fast RAM (the CPU's own caches fill through the line port): about 850 LUTs and 10 block RAM tiles less |
+| `AREA_BLOCKS=1` | the FPU, AMMX and small I/O blocks of `fpga/openaars/aars_v5.0/xc7a100t/area_blocks.xdc` synthesised for area: about 1,800 LUTs less, 2 block RAM tiles more |
+| `SYNTH_DIRECTIVE=<d>`, `OPT_DIRECTIVE=<d>` | `synth_design`'s and `opt_design`'s directive (default `Default`). `OPT_DIRECTIVE=ExploreArea` saves about 700 LUTs; `AreaOptimized_*` for the whole design misses timing by 1.7 ns |
 | `RV_DEBUG=1`                                                  | the LAB bitstream: the OSD host CPU with its RISC-V debug module                                                                                        |
 | `SDC_ILA=1`                                                   | adds the SD card path ILA; `SDC_ILA_DEPTH` (default 2048) is its depth                                                                                  |
 | `IMPL_EFFORT=high`                                            | stronger placement and routing directives for this run                                                                                                  |

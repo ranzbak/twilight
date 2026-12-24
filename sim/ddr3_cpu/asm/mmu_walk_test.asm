@@ -262,8 +262,10 @@ p3_back:
           move.l    #p4_back,RESUME
           move.l    $50000000,d3
 p4_back:
+          ifnd      NOBERR              ; (the faster core's wrapper has no bus error: mem_berr => '0')
           tst.l     FLTFLAG
           beq       f_noflt_berr
+          endc
 
 ;-----------------------------------------------------------------------------
 ; Phase 5 -- translation off, the data is still where it was written.

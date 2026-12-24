@@ -63,7 +63,10 @@ wire         resp_valid;
 wire [127:0] resp_rdata;
 wire         init_done;
 
-ddr3_fastram #(.SYNC(SYNC)) dut (
+`ifndef L2
+`define L2 1
+`endif
+ddr3_fastram #(.SYNC(SYNC), .L2(`L2)) dut (
   .sysclk         (clk),
   .reset_in       (reset_in),
   .cache_rst      (cache_rst),
