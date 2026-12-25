@@ -73,7 +73,7 @@ always_ff @(posedge clk) ipl_r <= ipl_n;
 ap68080 core (
 	.clk          (clk),
 	.rst_n        (nreset),
-	.rst_req      (1'b0),
+	.rst_req      (1'b0),               // T040: a keyboard reset asks for the dirty lines first
 	.rst_ack      (),
 	.mem_req      (mem_req),
 	.mem_write    (mem_write),

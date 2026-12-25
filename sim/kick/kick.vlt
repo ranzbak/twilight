@@ -1,0 +1,4 @@
+// hpos[0] is combinational, hpos[8:1] a register (agnus_beamcounter.v)
+`verilator_config
+split_var -module "agnus_beamcounter" -var "hpos"
+split_var -module "agnus" -var "hpos"

@@ -1,0 +1,126 @@
+# sim/kick: Kickstart from reset to the first disk access
+
+The real chipset, the real CPU wrapper with its core and a memory model run an unmodified Kickstart 3.1 (40.68, A1200).
+The run prints milestones in simulated time and ends in `KICK PASS` or `KICK FAIL`, never silently.
+
+- `AP080=0`: AP68040-faster at clk_114/2, as in the shipping image
+- `AP080=1`: AP68080 at clk_114; the same milestones, the same order
+
+## Build and run on a fresh Ubuntu 24.04
+
+```
+sudo apt update
+sudo apt install -y git ghdl verilator g++ make python3
+git clone https://github.com/ranzbak/MinimigAGA_TC64.git
+cd MinimigAGA_TC64
+git checkout kicksim
+git submodule update --init lib/AP68040 lib/AP68040-faster      # and lib/AP68080 for AP080=1
+bash sim/kick/run.sh AP080=0 ROM=/path/to/your/A1200-40.68.rom
+```
+
+The ROM is a 512 KB image that you must own; the reference is sha1 `e21545723fe8374e91342617604f1b3d703094f1`. It is never part of the repository.
+Used here: Verilator 5.032 and GHDL 5.0.1 (Ubuntu 25.10 and the like). Ubuntu 24.04 brings Verilator 5.020 and GHDL 4.1; not tried.
+
+On the simulation VM (`tools/cloud/hzsim.sh run`, which leaves out `lib/AP68040*` and `build/`): put copies of the cores in `vm_lib/` and the ROM in
+`vm_rom/` (both in `.git/info/exclude`); `run.sh` looks there when `lib/` or the default ROM path is empty.
+
+## Options
+
+| Argument | Meaning |
+|---|---|
+| `AP080=0\|1`, `DDR3=0\|1` | the core; the DDR3 port with its boards (use with `+fast=3`) |
+| `ROM=<path>`, `TAG=<name>` | the ROM; the name of the log, `build/kick/<TAG>.log` |
+| `BUILD=0`, `RUN=0`, `THREADS=n` | skip the build or the run; Verilator threads (1 is the fastest) |
+| `+stop=<n>` | pass at milestone n (8); 9 goes on to the boot screen, with `+w_ms=6000` |
+| `+cycles=<n>` | stop after n clk_114 cycles without a verdict |
+| `+trace=<file> +from=<cycle> +to=<cycle>` | write the commits of a window, one line each |
+| `+trace=<file> +fromms=<n> +len=<cycles>` | the same from milestone n |
+| `+w_commit=<ms>`, `+w_ms=<ms>`, `+w_total=<ms>` | watchdogs: no commit (60), no milestone (1500), total (12000), Amiga time |
+| `+fast=0..3`, `+turbo=0..3`, `+ide=0\|1` | the OSD's Fast RAM, turbo and IDE settings (0, 0, 1) |
+| `+fault=rom\|vec\|vbl\|dtack +fault_at=<n>` | planted fault, from the n-th milestone on |
+
+A trace line is `pc opcode sr registers-written @cycle`. The SR is the one before the instruction, or before the pair when two complete together, so it depends on
+the core's timing. To compare two cores, trace both from the same milestone and `diff` them without the SR and the cycle:
+`sed -E 's/^(\S+ \S+) \S+/\1/; s/ @.*//' a.txt`. An interrupt lands at another instruction in the other core; exceptions have a line of their own.
+A failure prints the registers and writes the last 1,000 instructions to `build/kick/<TAG>.ring.txt`. These files hold words of the ROM: do not commit them.
+
+## Milestones, in order, with the times of AP080=0
+
+| # | Milestone | How the bench sees it | AP080=0 |
+|---|---|---|---|
+| 1 | reset vectors read | first instruction completed at the ROM's reset PC | 20.05 ms, PC 00f800d2 |
+| 2 | ROM overlay off | the chipset's overlay signal | 711.83 ms |
+| 3 | ExecBase valid | $4, its complement and the checksum in chip RAM | 1227.68 ms, 000020b0, 40.68 |
+| 4 | AttnFlags | 68010 to 68040 and the 68040's FPU | 804f |
+| 5 | memory list | exec's MemList | 00001020-00200000, attributes 0703 |
+| 6 | first vertical blank served | level 3 handler entered, request cleared in Paula | 1243.67 ms, handler 00f811f8 |
+| 7 | resident modules | the init code of each RomTag, by name; the milestone is trackdisk.device | 1546.14 ms |
+| 8 | first disk access | a read of Gayle's IDE task file ($DA0000-$DA3FFF), or a head step of DF0 | 1551.71 ms, IDE, $DA2010 |
+| 9 | boot screen (only with `+stop=9`) | copper and bitplane DMA two frames in a row | 2571.98 ms with `+ide=0`, BPLCON0 b200 |
+
+Milestones 3 to 5 are looked at every 1024 cycles, so they can share a time. A milestone out of order is a FAIL.
+With `+ide=1` scsi.device's scan comes before strap, so the boot screen can only come after the first disk access.
+With `+ide=0` strap runs and milestone 8 is DF0's head step at 1653.91 ms, with the motor off: no disk is inserted. The motor's state is printed.
+With `+ide=1` scsi.device waits for the drive after milestone 8; no firmware answers, and the wait was not over after 4.6 s of Amiga time.
+
+With `DDR3=1 +fast=3 +turbo=3` (256 MB of DDR3 and 8 MB of Zorro II Fast RAM, Turbo): exec at $48000810, first disk access at 1357.36 ms.
+
+Other ends of a run, each KICK FAIL: no commit, no milestone, total time, halt (double bus fault), exec's Alert (the call through ExecBase), the ROM started again.
+
+## Speed
+
+One Verilator thread is the fastest: 400 kHz (16-core VM: 1 thread 443, 4 threads 269, 8 threads 111 kHz on the same 5 million cycles).
+The run to milestone 8 is 176 million cycles: 7 to 8 minutes alone, 11 to 13 with others beside it (200 to 270 kHz). To the boot screen: 292 million.
+AP080=1 does 150 to 190 kHz with two runs at a time, as the core is clocked twice as often. The build takes half a minute.
+
+## Shortcuts
+
+The ROM is not patched, no delay loop is skipped (the 700 ms before milestone 2 are the ROM's own), and the clock ratios are the real ones.
+
+- The ROM is put into the SDRAM model by a back door, at $780000 with the mirror at $700000, where the firmware loads it. The OSD CPU does not run.
+- `cfide` is a small sequencer: the firmware's configuration bytes over SPI to the real `userio_osd` (AGA, 68040, 2 MB chip RAM, no Fast RAM), then the release
+  of the CPU. Nothing answers an IDE command and no disk is in DF0.
+- One frame of chipset reset instead of four.
+- SDRAM: CL3, burst 8, no refresh or timing checks. DDR3 (`DDR3=1`): only the request port, reads answer after 24 clocks.
+- The clocks are ideal, their edges aligned; every register starts at 0 or a fixed value, so nothing here shows a missing reset.
+- Left out: RTG, HDMI and scaler, CD and mixed audio, Toccata, audio filter, C2P, temperature sensor, RTC, SD engine.
+
+Three files are compiled from an edited copy in the build folder; `run.sh` stops when an edit does not match. The RTL itself is not changed.
+
+- `minimig_virtual_top.v`: no generics on TG68K (GHDL has fixed them), and the two hooks of the planted faults.
+- `agnus_copper.v` and `paula_floppy_fifo.v`: ten assignments `=` in clocked blocks to registers that other clocked blocks read, now `<=`. Synthesis makes
+  flip-flops of them either way. In a simulation the result depends on the order of the blocks: Verilator lost the copper's restart at the start of the frame,
+  so the copper did one instruction a frame and the boot screen never came up. (The disk milestones were reached with and without this.)
+
+## Planted faults
+
+`bash sim/kick/teeth.sh [AP080=0|1]`; `JOBS_T=n` runs at a time (4).
+
+| Fault | Planted | End of the run, AP080=0 |
+|---|---|---|
+| `rom` | one bit of one ROM word | FAIL at 3: the ROM's own checksum stops with a red screen |
+| `vec` | the level 3 vector at $6C reads with one bit wrong, from milestone 5 | FAIL at 6: the wrong handler runs away, no blank is ever acknowledged |
+| `vbl` | the CPU never sees a level 3 interrupt | FAIL at 6: trackdisk.device starts before a vertical blank was served |
+| `dtack` | the chipset's DTACK stuck, from milestone 5 | FAIL at 6: no instruction completed for 60 ms |
+
+`vec` from reset on is found earlier, by the ROM's chip RAM test (green screen, FAIL at 3).
+
+## AP080=1
+
+State on 2026-12-25 (core 47c2561, no exceptions, interrupts or FPU yet): milestones 1 and 2 are reached, then
+`KICK FAIL: the processor halted ...; first milestone missing: 3; pc 00f80c94, cycle 111187398 (980.16 ms)`, after 429,480 instructions.
+
+- The next instruction is `FSAVE -(A7)` ($F327 at $F80C94) in the ROM's processor detection. The code before it has taken
+  the 68040's path (D0 = 0F).
+- To pass it: FSAVE, FRESTORE and FMOVEM of the FPU, or the F-line exception (vector 11), which the ROM has set for this very test, and RTE.
+- After that Kickstart needs: privilege violation (vector 8, exec's Supervisor() uses it from 1229 ms on), TRAP and the other vectors, the autovector interrupts,
+  STOP (exec's idle loop at $F81472) and the chipset snoop (T022) for DMA into cached memory.
+- The core's branch t017 (47d868f) has the exceptions, interrupts, STOP and RESET; not run here yet, and FSAVE still halts it.
+- With the caches off the ROM's first checksum and delay loop take 959 ms, against 692 ms with AP080=0.
+- `+attn=<mask>` is for a core that shall set other AttnFlags than 68040 and FPU ($4F).
+
+## Not covered
+
+- What comes after the first disk access: reading a disk, IDE commands, DOS.
+- Everything under Shortcuts, above all SDRAM and DDR3 timing, clock domain crossings and the firmware.
+- A Kickstart other than 40.68 for the A1200.
