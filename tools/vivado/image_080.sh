@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# image_080.sh - the image with the AP68080 (build_ap040.tcl AP080=1), for timing and size only: that core
-# cannot boot yet, so the bitstream is deleted at the end.  Made for a Linux VM fed by tools/cloud/hzsim.sh,
+# image_080.sh - the image with the AP68080 (build_ap040.tcl AP080=1).  The bitstream is deleted at the end, but
+# with KEEP_BIT=1: for the board only from a core that boots in sim/kick, and with timing met.  Made for a Linux VM fed by tools/cloud/hzsim.sh,
 # which copies the worktree without lib/AP68040* and brings <worktree>/build back.
 #
 #   tools/vivado/image_080.sh prep [<tree>]     here: copy <tree>'s (default ~/build_tree_scaler) project_1 without
@@ -35,7 +35,7 @@ R=$T/project_1/project_1.runs
 for r in synth_1 impl_1; do [ -f "$R/$r/runme.log" ] && cp "$R/$r/runme.log" "$O/$r.log"; done
 D=$(ls -t "$R"/impl_1/*_postroute_physopt.dcp "$R"/impl_1/*_routed.dcp 2>/dev/null | head -1) || true
 [ -n "$D" ] && cp "$D" "$O/final.dcp"
-rm -f "$O"/*.bit "$O"/*.ltx "$R"/impl_1/*.bit
+[ "${KEEP_BIT:-0}" = 1 ] || rm -f "$O"/*.bit "$O"/*.ltx "$R"/impl_1/*.bit
 grep -q "^=== ALL DONE ===" "$O/build.log" || { rc=1; grep -E "^ERROR|^error|build_ap040.tcl:.*(left undriven|WARNING)" "$O/build.log" "$O"/synth_1.log | head -20 || true; }
 [ -f "$O/timing_summary.rpt" ] && grep -A 8 "WNS(ns)" "$O/timing_summary.rpt" | sed -n 1,3p || true
 [ -f "$O/utilization.rpt" ] && grep -E "^\| (Slice LUTs|Slice |Block RAM Tile|DSPs)" "$O/utilization.rpt" || true
