@@ -553,3 +553,9 @@ Decided route (route A): the chipset stays on the SDRAM; only the RTG frame buff
   memory (AddMemList or extending the chip MemHeader). About a week incl.
   benches; do it only after the "every free slot" chip access is stable on
   the board, and only if a program needs it.
+
+## AP68040: T0 trace after FMOVE(M) of FPU control registers (found 2026-12-25)
+
+With T0 set (trace on change of flow) and T1 clear, today's core takes a trace exception after FMOVE or FMOVEM of FPCR, FPSR or FPIAR to
+Dn or An; the 68040 does not (the FPU corpus shows it). Place: `t0cof` in `ap68040_useq.sv`. Only a debugger that uses T0 would notice.
+Fixed in the AP68080 (`t_fpu_t0`), still in the AP68040.
