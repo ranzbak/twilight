@@ -154,6 +154,8 @@ rtg_blit_sdram #(.STRIPE(8)) blt_sd (
   .rd_ofs(blt_rd_ofs), .wr_ofs(blt_wr_ofs), .wr_be(blt_wr_be),
   .rd_adr(bl_rd_adr), .wr_adr(bl_wr_adr), .wr_dqm(bl_wr_dqm)
 );
+wire        snoop_stb;
+wire [31:0] snoop_addr;
 sdram_ctrl #(.WCOMB(`WCOMB), .BLIT(`BLIT)) dut (
   .sysclk(clk), .clk7_en(clk7_en), .reset_in(reset_in), .cache_rst(reset_in && !crst_now),
   .cache_inhibit(ci_now), .cacheline_clr(clr_now), .cpu_cache_ctrl(4'b0011), .reset_out(reset_out),
@@ -172,7 +174,8 @@ sdram_ctrl #(.WCOMB(`WCOMB), .BLIT(`BLIT)) dut (
   .bl_rd_req(bl_rd_req), .bl_rd_adr(bl_rd_adr), .bl_rd_ack(bl_rd_ack), .bl_rd_valid(bl_rd_valid),
   .bl_rd_dat(bl_rd_dat), .bl_wr_req(bl_wr_req), .bl_wr_adr(bl_wr_adr), .bl_wr_dat(bl_wr_dat),
   .bl_wr_dqm(bl_wr_dqm), .bl_wr_ack(bl_wr_ack), .bl_fence(bl_fence), .bl_fence_ok(bl_fence_ok),
-  .bl_wr_idle(bl_wr_idle)
+  .bl_wr_idle(bl_wr_idle),
+  .snoop_stb_out(snoop_stb), .snoop_addr_out(snoop_addr)
 );
 
 // ---------------------------------------------------------------- board / IOB delay model
@@ -232,6 +235,13 @@ integer lw_err   = 0, lw_chk  = 0;   // P2C by longword write
 integer ci_err   = 0, ci_chk  = 0;   // cache-inhibited (Kickstart turbo) path
 integer clr_err  = 0, clr_chk = 0;   // coherency across a cacheline_clr pulse
 integer timeouts = 0;
+integer sn_err   = 0, sn_chk  = 0;   // the snoop port for a CPU with its own cache
+always @(posedge clk) if (snoop_stb === 1'b1) begin
+  sn_chk = sn_chk + 1;
+  if (snoop_addr !== {8'd0, chipAddr, 1'b0}) begin
+    sn_err = sn_err + 1; errors = errors + 1;
+  end
+end
 
 task fail;
   input [8*16:1] what;
@@ -1056,6 +1066,8 @@ initial begin
   $display("  background CPU reads              %0d checked, %0d FAILED", bg_chk, bg_err);
   $display("  R11 fast RAM, WCOMB=%0d (F1-F5)     %0d checked, %0d FAILED", `WCOMB, f_chk, f_err);
   $display("  R8 blitter -> CPU (B1-B5)          %0d checked, %0d FAILED", b_chk, b_err);
+  $display("  snoop port, chipset writes        %0d checked, %0d FAILED", sn_chk, sn_err);
+  if (sn_chk == 0) errors = errors + 1;
   $display("  port timeouts                     %0d", timeouts);
   if (errors == 0 && timeouts == 0) $display("=== PASS ===");
   else                              $display("=== FAIL: %0d errors, %0d timeouts ===", errors, timeouts);

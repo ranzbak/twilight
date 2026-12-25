@@ -28,6 +28,7 @@ CC=$R/cpu_cache_new.v
 # R8 mutants (sdram_ctrl): nosnoop (blitter lines not written into the ways),
 # noclr (the line buffer not cleared), nofence (the blit does not wait for the
 # CPU's open line): the B1-B5 count MUST go up.
+# snpadr (the snoop port gives the other slot's address): the snoop port count.
 SC=$R/sdram_ctrl.v
 case "$MUT" in
   noalias) sed 's/ \&\& !wc_alias)/)/' $CC > build/cc_$MUT.v ;;
@@ -35,6 +36,7 @@ case "$MUT" in
   nodrbank) sed 's/!refresh_pending \&\& !cpu_drbank/!refresh_pending/' $SC > build/sc_$MUT.v ;;
   nosnoop) sed 's/(snoop_act || snp_act)/(snoop_act)/' $SC > build/sc_$MUT.v ;;
   noclr)   sed 's/(cacheline_clr || bl_clr)/(cacheline_clr)/' $SC > build/sc_$MUT.v ;;
+  snpadr)  sed 's/{6.d0, slot1_addr}/{6'"'"'d0, slot2_addr}/' $SC > build/sc_$MUT.v ;;
   nofence) sed 's/^assign bl_fence_ok = .*/assign bl_fence_ok = 1;/' $SC > build/sc_$MUT.v ;;
 esac
 if [ -n "$MUT" ] && [ -f build/cc_$MUT.v ]; then cmp -s $CC build/cc_$MUT.v && exit 1; CC=build/cc_$MUT.v; fi

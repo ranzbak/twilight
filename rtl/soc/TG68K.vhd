@@ -716,6 +716,9 @@ ARCHITECTURE logic OF TG68K IS
 	SIGNAL chip32_d   : std_logic := '0';
 	SIGNAL x_c32      : std_logic;
 	SIGNAL q_c32      : std_logic;
+	SIGNAL x_a16_s    : std_logic;                      -- x_a16 and x_c32 as
+	SIGNAL x_c32_s    : std_logic;                      -- their users see them
+	SIGNAL x_req_q    : std_logic;                      -- x_req, a clock old
 	SIGNAL c32_cyc    : std_logic := '0';
 	SIGNAL c32_done   : std_logic := '0';
 	-- x_req as the clk_114 sequencers may see it; see where it is driven
@@ -1223,7 +1226,30 @@ BEGIN
 	q_req   <= x_req AND NOT clkena_r AND NOT x_fresh;
 	q_sdram <= q_req AND x_sdram;
 	q_ddr   <= q_req AND x_ddr;
-	q_c32   <= q_req AND x_c32;
+	q_c32   <= q_req AND x_c32_s;
+
+	-- AP68080, one clock per core clock: the address decode is a clock of its
+	-- own.  Unlike the AP68040, that core raises x_req on ANY clk edge K, so
+	-- clkena_r can be high right behind K, while x_a16_s still belongs to the
+	-- last address: the adapter waits for x_req_q (a new address behind an
+	-- answer comes on a clkena_r edge, and the next is two edges later).
+	-- q_req's masks and cpu_bus_settled look at K+2 at the earliest.
+	-- bus_release looks at K+1 and keeps x_a16.
+	g_route_r : IF ap080 /= 0 GENERATE
+		PROCESS(clk)
+		BEGIN
+			IF rising_edge(clk) THEN
+				x_a16_s <= x_a16;
+				x_c32_s <= x_c32;
+				x_req_q <= x_req;
+			END IF;
+		END PROCESS;
+	END GENERATE;
+	g_route_c : IF ap080 = 0 GENERATE
+		x_a16_s <= x_a16;
+		x_c32_s <= x_c32;
+		x_req_q <= '1';
+	END GENERATE;
 	c32_en  <= '1' WHEN chip32 /= 0 ELSE '0';
 
 	ram_seq_sdram : entity work.ap040_ram_seq
@@ -1981,7 +2007,7 @@ BEGIN
 		-- asked.  a16_ack is the adapter's own registered pulse, x_ack_r the
 		-- router's; they can never both be high, since an access goes to one
 		-- side only.
-		a16_req <= x_req AND x_a16;
+		a16_req <= x_req AND x_req_q AND x_a16_s;
 
 		x_ack   <= a16_ack OR x_ack_r;
 		x_rdata <= a16_rdata WHEN a16_ack = '1' ELSE x_rdata_r;
@@ -2493,7 +2519,8 @@ BEGIN
 	-- What the adapter carries that is a real 7 MHz chipset cycle: everything
 	-- the router gave it except undecoded space, which bus_ready16
 	-- auto-completes.
-	chipset_cycle <= x_a16 AND NOT sel_undecoded;
+	chipset_cycle <= x_a16_s AND NOT sel_undecoded WHEN ap080 = 0 ELSE
+	                 x_a16_s AND NOT sel_undecoded_d;
 
 	PROCESS(clk, reset)
 	BEGIN

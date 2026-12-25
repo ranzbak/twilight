@@ -222,12 +222,12 @@ reg           snoop_stb_r;
 reg  [32-1:0] snoop_addr_r;
 always @ (posedge sysclk) begin
     snoop_stb_r  <= #1 snoop_act;
-    snoop_addr_r <= #1 {8'd0, chipAddr, 1'b0};
+    snoop_addr_r <= #1 {6'd0, slot1_addr};
 end
 assign snoop_stb_out  = snoop_stb_r;
-// chipAddr is [23:1], a word address in the 24-bit chip space, so the byte
-// address is {chipAddr, 1'b0} zero-extended.  cpu_cache_new saw exactly this
-// value before, as {1'b0, chipAddr, 1'b0} into its 26-bit port.
+// slot1_addr is where this round writes: {chipAddr, 1'b0}, taken at ph0 and held
+// past ph3, where snoop_act is looked at.  From a register, so that Agnus's
+// address logic is not in this path as well (-0.57 ns with the AP68080).
 assign snoop_addr_out = snoop_addr_r;
 // writebuffer
 reg           slot1_write;
