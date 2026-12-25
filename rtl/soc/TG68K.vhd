@@ -166,7 +166,7 @@ entity TG68K is
 		-- place of both AP68040s; the ap040_* switches do nothing then, but
 		-- ap040_free_core must be 1.  It runs on clk itself: cpu_clk_ratio 1,
 		-- clk_cpu the same net as clk (CPU_CLK_DIVIDE 10), constraints
-		-- cpu_r1.xdc.  For timing only so far: that core has no exceptions.
+		-- cpu_r1.xdc.  Not on a board yet.
 		ap080              : integer := 0;
 		-- 1 (pipelined core only; findings/unfreeze/plan.md): the core runs on
 		-- every clk_cpu edge instead of being frozen while an m_* access is
@@ -977,6 +977,8 @@ ARCHITECTURE logic OF TG68K IS
 			ichip_ena    : in  std_logic;
 			slow_cfg     : in  std_logic_vector(1 downto 0);
 			z3ram_rtg    : in  std_logic;
+			snoop_stb    : in  std_logic;
+			snoop_addr   : in  std_logic_vector(31 downto 0);
 			mem_req      : out std_logic;
 			mem_write    : out std_logic;
 			mem_instr    : out std_logic;
@@ -1915,8 +1917,9 @@ BEGIN
 		END GENERATE;
 
 		-- The AP68080: no MMU, so no walker either (wk_req low: wk_go never
-		-- rises), and its own bus unit speaks this port, so no bridge.  The
-		-- chipset's writes do not reach its instruction cache yet (T022).
+		-- rises), and its own bus unit speaks this port, so no bridge.  It runs
+		-- on clk, so it takes the chipset's writes from sdram_ctrl as they come,
+		-- not from the holder above.
 		g_080 : IF ap080 /= 0 GENERATE
 			SIGNAL f_pc : std_logic_vector(31 downto 0);
 		BEGIN
@@ -1933,6 +1936,8 @@ BEGIN
 					ichip_ena    => cichip_ok,
 					slow_cfg     => cslow_cfg,
 					z3ram_rtg    => cz3_rtg,
+					snoop_stb    => snoop_stb,
+					snoop_addr   => snoop_addr,
 					mem_req      => m_req,
 					mem_write    => m_write,
 					mem_instr    => m_instr,

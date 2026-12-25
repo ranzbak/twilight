@@ -6,14 +6,19 @@
 // clock mem_ack, mem_burst beats for a line), so there is no bus bridge    //
 // here, unlike ap68040_minimig.sv.  The core runs on clk_114 itself.       //
 //                                                                          //
-// Not connected yet, each with the core's task that does it:               //
-//   snoop_*    chipset writes into cached code (T022)                      //
+// Chipset writes (snoop_stb, snoop_addr: sdram_ctrl's registers, clk_114)  //
+// go to the core as they come; it drops the cached code that they change.  //
+//                                                                          //
+// Not connected:                                                           //
 //   mem_berr   no slave of this port reports one; undecoded space is       //
 //              answered by TG68K.vhd                                       //
 //   mem_cach   the port decides by address, not by this output             //
 //   cacr_out, debug_fe  read by nothing in this design                     //
-// The core does not take interrupts, exceptions or RESET yet, so an image  //
-// with it cannot boot: it is for timing and size only (T025).              //
+//   rst_req, rst_ack    a reset that writes the dirty lines of the data    //
+//              cache first; until the reset logic uses them (the core's    //
+//              task T040) a keyboard reset loses such lines                //
+// Interrupts are autovectors, without an acknowledge cycle on this port.   //
+// The bus is not locked for TAS, CAS and CAS2: the port has no such signal.//
 //--------------------------------------------------------------------------//
 // This program is free software: you can redistribute it and/or modify     //
 // it under the terms of the GNU General Public License version 2 as        //
@@ -34,6 +39,10 @@ module ap68080_minimig (
 	input  wire         ichip_ena,
 	input  wire   [1:0] slow_cfg,
 	input  wire         z3ram_rtg,
+
+	// a chipset write to chip RAM: one clock, with its address
+	input  wire         snoop_stb,
+	input  wire  [31:0] snoop_addr,
 
 	// TG68K.vhd's m_* channel
 	output wire         mem_req,
@@ -64,6 +73,8 @@ always_ff @(posedge clk) ipl_r <= ipl_n;
 ap68080 core (
 	.clk          (clk),
 	.rst_n        (nreset),
+	.rst_req      (1'b0),
+	.rst_ack      (),
 	.mem_req      (mem_req),
 	.mem_write    (mem_write),
 	.mem_instr    (mem_instr),
@@ -86,8 +97,8 @@ ap68080 core (
 	.z3ram_blk    (z3ram_blk),
 	.z3ram_base2  (z3ram_base2),
 	.slow_cfg     (slow_cfg),
-	.snoop_stb    (1'b0),
-	.snoop_addr   (32'd0),
+	.snoop_stb    (snoop_stb),
+	.snoop_addr   (snoop_addr),
 	.ipl_n        (ipl_r),
 	.cacr_out     (),
 	.vbr_out      (vbr_out),
