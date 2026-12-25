@@ -287,6 +287,11 @@ entity TG68K is
 		-- See findings/ap68040/plan-v2-with-ddr3.md, stage D3.
 		clk_cpu         : in     std_logic                     := '0';
 		reset           : in     std_logic;
+		-- ap080: before `reset` falls, rst_req asks the core for the dirty
+		-- lines of its data cache; rst_ack: they are out, and nothing runs
+		-- any more (ap68080_reset in rtl/soc/ap68080_minimig.sv)
+		rst_req         : in     std_logic                     := '0';
+		rst_ack         : out    std_logic;
 		clkena_in       : in     std_logic                     := '1';
 		IPL             : in     std_logic_vector(2 downto 0)  := "111";
 		dtack           : in     std_logic;
@@ -971,6 +976,8 @@ ARCHITECTURE logic OF TG68K IS
 		PORT(
 			clk          : in  std_logic;
 			nreset       : in  std_logic;
+			rst_req      : in  std_logic;
+			rst_ack      : out std_logic;
 			z2ram_ena    : in  std_logic;
 			z3ram_base0  : in  std_logic_vector(4 downto 0);
 			z3ram_ena0   : in  std_logic;
@@ -1953,6 +1960,8 @@ BEGIN
 				PORT MAP(
 					clk          => clk_cpu,
 					nreset       => reset,
+					rst_req      => rst_req,
+					rst_ack      => rst_ack,
 					z2ram_ena    => cz2_ena,
 					z3ram_base0  => "01000",
 					z3ram_ena0   => cz3_ena0,
@@ -1991,6 +2000,10 @@ BEGIN
 			ap040_fault <= '0';
 			ap040_dbg1  <= (255 DOWNTO 32 => '0') & f_pc;
 			ap040_dbg2  <= (OTHERS => '0');
+		END GENERATE;
+
+		g_noack : IF ap080 = 0 GENERATE
+			rst_ack <= '0';
 		END GENERATE;
 
 		-- The master mux.  The walker owns it from the ce edge it raises wk_go

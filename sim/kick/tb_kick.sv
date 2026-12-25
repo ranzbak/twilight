@@ -15,7 +15,8 @@ module tb_kick #(
 	input logic clk_114, clk_cpu, clk_28,      // rising edges aligned, as the MMCM's
 	input logic locked,
 	input logic f_dtack,                       // planted fault: no DTACK from the chipset any more
-	input logic f_vbl                          // planted fault: vertical blank interrupts never reach the CPU
+	input logic f_vbl,                         // planted fault: vertical blank interrupts never reach the CPU
+	input logic own, r_kbd, r_hard             // memtest: its own ROM; Ctrl-Amiga-Amiga; the board's hard reset (RESET_N)
 );
 wire [15:0] dq;
 wire [12:0] sa;
@@ -34,7 +35,7 @@ minimig_virtual_top #(
 	.haveddr3(DDR3), .z3ram3_size_log2(DDR3 ? 27 : 24), .ddr3_extra_boards(DDR3 ? 3 : 0), .RTG_DDR3(DDR3), .DDR3_L2(0),
 	.ap040_has_mmu(AP080 ? 0 : 1), .ap040_free_core(1), .ap040_faster(AP080 ? 0 : 1), .ap080(AP080), .cpu_clk_divide(AP080 ? 10 : 20)
 ) vt (
-	.CLK_IN(1'b0), .RESET_N(locked), .MENU_BUTTON(1'b1), .RESET_BUTTON_N(1'b1),
+	.CLK_IN(1'b0), .RESET_N(locked && !r_hard), .MENU_BUTTON(1'b1), .RESET_BUTTON_N(1'b1),
 	.CTRL_RX(1'b1), .AMIGA_RX(1'b1), .AMIGA_CTS(1'b0),
 	.SDRAM_DQ(dq), .SDRAM_A(sa), .SDRAM_DQML(dqm[0]), .SDRAM_DQMH(dqm[1]), .SDRAM_nWE(we_n), .SDRAM_nCAS(cas_n),
 	.SDRAM_nRAS(ras_n), .SDRAM_nCS(cs_n), .SDRAM_BA(ba),
@@ -146,6 +147,27 @@ always @(posedge clk_28) begin
 	if (locked && n28 < 64) n28 <= n28 + 1;
 	if (n28 == 63) vt.minimig.CONTROL1.rst_cnt <= 3'd3;
 end
+
+//--------------------------------------------------------------------------
+// memtest: the three keys down (the PS/2 decoder's result), and the end of
+// the chipset's reset 256 clk_28 after the CPU's began, not four frames
+//--------------------------------------------------------------------------
+int n_cpu = 0;
+bit ran = 1'b0;                              // (the first time the OSD's configuration has to come first)
+always @(posedge clk_28) if (own) begin
+	if (r_kbd) vt.minimig.kbd.kbd1.kbdrststatus <= 3'b000;
+	if (n28 == 64 && !vt.minimig.cpurst) ran <= 1'b1;
+	n_cpu <= !ran || vt.tg68_rst_114 || r_hard ? 0 : n_cpu + 1;
+	if (n_cpu >= 256 && !vt.minimig.CONTROL1.smrst1) vt.minimig.CONTROL1.rst_cnt <= 3'd4;
+end
+// what the reset waited for
+import "DPI-C" function void kick_flush(input int clocks, input bit acked, input bit hurry);
+int  n_fl = 0;
+bit  acked = 1'b0, hurried = 1'b0;
+always @(posedge clk_114) begin
+	if (vt.cpu_rst_req) begin n_fl <= n_fl + 1; acked <= vt.cpu_rst_ack; hurried <= vt.cpu_rst_hurry; end
+	else if (n_fl != 0) begin kick_flush(n_fl, acked, hurried); n_fl <= 0; end
+end
 endmodule
 
 //--------------------------------------------------------------------------
@@ -202,7 +224,7 @@ assign ack = req, q = '0, debugTxD = 1'b1, scandoubler = 1'b0, audio_ena = 1'b0,
 assign amiga_q = '0, amiga_ack = amiga_req, rtc_q = '0, scl_o = 1'b1, scl_t = 1'b1, sda_o = 1'b1, sda_t = 1'b1;
 assign pos_data_q = '0, pos_rtg_q = '0, ext_wstb = 1'b0, ext_rstb = 1'b0, ext_addr = '0, ext_d = '0;
 
-import "DPI-C" function int kick_cfg(input int i);   // the next SPI frame {command, byte}, -1 at the end
+import "DPI-C" function int kick_cfg(input int i);   // the next SPI frame {command, byte}; -1: that was all; -2: none now
 int          i = 0, cnt = 0;
 logic [15:0] sh = '0;
 int          f = 0;
@@ -211,7 +233,8 @@ always_ff @(posedge clk_28) if (f != -1 && tb_kick.locked) begin
 	// 16 bits of 16 clocks each, chip select 32 clocks before and after
 	cnt <= cnt + 1;
 	if (cnt == 0) begin f <= kick_cfg(i); i <= i + 1; end
-	if (cnt == 1) begin sh <= f[15:0]; sd_cs <= 8'hDF; end   // SPI_CS[5] = SPI_SS3: userio
+	if (f == -2 && cnt == 1) cnt <= 0;
+	else if (cnt == 1) begin sh <= f[15:0]; sd_cs <= 8'hDF; end   // SPI_CS[5] = SPI_SS3: userio
 	if (cnt >= 32 && cnt < 288) begin
 		if (cnt[3:0] == 4'd0) begin sd_clk <= 1'b0; sd_do <= sh[15]; end
 		if (cnt[3:0] == 4'd8) begin sd_clk <= 1'b1; sh <= {sh[14:0], 1'b1}; end

@@ -17,6 +17,7 @@ typedef uint64_t u64;
 #endif
 
 static VerilatedContext *ctx;
+static bool own = false;                            // memtest.s instead of a Kickstart
 static u64 cyc = 0;                                 // clk_114 cycles since the clocks started
 static double ms(u64 c) { return c / 113437.5; }    // Amiga time
 static bool done = false, passed = false;
@@ -113,7 +114,7 @@ static void fail(const char *fmt, ...) {
 	       (unsigned long long)cyc, ms(cyc));
 }
 static void reach(int m, const char *fmt, ...) {
-	if (done || m < next_ms) return;
+	if (done || own || m < next_ms) return;
 	char t[300]; va_list a; va_start(a, fmt); vsnprintf(t, sizeof t, fmt, a); va_end(a);
 	if (m > next_ms) { say("%s (%s) came first", ms_name[m], t); fail("milestone %d before its turn", m + 1); return; }
 	say("MILESTONE %d %s: %s", m + 1, ms_name[m], t);
@@ -144,6 +145,7 @@ static u64 nexc[256];
 
 static void instr(u32 pc) {                           // an instruction completed
 	commit_cyc = cyc;
+	if (own) return;
 	if (pc == entry && nreset++ == 0) reach(M_RESET, "SP %08x, PC %08x", peek(0xF80000), pc);
 	else if (pc == entry) fail("the ROM started again");
 	if (alert && pc == alert) { fail("exec's Alert(%08x)", reg[7]); return; }
@@ -183,7 +185,8 @@ void kick_exc(int vec, int pc) {
 	if (nexc[vec & 0xFF]++ < 3 && (vec < 24 || vec > 31)) say("exception %d, stacks pc %08x", vec, pc);
 	if (vec == 27) vbl_handler = peek(0x6C);            // (VBR 0: Kickstart 3.1 leaves it there)
 }
-void kick_halt(svBit h) { if (h) fail(AP080 ? "the processor halted (a double bus fault, or something the AP68080 does not have yet) at or after pc" : "the processor halted (double bus fault)"); }
+static int own_phase = 0;
+void kick_halt(svBit h) { if (h && own_phase == 0x17) say("the CPU has halted, as it should"); else if (h) fail(AP080 ? "the processor halted (a double bus fault, or something the AP68080 does not have yet) at or after pc" : "the processor halted (double bus fault)"); }
 
 // ---- from the chipset -------------------------------------------------------------------------------------------
 static int nframe = 0, ndisp = 0, f_bpl = 0, f_cop = 0;
@@ -212,7 +215,35 @@ void kick_prb(int p) {
 }
 static int nide = 0;
 void kick_ide(int a) { if (nide++ == 0) reach(M_DISK, "read of Gayle's IDE task file, %06x", a); }
+// memtest.s: COLOR00 is its display, and asks for resets
+static int own_reset = 0, own_seen = 0, own_flushes = 0; static u64 own_at = 0;
+static std::vector<int> spi;                         // SPI frames to send
+static int own_end = 0; static u64 own_end_at = 0;   // the verdict: read what the program left a little later, the controller may still hold it
+static void own_color(int d) {
+	if ((d == 0x0F0 || d == 0xF00) && !own_end) { own_end = d; own_end_at = cyc + 3000; }
+	else if (d >> 8 == 0xA) { own_reset = d & 0xFF; own_at = cyc + 500 + rand() % 3000; }
+	else if (!own_end) { say("test %02x", d); if (d > 0x10) { if (d != own_phase) own_seen += d < 0x19; own_phase = d; } }
+}
+static void own_verdict(int d) {
+	static const char *mode[] = {"caches off", "write-through", "copyback", "data not cached"};
+	if (d == 0x0F0) {
+		char t[600]; int l = 0; const u32 n = peek(0x428), want = num("boards", 0);
+		for (u32 i = 0; i < n && i < 12; i++) l += snprintf(t + l, sizeof t - l, " %08x+%x", peek(0x480 + 16 * i), peek(0x484 + 16 * i));
+		say("%d memories:%s", n, t);
+		if (want && n != want) { fail("%d memories, not %d", n, want); return; }
+		if ((num("param", 7) & 4) && own_seen != 8) { fail("%d resets, not 8", own_seen); return; }
+		if (AP080 && (num("param", 7) & 4) && own_flushes != 6) { fail("%d resets waited for the dirty lines, not 6", own_flushes); return; }
+		done = passed = true;
+	}
+	else fail("test %02x, %s, at %08x: expected %08x, read %08x", peek(0x400), mode[peek(0x404) & 3], peek(0x410), peek(0x408), peek(0x40C));
+}
+void kick_flush(int n, svBit acked, svBit hurry) {
+	say("the CPU's reset waited %d clocks (%.3f ms)%s%s", n, ms(n), acked ? "" : ", NO ANSWER", hurry ? ", chip bus cycles ended by force" : "");
+	own_flushes++;
+	if (own && !acked && own_phase != 0x17) fail("the core did not answer rst_req");
+}
 void kick_reg(int r, int d) {
+	if (own) { if (r == 0x180 && !done) own_color(d); return; }
 	if (r == 0x180 && (u32)d != lastcol) { lastcol = d; if (next_ms <= M_EXEC) say("COLOR00 = %03x", d); }
 	if (r == 0x080) cop1 = (cop1 & 0xFFFF) | d << 16;
 	if (r == 0x082) cop1 = (cop1 & 0xFF0000) | (d & 0xFFFE);
@@ -228,7 +259,13 @@ void kick_frame(int bpl, int cop, int dmacon) {
 // the configuration bytes the firmware sends (fw/ctrl/osd.h), then the release of the CPU
 int kick_cfg(int i) {
 	static const int fast = num("fast", 0), turbo = num("turbo", 0), ide = num("ide", 1);
-	const int f[] = {0x0418, 0x1403 | turbo << 2, 0x2403 | fast << 4, 0x4400, 0x5400 | ide, 0x0800};
+	static const int slow = num("slow", 0);
+	const int f[] = {0x0418, 0x1403 | turbo << 2, 0x2403 | slow << 2 | fast << 4, 0x4400, 0x5400 | ide, 0x0800};
+	if (own && i >= 6) {
+		if (spi.empty()) return -2;
+		const int x = spi.front(); spi.erase(spi.begin());
+		return x;
+	}
 	return i < 6 ? f[i] : -1;
 }
 
@@ -286,7 +323,12 @@ int main(int argc, char **argv) {
 	const int f_at = num("fault_at", 0);
 	if (fault == "rom") { u32 w = num("fault_word", 0x20000); sdram[ROM + w] ^= 0x0100; printf("planted fault: ROM word %05x\n", w); }
 
+	own = num("own", 0) != 0;
+	srand(num("seed", 1));
+	if (own) { sdram[ROM + 4] = 0; sdram[ROM + 5] = num("param", 7); }     // PARAM of memtest.s
+
 	Vtb_kick *t = new Vtb_kick(ctx);
+	t->own = own; t->r_kbd = t->r_hard = 0;
 	auto t0 = std::chrono::steady_clock::now(), tl = t0;
 	u64 cl = 0; const u64 maxcyc = num("cycles", ~0ull), beat = num("beat", 60);
 	t->locked = 0; t->f_dtack = 0; t->f_vbl = 0;
@@ -299,12 +341,21 @@ int main(int argc, char **argv) {
 		if (AP080) t->clk_cpu = 0;
 		t->eval();
 		cyc++;
+		if (own_end && cyc >= own_end_at) own_verdict(own_end);
+		if (own_reset && cyc >= own_at) {
+			const u64 n = cyc - own_at;
+			static const char *what[] = {"", "Ctrl-Amiga-Amiga", "OSD reset", "the firmware halts the chip bus and holds the CPU, then resets", "hard reset"};
+			if (n == 0) say("%s", what[own_reset]);
+			if (own_reset == 1) { t->r_kbd = n < 200; if (n > 200) own_reset = 0; }
+			else if (own_reset == 4) { t->r_hard = n < 2000; if (n > 2000) own_reset = 0; }
+			else { spi = own_reset == 2 ? std::vector<int>{0x0801, 0x0800} : std::vector<int>(40, 0x0806); if (own_reset == 3) { spi.push_back(0x0803); spi.push_back(0x0800); } own_reset = 0; }
+		}
 		if (cyc == 64) t->locked = 1;
 		if ((cyc & 1023) == 0) {
-			look();
+			if (!own) look();
 			if (next_ms >= f_at) { t->f_dtack = fault == "dtack"; t->f_vbl = fault == "vbl"; f_vec = fault == "vec"; }
-			if (next_ms > 0 && cyc - commit_cyc > w_commit) fail("no instruction completed for %.0f ms", ms(cyc - commit_cyc));
-			if (cyc - ms_cyc > w_ms) fail("no milestone for %.0f ms", ms(cyc - ms_cyc));
+			if ((next_ms > 0 || own) && cyc - commit_cyc > w_commit) fail("no instruction completed for %.0f ms", ms(cyc - commit_cyc));
+			if (!own && cyc - ms_cyc > w_ms) fail("no milestone for %.0f ms", ms(cyc - ms_cyc));
 			if (cyc > w_total) fail("time limit");
 			if (cyc >= maxcyc) { dump_ring(); printf("stopped at +cycles\n"); break; }
 			auto now = std::chrono::steady_clock::now();
@@ -317,7 +368,9 @@ int main(int argc, char **argv) {
 		}
 	}
 	double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-	if (passed) printf("KICK PASS: every milestone, the last one %s\n", ms_name[stop_ms]);
+	if (!passed && !done) printf("KICK FAIL: the simulation stopped at %.2f ms\n", ms(cyc));
+	if (passed && own) printf("KICK PASS: memtest\n");
+	else if (passed) printf("KICK PASS: every milestone, the last one %s\n", ms_name[stop_ms]);
 	if (tf) fclose(tf);
 	if (ctx->commandArgsPlusMatch("ring=")[0] && passed) dump_ring();
 	printf("%llu clk_114 cycles (%.1f ms of Amiga time), %llu instructions, %.0f s, %.0f kHz\n", (unsigned long long)cyc, ms(cyc),

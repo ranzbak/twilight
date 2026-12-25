@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# memtest.sh [AP080=0|1] [teeth] [seeds=<n>]: memtest.s, the memory test of the whole path (README.md, "The memory test").
+# Every leg must say KICK PASS; with "teeth" every planted fault must be found.  JOBS_T legs at a time (default 4).
+# Logs: build/kick/mt_*.log.
+set -uo pipefail
+cd "$(dirname "$0")"
+A=AP080=1 TEETH=0 SEEDS=1
+for a in "$@"; do case $a in AP080=[01]) A=$a ;; teeth) TEETH=1 ;; seeds=*) SEEDS=${a#*=} ;; *) echo "memtest.sh: $a?"; exit 2 ;; esac; done
+L=../../build/kick; mkdir -p "$L"; rm -f "$L"/mt_*.res
+free() { while (( $(jobs -rp | wc -l) >= ${JOBS_T:-4} )); do wait -n; done; }
+leg() { # <tag> <PASS, or the pattern of the FAIL> <run.sh arguments>
+	local t=$1 must=$2 got; shift 2
+	./run.sh "$A" ROM=memtest TAG="mt_$t" BUILD=0 +beat=100000 +w_total=300 "$@" > /dev/null 2>&1
+	got=$(grep "^KICK" "$L/mt_$t.log" || echo "no verdict")
+	if [ "$must" = PASS ]; then [[ $got == "KICK PASS"* ]] && r=ok || r=BAD
+	else [[ $got =~ KICK\ FAIL.*($must) ]] && r=ok || r="BAD (not: $must)"; fi
+	echo "$r $t: ${got%; first milestone*} $(grep -o '([0-9.]* ms of Amiga time)' "$L/mt_$t.log")" | tee "$L/mt_$t.res"
+}
+if [ $TEETH = 0 ]; then
+	# DDR3=0: chip, slow, Zorro II, two SDRAM Zorro III boards; DDR3=1: chip, slow, Zorro II, RTG, four DDR3 boards, SDRAM Zorro III
+	for d in 0 1; do ./run.sh "$A" DDR3=$d RUN=0 || exit 1; done
+	for d in 0 1; do for u in 0 3; do
+		c="DDR3=$d +fast=3 +slow=3 +turbo=$u +boards=$((d ? 9 : 5))"
+		leg "d${d}_t${u}_mem" PASS $c +param=1 & free
+		leg "d${d}_t${u}_irq" PASS $c +param=2 & free
+		[ "$A" = AP080=0 ] && continue           # the AP68040 loses its dirty lines in a reset
+		for s in $(seq "$SEEDS"); do leg "d${d}_t${u}_reset$s" PASS $c +param=4 +seed="$s" & free; done
+	done; done
+else
+	tooth() { ./run.sh "$A" DDR3="$2" FAULT="$1" RUN=0 && leg "x_$1" "$3" DDR3="$2" FAULT="$1" +fast=3 +slow=3 "${@:4}"; }
+	export JOBS=2
+	tooth decode   1 "test|no instruction|halted"  +turbo=0 +param=1 & free
+	tooth line     0 "test 0[2-4]"                 +turbo=3 +param=1 & free
+	tooth nosnoop  0 "test 06"                     +turbo=0 +param=1 & free
+	tooth norstreq 1 "test 11"                     +turbo=0 +param=4 & free
+	tooth hold     0 "test 11|did not answer"      +turbo=0 +param=4 & free
+	tooth hurry    0 "test 13|did not answer"      +turbo=0 +param=4 & free
+fi
+wait
+cat "$L"/mt_*.res | grep -q "^BAD" && { echo "=== MEMTEST FAILED"; exit 1; }
+echo "=== MEMTEST OK"

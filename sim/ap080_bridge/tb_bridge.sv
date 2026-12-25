@@ -43,6 +43,10 @@
 // every 16 clocks at most.  +irq: interrupt requests, random levels.       //
 // +slow: the program's tests that count on its own lines staying in the    //
 // cache (1, 10) may fail: for a stream into the lines of the program.      //
+// +rstipl=<n>: the interrupt pins show level 7 through the reset and for n  //
+// clocks more, as TG68K.vhd's cpuIPL does (no reset value, so 000 behind    //
+// the FPGA's configuration, until the first ena7RDreg): no interrupt may    //
+// come of it.  +rstnmi=<n>: level 7 rises n clocks behind the reset.        //
 //--------------------------------------------------------------------------//
 
 `timescale 1ns/1ps
@@ -91,7 +95,7 @@ logic        halted;
 logic  [2:0] ipl = 3'd0;
 
 ap68080_minimig dut (
-	.clk(clk), .nreset(nreset),
+	.clk(clk), .nreset(nreset), .rst_req(1'b0), .rst_ack(),
 	.z2ram_ena(1'b1), .z3ram_base0(5'b01000), .z3ram_ena0(1'b0), .z3ram_blk(16'(`Z3BLK)), .z3ram_base2(8'd0), .z3ram_ena2(1'b0), .z3ram_rtg(1'b0),
 	.ichip_ena(ichip_ena), .slow_cfg(2'b01),
 	.snoop_stb(snoop_stb), .snoop_addr(snoop_addr),
@@ -123,6 +127,7 @@ int          sngap = 0, sn_cnt = 0, snbase = 'hC00;
 logic  [5:0] sn_line = 6'd0;
 logic        irq_on = 1'b0;
 int          irqs = 0, irq_gap = 1000;
+int          rstipl = 0, rstnmi = 0, nmis = 0;
 int          pause = 0, longest = 0, stalled = 0;      // clocks since the last commit; clocks beyond PAUSE
 int          bk = 0, bg = 0;       // burst beats still to come, clocks to the next
 logic [31:0] ba;                   // the burst's line address and beat (A3:A2)
@@ -147,6 +152,7 @@ always_ff @(posedge clk) begin
 		if (irq_gap > 0) irq_gap <= irq_gap - 1;
 		else begin ipl <= 3'($urandom_range(6, 1)); irqs <= irqs + 1; irq_gap <= $urandom_range(3000); end
 	end
+	if (dut.core.cmt[0].valid && dut.core.cmt[0].exc && dut.core.cmt[0].last && dut.core.cmt[0].vec == 8'd31) nmis <= nmis + 1;
 	if (pk_tail > 0) pk_tail <= pk_tail - 1;
 	if (pk_dly > 0) pk_dly <= pk_dly - 1;
 	if (pk_dly == SNDLY) mem[pk_addr[23:2]] <= pk_data;
@@ -298,20 +304,26 @@ initial begin
 	void'($value$plusargs("sngap=%d", sngap));
 	void'($value$plusargs("snbase=%h", snbase));
 	irq_on = $test$plusargs("irq") != 0;
+	void'($value$plusargs("rstipl=%d", rstipl));
+	void'($value$plusargs("rstnmi=%d", rstnmi));
 	$readmemh(prog, img);
 	for (int i = 0; i < 32768; i++) mem[i] = {img[2 * i], img[2 * i + 1]};
 	w_lo = 32'd0; w_hi = 32'd0; fetches = 32'd0; dreads = 32'd0; xinvs = 32'd0; pk_dly = 0; pk_more = 0; pk_tail = 0;
 	snoop_addr = 32'd0; mem_rdata = 32'd0;
+	if (rstipl != 0) ipl = 3'd7;
 	repeat (20) @(posedge clk);
 	nreset = 1'b1;
 	n = 0;
+	if (rstipl != 0) begin repeat (rstipl) @(posedge clk); #1 ipl = 3'd0; end
+	if (rstnmi != 0) begin repeat (rstnmi) @(posedge clk); #1 ipl = 3'd7; repeat (2000) @(posedge clk); #1 ipl = 3'd0; end
 	while (!done && !halted && n < 20000000) begin
 		@(posedge clk);
 		n++;
 	end
 	$display("cpu stalled clocks %0d of %0d (beyond %0d in one pause), longest pause %0d, %0d interrupts", stalled, cycles, PAUSE, longest, irqs);
+	if (nmis != 0) $display("FAIL: %0d level 7 interrupts", nmis);
 	may = $test$plusargs("slow") ? 32'h402 : 32'd0;
-	if (done && (fails & ~may) == 32'd0 && stalled * 100 < cycles) $display("PASS %s cycles=%0d", prog, cycles);
+	if (done && nmis == 0 && (fails & ~may) == 32'd0 && stalled * 100 < cycles) $display("PASS %s cycles=%0d", prog, cycles);
 	else $display("FAIL %s mask=%h done=%0d halted=%0d cycles=%0d pc=%h", prog, fails, done, halted, cycles, dbg_pc);
 	$finish;
 end

@@ -8,19 +8,36 @@ R=$(cd ../.. && pwd)
 AP080=0 DDR3=0 THREADS=1 BUILD=1 RUN=1 TAG=run
 ROM=/home/paul/work/amiga/sdcard/kickstart/Kickstart-v3.1-rev-40.68-1993-Commodore-A1200.rom
 [ -f "$ROM" ] || ROM=$R/vm_rom/$(basename "$ROM")      # on the VM
+plant() { # <variable with a file's name> <sed arguments>: that file, edited, in a copy
+	local f=${!1} o; o=$B/$(basename "$f")
+	sed "${@:2}" "$f" > "$o"
+	! cmp -s "$f" "$o" || { echo "run.sh: the edit of FAULT=$FAULT found nothing"; exit 1; }
+	declare -g "$1=$o"
+}
 lib() { [ -d "$R/lib/$1/rtl" ] && echo "$R/lib/$1" || echo "$R/vm_lib/$1"; }
-PLUS=()
+PLUS=() FAULT=
 for a in "$@"; do case $a in
-	AP080=[01]|DDR3=[01]|THREADS=[0-9]*|BUILD=[01]|RUN=[01]|TAG=*|ROM=*) declare "$a" ;;
+	AP080=[01]|DDR3=[01]|THREADS=[0-9]*|BUILD=[01]|RUN=[01]|TAG=*|ROM=*|FAULT=*) declare "$a" ;;
 	+*) PLUS+=("$a") ;;
 	*) echo "run.sh: unknown argument $a"; exit 2 ;;
 esac; done
-B=build/ap080_${AP080}_ddr3_${DDR3}_t${THREADS}
+B=build/ap080_${AP080}_ddr3_${DDR3}_t${THREADS}${FAULT:+_$FAULT}
 mkdir -p "$B"
+if [ "$ROM" = memtest ]; then
+	ROM=$B/$TAG.rom
+	[ "$RUN" = 0 ] || "${VASM:-/opt/vbcc/bin/vasmm68k_mot}" -quiet -Fbin -m68040 -no-opt -DM080="$AP080" -L "$B/memtest.lst" -o "$ROM" memtest.s
+	PLUS=(+own=1 "${PLUS[@]}")
+fi
 if [ "$BUILD" = 1 ]; then
 if [ "$AP080" = 1 ]; then
 	C=$(lib AP68080) G="-gap080=1 -gap040_has_mmu=0 -gcpu_clk_ratio=1"
-	CORE="$(cd "$C" && for f in $(bash tools/rtl_files.sh); do echo "$C/$f"; done) $R/rtl/soc/ap68080_minimig.sv tap080.sv"
+	W=$R/rtl/soc/ap68080_minimig.sv
+	case $FAULT in
+	norstreq) plant W -e "s/^\t\.rst_req .*/\t.rst_req(1'b0),/" -e "s/else if (rst_ack ||/else if (1'b1 ||/" ;;
+	nosnoop)  plant W -e "s/^\t\.snoop_stb .*/\t.snoop_stb(1'b0),/" ;;
+	esac
+	CORE="$(cd "$C" && for f in $(bash tools/rtl_files.sh); do echo "$C/$f"; done) $W tap080.sv"
+	[ -n "$FAULT" ] || CORE="$CORE ../ap080_port/tg68k_rules.sv"
 else
 	C=$(lib AP68040-faster) G="-gap040_faster=1 -gcpu_clk_ratio=2"
 	CORE="$C/rtl/ap68040_pkg.sv $C/rtl/gen/ap68040_upkg.sv $(ls "$C"/rtl/*.sv "$C"/rtl/fpu/*.v | grep -v _pkg.sv) $R/rtl/soc/ap68040_minimig.sv tap040.sv"
@@ -28,14 +45,23 @@ fi
 [ "$DDR3" = 1 ] && G="$G -ghaveddr3=true -gz3ram3_size_log2=27 -gddr3_extra_boards=3 -grtg_ddr3=1 -gz3ram_stripe=0" \
 	|| G="$G -ghaveddr3=false -gz3ram3_size_log2=24 -gz3ram_stripe=8"
 # TG68K.vhd, its generics fixed here
+SEQ=$R/rtl/soc/ap040_ram_seq.vhd TG=$R/rtl/soc/TG68K.vhd TOP=$R/rtl/soc/minimig_virtual_top.v
+case $FAULT in
+decode) plant TG  -e 's/^\(\t*a16_req <= x_req\) AND x_req_q/\1/' ;;
+line)   plant SEQ -e 's/line_mutant = 0/line_mutant \/= 0/' ;;
+hold)   plant TOP -e 's/if (!cpu_rst_req) held/held/' ;;
+hurry)  plant TOP -e "s/ & ~cpu_rst_hurry/ \& 1'b1/" ;;
+""|norstreq|nosnoop) ;;
+*) echo "run.sh: unknown FAULT=$FAULT"; exit 2 ;;
+esac
 ghdl --synth --std=08 -fsynopsys --out=verilog -gap040_free_core=1 -ghavertg=false -ghaveaudio=false -ghavec2p=false $G \
-	"$R/rtl/soc/ap040_ram_seq.vhd" "$R/rtl/akiko/cornerturn.vhd" "$R/rtl/akiko/akiko.vhd" "$R/rtl/soc/TG68K.vhd" -e TG68K \
+	"$SEQ" "$R/rtl/akiko/cornerturn.vhd" "$R/rtl/akiko/akiko.vhd" "$TG" -e TG68K \
 	> "$B/tg68k.v" 2> "$B/ghdl.log" || { tail "$B/ghdl.log"; exit 1; }
 # the top, in a copy: no generics on TG68K (they are fixed above), and the two hooks for the planted faults
 sed -e '/^TG68K #($/,/^) tg68k (/c TG68K tg68k (' \
 	-e "s/^    \.IPL          (tg68_IPL  /    .IPL          (tb_kick.f_vbl \&\& tg68_IPL == 3'b100 ? 3'b111 : tg68_IPL  /" \
-	-e 's/^    \.dtack        (tg68_dtack  /    .dtack        (tg68_dtack | tb_kick.f_dtack  /' "$R/rtl/soc/minimig_virtual_top.v" > "$B/top.v"
-[ "$(diff "$R/rtl/soc/minimig_virtual_top.v" "$B/top.v" | grep -c '^>')" = 3 ] || { echo "run.sh: the edit of minimig_virtual_top.v failed"; exit 1; }
+	-e 's/^    \.dtack        (tg68_dtack & /    .dtack        ((tg68_dtack | tb_kick.f_dtack) \& /' "$TOP" > "$B/top.v.new"; mv "$B/top.v.new" "$B/top.v"
+[ "$(diff "$TOP" "$B/top.v" | grep -c '^>')" = 3 ] || { echo "run.sh: the edit of minimig_virtual_top.v failed"; exit 1; }
 # two files write flip-flops with "=" that other clocked blocks read on the same edge: hardware sees "<=", Verilator loses the copper's restart
 sed -E 's/^(\s+(copjmp1|copjmp2|strobe1|strobe2|strobe)) = /\1 <= /' "$R/rtl/minimig/agnus_copper.v" > "$B/agnus_copper.v"
 sed -E 's/^(\s+out)=mem/\1<=mem/' "$R/rtl/minimig/paula_floppy_fifo.v" > "$B/paula_floppy_fifo.v"
