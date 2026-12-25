@@ -12,6 +12,9 @@
 #                            words stay the same): slow, but it must go on;
 #                            also with SNGAP=1
 #   IRQ=1 ./run.sh           interrupts of random levels
+#   PINS=+rstipl=<n> ./run.sh   level 7 on the interrupt pins from the reset on,
+#                            n = 1 to 200 clocks: PASS, no interrupt comes
+#   PINS=+rstnmi=300 ./run.sh   level 7 rises: must FAIL (the interrupt comes)
 #   MUTANT=nosnoop ./run.sh  the snoop input tied off: must FAIL (tests 3, 12
 #                            and 13, old code runs; 10)
 #   PROG=t_ddr3 Z3BLK=16 DDRLAT=20 ./run.sh   a DDR3 board's window: PASS;
@@ -37,10 +40,11 @@ BGAP=${BGAP:-2}               # clocks between beats
 SNGAP=${SNGAP:-0}
 SNBASE=${SNBASE:-C00}
 IRQ=${IRQ:-0}
+PINS=${PINS:-}
 [ -f "$CORE/rtl/ap68080.sv" ] || { echo "no core in $CORE: git submodule update --init lib/AP68080, or CORE=<dir>"; exit 2; }
 B="$D/build/$(hostname)_${PROG}_${Z3BLK}_${DDRLAT}_${BURSTM}${BGAP}${MUTANT:+_$MUTANT}${TAG:+_$TAG}"
 mkdir -p "$B"
-P="$B/run_${SNGAP}_${SNBASE}_${IRQ}"
+P="$B/run_${SNGAP}_${SNBASE}_${IRQ}$PINS"
 "$VASM" -quiet -Fbin -m68040 -no-opt -L "$P.lst" -o "$P.bin" "$D/asm/$PROG.s"
 python3 "$CORE/tb/bin2hex.py" "$P.bin" "$P.hex"
 W="$R/rtl/soc/ap68080_minimig.sv"
@@ -62,7 +66,8 @@ esac
 ) 9> "$B/lock"
 PLUS=()
 [ "$IRQ" = 0 ] || PLUS+=(+irq)
+[ -z "$PINS" ] || PLUS+=("$PINS")
 [ "$SNBASE" = C00 ] || PLUS+=(+slow)
 "$B/obj/tb_bridge" +prog="$P.hex" +sngap="$SNGAP" +snbase="$SNBASE" "${PLUS[@]}" > "$P.log" 2>&1 || true
-grep -E "^(PASS|FAIL|test|cpu|  fetch|  data|%Err)" "$P.log" | sed "s#$P.hex#$PROG SNGAP=$SNGAP SNBASE=$SNBASE IRQ=$IRQ#"
+grep -E "^(PASS|FAIL|test|cpu|  fetch|  data|%Err)" "$P.log" | sed "s#$P.hex#$PROG SNGAP=$SNGAP SNBASE=$SNBASE IRQ=$IRQ $PINS#"
 grep -q "^PASS" "$P.log"

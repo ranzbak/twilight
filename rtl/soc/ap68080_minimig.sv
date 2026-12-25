@@ -14,9 +14,7 @@
 //              answered by TG68K.vhd                                       //
 //   mem_cach   the port decides by address, not by this output             //
 //   cacr_out, debug_fe  read by nothing in this design                     //
-//   rst_req, rst_ack    a reset that writes the dirty lines of the data    //
-//              cache first; until the reset logic uses them (the core's    //
-//              task T040) a keyboard reset loses such lines                //
+// rst_req, rst_ack: ap68080_reset, below.                                  //
 // Interrupts are autovectors, without an acknowledge cycle on this port.   //
 // The bus is not locked for TAS, CAS and CAS2: the port has no such signal.//
 //--------------------------------------------------------------------------//
@@ -28,6 +26,8 @@
 module ap68080_minimig (
 	input  wire         clk,            // clk_114
 	input  wire         nreset,
+	input  wire         rst_req,        // before a reset: the dirty lines go out, and nothing runs any more
+	output wire         rst_ack,
 
 	// the regions the core may cache; TG68K.vhd's cz3_*/cz2_ena/cslow_cfg
 	input  wire         z2ram_ena,
@@ -73,8 +73,8 @@ always_ff @(posedge clk) ipl_r <= ipl_n;
 ap68080 core (
 	.clk          (clk),
 	.rst_n        (nreset),
-	.rst_req      (1'b0),               // T040: a keyboard reset asks for the dirty lines first
-	.rst_ack      (),
+	.rst_req      (rst_req),
+	.rst_ack      (rst_ack),
 	.mem_req      (mem_req),
 	.mem_write    (mem_write),
 	.mem_instr    (mem_instr),
@@ -109,5 +109,51 @@ ap68080 core (
 	.debug_fe     ()
 );
 
+endmodule
+
+//--------------------------------------------------------------------------//
+// ap68080_reset - a reset takes no data with it.  The data cache holds     //
+// lines of the Zorro boards that memory does not have yet, and that memory //
+// survives a reset (reset-proof programs, the RAD disk).  So when the      //
+// chipset's reset for the CPU falls, the core gets rst_req first, and the  //
+// reset only when it has written them (rst_ack) or LIMIT is over.          //
+//                                                                          //
+// The chipset and the autoconfig chain are in reset by then (minimig.v).   //
+// The lines need neither: the boards are on sdram_ctrl and ddr3_fastram,   //
+// which get this module's reset, and minimig_virtual_top.v holds the       //
+// boards' addresses while rst_req is high.                                 //
+//                                                                          //
+// The core stops between two instructions, so a chip bus cycle must end:   //
+// the bridge ends one in reset too, but not when the firmware has taken    //
+// the bus (cpuhlt).  From HURRY on, `hurry` ends every cycle.              //
+//                                                                          //
+// Nothing is written with ram_ok low (power-up, hard reset): the RAM       //
+// controllers are in reset themselves.                                     //
+//--------------------------------------------------------------------------//
+module ap68080_reset #(
+	parameter int LIMIT = 19,           // clk_114, log2: 4.6 ms (all 64 KB dirty: findings/ap68080/t040.md)
+	parameter int HURRY = 14            // 0.14 ms; the longest chip bus cycle, a CIA's, takes 3 us
+)(
+	input  wire  clk,
+	input  wire  ram_ok,
+	input  wire  nreset_in,             // from the chipset, clk_28
+	output logic nreset,
+	output logic rst_req,
+	input  wire  rst_ack,
+	output logic hurry
+);
+logic [LIMIT:0] n;
+initial begin nreset = 1'b0; rst_req = 1'b0; hurry = 1'b0; n = '0; end
+always_ff @(posedge clk) begin
+	n <= n + 1'b1;
+	if (!ram_ok) begin nreset <= 1'b0; rst_req <= 1'b0; n <= '0; end
+	else if (!nreset) begin
+		rst_req <= 1'b0;                                    // (a clock later: nreset has a register behind it)
+		if (n[5]) begin nreset <= nreset_in; n <= n; end    // 32 clocks at least; the core needs 16
+	end
+	else if (!rst_req) begin rst_req <= !nreset_in; n <= '0; end
+	else if (rst_ack || n[LIMIT]) begin nreset <= 1'b0; n <= '0; end
+	hurry <= rst_req && |n[LIMIT:HURRY];
+end
 endmodule
 `default_nettype wire

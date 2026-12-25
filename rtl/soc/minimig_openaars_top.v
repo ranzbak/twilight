@@ -99,7 +99,7 @@ module minimig_openaars_top #(
   // (faster core) the 68080's AMMX subset (TG68K.vhd ap040_fast_ammx)
   parameter AP040_FAST_AMMX = 0,
   // 1: the AP68080 (lib/AP68080) in place of both; it runs on clk_114, so with
-  // CPU_CLK_DIVIDE = 10 (TG68K.vhd ap080).  For timing only: it cannot boot yet
+  // CPU_CLK_DIVIDE = 10 (TG68K.vhd ap080).  Not yet on a board (findings/ap68080/t040.md)
   parameter AP080 = 0,
   // 1: the second-level cache (cpu_cache_new) in front of the DDR3 fast RAM
   parameter DDR3_L2 = 1,

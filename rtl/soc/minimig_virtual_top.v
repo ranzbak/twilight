@@ -287,7 +287,9 @@ wire           tg68_rst;
 // flops (CPU wrapper, both caches).  One clk_114 stage makes that fan-out a timed single-cycle
 // path; dll_28 and clk_114 are phase-aligned MMCM siblings, so no synchroniser is needed.
 reg            tg68_rst_114 = 1'b0;
-always @(posedge CLK_114) tg68_rst_114 <= tg68_rst;
+wire           cpu_rst;         // tg68_rst; for the AP68080 only once its dirty lines are written (g_rst080)
+wire           cpu_rst_req, cpu_rst_ack, cpu_rst_hurry;
+always @(posedge CLK_114) tg68_rst_114 <= cpu_rst;
 wire [ 16-1:0] tg68_dat_in;
 wire [ 16-1:0] tg68_dat_in2;
 wire [ 16-1:0] tg68_dat_out;
@@ -1011,6 +1013,31 @@ wire amigahost_req;
 wire amigahost_ack;
 wire [15:0] amigahost_q;
 
+// The CPU's reset, and the fast RAM boards as the CPU sees them.  AP68080: ap68080_reset lets it write its dirty
+// lines first; the autoconfig chain forgets the boards at once, so they are held here meanwhile (rst_req rises
+// three CLK_114 before the chain's registers can change).
+wire [47-1:0] boards = {board_configured[3:0], z3ram3x_cfg, z3ram3_base, z3ram2_base, z3ram3x_base};
+wire [47-1:0] cpu_boards;
+generate if (ap080 != 0) begin : g_rst080
+reg  [47-1:0] held = 47'd0;
+always @(posedge CLK_114) if (!cpu_rst_req) held <= boards;
+assign cpu_boards = held;
+ap68080_reset rst080 (
+    .clk      (CLK_114       ),
+    .ram_ok   (sdctl_rst     ),
+    .nreset_in(tg68_rst      ),
+    .nreset   (cpu_rst       ),
+    .rst_req  (cpu_rst_req   ),
+    .rst_ack  (cpu_rst_ack   ),
+    .hurry    (cpu_rst_hurry )
+);
+end else begin : g_rst
+assign cpu_boards    = boards;
+assign cpu_rst       = tg68_rst;
+assign cpu_rst_req   = 1'b0;
+assign cpu_rst_hurry = 1'b0;
+end endgenerate
+
 //// TG68K main CPU ////
 `ifdef HOSTONLY
 
@@ -1084,9 +1111,11 @@ TG68K #(
     .clk          (CLK_114          ),
     .clk_cpu      (CLK_38           ),
     .reset        (tg68_rst_114     ),
+    .rst_req      (cpu_rst_req      ),
+    .rst_ack      (cpu_rst_ack      ),
     .clkena_in    (tg68_ena28       ),
     .IPL          (tg68_IPL         ),
-    .dtack        (tg68_dtack       ),
+    .dtack        (tg68_dtack & ~cpu_rst_hurry),
     .vpa          (1'b1             ),
     .ein          (1'b1             ),
     .addr         (tg68_adr         ),
@@ -1134,15 +1163,15 @@ TG68K #(
     .aga          (aga              ),
     .cache_inhibit(cache_inhibit    ),
     .cacheline_clr(cacheline_clr    ),
-    .ziiram_active(board_configured[0]),
-    .ziiiram_active(board_configured[1]),
-    .ziiiram2_active(board_configured[2]),
-    .ziiiram3_active(board_configured[3]),
+    .ziiram_active(cpu_boards[43]   ),
+    .ziiiram_active(cpu_boards[44]  ),
+    .ziiiram2_active(cpu_boards[45] ),
+    .ziiiram3_active(cpu_boards[46] ),
     .z3ram_rtg    (z3ram_rtg        ), // board 1 is the RTG video memory: write-through
-    .z3ram3_base  (z3ram3_base      ),
-    .z3ram2_base  (z3ram2_base      ),
-    .z3ram3x_base (z3ram3x_base     ),
-    .ziiiram3x_active(z3ram3x_cfg   ),
+    .z3ram3_base  (cpu_boards[32 +: 8]),
+    .z3ram2_base  (cpu_boards[24 +: 8]),
+    .z3ram3x_base (cpu_boards[ 0 +: 24]),
+    .ziiiram3x_active(cpu_boards[40 +: 3]),
     .snoop_stb    (snoop_stb        ), // chipset DMA write snoop, for the
     .snoop_addr   (snoop_addr       ), // AP68040's data cache
     .dbg_pc       (dbg_pc           ),
