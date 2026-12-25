@@ -1,0 +1,222 @@
+//--------------------------------------------------------------------------//
+// tb_kick.sv - the real minimig_virtual_top (chipset, TG68K.vhd with its   //
+// core, sdram_ctrl) boots a Kickstart.  Around it: an SDRAM chip on the    //
+// controller's pins, the DDR3 island's request port, and stubs in place of //
+// the PLL, the OSD host CPU and its cfide (here a small sequencer that     //
+// sends the OSD's configuration bytes over the real SPI), the XADC and the //
+// audio output.  Memory, milestones, watchdogs and the trace: kick.cpp,    //
+// which also makes the clocks.  See README.md.                             //
+//--------------------------------------------------------------------------//
+`timescale 1ns/1ps
+module tb_kick #(
+	parameter int AP080 = 0,
+	parameter int DDR3  = 0
+)(
+	input logic clk_114, clk_cpu, clk_28,      // rising edges aligned, as the MMCM's
+	input logic locked,
+	input logic f_dtack,                       // planted fault: no DTACK from the chipset any more
+	input logic f_vbl                          // planted fault: vertical blank interrupts never reach the CPU
+);
+wire [15:0] dq;
+wire [12:0] sa;
+wire  [1:0] ba, dqm;
+wire        we_n, cas_n, ras_n, cs_n;
+
+logic         d_accept, d_valid = 0;
+wire          d_req;
+wire  [15:0]  d_wr;
+wire  [31:0]  d_addr;
+wire  [127:0] d_wdata;
+logic [127:0] d_rdata = 0;
+
+minimig_virtual_top #(
+	.havertg(0), .haveaudio(0), .havec2p(0), .havespirtc(0), .havei2c(0), .SD_ENGINE(0),
+	.haveddr3(DDR3), .z3ram3_size_log2(DDR3 ? 27 : 24), .ddr3_extra_boards(DDR3 ? 3 : 0), .RTG_DDR3(DDR3), .DDR3_L2(0),
+	.ap040_has_mmu(AP080 ? 0 : 1), .ap040_free_core(1), .ap040_faster(AP080 ? 0 : 1), .ap080(AP080), .cpu_clk_divide(AP080 ? 10 : 20)
+) vt (
+	.CLK_IN(1'b0), .RESET_N(locked), .MENU_BUTTON(1'b1), .RESET_BUTTON_N(1'b1),
+	.CTRL_RX(1'b1), .AMIGA_RX(1'b1), .AMIGA_CTS(1'b0),
+	.SDRAM_DQ(dq), .SDRAM_A(sa), .SDRAM_DQML(dqm[0]), .SDRAM_DQMH(dqm[1]), .SDRAM_nWE(we_n), .SDRAM_nCAS(cas_n),
+	.SDRAM_nRAS(ras_n), .SDRAM_nCS(cs_n), .SDRAM_BA(ba),
+	.PS2_DAT_I(1'b1), .PS2_CLK_I(1'b1), .PS2_MDAT_I(1'b1), .PS2_MCLK_I(1'b1),
+	.AMIGA_RESET_N(1'b1), .AMIGA_KEY(8'h00), .AMIGA_KEY_STB(1'b0), .C64_KEYS('1),
+	.JOYA('1), .JOYB('1), .JOYC('1), .JOYD('1),
+	.RTC_INT_N(1'b1), .RTC_SPI_DATA0(1'b0), .RTC_CLKOUT(1'b0),
+	.SCL_I(1'b1), .SDA_I(1'b1), .I2C_INT(1'b0),
+	.SD_MISO(1'b1), .SD_ACK(1'b1), .SD_CDET_N(1'b1),
+	.DDR3_CLK_MEM(clk_114), .DDR3_INIT_DONE(locked),
+	.DDR3_REQ_VALID(d_req), .DDR3_REQ_WR(d_wr), .DDR3_REQ_ADDR(d_addr), .DDR3_REQ_WDATA(d_wdata),
+	.DDR3_REQ_ACCEPT(d_accept), .DDR3_RESP_VALID(d_valid), .DDR3_RESP_RDATA(d_rdata),
+	.DDR3_VID_REQ_ACCEPT(1'b0), .DDR3_VID_RESP_VALID(1'b0), .DDR3_RTG_REQ_ACCEPT(1'b0), .DDR3_RTG_RESP_VALID(1'b0),
+	.DDR3_RTG_RESP_RDATA(d_rdata)
+);
+
+//--------------------------------------------------------------------------
+// The SDRAM: CL 3, read bursts of 8, single writes (sdram_ctrl's mode word).
+// The data lives in kick.cpp (byte address {ba, row, col, 0}).
+//--------------------------------------------------------------------------
+import "DPI-C" function void sd_read(input int wadr, output bit [127:0] line);     // the aligned 8 words, word 0 in [15:0]
+import "DPI-C" function void sd_write(input int wadr, input int data, input int dqm);
+logic  [12:0] row [0:3];
+logic [127:0] line;
+logic   [2:0] bcol;
+logic   [3:0] bleft = 0;                   // words of the burst still to come
+logic  [15:0] q1, q2, q3;
+logic         v1 = 0, v2 = 0, v3 = 0;
+wire          rd_now = !cs_n && ras_n && !cas_n && we_n;
+wire          wr_now = !cs_n && ras_n && !cas_n && !we_n;
+assign dq = v3 ? q3 : 16'hzzzz;
+always_ff @(posedge clk_114) begin
+	if (!cs_n && !ras_n && cas_n && we_n) row[ba] <= sa;
+	v1 <= 1'b0;
+	if (rd_now) begin
+		bit [127:0] l;
+		sd_read({8'd0, ba, row[ba], sa[8:3], 3'd0}, l);
+		line <= l; bcol <= sa[2:0] + 3'd1; bleft <= 4'd7;
+		q1 <= l[{sa[2:0], 4'd0} +: 16]; v1 <= 1'b1;
+	end
+	else if (wr_now) begin
+		sd_write({8'd0, ba, row[ba], sa[8:0]}, {16'd0, dq}, {30'd0, dqm});
+		bleft <= 0;
+	end
+	else if (bleft != 0) begin
+		q1 <= line[{bcol, 4'd0} +: 16]; v1 <= 1'b1; bcol <= bcol + 3'd1; bleft <= bleft - 4'd1;
+	end
+	q2 <= q1; v2 <= v1;
+	q3 <= q2; v3 <= v2;
+end
+
+//--------------------------------------------------------------------------
+// The DDR3 island's CPU port: one request at a time, read data 24 clocks
+// after it (the board's controller answers in 20 to 30)
+//--------------------------------------------------------------------------
+import "DPI-C" function void dd_read(input int addr, output bit [127:0] line);
+import "DPI-C" function void dd_write(input int addr, input bit [127:0] line, input int be);
+int           d_cnt = 0;
+logic [127:0] d_next = 0;
+assign d_accept = d_req && d_cnt == 0;
+always_ff @(posedge clk_114) begin
+	d_valid <= d_cnt == 1;
+	if (d_cnt == 1) d_rdata <= d_next;           // held until the next answer
+	if (d_accept) begin
+		if (d_wr != 0) begin dd_write(d_addr, d_wdata, {16'd0, d_wr}); d_cnt <= 4; end
+		else begin bit [127:0] l; dd_read(d_addr, l); d_next <= l; d_cnt <= 24; end
+	end
+	else if (d_cnt != 0) d_cnt <= d_cnt - 1;
+end
+
+//--------------------------------------------------------------------------
+// What kick.cpp watches in the chipset
+//--------------------------------------------------------------------------
+import "DPI-C" function void kick_ovl(input bit ovl);
+import "DPI-C" function void kick_int(input int intena, input int intreq);
+import "DPI-C" function void kick_prb(input int prb);                      // CIA-B port B: {/MTR, /SEL3-0, SIDE, DIR, /STEP}
+import "DPI-C" function void kick_ide(input int addr);                     // the CPU reads Gayle's task file, $DA0000-$DA3FFF
+import "DPI-C" function void kick_reg(input int r, input int d);           // COLOR00, COP1LCH/L, BPLCON0 written
+import "DPI-C" function void kick_frame(input int bpl, input int cop, input int dmacon);  // DMA cycles in the frame
+logic [14:0] intena_q = '0, intreq_q = '0;
+logic  [7:0] prb_q = 8'hFF;
+logic        ovl_q = 1'b0, ide_q = 1'b0;
+int          nbpl = 0, ncop = 0;
+wire   [7:0] prb = {vt.minimig._motor, vt.minimig._sel3, vt.minimig._sel2, vt.minimig._sel1, vt.minimig._sel0, vt.minimig.side,
+                    vt.minimig.direc, vt.minimig._step};
+wire  [23:1] ca  = vt.minimig.cpu_address_out;
+wire         ide = vt.minimig.cpu_rd && ca[23:16] == 8'hDA && ca[15:14] == 2'b00;   // the task file only: $DA8000 up are Gayle's own registers
+wire   [8:0] ra  = {vt.minimig.reg_address, 1'b0};
+always_ff @(posedge clk_28) if (vt.clk7_en) begin
+	ovl_q <= vt.minimig.ovl;                   if (ovl_q != vt.minimig.ovl) kick_ovl(vt.minimig.ovl);
+	prb_q <= prb;                              if (prb_q != prb) kick_prb({24'd0, prb});
+	ide_q <= ide;                              if (ide && !ide_q) kick_ide({8'd0, ca, 1'b0});
+	intena_q <= vt.minimig.PAULA1.pi1.intena;  intreq_q <= vt.minimig.PAULA1.pi1.intreq;
+	if (intena_q != vt.minimig.PAULA1.pi1.intena || intreq_q != vt.minimig.PAULA1.pi1.intreq)
+		kick_int({17'd0, vt.minimig.PAULA1.pi1.intena}, {17'd0, vt.minimig.PAULA1.pi1.intreq});
+	if (ra == 9'h180 || ra == 9'h080 || ra == 9'h082 || ra == 9'h100) kick_reg({23'd0, ra}, {16'd0, vt.minimig.custom_data_in});
+	if (vt.minimig.sof) begin
+		kick_frame(nbpl, ncop, {19'd0, vt.minimig.AGNUS1.dmacon});
+		nbpl <= 0; ncop <= 0;
+	end
+	else begin
+		nbpl <= nbpl + 32'(vt.minimig.AGNUS1.dma_bpl); ncop <= ncop + 32'(vt.minimig.AGNUS1.dma_cop);
+	end
+end
+
+// Shortcut: one frame of reset instead of four (minimig_syscontrol counts frames)
+int n28 = 0;
+always @(posedge clk_28) begin
+	if (locked && n28 < 64) n28 <= n28 + 1;
+	if (n28 == 63) vt.minimig.CONTROL1.rst_cnt <= 3'd3;
+end
+endmodule
+
+//--------------------------------------------------------------------------
+// Stubs
+//--------------------------------------------------------------------------
+module amiga_clk_xilinx #(parameter CPU_CLK_DIVIDE = 30, parameter integer SDRAM_CLK_LEAD_X10 = 1215)(
+	input wire areset, inclk0, output wire c0, c1, c2, c3, locked);
+assign c0 = tb_kick.clk_114, c1 = tb_kick.clk_28, c2 = tb_kick.clk_114, c3 = tb_kick.clk_cpu, locked = tb_kick.locked;
+endmodule
+
+module fpga_temp(input wire clk, reset, output wire [11:0] temp_raw);
+assign temp_raw = '0;
+endmodule
+
+module VideoStream(input wire clk, reset_n, enable, input wire [24:0] baseaddr, output wire [24:0] a, output wire req,
+	input wire [15:0] d, input wire fill, rdreq, output wire [15:0] q);
+assign a = '0, req = 1'b0, q = '0;
+endmodule
+
+module AudioMix(input wire clk, reset_n, input wire [15:0] audio_in_l1, audio_in_l2, audio_in_r1, audio_in_r2,
+	output wire [15:0] audio_l, audio_r);
+assign audio_l = audio_in_l1, audio_r = audio_in_r1;
+endmodule
+
+module audiofilter(input wire clk, filter_ena, input wire signed [15:0] audio_in_left, audio_in_right,
+	output wire signed [15:0] audio_out_left, audio_out_right);
+assign audio_out_left = audio_in_left, audio_out_right = audio_in_right;
+endmodule
+
+module toccata #(parameter int CLK_FREQUENCY = 0)(input wire clk, rst, hsync, input wire [15:0] data_in, output wire [15:0] data_out,
+	input wire [15:1] addr, input wire rd, hwr, lwr, sel, output wire toc_int, output wire [15:0] out_left, out_right);
+assign data_out = '0, toc_int = 1'b0, out_left = '0, out_right = '0;
+endmodule
+
+module host_bridge #(parameter rv_debug = 0)(input wire clk, nReset, output wire [31:2] addr, output wire [31:0] q,
+	output wire [3:0] sel, output wire wr, ram_req, input wire ram_ack, input wire [15:0] ram_d, output wire hw_req,
+	input wire hw_ack, input wire [15:0] hw_d, input wire interrupt);
+assign addr = '0, q = '0, sel = '0, wr = 1'b0, ram_req = 1'b0, hw_req = 1'b0;
+endmodule
+
+// cfide with the firmware behind it: the configuration bytes over SPI to the
+// real userio_osd, then the release of the CPU; and Akiko's host side.
+module cfide #(parameter spimux = 0, havespirtc = 0, havei2c = 0, havevpos = 0)(
+	input wire sysclk, n_reset, input wire [15:0] xadc_temp, input wire [31:2] addr, input wire [15:0] d, input wire req, wr,
+	output wire ack, output wire [15:0] q, input wire sd_di, output reg [7:0] sd_cs, output reg sd_clk, output reg sd_do,
+	input wire sd_dimm, sd_ack, output wire debugTxD, input wire debugRxD, menu_button, reset_button, output wire scandoubler,
+	audio_ena, audio_clear, input wire audio_buf, audio_amiga, vbl_int, output wire interrupt, input wire [15:4] irq_src,
+	input wire [7:0] amiga_addr, input wire [15:0] amiga_d, output wire [15:0] amiga_q, input wire amiga_req, amiga_wr,
+	output wire amiga_ack, output wire [63:0] rtc_q, input wire scl_i, output wire scl_o, scl_t, input wire sda_i,
+	output wire sda_o, sda_t, input wire i2c_ext_int, output wire [15:0] pos_data_q, pos_rtg_q, input wire [1:0] osd_rx_seq,
+	output wire ext_wstb, ext_rstb, output wire [5:2] ext_addr, output wire [15:0] ext_d, input wire [15:0] ext_q,
+	input wire clk_28, tick_in);
+assign ack = req, q = '0, debugTxD = 1'b1, scandoubler = 1'b0, audio_ena = 1'b0, audio_clear = 1'b0, interrupt = 1'b0;
+assign amiga_q = '0, amiga_ack = amiga_req, rtc_q = '0, scl_o = 1'b1, scl_t = 1'b1, sda_o = 1'b1, sda_t = 1'b1;
+assign pos_data_q = '0, pos_rtg_q = '0, ext_wstb = 1'b0, ext_rstb = 1'b0, ext_addr = '0, ext_d = '0;
+
+import "DPI-C" function int kick_cfg(input int i);   // the next SPI frame {command, byte}, -1 at the end
+int          i = 0, cnt = 0;
+logic [15:0] sh = '0;
+int          f = 0;
+initial begin sd_cs = 8'hFF; sd_clk = 1'b1; sd_do = 1'b1; end
+always_ff @(posedge clk_28) if (f != -1 && tb_kick.locked) begin
+	// 16 bits of 16 clocks each, chip select 32 clocks before and after
+	cnt <= cnt + 1;
+	if (cnt == 0) begin f <= kick_cfg(i); i <= i + 1; end
+	if (cnt == 1) begin sh <= f[15:0]; sd_cs <= 8'hDF; end   // SPI_CS[5] = SPI_SS3: userio
+	if (cnt >= 32 && cnt < 288) begin
+		if (cnt[3:0] == 4'd0) begin sd_clk <= 1'b0; sd_do <= sh[15]; end
+		if (cnt[3:0] == 4'd8) begin sd_clk <= 1'b1; sh <= {sh[14:0], 1'b1}; end
+	end
+	if (cnt == 320) sd_cs <= 8'hFF;
+	if (cnt == 352) cnt <= 0;
+end
+endmodule

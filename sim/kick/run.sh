@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# run.sh [AP080=0|1] [ROM=<path>] [DDR3=0|1] [THREADS=n] [BUILD=0|1] [RUN=0|1] [TAG=name] [+plusarg...]
+# Kickstart from reset to the first disk access; the last lines say KICK PASS or KICK FAIL (README.md).
+# Log: build/kick/<TAG>.log. JOBS=n in the environment: compile jobs (3).
+set -euo pipefail
+cd "$(dirname "$0")"
+R=$(cd ../.. && pwd)
+AP080=0 DDR3=0 THREADS=1 BUILD=1 RUN=1 TAG=run
+ROM=/home/paul/work/amiga/sdcard/kickstart/Kickstart-v3.1-rev-40.68-1993-Commodore-A1200.rom
+[ -f "$ROM" ] || ROM=$R/vm_rom/$(basename "$ROM")      # on the VM
+lib() { [ -d "$R/lib/$1/rtl" ] && echo "$R/lib/$1" || echo "$R/vm_lib/$1"; }
+PLUS=()
+for a in "$@"; do case $a in
+	AP080=[01]|DDR3=[01]|THREADS=[0-9]*|BUILD=[01]|RUN=[01]|TAG=*|ROM=*) declare "$a" ;;
+	+*) PLUS+=("$a") ;;
+	*) echo "run.sh: unknown argument $a"; exit 2 ;;
+esac; done
+B=build/ap080_${AP080}_ddr3_${DDR3}_t${THREADS}
+mkdir -p "$B"
+if [ "$BUILD" = 1 ]; then
+if [ "$AP080" = 1 ]; then
+	C=$(lib AP68080) G="-gap080=1 -gap040_has_mmu=0 -gcpu_clk_ratio=1"
+	CORE="$(cd "$C" && for f in $(bash tools/rtl_files.sh); do echo "$C/$f"; done) $R/rtl/soc/ap68080_minimig.sv tap080.sv"
+else
+	C=$(lib AP68040-faster) G="-gap040_faster=1 -gcpu_clk_ratio=2"
+	CORE="$C/rtl/ap68040_pkg.sv $C/rtl/gen/ap68040_upkg.sv $(ls "$C"/rtl/*.sv "$C"/rtl/fpu/*.v | grep -v _pkg.sv) $R/rtl/soc/ap68040_minimig.sv tap040.sv"
+fi
+[ "$DDR3" = 1 ] && G="$G -ghaveddr3=true -gz3ram3_size_log2=27 -gddr3_extra_boards=3 -grtg_ddr3=1 -gz3ram_stripe=0" \
+	|| G="$G -ghaveddr3=false -gz3ram3_size_log2=24 -gz3ram_stripe=8"
+# TG68K.vhd, its generics fixed here
+ghdl --synth --std=08 -fsynopsys --out=verilog -gap040_free_core=1 -ghavertg=false -ghaveaudio=false -ghavec2p=false $G \
+	"$R/rtl/soc/ap040_ram_seq.vhd" "$R/rtl/akiko/cornerturn.vhd" "$R/rtl/akiko/akiko.vhd" "$R/rtl/soc/TG68K.vhd" -e TG68K \
+	> "$B/tg68k.v" 2> "$B/ghdl.log" || { tail "$B/ghdl.log"; exit 1; }
+# the top, in a copy: no generics on TG68K (they are fixed above), and the two hooks for the planted faults
+sed -e '/^TG68K #($/,/^) tg68k (/c TG68K tg68k (' \
+	-e "s/^    \.IPL          (tg68_IPL  /    .IPL          (tb_kick.f_vbl \&\& tg68_IPL == 3'b100 ? 3'b111 : tg68_IPL  /" \
+	-e 's/^    \.dtack        (tg68_dtack  /    .dtack        (tg68_dtack | tb_kick.f_dtack  /' "$R/rtl/soc/minimig_virtual_top.v" > "$B/top.v"
+[ "$(diff "$R/rtl/soc/minimig_virtual_top.v" "$B/top.v" | grep -c '^>')" = 3 ] || { echo "run.sh: the edit of minimig_virtual_top.v failed"; exit 1; }
+# two files write flip-flops with "=" that other clocked blocks read on the same edge: hardware sees "<=", Verilator loses the copper's restart
+sed -E 's/^(\s+(copjmp1|copjmp2|strobe1|strobe2|strobe)) = /\1 <= /' "$R/rtl/minimig/agnus_copper.v" > "$B/agnus_copper.v"
+sed -E 's/^(\s+out)=mem/\1<=mem/' "$R/rtl/minimig/paula_floppy_fifo.v" > "$B/paula_floppy_fifo.v"
+[ "$(cat "$B/agnus_copper.v" "$B/paula_floppy_fifo.v" | grep -cE '^\s+(copjmp[12]|strobe[12]?|out) ?<= ?')" = 10 ] || { echo "run.sh: the edit of agnus_copper.v or paula_floppy_fifo.v failed"; exit 1; }
+verilator --cc --exe --build -j "${JOBS:-3}" --threads "$THREADS" -O3 --x-assign fast --x-initial fast --no-timing \
+	-Wno-fatal -Werror-PINMISSING -Werror-IMPLICIT -Wno-lint -Wno-style -Wno-MULTIDRIVEN -Wno-STMTDLY -Wno-TIMESCALEMOD \
+	--top-module tb_kick -GAP080="$AP080" -GDDR3="$DDR3" --Mdir "$B/obj" -o kick -CFLAGS "-DAP080=$AP080" \
+	-MAKEFLAGS "OPT_FAST='-O2 -march=native' OPT_SLOW=-O1 OPT_GLOBAL=-O2" \
+	-I"$C/rtl" -I"$C/rtl/fpu" -I"$C/rtl/gen" -I"$R/rtl/soc" -I"$R/fpga/openaars" \
+	kick.vlt -y "$R/rtl/minimig" -y "$R/rtl/sdram" -y "$R/rtl/rtg" -y "$R/rtl/fifo" -y "$R/rtl/io" -y "$R/rtl/clock" -y "$R/rtl/ddr3" \
+	-y "$R/rtl/openaars/pcf2123" +libext+.v+.sv "$R/rtl/openaars/pcf2123/spi_master.v" "$R/rtl/soc/openaars_defines.vh" \
+	"$R/rtl/sdram/dpram_inf_generic.v" "$R/rtl/minimig/minimig_autoconfig_rom.v" $CORE "$(lib AP68040)/rtl/ap040_bus16_adapter.v" \
+	"$B/tg68k.v" "$B/top.v" "$B/agnus_copper.v" "$B/paula_floppy_fifo.v" tb_kick.sv kick.cpp > "$B/verilate.log" 2>&1 || { grep -A4 "%Error\|error:" "$B/verilate.log" | head -60; exit 1; }
+fi
+[ "$RUN" = 1 ] || exit 0
+O=$R/build/kick; mkdir -p "$O"
+"$B/obj/kick" +rom="$ROM" +ring="$O/$TAG.ring.txt" "${PLUS[@]}" | tee "$O/$TAG.log"
