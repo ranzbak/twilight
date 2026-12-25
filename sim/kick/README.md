@@ -52,12 +52,13 @@ A failure prints the registers and writes the last 1,000 instructions to `build/
 memory on the real wrapper, chipset and controllers: chip, slow, Zorro II, SDRAM and DDR3 boards. The head of the file lists the tests and the resets.
 
 ```
-bash sim/kick/memtest.sh [AP080=0|1] [seeds=<n>]     # 12 legs: DDR3=0 and 1, turbo off and on, each without and with interrupts, and resets
+bash sim/kick/memtest.sh [seeds=<n>]     # 12 legs: DDR3=0 and 1, turbo off and on, each without and with interrupts, and resets
 bash sim/kick/memtest.sh teeth                       # the planted faults: each must be found
 bash sim/kick/run.sh AP080=1 DDR3=1 ROM=memtest +fast=3 +slow=3 +turbo=0 +param=4      # one leg
 ```
 
-About 12 minutes on six cores (`JOBS_T=<n>` legs at a time, 4). A leg is 20 to 240 ms of Amiga time. The AP68040 (`AP080=0`) has no reset leg: a reset loses its dirty lines.
+About 12 minutes on six cores (`JOBS_T=<n>` legs at a time, 4). A leg is 20 to 240 ms of Amiga time. Only for the AP68080: with
+`AP080=0` it fails. It sets the cache mode for the whole address space, custom registers and blitter memory too, and leaves the choice of what may be cached to the core.
 
 | Argument | Meaning |
 |---|---|
@@ -142,7 +143,7 @@ Three files are compiled from an edited copy in the build folder; `run.sh` stops
 
 ## AP080=1
 
-Core 5e2e655: all milestones, Kickstart 3.1 goes on to the insert-disk screen. First disk access at @T0@ ms with `+ide=0`, at @T1@ ms with `DDR3=1 +fast=3`.
+Core 5e2e655: all milestones, Kickstart 3.1 goes on to the insert-disk screen. First disk access at 1052.88 ms with `+ide=0`, at 819.61 ms with `DDR3=1 +fast=3`.
 `+attn=<mask>` is for a core that shall set other AttnFlags than 68040 and FPU ($4F).
 
 ## Not covered

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# memtest.sh [AP080=0|1] [teeth] [seeds=<n>]: memtest.s, the memory test of the whole path (README.md, "The memory test").
+# memtest.sh [teeth] [seeds=<n>]: memtest.s, the memory test of the whole path (README.md, "The memory test").
 # Every leg must say KICK PASS; with "teeth" every planted fault must be found ("noack": survived).  JOBS_T legs at a time (default 4).
 # BUILD=0 in the environment: the two simulators are there already.  Logs: build/kick/mt_*.log.
 set -uo pipefail
 cd "$(dirname "$0")"
 A=AP080=1 TEETH=0 SEEDS=1
-for a in "$@"; do case $a in AP080=[01]) A=$a ;; teeth) TEETH=1 ;; seeds=*) SEEDS=${a#*=} ;; *) echo "memtest.sh: $a?"; exit 2 ;; esac; done
+for a in "$@"; do case $a in teeth) TEETH=1 ;; seeds=*) SEEDS=${a#*=} ;; *) echo "memtest.sh: $a?"; exit 2 ;; esac; done
 L=../../build/kick; mkdir -p "$L"; rm -f "$L"/mt_*.res
 free() { while (( $(jobs -rp | wc -l) >= ${JOBS_T:-4} )); do wait -n; done; }
 leg() { # <tag> <PASS, or the pattern of the FAIL> <run.sh arguments>
@@ -23,7 +23,6 @@ if [ $TEETH = 0 ]; then
 		c="DDR3=$d +fast=3 +slow=3 +turbo=$u +boards=$((d ? 9 : 5))"
 		leg "d${d}_t${u}_mem" PASS $c +param=1 & free
 		leg "d${d}_t${u}_irq" PASS $c +param=2 & free
-		[ "$A" = AP080=0 ] && continue           # the AP68040 loses its dirty lines in a reset
 		for s in $(seq "$SEEDS"); do leg "d${d}_t${u}_reset$s" PASS $c +param=4 +seed="$s" & free; done
 	done; done
 else
