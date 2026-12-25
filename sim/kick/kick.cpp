@@ -240,7 +240,7 @@ static void own_verdict(int d) {
 void kick_flush(int n, svBit acked, svBit hurry) {
 	say("the CPU's reset waited %d clocks (%.3f ms)%s%s", n, ms(n), acked ? "" : ", NO ANSWER", hurry ? ", chip bus cycles ended by force" : "");
 	own_flushes++;
-	if (own && !acked && own_phase != 0x17) fail("the core did not answer rst_req");
+	if (own && !acked && !num("noack", 0) && own_phase != 0x17) fail("the core did not answer rst_req");
 }
 void kick_reg(int r, int d) {
 	if (own) { if (r == 0x180 && !done) own_color(d); return; }

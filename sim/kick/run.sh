@@ -48,7 +48,7 @@ fi
 SEQ=$R/rtl/soc/ap040_ram_seq.vhd TG=$R/rtl/soc/TG68K.vhd TOP=$R/rtl/soc/minimig_virtual_top.v
 case $FAULT in
 decode) plant TG  -e 's/^\(\t*a16_req <= x_req\) AND x_req_q/\1/' ;;
-line)   plant SEQ -e 's/line_mutant = 0/line_mutant \/= 0/' ;;
+bytes)  plant SEQ -e 's/^\(\t*u_bs_r   <= bs_v\);/\1 OR "0001";/' ;;
 hold)   plant TOP -e 's/if (!cpu_rst_req) held/held/' ;;
 hurry)  plant TOP -e "s/ & ~cpu_rst_hurry/ \& 1'b1/" ;;
 ""|norstreq|nosnoop) ;;

@@ -29,7 +29,8 @@ On the simulation VM (`tools/cloud/hzsim.sh run`, which leaves out `lib/AP68040*
 | Argument | Meaning |
 |---|---|
 | `AP080=0\|1`, `DDR3=0\|1` | the core; the DDR3 port with its boards (use with `+fast=3`) |
-| `ROM=<path>`, `TAG=<name>` | the ROM; the name of the log, `build/kick/<TAG>.log` |
+| `ROM=<path>\|memtest`, `TAG=<name>` | the ROM, or the memory test below; the name of the log, `build/kick/<TAG>.log` |
+| `FAULT=<name>` | a fault planted in a copy of the RTL (below) |
 | `BUILD=0`, `RUN=0`, `THREADS=n` | skip the build or the run; Verilator threads (1 is the fastest) |
 | `+stop=<n>` | pass at milestone n (8); 9 goes on to the boot screen, with `+w_ms=6000` |
 | `+cycles=<n>` | stop after n clk_114 cycles without a verdict |
@@ -37,12 +38,45 @@ On the simulation VM (`tools/cloud/hzsim.sh run`, which leaves out `lib/AP68040*
 | `+trace=<file> +fromms=<n> +len=<cycles>` | the same from milestone n |
 | `+w_commit=<ms>`, `+w_ms=<ms>`, `+w_total=<ms>` | watchdogs: no commit (60), no milestone (1500), total (12000), Amiga time |
 | `+fast=0..3`, `+turbo=0..3`, `+ide=0\|1` | the OSD's Fast RAM, turbo and IDE settings (0, 0, 1) |
+| `+slow=0..3` | the OSD's slow RAM setting (0) |
 | `+fault=rom\|vec\|vbl\|dtack +fault_at=<n>` | planted fault, from the n-th milestone on |
 
 A trace line is `pc opcode sr registers-written @cycle`. The SR is the one before the instruction, or before the pair when two complete together, so it depends on
 the core's timing. To compare two cores, trace both from the same milestone and `diff` them without the SR and the cycle:
 `sed -E 's/^(\S+ \S+) \S+/\1/; s/ @.*//' a.txt`. An interrupt lands at another instruction in the other core; exceptions have a line of their own.
 A failure prints the registers and writes the last 1,000 instructions to `build/kick/<TAG>.ring.txt`. These files hold words of the ROM: do not commit them.
+
+## The memory test
+
+`memtest.s` is a 512 KB ROM of our own, so this part needs no Commodore ROM, only vasm (`VASM=<path to vasmm68k_mot>`). It tests the path from the CPU to every
+memory on the real wrapper, chipset and controllers: chip, slow, Zorro II, SDRAM and DDR3 boards. The head of the file lists the tests and the resets.
+
+```
+bash sim/kick/memtest.sh [AP080=0|1] [seeds=<n>]     # 12 legs: DDR3=0 and 1, turbo off and on, each without and with interrupts, and resets
+bash sim/kick/memtest.sh teeth                       # the planted faults: each must be found
+bash sim/kick/run.sh AP080=1 DDR3=1 ROM=memtest +fast=3 +slow=3 +turbo=0 +param=4      # one leg
+```
+
+About 12 minutes on six cores (`JOBS_T=<n>` legs at a time, 4). A leg is 20 to 240 ms of Amiga time. The AP68040 (`AP080=0`) has no reset leg: a reset loses its dirty lines.
+
+| Argument | Meaning |
+|---|---|
+| `+param=<n>` | bit 0 the tests without interrupts, bit 1 with vertical blank interrupts, bit 2 the eight resets (7) |
+| `+boards=<n>` | fail unless n memories are found |
+| `+seed=<n>` | when each reset comes |
+| `+noack=1` | no failure when a reset does not wait for the dirty lines, so that the test itself must find the loss |
+
+| `FAULT=` | Planted | What the test must say |
+|---|---|---|
+| `decode` | the 16-bit adapter starts on the registered decode of the address before (no `x_req_q`) | wrong data, or a crash |
+| `bytes` | one byte select of the RAM route always on | test 02 |
+| `nosnoop` | the core does not see the chipset's writes | test 06 |
+| `norstreq` | the reset does not wait for the dirty lines | test 11 |
+| `hold` | the boards go away at the start of the reset, not at its end | test 11 |
+| `hurry` | a chip bus cycle without an answer is not ended | the reset of phase 13 gets no answer |
+
+In this mode the chipset's own reset is cut to 256 clocks of clk_28, or as long as the CPU's lasts. The bench drives the reset inputs behind the PS/2
+receiver, the SPI commands of the firmware, and `RESET_N`.
 
 ## Milestones, in order, with the times of AP080=0
 
@@ -107,17 +141,8 @@ Three files are compiled from an edited copy in the build folder; `run.sh` stops
 
 ## AP080=1
 
-State on 2026-12-25 (core 47c2561, no exceptions, interrupts or FPU yet): milestones 1 and 2 are reached, then
-`KICK FAIL: the processor halted ...; first milestone missing: 3; pc 00f80c94, cycle 111187398 (980.16 ms)`, after 429,480 instructions.
-
-- The next instruction is `FSAVE -(A7)` ($F327 at $F80C94) in the ROM's processor detection. The code before it has taken
-  the 68040's path (D0 = 0F).
-- To pass it: FSAVE, FRESTORE and FMOVEM of the FPU, or the F-line exception (vector 11), which the ROM has set for this very test, and RTE.
-- After that Kickstart needs: privilege violation (vector 8, exec's Supervisor() uses it from 1229 ms on), TRAP and the other vectors, the autovector interrupts,
-  STOP (exec's idle loop at $F81472) and the chipset snoop (T022) for DMA into cached memory.
-- The core's branch t017 (47d868f) has the exceptions, interrupts, STOP and RESET; not run here yet, and FSAVE still halts it.
-- With the caches off the ROM's first checksum and delay loop take 959 ms, against 692 ms with AP080=0.
-- `+attn=<mask>` is for a core that shall set other AttnFlags than 68040 and FPU ($4F).
+Core 5e2e655: all milestones, Kickstart 3.1 goes on to the insert-disk screen. First disk access at @T0@ ms with `+ide=0`, at @T1@ ms with `DDR3=1 +fast=3`.
+`+attn=<mask>` is for a core that shall set other AttnFlags than 68040 and FPU ($4F).
 
 ## Not covered
 

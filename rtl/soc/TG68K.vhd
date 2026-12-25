@@ -1209,7 +1209,8 @@ BEGIN
 	                    AND sel_nmi_vector = '0' ELSE '0';
 	x_a16   <= NOT (x_sdram OR x_ddr OR x_akiko OR x_c32);
 
-	-- x_req AS THE clk_114 SEQUENCERS SEE IT.  x_* is clk_38 and changes only
+	-- x_req AS THE clk_114 SEQUENCERS SEE IT.  (AP68040; the AP68080 is at the
+	-- end of this comment.)  x_* is clk_38 and changes only
 	-- on a kernel edge K, the edge clkena_r was high into; cpu.xdc gives a
 	-- path from the island two clk cycles, so the first clk edge that may
 	-- look at a new x_* is K+2.  q_req is therefore masked on the two edges
@@ -1230,6 +1231,17 @@ BEGIN
 	-- it holds because the core changes m_* only where clkena_r is high (no
 	-- request outstanding, or its completion edge).  sim/ddr3_cpu asserts it
 	-- on every leg (FC-1, findings/unfreeze/plan.md).
+	--
+	-- The AP68080 (ap080 /= 0, one clk per core clock) has no such edge.  It
+	-- raises x_req on ANY clk edge K, also one where clkena_r is low.  It
+	-- holds the request with its address, size and data until the last x_ack,
+	-- drops it on that edge for one clk at least, and never takes one back,
+	-- not in a reset either (rst_req waits for the flush, then nreset clears
+	-- both sides).  So it needs neither mask for what is said above.  They do
+	-- give it the clock for the registered decode (x_c32_s, g_route_r): on an
+	-- idle bus clkena_r and x_fresh take turns, one of them is high in any
+	-- first clock of a request.  sim/ap080_port/tg68k_rules.sv checks all of
+	-- this on every clock.
 	q_req   <= x_req AND NOT clkena_r AND NOT x_fresh;
 	q_sdram <= q_req AND x_sdram;
 	q_ddr   <= q_req AND x_ddr;
@@ -2344,6 +2356,12 @@ BEGIN
 	-- clk_38 -> clk_114), and it is the same number the memory side has always
 	-- had from the same `slower`.
 	--
+	-- The AP68080 may raise its request without a clkena in front of it, so
+	-- there `slower` says nothing about the age of x_*.  It needs no age: its
+	-- paths are single-cycle, and what the machine samples are the adapter's
+	-- own registers (cpuaddr, wr, uds_in, lds_in, state), which move only on
+	-- clkena.  Those keep the budget above.
+	--
 	-- Without it the machine could sample those signals ONE clk cycle after
 	-- they moved: ena7WRreg lands on phase 14 of a sixteen-phase round and the
 	-- kernel now advances every three cycles, and 16 and 3 are coprime, so
@@ -2373,7 +2391,7 @@ BEGIN
 	--     levels held until clkena consumes them -- chipset_done, and
 	--     sel_undecoded_d, registered from an x_addr the core has held since
 	--     it raised the request, three or more edges before the adapter
-	--     starts.
+	--     starts (AP68080: two; the adapter waits for x_req_q, g_route_r).
 	--
 	-- The D3-FIX hazard (a line-buffer answer about the PREVIOUS address,
 	-- which bus_fresh masked for the clk_114 walker) cannot occur: the

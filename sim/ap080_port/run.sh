@@ -28,6 +28,7 @@ R=$(cd ../.. && pwd) C=$R/lib/AP68080
 VASM=${VASM:-/opt/vbcc/bin/vasmm68k_mot}
 LIB040=${LIB040:-$R/lib/AP68040/rtl}
 [ -f "$LIB040/ap040_bus16_adapter.v" ] || LIB040=$R/project_1/vm_lib/AP68040/rtl
+[ -f "$LIB040/ap040_bus16_adapter.v" ] || LIB040=$R/vm_lib/AP68040/rtl
 mkdir -p build
 for t in "$C/tb/asm/t_skel.s" asm/t_port.s; do
 	b=build/$(basename "$t" .s)
