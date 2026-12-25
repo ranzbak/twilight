@@ -18,7 +18,7 @@
 ;   8  ... NOT outside the windows: $A00000, and $C80000 (slow RAM not
 ;      configured there): every iteration fetches
 ;   9  ... NOT in chip RAM while ichip_ena is low (a smaller chip RAM, or
-;      the ROM overlay)
+;      the ROM overlay): after other code the loop is fetched again
 ;  10  the filter: DMA and processor writes to a chip line no fetch has
 ;      cached invalidate nothing; a DMA write to a cached line does
 ;  12  a wait loop for the DMA's end at the end of a line, and the code
@@ -209,15 +209,21 @@ t8:	runloop	$A00100
 	tfail	8
 .k8:	runloop	$C80100
 	cmp.l	#1000,d2
-	bcc.s	t9
+	bcc	t9
 	tfail	8
 
 ;---------------------------------------------- 9 chip RAM, ichip_ena low
 t9:	move.w	#0,(ICHIPEN).l
 	runloop	LOOP9
+	rept	512			; 1 KB of other code: fetch keeps its last blocks (T024)
+	nop
+	endr
+	moveq	#0,d0
+	jsr	(LOOP9).l
+	move.l	(FCNT).l,d3
 	move.w	#1,(ICHIPEN).l
-	cmp.l	#1000,d2
-	bcc.s	t10
+	cmp.l	d2,d3
+	bhi.s	t10
 	tfail	9
 
 ;----------------------------------------------------------- 10 the filter
