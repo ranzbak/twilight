@@ -74,6 +74,7 @@ About 12 minutes on six cores (`JOBS_T=<n>` legs at a time, 4). A leg is 20 to 2
 | `norstreq` | the reset does not wait for the dirty lines | test 11 |
 | `hold` | the boards go away at the start of the reset, not at its end | test 11 |
 | `hurry` | a chip bus cycle without an answer is not ended | the reset of phase 13 gets no answer |
+| `noack` | the core never answers `rst_req` | PASS: every reset comes after the limit of 4.6 ms |
 
 In this mode the chipset's own reset is cut to 256 clocks of clk_28, or as long as the CPU's lasts. The bench drives the reset inputs behind the PS/2
 receiver, the SPI commands of the firmware, and `RESET_N`.

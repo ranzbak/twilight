@@ -186,7 +186,8 @@ void kick_exc(int vec, int pc) {
 	if (vec == 27) vbl_handler = peek(0x6C);            // (VBR 0: Kickstart 3.1 leaves it there)
 }
 static int own_phase = 0;
-void kick_halt(svBit h) { if (h && own_phase == 0x17) say("the CPU has halted, as it should"); else if (h) fail(AP080 ? "the processor halted (a double bus fault, or something the AP68080 does not have yet) at or after pc" : "the processor halted (double bus fault)"); }
+static bool own_halted = false;
+void kick_halt(svBit h) { if (h && own_phase == 0x17) { own_halted = true; say("the CPU has halted, as it should"); } else if (h) fail(AP080 ? "the processor halted (a double bus fault, or something the AP68080 does not have yet) at or after pc" : "the processor halted (double bus fault)"); }
 
 // ---- from the chipset -------------------------------------------------------------------------------------------
 static int nframe = 0, ndisp = 0, f_bpl = 0, f_cop = 0;
@@ -232,7 +233,8 @@ static void own_verdict(int d) {
 		say("%d memories:%s", n, t);
 		if (want && n != want) { fail("%d memories, not %d", n, want); return; }
 		if ((num("param", 7) & 4) && own_seen != 8) { fail("%d resets, not 8", own_seen); return; }
-		if (AP080 && (num("param", 7) & 4) && own_flushes != 6) { fail("%d resets waited for the dirty lines, not 6", own_flushes); return; }
+		if (AP080 && (num("param", 7) & 4) && !own_halted) { fail("the CPU did not halt before reset 17"); return; }
+	if (AP080 && (num("param", 7) & 4) && own_flushes != 6) { fail("%d resets waited for the dirty lines, not 6", own_flushes); return; }
 		done = passed = true;
 	}
 	else fail("test %02x, %s, at %08x: expected %08x, read %08x", peek(0x400), mode[peek(0x404) & 3], peek(0x410), peek(0x408), peek(0x40C));
@@ -240,7 +242,7 @@ static void own_verdict(int d) {
 void kick_flush(int n, svBit acked, svBit hurry) {
 	say("the CPU's reset waited %d clocks (%.3f ms)%s%s", n, ms(n), acked ? "" : ", NO ANSWER", hurry ? ", chip bus cycles ended by force" : "");
 	own_flushes++;
-	if (own && !acked && !num("noack", 0) && own_phase != 0x17) fail("the core did not answer rst_req");
+	if (own && !acked && !num("noack", 0)) fail("the core did not answer rst_req");
 }
 void kick_reg(int r, int d) {
 	if (own) { if (r == 0x180 && !done) own_color(d); return; }

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # memtest.sh [AP080=0|1] [teeth] [seeds=<n>]: memtest.s, the memory test of the whole path (README.md, "The memory test").
-# Every leg must say KICK PASS; with "teeth" every planted fault must be found.  JOBS_T legs at a time (default 4).
+# Every leg must say KICK PASS; with "teeth" every planted fault must be found ("noack": survived).  JOBS_T legs at a time (default 4).
 # BUILD=0 in the environment: the two simulators are there already.  Logs: build/kick/mt_*.log.
 set -uo pipefail
 cd "$(dirname "$0")"
@@ -35,6 +35,7 @@ else
 	tooth norstreq 1 "test 11"                     +turbo=0 +param=4 +noack=1 & free
 	tooth hold     0 "test 11|did not answer"      +turbo=0 +param=4 & free
 	tooth hurry    0 "test 13|did not answer"      +turbo=0 +param=4 & free
+	tooth noack    0 PASS                          +turbo=3 +param=4 +noack=1 & free   # the reset comes all the same
 fi
 wait
 cat "$L"/mt_*.res | grep -q "^BAD" && { echo "=== MEMTEST FAILED"; exit 1; }

@@ -35,6 +35,7 @@ if [ "$AP080" = 1 ]; then
 	case $FAULT in
 	norstreq) plant W -e "s/^\t\.rst_req .*/\t.rst_req(1'b0),/" -e "s/else if (rst_ack ||/else if (1'b1 ||/" ;;
 	nosnoop)  plant W -e "s/^\t\.snoop_stb .*/\t.snoop_stb(1'b0),/" ;;
+	noack)    plant W -e "s/^\t\.rst_ack .*/\t.rst_ack(),/" ;;
 	esac
 	CORE="$(cd "$C" && for f in $(bash tools/rtl_files.sh); do echo "$C/$f"; done) $W tap080.sv"
 	[ -n "$FAULT" ] || CORE="$CORE ../ap080_port/tg68k_rules.sv"
@@ -51,7 +52,7 @@ decode) plant TG  -e 's/^\(\t*a16_req <= x_req\) AND x_req_q/\1/' ;;
 bytes)  plant SEQ -e 's/^\(\t*u_bs_r   <= bs_v\);/\1 OR "0001";/' ;;
 hold)   plant TOP -e 's/if (!cpu_rst_req) held/held/' ;;
 hurry)  plant TOP -e "s/ & ~cpu_rst_hurry/ \& 1'b1/" ;;
-""|norstreq|nosnoop) ;;
+""|norstreq|nosnoop|noack) ;;
 *) echo "run.sh: unknown FAULT=$FAULT"; exit 2 ;;
 esac
 ghdl --synth --std=08 -fsynopsys --out=verilog -gap040_free_core=1 -ghavertg=false -ghaveaudio=false -ghavec2p=false $G \

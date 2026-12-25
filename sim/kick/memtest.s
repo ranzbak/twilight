@@ -881,8 +881,7 @@ nextreset:
 .halt:	move.w	#$A01,(COL).l
 	move.w	(COL-$17E).l,d0		; (the write is out)
 	move.w	(COL-$17E).l,d0
-	lea	(1).w,sp		; a double fault: no stack for the exception
-	moveq	#1,d0
+	moveq	#0,d0			; a double fault: the address error's vector is odd
 	movec	d0,vbr
 	move.l	#1,($C).w
 	move.l	#$FFFFFFFF,a0
