@@ -545,8 +545,7 @@ Registers: ApolloKnowledgeBase, `core/saga-registers/`.  Estimates (LUTs), nothi
 3. 8-bit pointer, 100-200.
 4. IDs, status and collision registers, 250-500.
 5. Two overlay windows (PIP), 600-1,200.
-6. More chip RAM, see the next item.  Not estimated.  A V4 Standalone has 12 MB; here 8 MB is the most that fits below the Zorro II boards at $E90000 without
-   giving up the space at $A00000-$BFFFFF, to be worked out.
+6. 8 MB chip RAM, see the next item (Paul, 2026-12-27: 8 MB is enough; the 12 MB of a V4 Standalone would reach into our Zorro II boards).  Not estimated.
 
 Parked by Paul: Maggie (3D), Arne (audio), 128-bit AMMX.  Steps 2 and 6 change Agnus: its verification suite comes first.
 
