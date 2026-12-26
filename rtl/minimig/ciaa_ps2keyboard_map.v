@@ -46,7 +46,8 @@ localparam JOY1KEY_FIRE0 = 7'h5C;
 localparam JOY1KEY_FIRE1 = 7'h5D;
 
 //local signals
-reg   [15:0] keyrom;      //rom output
+(* rom_style = "block" *)
+reg   [15:0] keyrom;      //rom output, a block RAM (Vivado made it 220 LUTs)
 reg   enable2;        //enable signal delayed by one clock
 reg   upstroke;       //upstroke key status
 reg   extended;       //extended key status     
