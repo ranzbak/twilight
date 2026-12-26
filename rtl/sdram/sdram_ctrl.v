@@ -31,7 +31,9 @@ module sdram_ctrl #(
     // lowest-priority place of both slots, writes through the R11 drain
     // buffer, cache snoop for its writes.  Needs WCOMB.  0 = the bl_* port is
     // ignored and the controller is the one without it.
-    parameter BLIT = 0
+    parameter BLIT = 0,
+    // 0: cpu_cache_new without its storage (see there)
+    parameter WAYS = 1
 ) (
     // system
     input  wire           sysclk,
@@ -363,7 +365,7 @@ end
 ////////////////////////////////////////
 
 //// cpu cache ////
-cpu_cache_new #(.WCOMB(WCOMB)) cpu_cache (
+cpu_cache_new #(.WCOMB(WCOMB), .WAYS(WAYS)) cpu_cache (
     .clk              (sysclk), // clock
     .rst              (!reset || !cache_rst), // cache reset
     .cache_en         (1'b1), // cache enable

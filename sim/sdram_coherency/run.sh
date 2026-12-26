@@ -7,6 +7,8 @@
 #   ./run.sh fast sg7 +rounds=50  shorter run
 #   WCOMB=0 ./run.sh ...          without R11 write combining; MUT=noalias|rstdrop
 #                                 the R11 mutants; RUNTAG=x names the log
+#   WAYS=0 ./run.sh ...           cpu_cache_new without its storage (MUT=nosnoop
+#                                 cannot fail then: nothing is left to snoop)
 #   MUT=nosnoop|noclr|nofence     the R8 blitter mutants (B1-B5 must fail);
 #                                 +noblit skips the blitter checks
 #
@@ -23,7 +25,7 @@ R=../../rtl/sdram
 # MUT=noalias (a read does not wait for its combined line) and MUT=rstdrop (a
 # CPU reset drops the open line) and MUT=nodrbank (slot 2 may read a bank whose
 # line is not written yet) are mutants: the F1-F5 count MUST go up.
-W=${WCOMB:-1}; T=${CORNER}_${GRADE}_w$W${MUT:+_$MUT}${RUNTAG:+_$RUNTAG}
+W=${WCOMB:-1}; Y=${WAYS:-1}; T=${CORNER}_${GRADE}_w${W}_y$Y${MUT:+_$MUT}${RUNTAG:+_$RUNTAG}
 CC=$R/cpu_cache_new.v
 # R8 mutants (sdram_ctrl): nosnoop (blitter lines not written into the ways),
 # noclr (the line buffer not cleared), nofence (the blit does not wait for the
@@ -41,7 +43,7 @@ case "$MUT" in
 esac
 if [ -n "$MUT" ] && [ -f build/cc_$MUT.v ]; then cmp -s $CC build/cc_$MUT.v && exit 1; CC=build/cc_$MUT.v; fi
 if [ -n "$MUT" ] && [ -f build/sc_$MUT.v ]; then cmp -s $SC build/sc_$MUT.v && exit 1; SC=build/sc_$MUT.v; fi
-iverilog -g2012 -gspecify $DEF -DWCOMB=$W -o build/tb_$T -s sdram_coherency_tb \
+iverilog -g2012 -gspecify $DEF -DWCOMB=$W -DWAYS=$Y -o build/tb_$T -s sdram_coherency_tb \
   sdram_coherency_tb.v ../../lib/models/AS4C16M16SA.v \
   $SC $R/cpu_enable_cadence.v $CC ../../rtl/rtg/rtg_blit.v ../../rtl/rtg/rtg_blit_sdram.v \
   $R/dpram_inf_256x32.v $R/dpram_inf_be_1024x32.v $R/dpram_inf_generic.v

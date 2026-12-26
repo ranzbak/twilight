@@ -758,7 +758,9 @@ if {![string is integer -strict $sdph] || $sdph > 0 || $sdph % 45} { error "buil
 puts "build_ap040.tcl: SDRAM clock phase [expr {$sdph / 10.0}] deg"
 # DDR3_L2=0: no second-level cache in front of the DDR3 fast RAM
 set ddr3_l2  [expr {[info exists ::env(DDR3_L2)] && $::env(DDR3_L2) eq "0" ? 0 : 1}]
-set_property generic "HAVEDDR3=1 DDR3_BIST_VIO=0 DDR3_L2=$ddr3_l2 DDR3_FASTRAM_ILA=$fila CPU040_DEBUG_ILA=$ila AP040_POST_STORES=$post CPU_CLK_DIVIDE=$cpudiv CHIP32=$chip32 SDRAM_CLK_LEAD_X10=[expr {-$sdph}]$pipe_gen$rv_gen" \
+# SDRAM_L2=0: the same for the SDRAM (its line buffer and write combining stay)
+set sdram_l2 [expr {[info exists ::env(SDRAM_L2)] && $::env(SDRAM_L2) eq "0" ? 0 : 1}]
+set_property generic "HAVEDDR3=1 DDR3_BIST_VIO=0 DDR3_L2=$ddr3_l2 SDRAM_L2=$sdram_l2 DDR3_FASTRAM_ILA=$fila CPU040_DEBUG_ILA=$ila AP040_POST_STORES=$post CPU_CLK_DIVIDE=$cpudiv CHIP32=$chip32 SDRAM_CLK_LEAD_X10=[expr {-$sdph}]$pipe_gen$rv_gen" \
     [get_filesets sources_1]
 
 # The host CPU's sources in, retired ones out, for this run only (restored below).
@@ -807,15 +809,17 @@ if {$sdc_ila} {
 # than silently running the default.
 set eff_was {}
 if {[info exists ::env(IMPL_EFFORT)] && $::env(IMPL_EFFORT) eq "high"} {
-    foreach {st dirname} {PLACE_DESIGN ExtraTimingOpt
-                          PHYS_OPT_DESIGN AggressiveExplore
-                          ROUTE_DESIGN AggressiveExplore
-                          POST_ROUTE_PHYS_OPT_DESIGN AggressiveExplore} {
+    # PLACE_DIRECTIVE names another placement (Explore: 90.7 % of the slices where ExtraTimingOpt took 95.2 %)
+    set place_dir [expr {[info exists ::env(PLACE_DIRECTIVE)] ? $::env(PLACE_DIRECTIVE) : "ExtraTimingOpt"}]
+    foreach {st dirname} [list PLACE_DESIGN $place_dir \
+                          PHYS_OPT_DESIGN AggressiveExplore \
+                          ROUTE_DESIGN AggressiveExplore \
+                          POST_ROUTE_PHYS_OPT_DESIGN AggressiveExplore] {
         set prop STEPS.$st.ARGS.DIRECTIVE
         dict set eff_was $st [get_property $prop $impl]
         set_property $prop $dirname $impl
     }
-    puts "build_ap040.tcl: IMPL_EFFORT=high -- place ExtraTimingOpt, phys_opt/route/post-route AggressiveExplore"
+    puts "build_ap040.tcl: IMPL_EFFORT=high -- place $place_dir, phys_opt/route/post-route AggressiveExplore"
 }
 
 # RE-SYNTHESISE ONLY WHEN SOMETHING ACTUALLY CHANGED.  This was an
@@ -849,7 +853,7 @@ set syn_dir [expr {[info exists ::env(SYNTH_DIRECTIVE)] ? $::env(SYNTH_DIRECTIVE
 set opt_dir [expr {[info exists ::env(OPT_DIRECTIVE)] ? $::env(OPT_DIRECTIVE) : "Default"}]
 set_property STEPS.SYNTH_DESIGN.ARGS.DIRECTIVE $syn_dir $synthrun
 set_property STEPS.OPT_DESIGN.ARGS.DIRECTIVE $opt_dir $impl
-puts "build_ap040.tcl: synth_design $syn_dir, opt_design $opt_dir, DDR3_L2=$ddr3_l2"
+puts "build_ap040.tcl: synth_design $syn_dir, opt_design $opt_dir, DDR3_L2=$ddr3_l2, SDRAM_L2=$sdram_l2"
 set gen_now  "[get_property generic [get_filesets sources_1]] SYNTH_DIRECTIVE=$syn_dir AREA_BLOCKS=$area_blocks"
 set gen_file $R/project_1/.last_generics
 set gen_was  ""

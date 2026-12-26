@@ -84,6 +84,7 @@ module minimig_virtual_top #(
     parameter ap040_fast_ammx = 0,
     parameter ap080 = 0,
     parameter DDR3_L2 = 1,    // second-level cache on the DDR3 (ddr3_fastram L2)
+    parameter SDRAM_L2 = 1,   // the same on the SDRAM (cpu_cache_new WAYS); 0 keeps its line buffer and write combining
     parameter cpu_clk_divide = 30,
     parameter integer sdram_clk_lead_x10 = 1215, // amiga_clk_xilinx.v
     // 1: an aligned longword to chip RAM is one chipset cycle, as on the AGA
@@ -1242,7 +1243,7 @@ wire           hostce;
 
 
 //sdram sdram (
-sdram_ctrl #(.WCOMB(WCOMB), .BLIT(BLIT != 0 && WCOMB != 0 && havertg && !RTG_DDR3)) sdram (
+sdram_ctrl #(.WCOMB(WCOMB), .BLIT(BLIT != 0 && WCOMB != 0 && havertg && !RTG_DDR3), .WAYS(SDRAM_L2)) sdram (
     .cache_rst    (tg68_rst_114     ),
     .cache_inhibit(cache_inhibit    ),
     .cacheline_clr(cacheline_clr    ),

@@ -19,7 +19,12 @@ module cpu_cache_new #(
   // R11 write combining (findings/rtg-review/r11-write-combining.md): CPU
   // writes to SDRAM banks 1-3 merge into one open 16-byte line, handed to
   // sdram_ctrl as a whole (wc_*).  0 = every write through sdr_* as before.
-  parameter WCOMB = 0
+  parameter WCOMB = 0,
+  // 0: no storage behind the line buffer.  Every read that misses the line
+  // buffer goes to SDRAM; synthesis drops the four ways and their tags
+  // (6 RAMB36), for nothing reads them.  Writes, write combining and the
+  // order of reads and writes stay as they are.
+  parameter WAYS = 1
 ) (
   // system
   input  wire           clk, // clock
@@ -292,7 +297,7 @@ module cpu_cache_new #(
       cc_fr  <= #1 1'b0;
       cc_clr <= #1 1'b0;
     end else if (!cpu_req) begin
-      cc_en  <= #1 cpu_cache_enable;
+      cc_en  <= #1 cpu_cache_enable && WAYS != 0;
       cc_fr  <= #1 cpu_cache_freeze;
       cc_clr <= #1 cpu_cache_clear;
     end

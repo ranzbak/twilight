@@ -103,6 +103,7 @@ module minimig_openaars_top #(
   parameter AP080 = 0,
   // 1: the second-level cache (cpu_cache_new) in front of the DDR3 fast RAM
   parameter DDR3_L2 = 1,
+  parameter SDRAM_L2 = 1,
   // AP68040 island clock divider: 30 = clk_114/3 (stage D3),
   // 40 = clk_114/4 (pre-D3 rate, D3 architecture otherwise intact),
   // 20 = clk_114/2 = 56.72 MHz (the faster core, AP040_FASTER = 1),
@@ -688,6 +689,7 @@ minimig_virtual_top
   .ap040_fast_ammx(AP040_FAST_AMMX),
   .ap080(AP080),
   .DDR3_L2(DDR3_L2),
+  .SDRAM_L2(SDRAM_L2),
   .cpu_clk_divide(CPU_CLK_DIVIDE),
   .sdram_clk_lead_x10(SDRAM_CLK_LEAD_X10),
   .chip32(CHIP32),

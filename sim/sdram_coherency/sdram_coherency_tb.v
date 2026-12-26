@@ -51,6 +51,9 @@
 `ifndef WCOMB
 `define WCOMB 1
 `endif
+`ifndef WAYS
+`define WAYS 1
+`endif
 `ifndef BLIT
 `define BLIT 1
 `endif
@@ -156,7 +159,7 @@ rtg_blit_sdram #(.STRIPE(8)) blt_sd (
 );
 wire        snoop_stb;
 wire [31:0] snoop_addr;
-sdram_ctrl #(.WCOMB(`WCOMB), .BLIT(`BLIT)) dut (
+sdram_ctrl #(.WCOMB(`WCOMB), .BLIT(`BLIT), .WAYS(`WAYS)) dut (
   .sysclk(clk), .clk7_en(clk7_en), .reset_in(reset_in), .cache_rst(reset_in && !crst_now),
   .cache_inhibit(ci_now), .cacheline_clr(clr_now), .cpu_cache_ctrl(4'b0011), .reset_out(reset_out),
   .sdaddr(sdaddr), .sd_cs(sd_cs), .ba(ba), .sd_we(sd_we), .sd_ras(sd_ras), .sd_cas(sd_cas),
