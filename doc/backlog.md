@@ -535,6 +535,21 @@ Decided route (route A): the chipset stays on the SDRAM; only the RTG frame buff
   authentic; needs a free pin pair or sharing the host CPU's debug UART). Tests:
   amiga_sw/SerRx + sertx.py, a ZMODEM ADF transfer to disk.
 
+### SAGA screen features (Paul's go, 2026-12-27, if there is still space after the CPU)
+
+Order, each step an image of its own; after each one the LUTs, slices and slack decide whether the next is built.
+Registers: ApolloKnowledgeBase, `core/saga-registers/`.  Estimates (LUTs), nothing measured:
+
+1. Chunky screen on our RTG: GFXMODE, pointer, modulo, read-back at $DFE000; 400-800.  Our HDMI output is fixed at 720p50, so the V4's modes are scaled.
+2. Colour ports and 32-bit Copper writes, 200-400 (the Copper is in Agnus).
+3. 8-bit pointer, 100-200.
+4. IDs, status and collision registers, 250-500.
+5. Two overlay windows (PIP), 600-1,200.
+6. More chip RAM, see the next item.  Not estimated.  A V4 Standalone has 12 MB; here 8 MB is the most that fits below the Zorro II boards at $E90000 without
+   giving up the space at $A00000-$BFFFFF, to be worked out.
+
+Parked by Paul: Maggie (3D), Arne (audio), 128-bit AMMX.  Steps 2 and 6 change Agnus: its verification suite comes first.
+
 ### 8 MB chip RAM, emulator-style (study 2026-10-11)
 
 - WinUAE offers 4/8 MB chip: chip RAM continues from $000000 to $3FFFFF /
@@ -544,6 +559,7 @@ Decided route (route A): the chipset stays on the SDRAM; only the RTG frame buff
   boot ROM patches exec's chip MemHeader (stock Kickstart never adds chip
   above 2 MB). No real Amiga had it (Alice / Super Agnus address 2 MB; the
   A4000's 8 MB jumper was for AAA); no released software found that needs it.
+  (2026-12-27: the Vampire V4 Standalone has 12 MB chip RAM, so programs made for it may.)
 - Here: the CPU path already maps $200000-$7FFFFF to SDRAM bank 1; needed:
   Agnus DMA pointers 21 -> 23 bits (all six engines, masked unless enabled),
   gary decode (and drop sel_bank_1's $FFFF reads), bank mapper / SRAM bridge,
