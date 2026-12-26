@@ -55,3 +55,17 @@ with it.
 
 Aside from the same thread: the CD32 version under WinUAE adds CD music during
 play, if the goal is to enjoy the game rather than to test the machine.
+
+## AP68080 core: "Illegal Instruction" at Resload $48EC -> `NoMMU` (2026-12-26)
+
+The AP68080 core has no MMU. AmigaOS sees a 68040, so WHDLoad uses "its" MMU and
+every title stops with an illegal instruction inside WHDLoad itself, at Resload
+$48EC (seen with Frontier and NopAGA). With `NoMMU` the demos run (Paul, image p5a).
+
+- One title: tooltype `NoMMU`. All titles: a line `NoMMU` in `S:WHDLoad.prefs`.
+- Without the MMU, WHDLoad's default is **both caches off** for the program. Too
+  slow: tooltype `DCache` (both caches on). Broken graphics or sound with it:
+  `Cache` (instruction cache only), or none.
+- WHDLoad's memory protection is gone with `NoMMU`.
+
+How the missing MMU ends in that exception is not proven (AP68080 plan, T076).
