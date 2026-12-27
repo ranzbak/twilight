@@ -95,7 +95,7 @@ if {[info exists ::env(FASTER)] && $::env(FASTER) eq "1" && !$faster} {
 # AP080=1 in the environment: the AP68080 (lib/AP68080) behind
 # rtl/soc/ap68080_minimig.sv instead (TG68K.vhd ap080), on clk_114 itself:
 # CPU_CLK_DIVIDE 10, CPU constraints cpu_r1.xdc, extra reports
-# (ap080_reports.tcl).  For timing and size only: that core cannot boot yet.
+# (ap080_reports.tcl).  Two pipes: PIPES in the wrapper.
 set ap080 [expr {[info exists ::env(AP080)] && $::env(AP080) eq "1"}]
 if {$ap080} {
     set faster 0
@@ -597,7 +597,7 @@ if {$ap080} {
     set pipe_gen " AP080=1 AP040_FASTER=0 AP040_FREE_CORE=1 AP040_HAS_MMU=0"
     # every message syn/check_log.sh of the core counts, not the first hundred
     foreach i {8-3331 8-7129 8-3332 8-3333 8-6014 8-223 8-7257 8-327} { set_msg_config -id "Synth $i" -limit 1000000 }
-    puts "build_ap040.tcl: AP68080 from $L ([llength $pf] files, CPU_CLK_DIVIDE $cpudiv), TIMING ONLY: cannot boot"
+    puts "build_ap040.tcl: AP68080 from $L ([llength $pf] files, CPU_CLK_DIVIDE $cpudiv)"
 } elseif {$faster} {
     # The faster core: its SystemVerilog sources in the order of its own
     # bench (tb/build_sim.sh: packages first), the bridge, and lib/AP68040's

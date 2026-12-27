@@ -72,7 +72,8 @@ always_ff @(posedge clk) ipl_r <= ipl_n;
 
 // The core keeps its border in the image, through placing and routing too: then its own circuit can be taken out of the final
 // checkpoint and compared with the RTL (tools/vivado/core_netlist.tcl, the core's syn/netlist_regress.sh NET=).
-(* dont_touch = "yes" *) ap68080 core (
+// PIPES: two instructions a clock; the core's own default is one.
+(* dont_touch = "yes" *) ap68080 #(.PIPES(2)) core (
 	.clk          (clk),
 	.rst_n        (nreset),
 	.rst_req      (rst_req),

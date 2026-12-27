@@ -13,7 +13,7 @@
 #   mut_ph   clkena_r decided on every clock instead of every other one,
 #            chip16:                                               MUST FAIL
 #   mut_line   the core's line reads not marked as such, ddr3:     MUST FAIL
-#   mut_req    the 16-bit adapter without x_req_q, mixed; mut_fresh:
+#   mut_req    the 16-bit adapter without x_req_q; mut_fresh:
 #            q_req without x_fresh, chip32: tg68k_rules.sv      MUST FAIL
 #   mut_addr   the check that TG68K.vhd's `addr` moves only after ena7WRreg
 #              (what cpu_r1.xdc rests on), given the wrong strobe:  MUST FAIL
@@ -76,7 +76,7 @@ if [ "${MUT:-1}" = 1 ]; then
 	synth build/TG68K_fresh.vhd build/tg68k_fresh.v
 	build req build/tg68k_req.v "$W"
 	build fresh build/tg68k_fresh.v "$W"
-	leg mut_req   req   FAIL +prog=build/t_port.hex +turbo=0 +aga=0 +timeout=3000000
+	leg mut_req   req   FAIL +prog=build/t_skel.hex +turbo=0 +aga=1 +timeout=3000000
 	leg mut_fresh fresh FAIL +prog=build/t_skel.hex +turbo=0 +aga=1 +timeout=3000000
 	build ph build/tg68k_ph.v "$W"
 	build line build/tg68k.v build/ap68080_minimig_line.sv
