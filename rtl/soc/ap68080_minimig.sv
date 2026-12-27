@@ -70,7 +70,9 @@ module ap68080_minimig (
 logic [2:0] ipl_r;
 always_ff @(posedge clk) ipl_r <= ipl_n;
 
-ap68080 core (
+// The core keeps its border in the image, through placing and routing too: then its own circuit can be taken out of the final
+// checkpoint and compared with the RTL (tools/vivado/core_netlist.tcl, the core's syn/netlist_regress.sh NET=).
+(* dont_touch = "yes" *) ap68080 core (
 	.clk          (clk),
 	.rst_n        (nreset),
 	.rst_req      (rst_req),

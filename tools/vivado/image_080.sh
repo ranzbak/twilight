@@ -35,6 +35,10 @@ R=$T/project_1/project_1.runs
 for r in synth_1 impl_1; do [ -f "$R/$r/runme.log" ] && cp "$R/$r/runme.log" "$O/$r.log"; done
 D=$(ls -t "$R"/impl_1/*_postroute_physopt.dcp "$R"/impl_1/*_routed.dcp 2>/dev/null | head -1) || true
 [ -n "$D" ] && cp "$D" "$O/final.dcp"
+# the core of this image as a netlist, for the comparison with the RTL before the board (AP68080 syn/netlist_regress.sh NET=)
+[ -n "$D" ] && { LD_LIBRARY_PATH=/root/lib/tinfo5 LC_ALL=C "${VIVADO:-/opt/Xilinx/Vivado/2023.2/bin/vivado}" -mode batch -nojournal -log "$O/core_netlist.log" \
+	-source "$T/tools/vivado/core_netlist.tcl" -tclargs "$O/final.dcp" "$O/core_net.v" > /dev/null 2>&1 || true
+	grep -q "^CORE NETLIST DONE" "$O/core_netlist.log" || { echo "image_080.sh: no netlist of the core (core_netlist.log)"; rc=1; }; }
 [ "${KEEP_BIT:-0}" = 1 ] || rm -f "$O"/*.bit "$O"/*.ltx "$R"/impl_1/*.bit
 grep -q "^=== ALL DONE ===" "$O/build.log" || { rc=1; grep -E "^ERROR|^error|build_ap040.tcl:.*(left undriven|WARNING)" "$O/build.log" "$O"/synth_1.log | head -20 || true; }
 n=$(grep -cE "g_units.units/[a-z]+ .*AREA_OPTIMIZED" "$O/synth_1.log" || true)   # the CPU units of area_blocks.xdc
