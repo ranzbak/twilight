@@ -686,8 +686,8 @@ int main(int argc, char **argv)
 	NEW_BEGIN(KEY_F5); go("CPU"); NEWK(R2, KEY_MENU); NEW_END();
 	CASE("CPU 68020 -> 68000 -> 68010");
 
-	NEW_BEGIN(KEY_F5); go("Turbo"); NEWK(KEY_RIGHT, KEY_RIGHT, KEY_RIGHT, KEY_RIGHT, KEY_ENTER, KEY_MENU); NEW_END();
-	CASE("Turbo -> BOTH");
+	NEW_BEGIN(KEY_F5); go("Turbo"); NEWK(R1, KEY_MENU); NEW_END();
+	CASE("Turbo -> KICK");       /* its record edited by hand: the classic menu went through CHIPRAM */
 
 	NEW_BEGIN(KEY_F5); go("Chip slots"); NEWK(R1, KEY_MENU); NEW_END();
 	CASE("Chip slots Fast");

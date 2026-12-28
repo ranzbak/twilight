@@ -44,8 +44,7 @@ write-back). In this build:
   68040\. Cache hits are answered without going to memory (separate instruction
   and data read paths). Stores to cacheable memory are posted. Writes by the
   chipset's DMA are snooped, so the data cache sees them.
-- **Cacheable memory:** the fast RAM boards, and chip RAM when Turbo chip RAM
-  is on.
+- **Cacheable memory:** the fast RAM boards; of chip RAM only instructions.
 
 The OSD's Chipset page shows `CPU : 68040/FPU/MMU`. That line is read from
 the bitstream (`CORE_CAPS` in `minimig_virtual_top.v`), not set: `/FPU` and
@@ -54,12 +53,12 @@ both). It can't be switched to another CPU.
 
 **Turbo** (Chipset page):
 
-- **CHIPRAM:** the CPU reads and writes chip RAM directly in the SDRAM
-  instead of over the 7 MHz chipset bus. Only with the AGA chipset and 2 MB
-  of chip RAM.
 - **KICK:** Kickstart is read from its SDRAM copy at full speed. Only with the
   AGA chipset.
-- **BOTH:** the two together.
+
+The older settings CHIPRAM and BOTH are gone: the CPU's writes went round the
+chipset bus, so the chipset could read chip RAM before they had landed. **Chip
+slots = Fast** gives chip RAM the speed of an A1200, 7 MB/s.
 
 ## Memory map
 

@@ -27,7 +27,8 @@ Kickstart ROM (Amiga Forever has both). For this board:
 The image used for the board tests is built this way.
 
 Set the OSD as in [getting-started.md](getting-started.md#settings-for-workbench)
-(AGA, 2 MB chip RAM, FAST = Maximum, Turbo = BOTH) and save the configuration.
+(AGA, 2 MB chip RAM, FAST = Maximum, Turbo = KICK, Chip slots = Fast) and save the
+configuration.
 
 ## 2. The 68040, its FPU and MMU: MMULib
 

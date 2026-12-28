@@ -585,9 +585,9 @@ assign pwr_led = (_led & !hblank_out) ? 1'b0 : 1'b1; // led dim at off-state and
 
 //assign memcfg = memory_config[5:0];
 
-// turbo chipram only when in AGA mode, no overlay is active, cpu_config[2] (fast chip) is enabled and Agnus allows CPU on the bus and chipRAM=2MB
-assign turbochipram = chipset_config[4] && !ovl && cpu_config[2] && (&memory_config[1:0]);
-//assign turbochipram = chipset_config[4] && !ovl && (cpu_config[2] || cpu_custom) && (&memory_config[1:0]); // TODO fix turbochipram
+// Turbo chip RAM is gone (cpu_config[2] does nothing): the CPU's writes went round the chip bus, so the chipset could read
+// chip RAM before they landed (sim/sdram_coherency, P2C).  Chip slots on Fast gives the A1200's speed, 7 MB/s.
+assign turbochipram = 1'b0;
 
 // code from chip RAM may enter a CPU's instruction cache (the AP68040 faster
 // core's, TG68K.vhd ap040_fast_ichip): chip RAM is 2 MB, so $000000-$1FFFFF

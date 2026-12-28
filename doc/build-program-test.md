@@ -221,13 +221,13 @@ In the Vivado 2023.2 GUI:
 
 1. Load the build (section 3) and boot to Workbench.
 2. **Workbench icons:** no missing runs of 8 pixels.
-3. In the OSD, set **Turbo for Chip RAM and Kickstart** on. Run **Way Too Rude**
+3. In the OSD, set **Turbo** to KICK and **Chip slots** to Fast. Run **Way Too Rude**
    (Revision 2020 demo) to the end: no graphics or sound corruption.
 4. **SysInfo** speed: at least **0.28×** an A4000/040-25 for the D3 core.
    Without turbo it's slower.
-5. **Boot once with Turbo off** (Chip RAM and Kickstart). Chip RAM then goes
-   over the 7 MHz chipset bus, a path the Turbo tests never use, so it must be
-   seen working on the board before an image is flashed. (The
+5. **Boot once with Turbo off and Chip slots on Standard.** Both are paths the
+   other settings don't use, so they must be seen working on the board before
+   an image is flashed. (The
    `--ap040 --chipbus` simulation hang of 2026-09-15 turned out to be a
    test-bench bug, fixed in 8167cde; the leg passes.)
 
