@@ -404,12 +404,8 @@ module cpu_cache_new #(
           // waiting for CPU access
           if (cpu_req) begin
             if (cpu_we) begin
-              if (!cpu_cacheline_match) cpu_cacheline_dirty <= #1 1'b1; //invalidate
-              // the unit's bytes, into the line buffer: word A then word A+2
-              if (cpu_bs[3]) cpu_cacheline_hi[cpu_blk_a] <= #1 cpu_wdat[31:24];
-              if (cpu_bs[2]) cpu_cacheline_lo[cpu_blk_a] <= #1 cpu_wdat[23:16];
-              if (cpu_bs[1]) cpu_cacheline_hi[cpu_blk_b] <= #1 cpu_wdat[15: 8];
-              if (cpu_bs[0]) cpu_cacheline_lo[cpu_blk_b] <= #1 cpu_wdat[ 7: 0];
+              // a write into the buffered line drops it, any other leaves it (updating it in place cost 257 LUTs)
+              if (cpu_cacheline_match) cpu_cacheline_dirty <= #1 1'b1;
 
               if (cpu_wc ? wc_ok : write_ena) begin
                 // ONE write-buffer request for the whole unit.  sdram_ctrl
@@ -662,7 +658,7 @@ module cpu_cache_new #(
       // with chipset DMA by snoop_act -- the sdram-side machine below updates
       // the matching way -- but this buffer was NOT, and nothing else clears
       // it: cpu_cacheline_dirty is set only by reset, cacheline_clr, a CPU
-      // write that misses it, and a refill.
+      // write into it, and a refill.
       //
       // With Turbo chip RAM that is a straight coherency hole, and the only
       // window it can appear in: chip RAM is the one region the chipset
@@ -686,7 +682,7 @@ module cpu_cache_new #(
   //
   // One 16-byte line of CPU writes to SDRAM banks 1-3 (bank 0 -- chip, slow
   // RAM, Kickstart -- never: chipset DMA reads it on its own schedule).  The
-  // state machine above still updates the line buffer and the ways and
+  // state machine above still drops the line buffer, updates the ways and
   // acknowledges as before; only the SDRAM side is deferred.  The line is
   // CLOSED (wc_req) when full, when a combinable write wants another line,
   // when a read to SDRAM wants this line (it waits in CPU_SM_SDWAI until the
