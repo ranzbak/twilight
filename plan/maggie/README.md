@@ -23,7 +23,7 @@ progress and result into the file. Only the main session moves files.
 
 One clock (`clk_114`, 8.815 ns), Verilog-2001 with inferred multipliers and RAM (no vendor cell), files in `rtl/maggie/`.
 
-    maggie_regs -> maggie_span -> maggie_tex -> maggie_pix -> maggie_mem -> the rtg port of ddr3_top (shared with rtg_blit2)
+    maggie_regs -> maggie_span -> maggie_draw (maggie_tex, maggie_pix) -> maggie_mem -> the rtg port of ddr3_top (shared with rtg_blit2)
 
 **Memory.** `maggie_mem` has three clients: `t` texture (reads), `z` depth (reads and writes), `d` target (writes; reads for blending).
 Each has the signals of `rtg_blit2`'s port, prefixed `t_`, `z_`, `d_`:
@@ -40,6 +40,24 @@ Each has the signals of `rtg_blit2`'s port, prefixed `t_`, `z_`, `d_`:
 
 A read sees every earlier accepted write of the **same** client. There is no order between clients. An address outside DDR3 is not
 written and reads as zero; `maggie_mem` then sets `bad_addr` until `bad_clr`.
+
+Two responses of the same client are never in two clocks in a row (a line takes the DDR3 four).
+
+**Pixels.** `maggie_draw` (M02) holds `maggie_tex` and `maggie_pix`; `maggie_span` gives it a pixel a clock, already stepped:
+
+| Signal | To `maggie_draw` | Meaning |
+|---|---|---|
+| `px_valid`, `px_ready` | in, out | the pixel is taken in the clock where both are high; `px_ready` does not depend on `px_valid` |
+| `px_first` | in | first pixel of a job whose length had bit 15 = 0 |
+| `px_u[31:0]`, `px_v[31:0]` | in | 8.24; wrap and clamp are done in `maggie_tex` |
+| `px_size[3:0]` | in | log2 of the size of the mip level (`maggie_lod`, M02: from dU, dV and TEXMIP in 2 clocks; kept in a continued job) |
+| `px_light[7:0]`, `px_z[15:0]` | in | the integer parts |
+| `px_daddr[31:0]`, `px_zaddr[31:0]` | in | Amiga addresses of the target pixel and the depth value |
+| `b_tex[31:0]`, `b_top[3:0]`, `b_mode[8:0]`, `b_col[23:0]` | in | TEXTPT, TEXMIP bits 3-0, TEXMODE, TEXLightcolor of the running job. They change **only while `idle` is high** |
+| `b_new` | in | one clock, with or after such a change: the texture cache is emptied. Give it whenever one of these four registers has been **written** since the last job, also with the same value: the texture's contents may be new |
+| `idle` | out | no pixel in the pipeline, every write accepted, texture cache ready |
+
+`maggie_draw` keeps the last line of target and depth for 16 clocks after the last pixel, in case the span goes on, then writes them.
 
 **A job** is the whole register set, latched when the length (`$DFF25E`) is written. One waits while one runs; `maggie_regs` holds the
 CPU's next write to the unit (`reg_busy`) while one waits. The unit's `busy` is high until its last write has been accepted.
