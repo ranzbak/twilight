@@ -45,3 +45,16 @@ Branch `maggie-mem`. One module, `rtl/maggie/maggie_mem.v`, between `rtg_blit2` 
   34 -> 36 M pixels a second. In the bench: two mutants went unseen at first (the blitter's early acknowledge, the reset that does not wait), so it got
   many short checked copies and a texture client that goes on right after the reset; `xargs` had joined six legs into one.
 - Tried and dropped: holding reads back until the controller's write queue is empty (4 % without a display, nothing with one).
+
+## Result (2026-12-29)
+- `full`: 1,005,361 random requests in 8 legs (board addresses in three arrangements, one with a board switched off; two legs with resets): no
+  wrong byte, no underrun, all 9 planted errors found. The blitter's own legs (`sim/rtg_ddr3`: 720p32, wide, line, hooks, boards) pass, and
+  through the idle module the blitter keeps its speed: fill 174.1 MB/s (174.2 without), copy 92.7 (92.7).
+- Two answers to one client never come in two clocks in a row, zero answers included (checked in every leg).
+- Speed: `doc/maggie-memory.md`. 35.8 M pixels a second, textured and depth tested, 16 bit, with 640x360x16 on; 28.0 with 1280x720x16; 18.8 with
+  1280x720x32.
+- Size, yosys only: about 440 LUTs (120 of them RAM), 533 flip-flops, no block RAM, no DSP; at most 6 LUT levels inside.
+  Vivado: `tools/vivado/ooc_maggie/mem.tcl`, not run.
+- For M02: reads 32 pixels ahead, see the document. For M07: `ddr3_top`'s new output `rtg_resp_rd` has to be brought to `maggie_mem`; the
+  board bases and enables are the ones `TG68K.vhd` gives `z3_ddr3_decode`, and `rtg_ena` is its `z3ram_ena`.
+- Not checked: Vivado, the Micron model (xsim), the board; the board decode is compared with the bench's own arithmetic, not with the VHDL.
