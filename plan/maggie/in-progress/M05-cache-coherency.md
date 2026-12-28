@@ -14,3 +14,7 @@ read during a job. Mutants: no fence, no drop, dirty lines left behind.
 
 ## Acceptance
 No lost pixel; the CPU's speed without the unit in use is unchanged (Dhrystone and memory loops, clock for clock); LUTs and timing out of context.
+
+## Notes
+- 2026-12-29: the core's half is T083 in the repository AP68080 (branch t083); it does not wait for T082. The images are built with `DDR3_L2=0`, so `ddr3_fastram` holds no
+  data; what it does hold (a read buffer, writes under way) counts. This file's superproject half (fence, wiring) follows with M07.
