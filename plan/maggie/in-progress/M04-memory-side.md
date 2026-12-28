@@ -17,3 +17,23 @@ client; a read that passes a write of the same client; `hold` ignored; the trans
 ## Acceptance
 No wrong byte in 1,000,000 requests, the display FIFO never dry, the blitter's own tests unchanged. Measured lines a second for: texture misses
 alone; depth and target of a long span; all three. A table of it in `doc/maggie.md`. Out-of-context script beside M02's.
+
+## Plan (2026-12-29)
+Branch `maggie-mem`. One module, `rtl/maggie/maggie_mem.v`, between `rtg_blit2` and the island's `rtg_*` port; the blitter is its fourth client.
+
+- **Input.** One request of `t`, `z`, `d` is taken every second clock into one register (stays with a client for up to 8 requests, then goes
+  round), and is translated there. The bus moves a line in 4 clocks, so 2 clocks a request are enough, and no path runs from the controller's
+  accept back to the clients.
+- **Writes** go to a queue in distributed RAM, 16 lines for `z` and 16 for `d` (one 32-deep RAM). They are sent as a batch, first all of `z`,
+  then all of `d`: one turn of the bus and one change of row a batch, also when both buffers lie in the same bank. A batch starts when a
+  queue is full, when a read needs a queued line, or when nothing else has happened for a few clocks; it always empties both queues, and the
+  input waits meanwhile.
+- **A read of a queued line** is found through a small table (hash of the line, number of the batch): a false hit costs a batch, never a byte.
+- **Reads** go straight to the controller; a FIFO of client numbers sends the answers back. Outside DDR3: the read is made and its data set to
+  zero, the write is dropped.
+- **The blitter** shares the output register, request by request, with its own answers. Both can run at once, so nothing can hang.
+- **`hold`**: no request enters the output register.
+- `ddr3_sched` / `ddr3_top` get one more output, `rtg_resp_rd`: today a read's data and a posted write's acknowledge look the same on this
+  port, which is why the blitter never has both under way. No logic.
+- **Bench**: `sim/rtg_ddr3/rtg_ddr3_tb.v` with `-DMAGGIE` (the display, the CPU, the blitter's tests and the memory model are there already);
+  the three clients, their check and the speed legs in `sim/maggie/mem/`.
