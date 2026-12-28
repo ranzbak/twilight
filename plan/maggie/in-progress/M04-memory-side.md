@@ -58,3 +58,4 @@ Branch `maggie-mem`. One module, `rtl/maggie/maggie_mem.v`, between `rtg_blit2` 
 - For M02: reads 32 pixels ahead, see the document. For M07: `ddr3_top`'s new output `rtg_resp_rd` has to be brought to `maggie_mem`; the
   board bases and enables are the ones `TG68K.vhd` gives `z3_ddr3_decode`, and `rtg_ena` is its `z3ram_ena`.
 - Not checked: Vivado, the Micron model (xsim), the board; the board decode is compared with the bench's own arithmetic, not with the VHDL.
+- 2026-12-29, Vivado 2023.2, out of context, 8.73 ns (`tools/vivado/ooc_maggie/mem.tcl`): 459 LUTs (120 RAM), 533 FF, +1.36 ns. Accepted.
