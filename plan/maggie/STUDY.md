@@ -8,6 +8,10 @@ Scope as the owner fixed it: the Maggie unit itself, register compatible with Ap
 memory on the DDR3 (the RTG card's memory and the DDR3 fast RAM), shown by our existing RTG scan-out.
 The SAGA screen registers are a later, separate step.
 
+**Corrected 2026-12-29:** "no anti-aliased edges and no alpha" (Verdict 5, section 5) is wrong for shapes drawn as textures. Two jobs do it: multiply by the
+inverse of a mask, then add the mask times the light colour; added shapes take one. Masagin's session counted what that gives per scene (its `plan/waiting/M28`,
+estimates): 19.0 to 21.5 pictures a second in the mean, evolution 13.3 to 20.4, alienvisit 19.8 to 26.2, turbulences nothing (inverted shapes).
+
 ## Verdict
 
 **The unit fits. Expected 3,800 LUTs for all of it, 2,800 for a first version; with the FPU work the
