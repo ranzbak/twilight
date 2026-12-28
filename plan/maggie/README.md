@@ -55,12 +55,24 @@ Two responses of the same client are never in two clocks in a row (a line takes 
 | `px_daddr[31:0]`, `px_zaddr[31:0]` | in | Amiga addresses of the target pixel and the depth value |
 | `b_tex[31:0]`, `b_top[3:0]`, `b_mode[8:0]`, `b_col[23:0]` | in | TEXTPT, TEXMIP bits 3-0, TEXMODE, TEXLightcolor of the running job. They change **only while `idle` is high** |
 | `b_new` | in | one clock, with or after such a change: the texture cache is emptied. Give it whenever one of these four registers has been **written** since the last job, also with the same value: the texture's contents may be new |
-| `idle` | out | no pixel in the pipeline, every write accepted, texture cache ready |
+| `idle` | out | no pixel in the pipeline, every write accepted, texture cache ready. Low from the clock after a pixel was taken, and from the clock after `b_new` |
 
 `maggie_draw` keeps the last line of target and depth for 16 clocks after the last pixel, in case the span goes on, then writes them.
 
-**A job** is the whole register set, latched when the length (`$DFF25E`) is written. One waits while one runs; `maggie_regs` holds the
-CPU's next write to the unit (`reg_busy`) while one waits. The unit's `busy` is high until its last write has been accepted.
+**A job** is the whole register set as it is when the length (`$DFF25E`) is written. One waits while one runs; `maggie_regs` holds the
+CPU's next write to the unit (`reg_busy`) while one waits, so the registers are the waiting job. The unit's `busy` is high until its last write
+has been accepted.
+
+**Registers.** The wrapper (M07) gives `maggie_regs`:
+
+| Signal | To `maggie_regs` | Meaning |
+|---|---|---|
+| `reg_we` | in | one clock a write to `$DFF250`-`$DFF28F`. Allowed if `reg_busy` is low in this clock, or was low in the one before (a wrapper that registers its strobe) |
+| `reg_long`, `reg_a[5:1]`, `reg_d[31:0]` | in | 1 = a long at an address with bit 1 = 0; 0 = a word, in `reg_d[15:0]`. **Bytes, and longs with address bit 1 = 1, must not come here**: the wrapper makes two words of such a long |
+| `reg_busy` | out | hold the next write. High for one clock after every write, and while a job waits or is loaded. Reads need not wait |
+| `reg_q[15:0]` | out | the word at `reg_a` for reads of `$DFF264`, `$DFF3EA`, `$DFF3FC`, in the same clock; the wrapper decodes the page |
+| `busy` | out | bit 0 of the status |
+| `bad_addr`, `bad_clr` | in, out | `maggie_mem`'s; `bad_clr` is one clock |
 
 An interface may change: the agent who needs it changes this section, commits it alone and tells the main session.
 
