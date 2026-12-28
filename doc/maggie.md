@@ -14,6 +14,15 @@ Where a rule comes from:
 
 Big endian, writable as words or longs. A register keeps its value until it is written again. Writing the word `$DFF25E` starts a job with all
 registers as they are then; a long write to `$DFF25C` does the same.
+They are 0 after power up; a reset leaves them alone (guess), stops the job and forgets the waiting one.
+
+Reading: only these three. The others are write-only, as on a V4.
+
+| Address | Value | From |
+|---|---|---|
+| `$DFF264` W | **ours**, not Apollo's: bit 0 a job runs or waits, or its pixels are not yet in memory; bit 1 a job used an address outside DDR3. Writing the word (any value) clears bit 1; a long write there only sets `dstep` | a hole in Apollo's window (`unused1` in the library, not in the sagadoc). A later Apollo core may use it |
+| `$DFF3EA` W | 12847 (`$322F`): core number, decimal; below 12857, so that the library uses neither a divide core nor the new FPU encoding | library |
+| `$DFF3FC` W | `$0510`: high byte board 5 = V4 Standalone, low byte 16 = CPU clock / 7.09 MHz | the coding: sagadoc and knowledge base; that we say 5 and not 3, 4, 7 or 8 (the other V4 boards): guess. The library only looks whether it is 1, 2 or 6 (V2) |
 
 | Address | Field of the model | Meaning | From |
 |---|---|---|---|
