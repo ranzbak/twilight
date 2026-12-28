@@ -3,7 +3,7 @@
 // mg_span: the speed of spans), and their legs.
 reg  [31:0]  mg_base = {8'h56, 8'h54, 8'h50, 8'h48};   // as the OS packs the boards from $48000000
 reg  [3:0]   mg_ena = 4'b1111;
-reg          mg_run = 1'b0, sp_run = 1'b0, bad_clr = 1'b0;
+reg          mg_run = 1'b0, sp_run = 1'b0, bad_clr = 1'b0, wr_stop = 1'b0;
 wire         bad_addr;
 wire [2:0]   mv, mv_r, mv_s, ma, mr, mi;       // {d, z, t}
 wire [15:0]  mw [0:2], mw_r [0:2], mw_s [0:2];
@@ -11,7 +11,7 @@ wire [31:0]  mad [0:2], mad_r [0:2], mad_s [0:2];
 wire [127:0] mwd [0:2], mwd_r [0:2], mrdat [0:2];
 genvar mg;
 generate for (mg = 0; mg < 3; mg = mg + 1) begin : c
-  mg_client #(.ID(mg)) m (.clk(clk), .rst_n(mm_rst_n && !sp_run), .run(mg_run), .base(mg_base), .ena(mg_ena), .rtg(1'b1),
+  mg_client #(.ID(mg)) m (.clk(clk), .rst_n(mm_rst_n && !sp_run && (mg == 0 || !wr_stop)), .run(mg_run), .base(mg_base), .ena(mg_ena), .rtg(1'b1),
     .req_valid(mv_r[mg]), .req_wr(mw_r[mg]), .req_addr(mad_r[mg]), .req_wdata(mwd_r[mg]),
     .req_accept(ma[mg]), .resp_valid(mr[mg]), .resp_rdata(mrdat[mg]), .idle(mi[mg]));
   assign mv[mg] = sp_run ? mv_s[mg] : mv_r[mg], mw[mg] = sp_run ? mw_s[mg] : mw_r[mg];
@@ -38,11 +38,20 @@ integer mg_err = 0, n_mg_wr = 0, n_batch = 0, mg_i, mg_n;
 reg     sp_bad = 1'b0, bad_seen = 1'b0;
 reg [1:0] mm_st = 2'd0;
 reg [2:0] mr_d = 3'd0;
+reg       hold_d = 1'b0, o_v_d = 1'b0;
+integer   n_hold = 0;
 always @(posedge clk) begin
   // the interface: never two answers to one client in two clocks in a row (M02 relies on it)
   mr_d <= mr;
   if ((mr & mr_d) != 3'd0) begin mg_err = mg_err + 1; if (mg_err <= 10) $display("FAIL two answers in a row, clients %b, at %0t", mr & mr_d, $time); end
   if (p2_valid && p2_accept && p2_wr != 0 && mm.o_id != 2'd3) n_mg_wr = n_mg_wr + 1;
+  // hold: at most the request that was on its way
+  hold_d <= vid_low;
+  if (vid_low) n_hold = n_hold + 1;
+  if (hold_d && vid_low && mm.o_v && !o_v_d && mm.o_id != 2'd3) begin
+    mg_err = mg_err + 1; if (mg_err <= 10) $display("FAIL a client's request under hold at %0t", $time);
+  end
+  o_v_d <= mm.o_v;
   mm_st <= mm.st;
   if (mm_st == 2'd2 && mm.st == 2'd0) n_batch = n_batch + 1;
   if (mm.ids_w - mm.ids_r == 4'd15) begin mg_err = mg_err + 1; $display("FAIL 15 reads under way"); end
@@ -86,13 +95,11 @@ task mg_reset;
   integer k, n, u;
   reg [23:0] l;
   begin
-    @(posedge clk); mm_rst_n <= 1'b0;
+    @(posedge clk); mm_rst_n <= 1'b0; wr_stop <= 1'b1;
     repeat (1 + ({$random} % 3)) @(posedge clk);
-    if ($random & 1) begin   // new requests at once, or a pause first
-      while (mm.o_v || !mm.none) @(posedge clk);
-    end
-    // the copies: the memory as the controller has it, read after its queue is out
-    n = 0; while ((mm.o_v || !mm.none) && n < 5000) begin @(posedge clk); n = n + 1; end
+    mm_rst_n <= 1'b1;        // the texture client goes on at once, old answers still to come
+    // the writers' copies: the memory as it is when their last writes are in it
+    @(posedge clk); while (mm.o_v && !mm.o_rd) @(posedge clk);
     drain;
     for (u = 1; u < 3; u = u + 1) begin
       n = u == 1 ? c[1].m.nlog : c[2].m.nlog;
@@ -103,7 +110,7 @@ task mg_reset;
         end else mg_cmp(u, u == 1 ? c[1].m.ix(l) : c[2].m.ix(l));
       end
     end
-    @(posedge clk); mm_rst_n <= 1'b1;
+    @(posedge clk); wr_stop <= 1'b0;
   end
 endtask
 
@@ -119,7 +126,7 @@ task mg_sum;
 endtask
 task mg_start;
   begin
-    c[0].m.seed = mg_seed * 3 + 1; c[1].m.seed = mg_seed * 3 + 2; c[2].m.seed = mg_seed * 3 + 3;
+    c[0].m.sd = 32'h9E3779B9 * (mg_seed * 3 + 1); c[1].m.sd = 32'h9E3779B9 * (mg_seed * 3 + 2); c[2].m.sd = 32'h9E3779B9 * (mg_seed * 3 + 3);
     c[0].m.dens = mg_seed; c[1].m.dens = mg_seed; c[2].m.dens = mg_seed;
     mg_run = 1'b1;
   end
@@ -127,7 +134,7 @@ endtask
 task mg_end_run;   // the run ends here
   begin
     $display("RTG_DDR3 scan-out: %0d words, %0d underruns, FIFO lowest %0d, %0d wrong words", n_words, n_under, minlvl, n_bad);
-    if (mg_err == 0 && n_under == 0 && n_bad == 0) $display("RTG_DDR3 TB: PASS"); else $display("RTG_DDR3 TB: FAIL");
+    if (mg_err == 0 && n_fold == 0 && n_under == 0 && n_bad == 0) $display("RTG_DDR3 TB: PASS"); else $display("RTG_DDR3 TB: FAIL");
     $finish;
   end
 endtask
@@ -157,24 +164,35 @@ task mg_legs;
       repeat (3000) @(posedge clk);
       sp_g0 = sp.done; sp_l0 = sp.lines; n_batch = 0;
       st_clk = 0; st_rd0 = 0; st_rd1 = 0; st_rd2 = 0; st_wr = 0; st_w2r = 0; st_low = 0; st_lvl = 2047; st_on = 1'b1;
-      repeat (sp_clk) @(posedge clk);
+      if ($test$plusargs("cpu"))     // the CPU writes and reads all the time
+        fork
+          for (i = 0; st_clk < sp_clk; i = i + 4) begin cpu_wr(24'hB80000 + i % 65536, i); cpu_rd(24'h840000 + i % 65536, v); end
+          repeat (sp_clk) @(posedge clk);
+        join
+      else repeat (sp_clk) @(posedge clk);
       st_on = 1'b0;
       sp_l = sp.lines - sp_l0;
       $display("MAGGIE span: %0.1f M lines/s, %0.1f MB/s, %0.1f M pixels/s | display %0.1f MB/s, bus %0.1f %%, %0d turns, %0d batches, low %0.1f %%",
-               sp_l * 113.4375 / sp_clk, sp_l * 16 * 113.4375 / sp_clk, (sp.done - sp_g0) * 8 * 113.4375 / sp_clk,
-               st_rd1 * 16 * 113.4375 / sp_clk, 400.0 * (st_rd0 + st_rd1 + st_rd2 + st_wr) / st_clk, st_w2r, n_batch, 100.0 * st_low / st_clk);
+               sp_l * 113.4375 / st_clk, sp_l * 16 * 113.4375 / st_clk, (sp.done - sp_g0) * 8 * 113.4375 / st_clk,
+               st_rd1 * 16 * 113.4375 / st_clk, 400.0 * (st_rd0 + st_rd1 + st_rd2 + st_wr) / st_clk, st_w2r, n_batch, 100.0 * st_low / st_clk);
       mg_end_run;
     end else begin
+      keep = $test$plusargs("mgonly");   // the display goes on for the whole run
       mm_rst_n = 1'b1;
       mg_start;
       if ($test$plusargs("mgonly")) begin
         rs = 0;
         while (c[0].m.n_acc + c[1].m.n_acc + c[2].m.n_acc < mg_req && mg_err + c[0].m.n_err + c[1].m.n_err + c[2].m.n_err < 20) begin
-          // the blitter beside it: copies and fills of rows, not looked at
-          if (!bl_busy) begin
-            bl_reg(4'h0, 16'h0098); bl_reg(4'h1, 16'h0000); bl_reg(4'h2, 16'h0084); bl_reg(4'h3, 16'h0006);
-            bl_reg(4'h4, 2560); bl_reg(4'h5, 2560); bl_reg(4'h6, 1000); bl_reg(4'h7, 4); bl_reg(4'hA, {$random} % 2);
-          end
+          // the blitter beside it: many short rows (its turns from writing to reading), now and then
+          // long ones; with resets it is cut off, so nobody looks at the result
+          if ($test$plusargs("mgreset")) begin
+            if (!bl_busy) begin
+              bl_reg(4'h0, 16'h0098); bl_reg(4'h1, 16'h0000); bl_reg(4'h2, 16'h0084); bl_reg(4'h3, 16'h0006);
+              bl_reg(4'h4, 2560); bl_reg(4'h5, 2560); bl_reg(4'h6, 1000); bl_reg(4'h7, 4); bl_reg(4'hA, {$random} % 2);
+            end
+          end else if ($random & 3)
+            blit(1, 24'h980000 + ({$random} % 64), 24'h840000 + ({$random} % 64), 1 + ({$random} % 50), 60, 2560, 2560, 0, mbs);
+          else blit({$random} % 2, 24'h980000, 24'h840003, 2560, 4, 2560, 2560, 32'h01020304, mbs);
           repeat (200 + ({$random} % 2000)) @(posedge clk);
           if ($test$plusargs("mgreset")) begin mg_reset; rs = rs + 1; bad_seen = 1'b1; end
         end
@@ -188,7 +206,7 @@ task mg_legs;
         blit(1, 24'h980000, 24'h840003, 2560, 4, 2560, 2560, 0, mbs);   // the blitter still works
         mg_err = mg_err + n_blit_err;
         mg_sum;
-        $display("MAGGIE resets: %0d", rs);
+        $display("MAGGIE resets: %0d, %0d clocks of hold", rs, n_hold);
         mg_end_run;
       end
     end

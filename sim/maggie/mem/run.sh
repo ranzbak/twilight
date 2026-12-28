@@ -9,11 +9,11 @@
 #   MUT=<name> ./run.sh <leg>   a planted error, MUST FAIL:
 #     swap    rand1    t gets z's answers and z gets t's
 #     pass    rand1    a read does not look for a queued write of its line
-#     nohold  show     hold ignored
+#     nohold  rand1    hold ignored (it is on at the start of every picture)
 #     board   rand1    the third board's place off by one block
 #     drop    rand1    a write outside the DDR3 goes out
 #     zero    rand1    a read outside the DDR3 gives what was read
-#     back    blit     the blitter gets every write's acknowledge at once
+#     back    rand1    the blitter gets every write's acknowledge at once
 #     flush   reset1   after a reset nothing waits for the old answers
 #     row     rand1    t's answer comes twice, two clocks in a row
 #   ./run.sh mutants            all of these
@@ -52,18 +52,19 @@ build() {    # mutant or nothing
     iverilog -g2012 $def -o build/tb${1:+_$1} -s rtg_ddr3_tb $src
   else
     nice -n 19 verilator --binary --timing -j ${JOBS:-1} -Wno-fatal -Wno-lint -Wno-MULTIDRIVEN $def --top-module rtg_ddr3_tb \
-      --Mdir build/vl${1:+_$1} $src > build/verilator${1:+_$1}.log 2>&1 && cp build/vl${1:+_$1}/Vrtg_ddr3_tb build/tb${1:+_$1}
+      --Mdir build/vl${1:+_$1} $src > build/verilator${1:+_$1}.log 2>&1 && cp --remove-destination build/vl${1:+_$1}/Vrtg_ddr3_tb build/tb${1:+_$1}
   fi
 }
 D16="+vact=40 +vtot=44"                                    # 1280x720x16, the first lines (the blank comes round)
 D32="+bpp32 $D16"
 D360="+htot=6016 +act=5120 +cpw=8 +vact=40 +vtot=44"       # 640x360x16 shown at 1280x720
+WIDE="+htot=2200 +act=1920 +cpw=1 +vact=40 +vtot=44"       # sim/rtg_ddr3's: a word a clock, 13 % blank
 NO="+noscan $D16"
 declare -A L=(
   [rand1]="$D16 +mgonly +mgn=20000 +mgseed=1"
   [rand2]="$D32 +mgonly +mgn=20000 +mgseed=2 +mgcfg=1"
   [reset1]="$D16 +mgonly +mgn=20000 +mgseed=3 +mgreset"
-  [show]="$D32 +span +tl=2 +same"                          # everything at once against the widest display
+  [show]="$WIDE +span +tl=2 +same +cpu"                    # all of it and the CPU against the widest display
   [blit]="$NO +nostress +mgn=0"                            # the blitter's and the CPU's tests under random traffic
   [blitidle]="+bpp32 +nostress +mgidle"                    # the same with the clients idle, against sim/rtg_ddr3's own
 )
@@ -93,12 +94,12 @@ export -f one
 go() { xargs -P ${JOBS:-1} -L 1 bash -c 'one "$@"' _; }
 case "$1" in
   "")      set -- rand1 rand2 reset1 show ;;
-  full)    set -- m7 m8 m1 m2 m3 m4 m5 m6 blit show ;;
+  full)    set -- blitidle m7 m8 m1 m2 m3 m4 m5 m6 blit show ;;
   speed)   set -- $SPEED ;;
 esac
 rc=0
 if [ "$1" = mutants ]; then
-  P="swap:rand1 pass:rand1 nohold:show board:rand1 drop:rand1 zero:rand1 back:blit flush:reset1 row:rand1"
+  P="swap:rand1 pass:rand1 nohold:rand1 board:rand1 drop:rand1 zero:rand1 back:rand1 flush:reset1 row:rand1"
   for p in $P; do build ${p%:*} || exit 1; done
   for p in $P; do echo "${p#*:} ${p%:*} ${L[${p#*:}]}"; done | go | tee build/mutants.txt
   ! grep -q "^pass" build/mutants.txt || { echo "a planted error was not seen"; rc=1; }

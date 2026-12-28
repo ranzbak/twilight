@@ -22,7 +22,7 @@ module mg_client #(parameter ID = 0) (
   input      [127:0] resp_rdata,
   input              idle
 );
-integer seed = 1, dens = 1, n_acc = 0, n_good_wr = 0, n_rd = 0, n_bad = 0, n_err = 0, n_hit = 0;
+integer dens = 1, n_acc = 0, n_good_wr = 0, n_rd = 0, n_bad = 0, n_err = 0, n_hit = 0;
 integer wait_n = 0;
 
 function [15:0] pat(input [23:0] o);   // rtg_ddr3_tb.v's, for block F
@@ -67,9 +67,14 @@ function [31:0] amiga(input [27:0] d);  // the way back
   else                      amiga = 32'h40000000 + (d - 28'hF000000);
 endfunction
 
-integer q;
+// xorshift32: $random(seed)'s low bits are poor, and differ between the simulators
+reg [31:0] sd = 32'd1;
+integer    q;
+function [31:0] r32(input integer dummy);
+  begin sd = sd ^ (sd << 13); sd = sd ^ (sd >> 17); sd = sd ^ (sd << 5); r32 = sd; end
+endfunction
 function integer rnd(input integer n);
-  begin q = $random(seed); rnd = q[30:0] % n; end
+  begin q = r32(0) >> 1; rnd = q % n; end
 endfunction
 
 // ---- the next request
@@ -90,7 +95,7 @@ task pick;
       case (rnd(3))
         0: p_adr = {base[8 * rnd(4) +: 8], 24'd0} - 16 * (1 + rnd(4));
         1: p_adr = {base[31:24], 24'd0} + (32'h1000000 << rnd(4)) + 16 * rnd(4);
-        default: p_adr = {$random(seed)} & 32'hFFFFFFF0;
+        default: p_adr = r32(0) & 32'hFFFFFFF0;
       endcase
       wh = where(p_adr);
       if (wh[28]) p_adr = 32'h00200000;   // somebody's memory after all: chip RAM then
@@ -107,10 +112,10 @@ task pick;
     old[rnd(4)] = p_adr;
     p_wr = 16'd0;
     if (ID != 0 && rnd(2)) begin
-      p_wr = rnd(2) ? 16'hFFFF : $random(seed);
+      p_wr = rnd(2) ? 16'hFFFF : r32(0);
       if (p_wr == 16'd0) p_wr = 16'h0001;
     end
-    p_dat = {$random(seed), $random(seed), $random(seed), $random(seed)};
+    p_dat = {r32(0), r32(0), r32(0), r32(0)};
   end
 endtask
 
@@ -122,7 +127,7 @@ reg [127:0] m;
 reg [23:0]  log [0:4095];
 integer     nlog = 0;
 integer     gap = 0, burst = 0, pace = 0;
-initial begin req_valid = 1'b0; req_wr = 0; req_addr = 0; req_wdata = 0; for (b = 0; b < 4; b = b + 1) old[b] = 32'h40F80000; end
+initial begin req_valid = 1'b0; req_wr = 0; req_addr = 0; req_wdata = 0; for (b = 0; b < 4; b = b + 1) old[b] = 32'h00200000; end
 always @(posedge clk)
   if (!rst_n) begin
     req_valid <= 1'b0; ew = 0; er = 0; gap = 0; wait_n = 0;

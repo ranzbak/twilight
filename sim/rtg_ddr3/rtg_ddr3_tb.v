@@ -346,7 +346,7 @@ rtg_blit2 #(.BASE(4'hF)) blt (
 
 // ---------------------------------------------------------------- raster and scan-out check
 integer htot, act, cpw, vact, vtot, stride, words;
-reg     bpp32, measuring = 1'b0, done = 1'b0, active = 1'b0;
+reg     bpp32, measuring = 1'b0, keep = 1'b0, done = 1'b0, active = 1'b0;
 integer x = 0, y = 0, wc = 0, frame = 0;
 integer n_under = 0, n_bad = 0, minlvl = 1024, n_words = 0;
 always @(posedge clk) if (lg_rst_n && !done) begin
@@ -364,7 +364,7 @@ always @(posedge clk) if (lg_rst_n && !done) begin
       y <= 0;
       if (measuring) frame = frame + 1;
       measuring <= 1'b1;               // frame 0 warms up
-      if (measuring) done <= 1'b1;     // one measured frame
+      if (measuring && !keep) done <= 1'b1;     // one measured frame
     end else y <= y + 1;
   end else x <= x + 1;
   active <= y < vact;

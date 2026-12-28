@@ -11,7 +11,7 @@
 //           of z, then all of d: one turn of the bus and one change of row a
 //           batch even when both buffers lie in the same bank.  A batch starts
 //           when a queue is full, when a read may want a queued line, or when
-//           nothing has happened for 2^QUIET clocks.  The input waits until
+//           nothing has happened for 16 clocks.  The input waits until
 //           both queues are empty.
 //   reads   go straight out.  The answers come back in order; ids holds whose
 //           they are.
@@ -33,8 +33,7 @@
 // what it was asked is still answered, and nothing new is taken until then.
 module maggie_mem #(
     parameter SIZE_LOG2 = 27,       // z3ram3_size_log2: board 0
-    parameter EXTRA     = 3,        // ddr3_extra_boards
-    parameter QUIET     = 4
+    parameter EXTRA     = 3         // ddr3_extra_boards
 ) (
     input              clk,
     input              reset_n,
@@ -149,7 +148,7 @@ initial for (i = 0; i < 64; i = i + 1) tags[i] = 4'd0;
 
 wire         full  = a_id == Z ? zn[4] : dn[4];
 wire [5:0]   tag_a = {a_id == Z, a_adr[8:4]};
-wire         queued = tags[tag_a] == batch;
+wire         queued = a_id != T && tags[tag_a] == batch;
 wire         push  = a_v && a_wr && ok && !full && st == S_TAKE;
 wire         drop  = a_v && a_wr && !ok;
 wire [167:0] wq_q  = wq[{st == S_D, rp[3:0]}];
@@ -158,7 +157,7 @@ always @(posedge clk) if (push) begin
     tags[tag_a] <= batch;
 end
 
-reg  [QUIET:0] quiet = 0;
+reg  [4:0]   quiet = 5'd0;
 wire         full_w = a_v && a_wr && ok && full;
 wire         want_q = a_v && !a_wr && queued;
 
@@ -251,12 +250,12 @@ always @(posedge clk) begin
 
     if (push && a_id == Z) zn <= zn + 5'd1;
     if (push && a_id == D) dn <= dn + 5'd1;
-    if (a_v || o_v || !none || (zn == 5'd0 && dn == 5'd0)) quiet <= 0;
-    else quiet <= quiet + 1'b1;
+    if (a_v || o_v || !none || (zn == 5'd0 && dn == 5'd0)) quiet <= 5'd0;
+    else quiet <= quiet + 5'd1;
 
     if (m_go && st != S_TAKE) rp <= rp + 5'd1;
     case (st)
-        S_TAKE: if (full_w || want_q || quiet[QUIET]) st <= S_Z;
+        S_TAKE: if (full_w || want_q || quiet[4]) st <= S_Z;
         S_Z: if (q_end) begin
             st <= S_D;
             rp <= 5'd0;
@@ -282,7 +281,7 @@ always @(posedge clk) begin
         rp       <= 5'd0;
         zn       <= 5'd0;
         dn       <= 5'd0;
-        quiet    <= 0;
+        quiet    <= 5'd0;
         bad_addr <= 1'b0;
         tr       <= 4'd0;
         zr       <= 4'd0;

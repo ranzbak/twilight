@@ -16,7 +16,8 @@ module mg_span (
 );
 integer tl = 1, dl = 1, zl = 1, bl = 0, ahead = 8, pix = 8, done = 0, lines = 0;
 integer t_ask = 0, t_got = 0, z_ask = 0, z_got = 0, d_ask = 0, d_got = 0, zw = 0, dw = 0, pt = 0;
-reg [31:0] tb = 32'h48000000, zb = 32'h49001000, db = 32'h40602000;
+// depth and target in the card's memory between the display's picture and the blitter's tests
+reg [31:0] tb = 32'h48000000, zb = 32'h40401000, db = 32'h40602000;
 task setup;
   begin
     if (!$value$plusargs("tl=%d", tl)) tl = 1;
@@ -25,7 +26,7 @@ task setup;
     if (!$value$plusargs("ahead=%d", ahead)) ahead = 8;
     if (!$value$plusargs("pix=%d", pix)) pix = 8;    // clocks a group
     bl = $test$plusargs("blend") ? dl : 0;
-    if ($test$plusargs("same")) begin zb = 32'h49000000; db = 32'h40600000; end
+    if ($test$plusargs("same")) begin zb = 32'h40400000; db = 32'h40600000; end
   end
 endtask
 // the texture: 256 lines (a 64 x 128 DXT1 texture's rows) in an order that jumps
