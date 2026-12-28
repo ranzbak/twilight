@@ -49,3 +49,5 @@ Files: `rtl/maggie/maggie_{fifo,lod,tex,line,pix,draw}.v`, `sim/maggie/pix/`, `t
 - **Open: the gate.** Timing and the real size need Vivado: `vivado -mode batch -source tools/vivado/ooc_maggie/run.tcl -tclargs <outdir> [BILINEAR=0]`.
 - Not checked: a reset while pixels are under way; a blend with a target step other than 2 or 4 (one position twice in a row reads the old value); X
   propagation (Verilator has none; registers started at random values).
+- 2026-12-29, gate (Vivado 2023.2, out of context, 8.73 ns, `tools/vivado/ooc_maggie/run.sh`): complete 1,343 LUTs, 2,755 FF, 4 RAMB36 + 1 RAMB18, 28 DSP, +1.104 ns;
+  without `BILINEAR` 1,093 LUTs, 2,141 FF, 1 + 1, 13 DSP, +0.430 ns (the worst path ends at the output `px_ready`, inside it is 1.7 ns). **Passed** with the complete unit.
