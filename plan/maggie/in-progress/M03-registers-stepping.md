@@ -49,3 +49,5 @@ Registers survive a reset; board 5 (V4 Standalone); status at `$DFF264`; and tho
 ### For others
 - M07: bytes and longs at an address with bit 1 = 1 must not reach `maggie_regs`; the wrapper splits such a long. The library writes neither.
 - M05: a fence in front of a job (CPU's writes are in memory) belongs into the start condition in `maggie_span` (`job && !run && ...`), one more input.
+- 2026-12-29, Vivado 2023.2, out of context, 8.73 ns (`tools/vivado/ooc_maggie/run_span.tcl`): accumulators in DSP blocks 137 LUTs, 231 FF, 7 DSP; in LUTs 362 LUTs, 586 FF; both +3.0 ns.
+  Accepted as it is: the first write after a job start in an idle unit takes 15 clocks, not 10.
