@@ -79,6 +79,8 @@ architecture rtl of akiko is
     signal clut_high  : std_logic_vector(7 downto 0);
     type clutarray is array (0 to 255) of std_logic_vector(31 downto 0);
     signal clut       : clutarray;
+    attribute ram_style : string;
+    attribute ram_style of clut : signal is "block";     -- else 176 LUTs
     signal clut_rgb   : std_logic_vector(31 downto 0);
 
     signal ahi_sel      : std_logic;

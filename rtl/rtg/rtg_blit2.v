@@ -229,7 +229,7 @@ endfunction
 //             start at column (PXO - lead + line * (16 >> lb)) mod 16
 //   planes    32 pixels at a time, a long per plane (plane 0 first), from the
 //             row's first line boundary; byte = {plane 7 .. plane 0} bits
-reg  [31:0] tram [0:511];
+(* ram_style = "block" *) reg [31:0] tram [0:511];   // else 352 LUTs
 reg  [31:0] tq;
 reg  [8:0]  tptr;           // RAM long written next
 reg  [8:0]  trow;           // this row's first long
