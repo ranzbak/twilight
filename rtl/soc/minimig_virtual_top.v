@@ -85,6 +85,7 @@ module minimig_virtual_top #(
     parameter ap080 = 0,
     parameter DDR3_L2 = 1,    // second-level cache on the DDR3 (ddr3_fastram L2)
     parameter SDRAM_L2 = 1,   // the same on the SDRAM (cpu_cache_new WAYS); 0 keeps its line buffer and write combining
+    parameter SDRAM_WCOMB = 1, // write combining there (WCOMB below); 0 needs RTG_DDR3 for the RTG blitter
     parameter cpu_clk_divide = 30,
     parameter integer sdram_clk_lead_x10 = 1215, // amiga_clk_xilinx.v
     // 1: an aligned longword to chip RAM is one chipset cycle, as on the AGA
@@ -786,7 +787,7 @@ rtg_sprite myspr
 // go to the SDRAM as 16-byte lines.  0 = the controller as before (board A/B).
 // With RTG_DDR3 it still speeds up Zorro II RAM and the SDRAM board (fast
 // RAM); 0 there gives its LUTs back (findings/rtg-review/rtg-ddr3.md).
-localparam WCOMB = 1;
+localparam WCOMB = SDRAM_WCOMB;
 
 // The RTG blitter (R8, findings/rtg-review/r8-blitter.md): fill and copy in
 // the video memory, through sdram_ctrl's bl_* port (rtg_blit_sdram.v maps
