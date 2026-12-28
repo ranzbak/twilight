@@ -61,7 +61,7 @@ function [15:0] pat(input [23:0] o);   // the word at window byte offset o (even
 endfunction
 
 // ---------------------------------------------------------------- the controller
-wire         p0_valid, p0_accept, p0_ack, p1_valid, p1_accept, p1_ack, p2_valid, p2_accept, p2_ack;
+wire         p0_valid, p0_accept, p0_ack, p1_valid, p1_accept, p1_ack, p2_valid, p2_accept, p2_ack, p2_ack_rd;
 wire [15:0]  p0_wr, p2_wr;
 wire [31:0]  p0_addr, p1_addr, p2_addr;
 wire [127:0] p0_wdata, p0_rdata, p2_wdata, rdata;
@@ -83,7 +83,7 @@ ddr3_sched sch (
   .p0_accept_o(p0_accept), .p0_ack_o(p0_ack), .p0_rdata_o(p0_rdata),
   .p1_valid_i(p1_valid), .p1_addr_i(p1_addr), .p1_accept_o(p1_accept), .p1_ack_o(p1_ack),
   .p2_valid_i(p2_valid), .p2_wr_i(p2_wr), .p2_addr_i(p2_addr), .p2_wdata_i(p2_wdata),
-  .p2_accept_o(p2_accept), .p2_ack_o(p2_ack), .rdata_o(rdata),
+  .p2_accept_o(p2_accept), .p2_ack_o(p2_ack), .p2_ack_rd_o(p2_ack_rd), .rdata_o(rdata),
   .dfi_address_o(dfi_a), .dfi_bank_o(dfi_ba), .dfi_cas_n_o(dfi_cas_n), .dfi_cke_o(dfi_cke),
   .dfi_cs_n_o(dfi_cs_n), .dfi_odt_o(dfi_odt), .dfi_ras_n_o(dfi_ras_n), .dfi_reset_n_o(dfi_rst_n),
   .dfi_we_n_o(dfi_we_n), .dfi_wrdata_o(dfi_wd), .dfi_wrdata_en_o(dfi_wd_en),
@@ -123,6 +123,31 @@ task mwr(input [23:0] l, input [127:0] v);
     for (q = 0; q < sn; q = q + 1) if (sk[q] == l) f = q;
     sk[f] = l; sv[f] = v;
     if (f == sn) sn = sn + 1;
+  end
+endtask
+`elsif MAGGIE
+// the whole 256 MB for sim/maggie/mem: block F as below, 2 x 64 KB of each
+// other 16 MB block (its ends), with the line's address kept: a write to a
+// line that shares a place with another one is an address nobody asked for
+localparam LIW = 24;
+localparam MSZ = (1 << 20) + (1 << 17);
+reg [127:0] mem [0:MSZ - 1];
+reg [23:0]  mln [0:MSZ - 1];
+reg         wrt [0:MSZ - 1];
+integer     li, n_fold = 0;
+initial for (li = 0; li < MSZ; li = li + 1) wrt[li] = 1'b0;
+function [20:0] mix(input [23:0] l);
+  mix = &l[23:20] ? {1'b0, l[19:0]} : {4'b1000, l[23:19], l[11:0]};
+endfunction
+function [127:0] mrd(input [23:0] l);
+  mrd = wrt[mix(l)] && mln[mix(l)] == l ? mem[mix(l)] : dflt(l[19:0]) ^ {32{~l[23:20]}};
+endfunction
+task mwr(input [23:0] l, input [127:0] v);
+  begin
+    if (wrt[mix(l)] && mln[mix(l)] != l) begin
+      n_fold = n_fold + 1; $display("FAIL write to DDR3 %h0, where %h0 is", l, mln[mix(l)]);
+    end
+    mem[mix(l)] = v; wrt[mix(l)] = 1'b1; mln[mix(l)] = l;
   end
 endtask
 `else
@@ -169,16 +194,16 @@ end
 function [7:0] bd_rb(input [23:0] o);
   reg [127:0] l;
   begin
-    l = mrd(o[23:4]);
+    l = mrd({4'hF, o[23:4]});   // BOARDS, MAGGIE: the RTG block
     bd_rb = l[16 * o[3:1] + (o[0] ? 0 : 8) +: 8];
   end
 endfunction
 task bd_wb(input [23:0] o, input [7:0] v);
   reg [127:0] l;
   begin
-    l = mrd(o[23:4]);
+    l = mrd({4'hF, o[23:4]});   // BOARDS, MAGGIE: the RTG block
     l[16 * o[3:1] + (o[0] ? 0 : 8) +: 8] = v;
-    mwr(o[23:4], l);
+    mwr({4'hF, o[23:4]}, l);
   end
 endtask
 
@@ -275,6 +300,21 @@ reg          bl_we32 = 1'b0;
 reg  [5:0]   bl_a32 = 6'd0;
 reg  [31:0]  bl_d32 = 32'd0;
 wire         bl_busy;
+// the blitter's port: p2 itself, or (MAGGIE) the memory side of the Maggie 3D
+// unit, which shares p2 with it (sim/maggie/mem)
+wire         bp_valid, bp_accept, bp_ack;
+wire [15:0]  bp_wr;
+wire [31:0]  bp_addr;
+wire [127:0] bp_wdata, bp_rdata;
+`ifdef MAGGIE
+reg          mm_rst_n = 1'b0;
+`include "mg_mem.vh"
+wire         bl_rst_n = sys_rst_n && mm_rst_n;
+`else
+wire         bl_rst_n = sys_rst_n;
+assign p2_valid = bp_valid, p2_wr = bp_wr, p2_addr = bp_addr, p2_wdata = bp_wdata;
+assign bp_accept = p2_accept, bp_ack = p2_ack, bp_rdata = rdata;
+`endif
 `ifdef OLDBLIT
 wire         rd_req, rd_ack, rd_valid, wr_req, wr_ack, fence, fence_ok, wr_idle;
 wire [23:4]  rd_adr, wr_adr;
@@ -291,16 +331,16 @@ rtg_blit_ddr3 #(.BASE(4'hF)) bad (
   .rd_req(rd_req), .rd_adr(rd_adr), .rd_ack(rd_ack), .rd_valid(rd_valid), .rd_dat(rd_dat),
   .wr_req(wr_req), .wr_adr(wr_adr), .wr_dat(wr_dat), .wr_be(wr_be), .wr_ack(wr_ack),
   .fence(fence), .fence_ok(fence_ok), .wr_idle(wr_idle), .cpu_wr_idle(cpu_wr_idle), .hold(vid_low),
-  .req_valid(p2_valid), .req_wr(p2_wr), .req_addr(p2_addr), .req_wdata(p2_wdata),
-  .req_accept(p2_accept), .resp_valid(p2_ack), .resp_rdata(rdata)
+  .req_valid(bp_valid), .req_wr(bp_wr), .req_addr(bp_addr), .req_wdata(bp_wdata),
+  .req_accept(bp_accept), .resp_valid(bp_ack), .resp_rdata(bp_rdata)
 );
 `else
 rtg_blit2 #(.BASE(4'hF)) blt (
-  .clk(clk), .reset_n(sys_rst_n), .reg_we(bl_we), .a(bl_a), .d(bl_d),
+  .clk(clk), .reset_n(bl_rst_n), .reg_we(bl_we), .a(bl_a), .d(bl_d),
   .reg_we32(bl_we32), .a32(bl_a32), .d32(bl_d32), .busy(bl_busy), .status(),
   .cpu_wr_idle(cpu_wr_idle), .hold(vid_low),
-  .req_valid(p2_valid), .req_wr(p2_wr), .req_addr(p2_addr), .req_wdata(p2_wdata),
-  .req_accept(p2_accept), .resp_valid(p2_ack), .resp_rdata(rdata)
+  .req_valid(bp_valid), .req_wr(bp_wr), .req_addr(bp_addr), .req_wdata(bp_wdata),
+  .req_accept(bp_accept), .resp_valid(bp_ack), .resp_rdata(bp_rdata)
 );
 `endif
 
@@ -944,6 +984,9 @@ initial begin
   lg_write(8'h08, stride);
   lg_write(8'h0A, words);
   while (!measuring) @(posedge clk);
+`ifdef MAGGIE
+  mg_legs;                       // the clients on; +mgonly ends here
+`endif
   // CPU, then the blitter, each alone (scan-out on)
   cpu_stream(1'b1, 24'h800000, 16384, mb_cwr);
   $display("RTG_DDR3 CPU longword writes, 16 KB: %0.1f MB/s", mb_cwr);
@@ -991,6 +1034,10 @@ initial begin
     join
   end
   while (!done) @(posedge clk);
+`ifdef MAGGIE
+  mg_finish;
+  n_coh = n_coh + mg_err;
+`endif
   $display("RTG_DDR3 stress: %0d fills of 2560 x 16, %0d CPU runs of 4 KB, to the end of the frame", n_stress_fill, n_stress_cpu);
   $display("RTG_DDR3 scan-out: %0d words, %0d underruns, FIFO lowest %0d, %0d wrong words", n_words, n_under, minlvl, n_bad);
   $display("RTG_DDR3 SUMMARY fill %0.1f MB/s, copy %0.1f MB/s, CPU write %0.1f MB/s, CPU read %0.1f MB/s, blit errors %0d, CPU errors %0d, coherency errors %0d",
