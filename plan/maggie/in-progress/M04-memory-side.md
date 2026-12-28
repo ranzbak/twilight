@@ -37,3 +37,11 @@ Branch `maggie-mem`. One module, `rtl/maggie/maggie_mem.v`, between `rtg_blit2` 
   port, which is why the blitter never has both under way. No logic.
 - **Bench**: `sim/rtg_ddr3/rtg_ddr3_tb.v` with `-DMAGGIE` (the display, the CPU, the blitter's tests and the memory model are there already);
   the three clients, their check and the speed legs in `sim/maggie/mem/`.
+
+## Progress
+- 2026-12-29: module, bench and mutants. `sim/maggie/mem/run.sh` (quick set), `full`, `mutants`, `speed`. Verilator is 13 times faster than
+  iverilog here; the mutants run in iverilog, so X is looked at too.
+- Found on the way: the texture client tripped over queued target lines (same hash), which cut the batches to 9 lines; with that gone
+  34 -> 36 M pixels a second. In the bench: two mutants went unseen at first (the blitter's early acknowledge, the reset that does not wait), so it got
+  many short checked copies and a texture client that goes on right after the reset; `xargs` had joined six legs into one.
+- Tried and dropped: holding reads back until the controller's write queue is empty (4 % without a display, nothing with one).

@@ -70,7 +70,7 @@ declare -A L=(
 )
 for i in 1 2 3 4 5 6 7 8; do
   d=$D16; [ $((i % 2)) = 0 ] && d=$D32
-  L[m$i]="$d +mgonly +mgn=125000 +mgseed=$((10 + i)) +mgcfg=$((i % 3)) $([ $i -gt 6 ] && echo +mgreset)"
+  L[m$i]="$d +mgonly +mgn=125000 +mgseed=$((10 + i)) +mgcfg=$((i % 3))$([ $i -gt 6 ] && echo " +mgreset")"   # no blank at the end: xargs -L would join the lines
 done
 SPEED=""
 for d in none 360 720x16 720x32; do

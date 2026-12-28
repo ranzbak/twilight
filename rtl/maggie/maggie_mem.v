@@ -183,13 +183,15 @@ always @(posedge clk) begin
     if (b_go || m_go) begin
         o_v    <= 1'b1;
         last_b <= b_go;
+    end else if (req_accept) o_v <= 1'b0;
+    if (!o_v) begin                    // free: whatever comes; only o_v says that it counts
         o_rd   <= b_go ? b_req_wr == 16'd0 : st == S_TAKE;
         o_bad  <= !b_go && !ok;
         o_id   <= b_go ? B : st == S_Z ? Z : st == S_D ? D : a_id;
         o_be   <= b_go ? b_req_wr : st == S_TAKE ? 16'd0 : wq_q[143:128];
         o_la   <= b_go ? b_req_addr[27:4] : st == S_TAKE ? la : wq_q[167:144];
         o_dat  <= b_go ? b_req_wdata : wq_q[127:0];
-    end else if (req_accept) o_v <= 1'b0;
+    end
     if (o_v && req_accept && !o_rd) wr_b <= o_id == B;
 end
 assign req_valid = o_v;
