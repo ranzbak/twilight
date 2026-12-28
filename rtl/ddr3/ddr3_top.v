@@ -103,6 +103,7 @@ module ddr3_top
     ,input  [127:0]  rtg_req_wdata
     ,output          rtg_req_accept
     ,output          rtg_resp_valid
+    ,output          rtg_resp_rd     // rtg_resp_valid is a read's data, not a write's ack
     ,output [127:0]  rtg_resp_rdata  // vid/rtg read data, valid in the resp cycle only
 
     // BIST / PHY control bundle (clk100 domain; plain registers for a VIO)
@@ -484,6 +485,7 @@ u_core
     ,.p2_wdata_i(rtg_req_wdata)
     ,.p2_accept_o(rtg_accept_w)
     ,.p2_ack_o(rtg_resp_valid)
+    ,.p2_ack_rd_o(rtg_resp_rd)
     ,.rdata_o(rtg_resp_rdata)
 
     ,.dfi_address_o(dfi_address_w)
@@ -508,6 +510,7 @@ assign vid_accept_w   = 1'b0;
 assign vid_resp_valid = 1'b0;
 assign rtg_accept_w   = 1'b0;
 assign rtg_resp_valid = 1'b0;
+assign rtg_resp_rd    = 1'b0;
 assign rtg_resp_rdata = 128'd0;
 ddr3_core
 #(
