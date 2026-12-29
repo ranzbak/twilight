@@ -80,6 +80,13 @@ uint32_t mag_shade(const mag *m, uint32_t u, uint32_t v, int size, int light, in
 
 // ---- target ----
 
+// ref_test.sh compares with the library's own function, which draws only what is nearer (-DMAG_LIBRARY_DEPTH); the unit lets equal depth pass
+#ifdef MAG_LIBRARY_DEPTH
+#define DEPTH_PASSES(z, old) ((z) < (old))
+#else
+#define DEPTH_PASSES(z, old) ((z) <= (old))
+#endif
+
 static void target(mag *m, uint32_t a, uint32_t rgb) {
     int b16 = m->mode & MAG_16BIT;
     uint32_t out = 0;
@@ -114,7 +121,7 @@ void mag_job(mag *m) {
         int draw;
         uint32_t rgb = mag_shade(m, p.u, p.v, p.size, p.light, &draw);
         if (draw && (m->mode & MAG_ZTEST)) {
-            draw = p.z < mag_get(m, p.zaddr, 2);
+            draw = DEPTH_PASSES(p.z, mag_get(m, p.zaddr, 2));
             if (draw && !(m->mode & MAG_NOZWRITE)) mag_put(m, p.zaddr, p.z, 2);
         }
         if (draw) target(m, p.daddr, rgb);

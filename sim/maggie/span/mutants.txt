@@ -14,7 +14,10 @@ light not cleared before its start value|span|s/if (k == 4'd8)                  
 level chosen again in a continued job|span|s/if (k == K_LAST \&\& !job_cont) px_size/if (k == K_LAST) px_size/
 level read a clock too early|span|s/if (k == K_LAST \&\& !job_cont) px_size/if (k == 4'd12 \&\& !job_cont) px_size/
 px_first in a continued job|span|s/px_first <= !job_cont/px_first <= 1'b1/
-the batch changes while pixels are drawn|span|s/(idle || !job_tex)/1'b1/
+the batch changes while pixels are drawn|span|s/(px_idle || !job_tex)/1'b1/
+another texture before the last picture is written|span|s/hold2 = k == 4'd2 \&\& !idle \&\& (new_tex ||/hold2 = k == 4'd2 \&\& !idle \&\& (/
+depth test before the last job's writes|span|s/(new_tex || b_mode\[1\])/new_tex/
+the size alone does not empty the cache|span|s/job_new || other_top/job_new/
 a continued job starts from the registers|span|s/job_cont ? K_ALL : K_FIRST;/K_FIRST;/
 one pixel too many|span|s/{1'b1, ~job_len}) + 12'd1/{1'b1, ~job_len})/
 after a reset the texture registers are not loaded|regs|s/^ *job_tex <= 1'b1;/        job_tex <= 1'b0;/

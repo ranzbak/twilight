@@ -13,8 +13,9 @@ typedef uint32_t ULONG; typedef int32_t LONG; typedef uint16_t UWORD; typedef in
 struct Library { int x; }; struct SignalSemaphore { int x; }; struct ExecBase; struct GfxBase;
 H
 : > "$out/proto/exec.h"; : > "$out/exec/semaphores.h"; : > "$out/graphics/gfxbase.h"
+RULE=-DMAG_LIBRARY_DEPTH    # the one rule where the unit differs on purpose: equal depth passes (doc/maggie.md); all others are compared as they are
 build() { # model.c, program: the 68000 register names of the parameters are dropped
-  gcc -std=gnu11 -O2 -w -DSOFT_C_ONLY '-D__asm(x)=' -I"$out" -I"$lib" -I"$lib/include" -I"$here" "$here/ref_test.c" "$1" -lm -o "$2"
+  gcc -std=gnu11 -O2 -w $RULE -DSOFT_C_ONLY '-D__asm(x)=' -I"$out" -I"$lib" -I"$lib/include" -I"$here" "$here/ref_test.c" "$1" -lm -o "$2"
 }
 build "$here/model.c" "$out/ref"
 "$out/ref" "$n"
@@ -25,7 +26,7 @@ mut() { # name, sed expression
   build "$out/mut.c" "$out/mut"
   if "$out/mut" 20000 > "$out/mut.log"; then echo "MUTANT $1: NOT FOUND"; bad=1; else echo "mutant $1: found ($(head -1 "$out/mut.log" | cut -c1-60))"; fi
 }
-mut "depth: equal passes"             's/draw = p\.z < /draw = p.z <= /'
+RULE="" mut "depth: equal passes (the unit's rule)" 's/^(#define DEPTH_PASSES.*)$/\1 /'
 mut "no depth write ignored"          's/draw \&\& !\(m->mode \& MAG_NOZWRITE\)/draw/'
 mut "depth written without the test"  's/if \(draw \&\& \(m->mode \& MAG_ZTEST\)\)/if (draw)/'
 mut "see-through texel drawn"         's/return c0 > c1 \|\| i != 3/return 1/'

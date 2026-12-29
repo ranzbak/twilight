@@ -25,6 +25,7 @@ module maggie_regs #(
     // maggie_span
     output reg        job,                  // a job waits
     output reg        job_tex,              // one of TEXTPT, TEXMIP, TEXMODE, TEXLightcolor was written since the last job
+    output reg        job_new,              // TEXTPT was
     output reg        job_cont,             // bit 15 of its length
     output reg [10:0] job_len,
     input             job_taken,
@@ -62,11 +63,14 @@ always @(posedge clk) begin
         w_v     <= 1'b0;
         job     <= 1'b0;
         job_tex <= 1'b1;
+        job_new <= 1'b1;
     end else begin
         w_v <= reg_we || (w_v && job);
         job <= go || (job && !job_taken);
         if (put && (w_a[5:2] == TEXTPT || w_a[5:2] == TEXMIP || w_a[5:2] == TEXCOL)) job_tex <= 1'b1;
         else if (job_taken) job_tex <= 1'b0;
+        if (put && w_a[5:2] == TEXTPT) job_new <= 1'b1;
+        else if (job_taken) job_new <= 1'b0;
     end
 end
 

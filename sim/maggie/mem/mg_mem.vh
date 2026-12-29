@@ -19,8 +19,9 @@ generate for (mg = 0; mg < 3; mg = mg + 1) begin : c
 end endgenerate
 mg_span sp (.clk(clk), .run(sp_run), .v(mv_s), .wr0(mw_s[0]), .wr1(mw_s[1]), .wr2(mw_s[2]),
             .a0(mad_s[0]), .a1(mad_s[1]), .a2(mad_s[2]), .acc(ma), .resp(mr));
+integer mg_err = 0, n_mg_wr = 0, n_batch = 0, mg_i, mg_n;
 maggie_mem mm (
-  .clk(clk), .reset_n(mm_rst_n), .z3_base(mg_base), .z3_ena(mg_ena), .rtg_ena(1'b1), .hold(vid_low),
+  .clk(clk), .reset_n(mm_rst_n), .z3_base(mg_base), .z3_ena(mg_ena), .rtg_ena(1'b1), .hold(vid_low), .hurry(n_batch[0]),   // every second batch
   .bad_addr(bad_addr), .bad_clr(bad_clr),
   .t_req_valid(mv[0]), .t_req_wr(mw[0]), .t_req_addr(mad[0]), .t_req_wdata(mwd[0]), .t_req_accept(ma[0]),
   .t_resp_valid(mr[0]), .t_resp_rdata(mrdat[0]), .t_idle(mi[0]),
@@ -34,7 +35,6 @@ maggie_mem mm (
   .resp_valid(p2_ack), .resp_rd(p2_ack_rd), .resp_rdata(rdata)
 );
 
-integer mg_err = 0, n_mg_wr = 0, n_batch = 0, mg_i, mg_n;
 reg     sp_bad = 1'b0, bad_seen = 1'b0;
 reg [1:0] mm_st = 2'd0;
 reg [2:0] mr_d = 3'd0;

@@ -2,12 +2,13 @@
 //
 //   coordinates   U, V -> texel and fraction: the shift by the level's size is a multiplication, wrap and clamp; 4 clocks, then a FIFO
 //   look-up       one tag a clock for each 16-byte line the pixel needs and the pixel before did not; a miss asks for the line and
-//                 leaves a "fill" in the FIFO before the pixel
+//                 leaves a "fill" in the FIFO before the pixel (128 deep, block RAM: the reads run that far ahead)
 //   head          fills write their line when it is there, pixels read: a line is replaced only when no earlier pixel needs it
 //   decode        8 * colour of the four texels of the filter, each c0 * w + c1 * (8 - w)
 //
 // The cache: 256 lines = 512 DXT1 blocks, at the block's low coordinates (32 x 16 blocks), so no address is needed to look a line up; the
-// tag is the rest of the coordinates and the level.  Emptied with b_new.  With BILINEAR four memories hold a texel parity each (columns
+// tag is the rest of the coordinates and the level.  Emptied with b_new: the tags have the number of the texture (gen) too, so that only
+// every 16th time the memory is really cleared, in 256 clocks.  With BILINEAR four memories hold a texel parity each (columns
 // even / odd, rows even / odd): the 2 x 2 texels of a filter are always one of each, so nothing has to be turned round but the weights.
 //
 // Without a miss a pixel takes one clock, and one more for each line beyond the first that the filter newly reaches.
@@ -17,7 +18,7 @@ module maggie_tex #(
 ) (
     input              clk,
     input              rst,
-    input              b_new,         // the texture may be another: empty the cache
+    input              b_new,         // the texture may be another: empty the cache.  Only while no pixel is here
     input      [27:0]  b_tex,         // its address / 16
     input      [3:0]   b_top,         // log2 of its size
     input              b_bil,
@@ -97,6 +98,7 @@ maggie_fifo #(.W(49), .A(5), .LIMIT(24)) u_front (
 // ---- look-up ----
 // Lines of a pixel: 0 its own, 1 the next to the right, 2 below, 3 both.  A line is 8 texels wide and 4 high.
 reg  [8:0]  fl;                        // emptying: the index, bit 8 = done
+reg  [3:0]  gen;
 assign flushing = !fl[8];
 wire [6:0]  fh_lx = fh_x[9:3];
 wire [7:0]  fh_ly = fh_y[9:2];
@@ -132,14 +134,14 @@ wire [2:0]  nx_s  = |s_pend ? s_s : fh_s;
 wire [9:0]  nx_tag = {nx_s, nx_lx[6:4], nx_ly[7:4]};
 wire [7:0]  nx_idx = {nx_ly[3:0], nx_lx[3:0]};
 
-(* ram_style = "block" *) reg [10:0] tags [0:255];
-reg  [10:0] tag_q;
-wire        hit    = tag_q == {1'b1, s_tag};
+(* ram_style = "block" *) reg [14:0] tags [0:255];
+reg  [14:0] tag_q;
+wire        hit    = tag_q == {1'b1, gen, s_tag};
 wire        s_miss = s_v && go && s_rv && !hit;
 wire        s_fire = s_v && go && !(s_rv && !hit) && s_pend == 3'd0;
 wire        tag_we = flushing || s_miss;
 wire [7:0]  tag_wa = flushing ? fl[7:0] : s_idx;
-wire [10:0] tag_wd = {!flushing, s_tag};
+wire [14:0] tag_wd = {!flushing, gen, s_tag};
 assign s_load = fh_v && !flushing && (!s_v || s_fire);
 always @(posedge clk) begin
     if (tag_we) tags[tag_wa] <= tag_wd;
@@ -154,9 +156,11 @@ always @(posedge clk) begin
     if (!s_v || go) begin
         s_tag <= nx_tag; s_idx <= nx_idx;
     end
-    if (rst || b_new) fl <= 9'd0;
+    if (rst) gen <= 4'd0;
+    else if (b_new) gen <= gen + 4'd1;
+    if (rst || (b_new && (&gen))) fl <= 9'd0;
     else if (flushing) fl <= fl + 9'd1;
-    if (rst || flushing) begin
+    if (rst || flushing || b_new) begin
         s_v <= 1'b0; s_prev <= 1'b0; s_rv <= 1'b0; s_pend <= 3'd0;
     end else if (s_load) begin
         s_v <= 1'b1; s_prev <= 1'b1; s_rv <= need[0]; s_pend <= need[3:1];
@@ -230,7 +234,7 @@ wire [3:0]  e_yo, e_ye;
 wire [1:0]  e_x, e_y;
 wire [7:0]  e_fu, e_fv, e_l;
 generate if (BILINEAR != 0) begin : g_e4
-    maggie_fifo #(.W(47), .A(5), .LIMIT(28)) u_entry (
+    maggie_fifo #(.W(47), .A(7), .LIMIT(120), .STYLE("block")) u_entry (
         .clk(clk), .rst(rst), .wr(s_miss || s_fire), .room(e_room),
         .d({s_miss, s_miss ? {s_idx[7:4], s_idx[3:0], 1'b0} : {s_y[5:2], s_x[6:2]}, s_ye, s_xe, s_x[1:0], s_y[1:0], s_fu, s_fv, s_l}),
         .valid(e_v), .q({e_fill, e_yo, e_xo, e_ye, e_xe, e_x, e_y, e_fu, e_fv, e_l}), .rd(e_rd));
@@ -298,6 +302,8 @@ generate if (BILINEAR != 0) begin : g_4
         localparam integer CO = b % 2, RO = b / 2;
         (* ram_style = "block" *) reg [40:0] mem [0:511];
         reg  [40:0] m_q;
+        integer     n;                                      // texels with weight 0 may never have been fetched: 0 and not X for a simulator
+        initial for (n = 0; n < 512; n = n + 1) mem[n] = 41'd0;
         wire [8:0]  ra = {RO != 0 ? e_yo : e_ye, CO != 0 ? e_xo : e_xe};
         // its four texels: rows RO and RO + 2, columns CO and CO + 2
         localparam integer T = 4 * RO + CO;

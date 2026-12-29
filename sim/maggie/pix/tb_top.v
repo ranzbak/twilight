@@ -10,8 +10,9 @@ module tb_top #(parameter BILINEAR = 1, parameter BLEND = 1, parameter MIP = 1) 
     input [2:0] req_accept, input [2:0] resp_valid, input [127:0] rd0, input [127:0] rd1, input [127:0] rd2,
     input [31:0] lod_du, input [31:0] lod_dv, input [3:0] lod_size, input lod_mip, output [3:0] lod_level
 );
+wire px_idle;                  // not looked at here: ../unit
 maggie_draw #(.BILINEAR(BILINEAR), .BLEND(BLEND), .MIP(MIP)) dut (
-    .clk(clk), .reset_n(reset_n), .b_tex(b_tex), .b_top(b_top), .b_mode(b_mode), .b_col(b_col), .b_new(b_new), .idle(idle),
+    .clk(clk), .reset_n(reset_n), .b_tex(b_tex), .b_top(b_top), .b_mode(b_mode), .b_col(b_col), .b_new(b_new), .idle(idle), .px_idle(px_idle), .hurry(1'b0),
     .px_valid(px_valid), .px_ready(px_ready), .px_first(px_first), .px_u(px_u), .px_v(px_v), .px_size(px_size), .px_light(px_light),
     .px_z(px_z), .px_daddr(px_daddr), .px_zaddr(px_zaddr),
     .t_req_valid(req_valid[0]), .t_req_wr(wr0), .t_req_addr(addr0), .t_req_wdata(wd0), .t_req_accept(req_accept[0]),
