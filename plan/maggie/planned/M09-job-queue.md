@@ -5,7 +5,7 @@ The CPU hands over many jobs and works on in its cache while the unit draws. A F
 `maggie_regs`: 512 writes, about 60 to 100 jobs. `maggie_regs` and everything behind it stay as they are, order and continued jobs included. `reg_busy` then means: FIFO full.
 
 ## Why
-Metamorphosis, counted by its session (estimates): 6.2 pictures a second without the unit, 7.1 with one waiting job, 7.5 with full overlap; up to 26 ms a picture of standing still.
+Metamorphosis, counted by its session (estimates at 100 CPU clocks a job, unit's speed from M06's logs): 6.2 pictures a second without the unit, 7.3 with one waiting job, 7.5 with full overlap (slowest scene 3.2, 4.4, 4.7). So 2 to 7 % for it: M07 and M08 come first; up to 26 ms a picture of standing still.
 Its rows come in bursts for a band of 8 rows. 16 jobs help with long rows, 64 cover most bands.
 
 ## Only for programs that ask for it
