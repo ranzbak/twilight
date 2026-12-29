@@ -11,4 +11,4 @@ Pictures as the software spans give, but for the documented differences (filter,
 `tools/maggie/flag.png`, the resistor colour code as a Progress flag, is the standard picture for Maggie: `python3 tools/maggie/png2dds.py tools/maggie/flag.png flag.dds`.
 Straight and slanted edges, ten flat colours in known order and digits: a swapped colour, a shifted block or a wrong mip level is seen at once.
 Source, from Paul: https://www.reddit.com/r/vexillology/comments/1v6dbeg/recreation_of_psychophysicists_resistor_colour/ (by its address a recreation of a design by
-someone called Psychophysicist). Not read here: names and licence are still open. Before this branch is pushed: permission and credit, or our own drawing of the idea with credit.
+someone called Psychophysicist). Posted by u/Click423, about July 2026 (Paul read it there). Not read here: the designer's exact name and a licence are still open. Before this branch is pushed: permission and credit, or our own drawing of the idea with credit.
