@@ -17,3 +17,24 @@ An assembler program for Maggie that Paul gave us waits with `btst #6,$DFF002`: 
 Agnus looks at address bits 8 to 1 only, and has no read/write line: today `$DFF250` to `$DFF28F` are mirrors of `$DFF050` to `$DFF08F` (blitter pointers), and a **read** of
 `$DFF3FC` is a write of `$FFFF` to FMODE (`rtl/minimig/gary.v:117`). So with the unit in, no access to `$DFF250`-`$DFF28F`, `$DFF3EA` and `$DFF3FC` may reach the chipset,
 reads too. Tests: FMODE and BLTxPT keep their values.
+
+## Progress (2026-12-29)
+- `4f0a9c37`: the unit behind `MAGGIE` (default 0; `MAGGIE=1` with `AP080=1` for `tools/vivado/build_ap040.tcl`). `maggie_port` in `rtl/soc/TG68K.vhd` answers the registers
+  at clk_114; the write that starts a job waits for `wr_idle` of `ddr3_fastram`.
+- `7a81498d`: `MAGGIE_COH=1` as well: the unit's writes go to the core's data cache (`EXT_WRITER`, core `f02a905` or later). A define, as an older core has no such ports.
+- `sim/maggie/port` and `sim/ap080_port` (legs maggie*): the port against the real `maggie_regs`, 12 planted errors, all found.
+- `sim/kick/maggie.sh`: the whole machine and the real DDR3 scheduler, the 9 cases of `flag.c` in the card and in Fast RAM; without `MAGGIE_COH` the CPU has to push its cache
+  around a job, with it not. A job that does not wait for the CPU's last write is found by `sim/maggie/port` only.
+- Kickstart 3.1, `DDR3=1 +fast=3 +turbo=3`: first disk access at 776.79 ms with `MAGGIE=0`, 776.63 ms with 1.
+- With `MAGGIE_COH=1` the memory test of `sim/kick` passes too: without and with interrupts, and the resets with Turbo off and on.
+
+| What the CPU pays | clk_114 clocks |
+|---|---|
+| a register write that starts nothing, in a loop | 9 |
+| a job of 1 pixel: address, start | 26 |
+| a run of 16 pixels that goes on: dV, light, start | 30 |
+| a job with all 17 registers written | 159 |
+
+512 x 256 pixels, 32 bit, no RTG screen, million pixels a second: copy 47, bilinear 46, bilinear and depth 32, multiply 35, add 35, bilinear multiply 34; the same in Fast RAM.
+
+Not done: posted register writes (they would take the 9 down), an RTG screen on beside the unit in this bench, the LUT and netlist checks (Vivado).
