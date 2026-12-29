@@ -17,7 +17,7 @@ struct DosLibrary *DOSBase;
 struct IntuitionBase *IntuitionBase;
 struct GfxBase *GfxBase;
 static struct Library *P96Base;
-__attribute__((used)) static const char ver[] = "$VER: SagaRTG 0.1 (29.12.2026)";
+__attribute__((used)) static const char ver[] = "$VER: SagaRTG 0.2 (29.12.2026)";
 
 void *memset(void *d, int v, unsigned long n) { UBYTE *p = d; while (n--) { *p++ = v; __asm__ volatile(""); } return d; }
 
@@ -119,7 +119,7 @@ static struct Window *win;
 static UWORD *blank;
 static LONG result;
 
-static const char *run(BPTR seg, STRPTR args)
+static const char *run(const char *name, BPTR seg, STRPTR args)
 {
 	static const struct { UWORD w, h; } size[] = { {0, 0}, {320, 200}, {320, 240}, {320, 256}, {640, 400}, {640, 480}, {640, 512}, {960, 540},
 		{480, 270}, {304, 224}, {1280, 720}, {640, 360}, {800, 600}, {1024, 768}, {720, 576}, {848, 480} };
@@ -161,6 +161,11 @@ static const char *run(BPTR seg, STRPTR args)
 	CacheClearU();
 	if (!ours) AddIntServer(INTB_VERTB, &vbl);
 
+	{
+		const LONG say[] = { (LONG)name, w, h, bytes * 8, pointers, pool, (LONG)(ours ? "shown by the card" : "copied to the screen") };
+		VPrintf((STRPTR)"SagaRTG: %s, %ldx%ld, %ld bit, %ld places changed, frames at $%08lx, %s\n", (APTR)say);
+		Flush(Output());
+	}
 	me = FindTask(NULL);
 	Forbid();
 	old_mem = SetFunction((struct Library *)SysBase, -198, (ULONG (*)())new_mem); old_fmem = SetFunction((struct Library *)SysBase, -210, (ULONG (*)())new_fmem);
@@ -199,7 +204,7 @@ __attribute__((used, section(".text.unlikely"))) int _start(void)
 			args[n] = '\n';
 			const BPTR seg = LoadSeg((STRPTR)arg[0]);
 			if ((ULONG)t->tc_SPUpper - (ULONG)t->tc_SPLower < 32000) err = "Type \"Stack 65536\" first: Picasso96 needs it.";
-			else if (seg) err = run(seg, (STRPTR)args);
+			else if (seg) err = run((char *)arg[0], seg, (STRPTR)args);
 			if (win) CloseWindow(win);
 			if (scr) CloseScreen(scr);
 			if (blank) FreeVec(blank);
