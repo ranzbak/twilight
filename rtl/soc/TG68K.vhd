@@ -608,6 +608,10 @@ entity TG68K is
 		mg_q            : in     std_logic_vector(15 downto 0) := (others => '0');
 		mg_busy         : in     std_logic                     := '0';
 		mg_wr_idle      : in     std_logic                     := '1'; -- ddr3_fastram's wr_idle
+		-- ... and its writes to memory, for the core's data cache (ap68080_minimig.sv, MAGGIE_COH)
+		mg_ext_stb      : in     std_logic                     := '0';
+		mg_ext_busy     : in     std_logic                     := '0';
+		mg_ext_addr     : in     std_logic_vector(21 downto 6) := (others => '0');
 		-- Audio interface
 		audio_buf       : in     std_logic;
 		audio_ena       : out    std_logic;
@@ -1164,6 +1168,9 @@ ARCHITECTURE logic OF TG68K IS
 			z3ram_rtg    : in  std_logic;
 			snoop_stb    : in  std_logic;
 			snoop_addr   : in  std_logic_vector(31 downto 0);
+			ext_stb      : in  std_logic;
+			ext_busy     : in  std_logic;
+			ext_addr     : in  std_logic_vector(21 downto 6);
 			mem_req      : out std_logic;
 			mem_write    : out std_logic;
 			mem_instr    : out std_logic;
@@ -2217,6 +2224,9 @@ BEGIN
 					z3ram_rtg    => cz3_rtg,
 					snoop_stb    => snoop_stb,
 					snoop_addr   => snoop_addr,
+					ext_stb      => mg_ext_stb,
+					ext_busy     => mg_ext_busy,
+					ext_addr     => mg_ext_addr,
 					mem_req      => m_req,
 					mem_write    => m_write,
 					mem_instr    => m_instr,

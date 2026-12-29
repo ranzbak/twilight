@@ -821,6 +821,9 @@ wire         mg_we, mg_long, mg_reg_busy, mg_busy;
 wire [5:1]   mg_a;
 wire [31:0]  mg_d;
 wire [15:0]  mg_q;
+// a write of it that the DDR3 controller has taken, a clock late; ext_busy stays until the last one is out
+reg          mg_ext_stb = 1'b0, mg_ext_busy = 1'b0;
+reg  [21:6]  mg_ext_addr = 16'd0;
 generate
 if (BLIT != 0 && BLIT2 != 0 && RTG_DDR3 && havertg) begin : g_blit2
     // (sdram_ctrl's bl_* port is tied off below: its BLIT is 0)
@@ -847,6 +850,11 @@ if (BLIT != 0 && BLIT2 != 0 && RTG_DDR3 && havertg) begin : g_blit2
         mg_base <= {cpu_boards[0 +: 24], cpu_boards[32 +: 8]};
         mg_ena  <= {cpu_boards[40 +: 3], cpu_boards[46]};
         mg_rtg  <= cpu_boards[44];
+    end
+    always @(posedge CLK_114) begin     // (the RTG blitter's writes too while a job runs: harmless)
+        mg_ext_stb  <= mg_busy && DDR3_RTG_REQ_VALID && DDR3_RTG_REQ_ACCEPT && DDR3_RTG_REQ_WR != 16'd0;
+        mg_ext_busy <= mg_busy;
+        mg_ext_addr <= DDR3_RTG_REQ_ADDR[21:6];
     end
     maggie #(.SIZE_LOG2(z3ram3_size_log2), .EXTRA(ddr3_extra_boards)) mymaggie (
         .clk(CLK_114), .reset_n(tg68_rst_114),
@@ -1273,6 +1281,9 @@ TG68K #(
     .mg_q(mg_q),
     .mg_busy(mg_busy),
     .mg_wr_idle(ddr3_wr_idle),
+    .mg_ext_stb(mg_ext_stb),
+    .mg_ext_busy(mg_ext_busy),
+    .mg_ext_addr(mg_ext_addr),
     .audio_buf(aud_addr[15]),
     .audio_ena(aud_ena_cpu),
     .audio_int(aud_int),

@@ -44,6 +44,11 @@ module ap68080_minimig (
 	input  wire         snoop_stb,
 	input  wire  [31:0] snoop_addr,
 
+	// the span unit's writes to memory (rtl/maggie), for the data cache: used only with MAGGIE_COH defined (a core with EXT_WRITER)
+	input  wire         ext_stb,
+	input  wire         ext_busy,
+	input  wire  [21:6] ext_addr,
+
 	// TG68K.vhd's m_* channel
 	output wire         mem_req,
 	output wire         mem_write,
@@ -73,7 +78,17 @@ always_ff @(posedge clk) ipl_r <= ipl_n;
 // The core keeps its border in the image, through placing and routing too: then its own circuit can be taken out of the final
 // checkpoint and compared with the RTL (tools/vivado/core_netlist.tcl, the core's syn/netlist_regress.sh NET=).
 // PIPES: two instructions a clock; the core's own default is one.
-(* dont_touch = "yes" *) ap68080 #(.PIPES(2)) core (
+(* dont_touch = "yes" *) ap68080 #(
+`ifdef MAGGIE_COH
+	.EXT_WRITER   (1),
+`endif
+	.PIPES        (2)
+) core (
+`ifdef MAGGIE_COH
+	.ext_stb      (ext_stb),
+	.ext_busy     (ext_busy),
+	.ext_addr     (ext_addr),
+`endif
 	.clk          (clk),
 	.rst_n        (nreset),
 	.rst_req      (rst_req),

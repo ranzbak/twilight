@@ -225,8 +225,10 @@ static void own_color(int d) {
 	else if (d >> 8 == 0xA) { own_reset = d & 0xFF; own_at = cyc + 500 + rand() % 3000; }
 	else if (!own_end) { say("test %02x", d); if (d > 0x10) { if (d != own_phase) own_seen += d < 0x19; own_phase = d; } }
 }
+static int own_fmode = 0;
 static void own_verdict(int d) {
 	static const char *mode[] = {"caches off", "write-through", "copyback", "data not cached"};
+	if (d == 0x0F0 && num("fmode", 0) && own_fmode != (int)num("fmode", 0)) { fail("FMODE holds %04x", own_fmode); return; }
 	if (d == 0x0F0) {
 		char t[600]; int l = 0; const u32 n = peek(0x428), want = num("boards", 0);
 		for (u32 i = 0; i < n && i < 12; i++) l += snprintf(t + l, sizeof t - l, " %08x+%x", peek(0x480 + 16 * i), peek(0x484 + 16 * i));
@@ -245,6 +247,7 @@ void kick_flush(int n, svBit acked, svBit hurry) {
 	if (own && !acked && !num("noack", 0)) fail("the core did not answer rst_req");
 }
 void kick_reg(int r, int d) {
+	if (r == 0x1FC) { own_fmode = d; return; }
 	if (own) { if (r == 0x180 && !done) own_color(d); return; }
 	if (r == 0x180 && (u32)d != lastcol) { lastcol = d; if (next_ms <= M_EXEC) say("COLOR00 = %03x", d); }
 	if (r == 0x080) cop1 = (cop1 & 0xFFFF) | d << 16;

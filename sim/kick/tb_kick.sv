@@ -11,7 +11,8 @@
 module tb_kick #(
 	parameter int AP080 = 0,
 	parameter int DDR3  = 0,
-	parameter int L2    = 1                    // SDRAM_L2
+	parameter int L2    = 1,                   // SDRAM_L2
+	parameter int MAGGIE = 0                   // the span unit, the RTG blitter and the real DDR3 scheduler (with AP080, DDR3)
 )(
 	input logic clk_114, clk_cpu, clk_28,      // rising edges aligned, as the MMCM's
 	input logic locked,
@@ -24,15 +25,18 @@ wire [12:0] sa;
 wire  [1:0] ba, dqm;
 wire        we_n, cas_n, ras_n, cs_n;
 
-logic         d_accept, d_valid = 0;
-wire          d_req;
+wire          d_accept, d_valid, d_init, d_req;
 wire  [15:0]  d_wr;
 wire  [31:0]  d_addr;
 wire  [127:0] d_wdata;
-logic [127:0] d_rdata = 0;
+wire  [127:0] d_rdata;
+wire          v_req, v_accept, v_valid, r_req, r_accept, r_valid, r_rd;     // DDR3 ports of the scan-out and of the blitter and the span unit
+wire  [15:0]  r_wr;
+wire  [31:0]  v_addr, r_addr;
+wire  [127:0] r_wdata, r_rdata;
 
 minimig_virtual_top #(
-	.havertg(0), .haveaudio(0), .havec2p(0), .havespirtc(0), .havei2c(0), .SD_ENGINE(0),
+	.havertg(MAGGIE), .MAGGIE(MAGGIE), .haveaudio(0), .havec2p(0), .havespirtc(0), .havei2c(0), .SD_ENGINE(0),
 	.haveddr3(DDR3), .z3ram3_size_log2(DDR3 ? 27 : 24), .ddr3_extra_boards(DDR3 ? 3 : 0), .RTG_DDR3(DDR3), .DDR3_L2(0), .SDRAM_L2(L2),
 	.ap040_has_mmu(AP080 ? 0 : 1), .ap040_free_core(1), .ap040_faster(AP080 ? 0 : 1), .ap080(AP080), .cpu_clk_divide(AP080 ? 10 : 20)
 ) vt (
@@ -46,11 +50,12 @@ minimig_virtual_top #(
 	.RTC_INT_N(1'b1), .RTC_SPI_DATA0(1'b0), .RTC_CLKOUT(1'b0),
 	.SCL_I(1'b1), .SDA_I(1'b1), .I2C_INT(1'b0),
 	.SD_MISO(1'b1), .SD_ACK(1'b1), .SD_CDET_N(1'b1),
-	.DDR3_CLK_MEM(clk_114), .DDR3_INIT_DONE(locked),
+	.DDR3_CLK_MEM(clk_114), .DDR3_INIT_DONE(d_init),
 	.DDR3_REQ_VALID(d_req), .DDR3_REQ_WR(d_wr), .DDR3_REQ_ADDR(d_addr), .DDR3_REQ_WDATA(d_wdata),
 	.DDR3_REQ_ACCEPT(d_accept), .DDR3_RESP_VALID(d_valid), .DDR3_RESP_RDATA(d_rdata),
-	.DDR3_VID_REQ_ACCEPT(1'b0), .DDR3_VID_RESP_VALID(1'b0), .DDR3_RTG_REQ_ACCEPT(1'b0), .DDR3_RTG_RESP_VALID(1'b0), .DDR3_RTG_RESP_RD(1'b0),
-	.DDR3_RTG_RESP_RDATA(d_rdata)
+	.DDR3_VID_REQ_VALID(v_req), .DDR3_VID_REQ_ADDR(v_addr), .DDR3_VID_REQ_ACCEPT(v_accept), .DDR3_VID_RESP_VALID(v_valid),
+	.DDR3_RTG_REQ_VALID(r_req), .DDR3_RTG_REQ_WR(r_wr), .DDR3_RTG_REQ_ADDR(r_addr), .DDR3_RTG_REQ_WDATA(r_wdata),
+	.DDR3_RTG_REQ_ACCEPT(r_accept), .DDR3_RTG_RESP_VALID(r_valid), .DDR3_RTG_RESP_RD(r_rd), .DDR3_RTG_RESP_RDATA(r_rdata)
 );
 
 //--------------------------------------------------------------------------
@@ -94,18 +99,62 @@ end
 //--------------------------------------------------------------------------
 import "DPI-C" function void dd_read(input int addr, output bit [127:0] line);
 import "DPI-C" function void dd_write(input int addr, input bit [127:0] line, input int be);
+generate if (MAGGIE == 0) begin : g_port
 int           d_cnt = 0;
-logic [127:0] d_next = 0;
+logic [127:0] d_next = 0, d_q = 0;
+logic         d_v = 0;
+assign d_valid = d_v, d_rdata = d_q, d_init = locked, v_accept = 1'b0, v_valid = 1'b0, r_accept = 1'b0, r_valid = 1'b0, r_rd = 1'b0, r_rdata = d_q;
 assign d_accept = d_req && d_cnt == 0;
 always_ff @(posedge clk_114) begin
-	d_valid <= d_cnt == 1;
-	if (d_cnt == 1) d_rdata <= d_next;           // held until the next answer
+	d_v <= d_cnt == 1;
+	if (d_cnt == 1) d_q <= d_next;           // held until the next answer
 	if (d_accept) begin
 		if (d_wr != 0) begin dd_write(d_addr, d_wdata, {16'd0, d_wr}); d_cnt <= 4; end
 		else begin bit [127:0] l; dd_read(d_addr, l); d_next <= l; d_cnt <= 24; end
 	end
 	else if (d_cnt != 0) d_cnt <= d_cnt - 1;
 end
+end else begin : g_sched
+// The real scheduler, and behind its DFI side the memory (as sim/rtg_ddr3/rtg_ddr3_tb.v: no timing checks, reads 4 clocks after rddata_en)
+wire  [14:0] fa;
+wire   [2:0] fba;
+wire         fcs_n, fras_n, fcas_n, fwe_n, f_wen, f_ren;
+wire  [31:0] f_wd;
+wire   [3:0] f_wm;
+logic [31:0] f_rd = 0;
+logic        f_rv = 0;
+ddr3_sched sch (
+	.clk_i(clk_114), .rst_i(!locked), .init_done_o(d_init),
+	.p0_valid_i(d_req), .p0_wr_i(d_wr), .p0_addr_i(d_addr), .p0_wdata_i(d_wdata), .p0_accept_o(d_accept), .p0_ack_o(d_valid), .p0_rdata_o(d_rdata),
+	.p1_valid_i(v_req), .p1_addr_i(v_addr), .p1_accept_o(v_accept), .p1_ack_o(v_valid),
+	.p2_valid_i(r_req), .p2_wr_i(r_wr), .p2_addr_i(r_addr), .p2_wdata_i(r_wdata), .p2_accept_o(r_accept), .p2_ack_o(r_valid), .p2_ack_rd_o(r_rd),
+	.rdata_o(r_rdata), .dfi_address_o(fa), .dfi_bank_o(fba), .dfi_cas_n_o(fcas_n), .dfi_cke_o(), .dfi_cs_n_o(fcs_n), .dfi_odt_o(),
+	.dfi_ras_n_o(fras_n), .dfi_reset_n_o(), .dfi_we_n_o(fwe_n), .dfi_wrdata_o(f_wd), .dfi_wrdata_en_o(f_wen), .dfi_wrdata_mask_o(f_wm),
+	.dfi_rddata_en_o(f_ren), .dfi_rddata_i(f_rd), .dfi_rddata_valid_i(f_rv), .dfi_rddata_dnv_i(2'b00)
+);
+logic  [13:0] mrow [0:7];
+logic  [31:0] wq [0:63];                   // addresses of the writes whose data is still to come
+logic [127:0] rq [0:63];                   // lines read, as they were at the command
+logic   [5:0] wq_w = 0, wq_r = 0, rq_w = 0, rq_r = 0;
+logic   [1:0] wbeat = 0, rbeat = 0;
+logic   [3:0] ren = 0;
+wire   [31:0] la = {4'd0, mrow[fba], fba, fa[9:3], 4'd0};
+always_ff @(posedge clk_114) if (locked) begin
+	if ({fcs_n, fras_n, fcas_n, fwe_n} == 4'b0011) mrow[fba] <= fa[13:0];
+	if ({fcs_n, fras_n, fcas_n, fwe_n} == 4'b0101) begin bit [127:0] l; dd_read(la, l); rq[rq_w] <= l; rq_w <= rq_w + 6'd1; end
+	if ({fcs_n, fras_n, fcas_n, fwe_n} == 4'b0100) begin wq[wq_w] <= la; wq_w <= wq_w + 6'd1; end
+	if (f_wen) begin
+		dd_write(wq[wq_r], {4{f_wd}}, {16'd0, 16'({12'd0, ~f_wm} << {wbeat, 2'b00})});
+		wbeat <= wbeat + 2'd1; if (wbeat == 2'd3) wq_r <= wq_r + 6'd1;
+	end
+	ren <= {ren[2:0], f_ren};
+	f_rv <= ren[3];
+	if (ren[3]) begin
+		f_rd <= rq[rq_r][32 * rbeat +: 32];
+		rbeat <= rbeat + 2'd1; if (rbeat == 2'd3) rq_r <= rq_r + 6'd1;
+	end
+end
+end endgenerate
 
 //--------------------------------------------------------------------------
 // What kick.cpp watches in the chipset
@@ -132,6 +181,7 @@ always_ff @(posedge clk_28) if (vt.clk7_en) begin
 	intena_q <= vt.minimig.PAULA1.pi1.intena;  intreq_q <= vt.minimig.PAULA1.pi1.intreq;
 	if (intena_q != vt.minimig.PAULA1.pi1.intena || intreq_q != vt.minimig.PAULA1.pi1.intreq)
 		kick_int({17'd0, vt.minimig.PAULA1.pi1.intena}, {17'd0, vt.minimig.PAULA1.pi1.intreq});
+	if (own && ra == 9'h180) kick_reg(32'h1FC, {16'd0, vt.minimig.AGNUS1.bpd1.fmode});    // before the verdict: what FMODE holds
 	if (ra == 9'h180 || ra == 9'h080 || ra == 9'h082 || ra == 9'h100) kick_reg({23'd0, ra}, {16'd0, vt.minimig.custom_data_in});
 	if (vt.minimig.sof) begin
 		kick_frame(nbpl, ncop, {19'd0, vt.minimig.AGNUS1.dmacon});

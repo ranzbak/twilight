@@ -284,6 +284,12 @@ if {$maggie} {
     if {!$ap080} { error "build_ap040.tcl: MAGGIE=1 needs AP080=1" }
     foreach f [lsort [glob $R/rtl/maggie/*.v]] { add_src $f }
 }
+# MAGGIE_COH=1 as well: the unit's writes go to the core's data cache; needs a
+# lib/AP68080 with the parameter EXT_WRITER.  A define, as an older core does
+# not have the ports; cleared at the end like the generics.
+set maggie_coh [expr {[info exists ::env(MAGGIE_COH)] && $::env(MAGGIE_COH) eq "1"}]
+if {$maggie_coh && !$maggie} { error "build_ap040.tcl: MAGGIE_COH=1 needs MAGGIE=1" }
+set_property verilog_define [expr {$maggie_coh ? "MAGGIE_COH=1" : ""}] [get_filesets sources_1]
 # The RTG card's own raster minimig_virtual_top instantiates (R9).
 add_src $R/rtl/rtg/rtg_crtc.v
 # The RTG scan-out of R10/R12 (findings/rtg-review/r10-r12-stride-format.md),
@@ -862,8 +868,8 @@ set syn_dir [expr {[info exists ::env(SYNTH_DIRECTIVE)] ? $::env(SYNTH_DIRECTIVE
 set opt_dir [expr {[info exists ::env(OPT_DIRECTIVE)] ? $::env(OPT_DIRECTIVE) : "Default"}]
 set_property STEPS.SYNTH_DESIGN.ARGS.DIRECTIVE $syn_dir $synthrun
 set_property STEPS.OPT_DESIGN.ARGS.DIRECTIVE $opt_dir $impl
-puts "build_ap040.tcl: synth_design $syn_dir, opt_design $opt_dir, DDR3_L2=$ddr3_l2, SDRAM_L2=$sdram_l2, SDRAM_WCOMB=$sdram_wc, MAGGIE=$maggie"
-set gen_now  "[get_property generic [get_filesets sources_1]] SYNTH_DIRECTIVE=$syn_dir AREA_BLOCKS=$area_blocks"
+puts "build_ap040.tcl: synth_design $syn_dir, opt_design $opt_dir, DDR3_L2=$ddr3_l2, SDRAM_L2=$sdram_l2, SDRAM_WCOMB=$sdram_wc, MAGGIE=$maggie, MAGGIE_COH=$maggie_coh"
+set gen_now  "[get_property generic [get_filesets sources_1]] SYNTH_DIRECTIVE=$syn_dir AREA_BLOCKS=$area_blocks[expr {$maggie_coh ? { MAGGIE_COH=1} : {}}]"
 set gen_file $R/project_1/.last_generics
 set gen_was  ""
 if {[file exists $gen_file]} {
@@ -1088,6 +1094,7 @@ if {$sdc_ila} {
 }
 
 set_property generic {} [get_filesets sources_1]
+set_property verilog_define {} [get_filesets sources_1]
 foreach f $pipe_off { set_property IS_ENABLED true $f }
 if {$pipe_gen ne ""} {
     foreach f [get_files -quiet -of_objects [get_filesets sources_1] $P/*] { set_property IS_ENABLED false $f }
