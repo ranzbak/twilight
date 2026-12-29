@@ -9,3 +9,5 @@ between, so that the camera glides at 15 pictures a second or more while whole o
 - A cache line holds 8 texels of one row, not 8 x 4: at least four times the texture reads at 1:1, bad for strongly turned pictures. Not simulated.
 - First try it without hardware: the CPU makes DXT1 of the finished picture (640x360 = 14,400 blocks; a guess of 200 to 400 clocks each, 25 to 50 ms a
   picture). That should run on a V4 too and can use the filter. Only if that is too slow or too ugly is this idea worth its LUTs.
+- **2026-12-29: not needed for now.** The Metamorphosis session tried the DXT1 way on the PC with 8 finished pictures: at most 0.4 % of the pixels are off by more
+  than 40 of 255, by eye the same; 54 to 98 % of the blocks have one colour. Not covered yet: pictures with the demo's textures, and the CPU time.
