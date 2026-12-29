@@ -67,3 +67,19 @@ multiply and add. A case is short against a picture of the display, so the two 1
 - The scene of 2,000 triangles (65,738 jobs, 619,325 pixels, 640x360x16): 2.04 M clocks = 18 ms, 34.4 M pixels a second, 31 clocks a job.
 - A program that drives the registers itself, 512 x 360 pixels, 32 bit, bilinear, depth: 4.7 to 5.8 ms a picture.
 - The CPU's own DDR3 accesses (one long written, one read, uncached) take 68 clocks beside the unit at full load, 49 without.
+
+## Turned textures in short jobs (2026-12-29)
+The load of the demo in `../still-beta-demo`: 1024x1024 DXT1 with mip levels, bilinear, 32-bit target, jobs of 16 pixels with 6 register writes, 640x360x32 on the screen, no CPU traffic.
+Simulated with the whole unit (a case added to `sim/honig/unit/gen.c` in a scratch copy, not in git). Million pixels a second, copy / add:
+
+| texels a pixel, angle | cells of 16x16, a cell at a time | the same jobs, row by row over 512 pixels |
+|---|---|---|
+| 0.5, 0° | 56.0 / 40.8 | 45.0 / 36.1 |
+| 0.5, 45° | 53.7 / 40.5 | 46.0 / 34.8 |
+| 0.5, 90° | 52.7 / 38.4 | 40.8 / 31.4 |
+| 1, 0° | 52.0 / 36.7 | 42.1 / 32.5 |
+| 1, 45° | 48.6 / 36.7 | 36.7 / 25.6 |
+| 1, 90° | 48.5 / 36.3 | 37.2 / 27.8 |
+
+Check: the board's own case (HonigFlag: rows of 512, 14°, 1 texel a pixel, copy) gives 40.7 here, 39.5 on the board (m2c). On the board the CPU's 6 writes take 48 clocks a job, more than
+the unit needs to copy 16 pixels (32 to 37): there the registers are the limit.
