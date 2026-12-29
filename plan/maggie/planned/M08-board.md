@@ -6,3 +6,8 @@ RTG screen's own memory. A table of pictures a second with the unit and with the
 
 ## Acceptance
 Pictures as the software spans give, but for the documented differences (filter, blending); 30 minutes without a fault; the four demos still run.
+
+## The test picture (Paul, 2026-12-29)
+`tools/maggie/flag.png`, the resistor colour code as a Progress flag, is the standard picture for Maggie: `python3 tools/maggie/png2dds.py tools/maggie/flag.png flag.dds`.
+Straight and slanted edges, ten flat colours in known order and digits: a swapped colour, a shifted block or a wrong mip level is seen at once.
+Paul supplied the picture; who drew it and under which licence is not known. Settle that before this branch is pushed.
