@@ -1,4 +1,4 @@
-# I02 A program that keeps the memory order itself
+# I04 A program that keeps the memory order itself
 
 From the Ink/Metamorphosis session, 2026-12-29. Paul decides.
 
