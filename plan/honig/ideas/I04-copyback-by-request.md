@@ -18,3 +18,6 @@ fence for older stores and the dropping of lines that the unit writes stay.
 
 2026-12-29, later: Paul stopped the port of Metamorphosis, the only program that asked for this bit. Its session's last figure: at most 3 % at 127 s (24,016 jobs, about
 1.6 M clocks of waiting in a picture of 40 M or more). Worked out from board figures and a simulated CPU part, not measured and not reviewed. Nobody needs the bit now.
+
+2026-12-29, later still: the Masagin session measured the write-through cost on the board: up to 7.75 times for CPU drawing in fast RAM (figures in I06). So the cost is real for
+programs that mix CPU and engine; they now order their pictures around it. I06 is the way without a bit of our own.

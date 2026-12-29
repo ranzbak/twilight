@@ -23,3 +23,8 @@ when it is full; busy without the FIFO; a word write that takes the other half a
 
 ## Acceptance
 About 40 LUTs and 1 RAMB36. Clocks the CPU stands still for bursts of 8 to 200 jobs, with and without, in a table.
+
+## Notes
+- 2026-12-29: the bit in `$DFF264` above is one of ours, which Paul does not want for later compatibility (I05). Without it a deep queue is unsafe for programs that never wait for the unit. Ask Paul before starting.
+- 2026-12-29: Metamorphosis is stopped; its figures no longer count as a reason.
+- Measured on m2c by the Masagin session: handing over a span (4 registers) costs the CPU 4 clocks with the unit idle (22 for spans of 200 pixels), 11 to 15 while it draws one, 26 to 33 when one waits already.
