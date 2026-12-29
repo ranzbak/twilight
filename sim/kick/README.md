@@ -29,9 +29,9 @@ On the simulation VM (`tools/cloud/hzsim.sh run`, which leaves out `lib/AP68040*
 | Argument | Meaning |
 |---|---|
 | `AP080=0\|1`, `DDR3=0\|1` | the core; the DDR3 port with its boards (use with `+fast=3`) |
-| `MAGGIE=0\|1` | the Maggie 3D span unit, the RTG blitter and the real DDR3 scheduler with a memory behind it (with `AP080=1 DDR3=1`) |
-| `COH=0\|1` | the unit's writes go to the core's data cache (`MAGGIE_COH`); needs a core with the parameter `EXT_WRITER`, `CORE080=<folder>` |
-| `ROM=<path>\|memtest\|maggie\|maggie_coh`, `TAG=<name>` | the ROM, or one of the tests below; the name of the log, `build/kick/<TAG>.log` |
+| `HONIG=0\|1` | the Honig 3D span unit, the RTG blitter and the real DDR3 scheduler with a memory behind it (with `AP080=1 DDR3=1`) |
+| `COH=0\|1` | the unit's writes go to the core's data cache (`HONIG_COH`); needs a core with the parameter `EXT_WRITER`, `CORE080=<folder>` |
+| `ROM=<path>\|memtest\|honig\|honig_coh`, `TAG=<name>` | the ROM, or one of the tests below; the name of the log, `build/kick/<TAG>.log` |
 | `FAULT=<name>` | a fault planted in a copy of the RTL (below) |
 | `BUILD=0`, `RUN=0`, `THREADS=n` | skip the build or the run; Verilator threads (1 is the fastest) |
 | `+stop=<n>` | pass at milestone n (8); 9 goes on to the boot screen, with `+w_ms=6000` |
@@ -84,15 +84,15 @@ receiver, the SPI commands of the firmware, and `RESET_N`.
 
 ## The span unit
 
-`maggie.c` is a ROM of our own too: the tests of `amiga_sw/MaggieFlag` on the CPU, the unit, `ddr3_fastram` and `ddr3_sched`, against the sums of the model. The head
-of the file lists the steps. It needs the m68k compiler of `amiga_sw/MaggieFlag/Makefile`; a machine without it takes the image that an earlier run left in `vm_lib/`.
+`honig.c` is a ROM of our own too: the tests of `amiga_sw/HonigFlag` on the CPU, the unit, `ddr3_fastram` and `ddr3_sched`, against the sums of the model. The head
+of the file lists the steps. It needs the m68k compiler of `amiga_sw/HonigFlag/Makefile`; a machine without it takes the image that an earlier run left in `vm_lib/`.
 
 ```
-bash sim/kick/maggie.sh plain teeth                                      # JOBS_T=<n> legs at a time (4)
-CORE080=<core with EXT_WRITER> bash sim/kick/maggie.sh coh cohteeth      # no cache push around the jobs
+bash sim/kick/honig.sh plain teeth                                      # JOBS_T=<n> legs at a time (4)
+CORE080=<core with EXT_WRITER> bash sim/kick/honig.sh coh cohteeth      # no cache push around the jobs
 ```
 
-`maggie.sh` names the planted faults with the step that must find them. `mgfence` (a job does not wait for the CPU's last write) is one for `sim/maggie/port`:
+`honig.sh` names the planted faults with the step that must find them. `mgfence` (a job does not wait for the CPU's last write) is one for `sim/honig/port`:
 in the whole machine the write is in memory long before the unit's first read. The steps 40 to 65 are for the clock: the log has the cycle at which each begins.
 Not in it: an RTG screen, whose scan-out takes DDR3 time from the unit.
 
@@ -133,9 +133,9 @@ The ROM is not patched, no delay loop is skipped (the 700 ms before milestone 2 
 - `cfide` is a small sequencer: the firmware's configuration bytes over SPI to the real `userio_osd` (AGA, 68040, 2 MB chip RAM, no Fast RAM), then the release
   of the CPU. Nothing answers an IDE command and no disk is in DF0.
 - One frame of chipset reset instead of four.
-- SDRAM: CL3, burst 8, no refresh or timing checks. DDR3 (`DDR3=1`): only the request port, reads answer after 24 clocks; with `MAGGIE=1` the real scheduler, no timing checks.
+- SDRAM: CL3, burst 8, no refresh or timing checks. DDR3 (`DDR3=1`): only the request port, reads answer after 24 clocks; with `HONIG=1` the real scheduler, no timing checks.
 - The clocks are ideal, their edges aligned; every register starts at 0 or a fixed value, so nothing here shows a missing reset.
-- Left out: RTG (in with `MAGGIE=1`, without a screen), HDMI and scaler, CD and mixed audio, Toccata, audio filter, C2P, temperature sensor, RTC, SD engine.
+- Left out: RTG (in with `HONIG=1`, without a screen), HDMI and scaler, CD and mixed audio, Toccata, audio filter, C2P, temperature sensor, RTC, SD engine.
 
 Three files are compiled from an edited copy in the build folder; `run.sh` stops when an edit does not match. The RTL itself is not changed.
 

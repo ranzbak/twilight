@@ -9,7 +9,7 @@
 //   +turbo=0 +aga=0   chipset bus through the 16-bit adapter               //
 // The program writes $600D to $F102 (PASS) or anything else (FAIL, its     //
 // number in $F100).  +minline=<n>: at least n line reads on the DDR3.      //
-// +maggie: t_maggie.s; the unit's real registers, and custom registers with  //
+// +honig: t_honig.s; the unit's real registers, and custom registers with  //
 // Agnus' decode (bits 8-1, a read is a write of $FFFF).                    //
 //--------------------------------------------------------------------------//
 `timescale 1ns/1ps
@@ -39,12 +39,12 @@ logic l_req, l_ack = 0; logic [127:0] l_rdat = 0;
 int rw8 = 0, dw8 = 0, lw8 = 0;
 logic [31:0] dbg_pc;
 
-// the Maggie unit: its registers, and a job that waits 3 clocks and runs 1000
-bit maggie; initial maggie = $test$plusargs("maggie") != 0;
+// the Honig unit: its registers, and a job that waits 3 clocks and runs 1000
+bit honig; initial honig = $test$plusargs("honig") != 0;
 logic mg_we, mg_long, mg_reg_busy, mg_busy, mg_job; logic [5:1] mg_a; logic [31:0] mg_d; logic [15:0] mg_q;
 int mg_t = 0, mg_n = 0, nmir = 0, nmg = 0, mg_last = 0, mg_min = 1000, cyc = 0;
 wire mg_taken = mg_job && mg_t == 0;
-maggie_regs regs (.clk, .reset_n(reset), .reg_we(mg_we), .reg_long(mg_long), .reg_a(mg_a), .reg_d(mg_d), .reg_busy(mg_reg_busy), .reg_q(mg_q),
+honig_regs regs (.clk, .reset_n(reset), .reg_we(mg_we), .reg_long(mg_long), .reg_a(mg_a), .reg_d(mg_d), .reg_busy(mg_reg_busy), .reg_q(mg_q),
 	.busy(mg_busy), .bad_addr(1'b0), .bad_clr(), .job(mg_job), .job_tex(), .job_new(), .job_cont(), .job_len(), .job_taken(mg_taken),
 	.rd_a(4'd0), .rd_q(), .span_busy(mg_t != 0));
 always @(posedge clk) begin
@@ -52,7 +52,7 @@ always @(posedge clk) begin
 	if (mg_taken) mg_t <= 1000; else if (mg_t != 0) mg_t <= mg_t - 1;
 	if (mg_we) begin nmg <= nmg + 1; mg_last <= cyc; if (cyc - mg_last < mg_min) mg_min <= cyc - mg_last; end
 end
-task maggie_end();       // what t_maggie.s has written
+task honig_end();       // what t_honig.s has written
 	static logic [31:0] w [16] = '{32'hAAAA0304, 32'h12131415, 32'h23242526, 32'h00550004, 32'h33334444, 32'h55556666, 32'h77777788, 32'h88880000,
 		32'h0, 32'h0, 32'h0, 32'h0, 32'h0, 32'h0, 32'h0, 32'h0000BBBB};
 	for (int i = 0; i < 16; i++) if (i < 7 || i == 15) begin            // (270 to 28C: MOVEM and the clock's loop)
@@ -96,7 +96,7 @@ always @(posedge clk) begin
 		else begin
 			dtack <= 0; nchip++;
 			if (!uds2 || !lds2) nc32++;
-			if (maggie && cust) begin
+			if (honig && cust) begin
 				if (addr inside {[32'hDFF250:32'hDFF28F], [32'hDFF3EA:32'hDFF3EB], [32'hDFF3FC:32'hDFF3FD]}) complain($sformatf("chipset cycle at %h", addr));
 				if (addr[8:1] != 8'h01 && addr != 32'hDFF000 && !rw) begin nmir++; if (trace) $display("chipset write %h %h", addr, dw); end
 			end
@@ -171,7 +171,7 @@ initial begin
 	repeat (40) @(posedge clk); reset <= 1;
 	while (result == 0 && timeout > 0) begin @(posedge clk); timeout--; end
 	$display("%0d SDRAM units, %0d chipset cycles (%0d long), %0d DDR3 lines, pc %h", nram, nchip, nc32, nline, dbg_pc);
-	if (maggie) maggie_end();
+	if (honig) honig_end();
 	if (timeout == 0) $display("time limit");
 	if (nline < minline) $display("ERROR only %0d DDR3 line reads", nline);
 	if (result == 1 && errors == 0 && nline >= minline) $display("AP080 PORT: PASS"); else $display("AP080 PORT: FAIL");

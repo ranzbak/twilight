@@ -12,7 +12,7 @@ module tb_kick #(
 	parameter int AP080 = 0,
 	parameter int DDR3  = 0,
 	parameter int L2    = 1,                   // SDRAM_L2
-	parameter int MAGGIE = 0                   // the span unit, the RTG blitter and the real DDR3 scheduler (with AP080, DDR3)
+	parameter int HONIG = 0                   // the span unit, the RTG blitter and the real DDR3 scheduler (with AP080, DDR3)
 )(
 	input logic clk_114, clk_cpu, clk_28,      // rising edges aligned, as the MMCM's
 	input logic locked,
@@ -36,7 +36,7 @@ wire  [31:0]  v_addr, r_addr;
 wire  [127:0] r_wdata, r_rdata;
 
 minimig_virtual_top #(
-	.havertg(MAGGIE), .MAGGIE(MAGGIE), .haveaudio(0), .havec2p(0), .havespirtc(0), .havei2c(0), .SD_ENGINE(0),
+	.havertg(HONIG), .HONIG(HONIG), .haveaudio(0), .havec2p(0), .havespirtc(0), .havei2c(0), .SD_ENGINE(0),
 	.haveddr3(DDR3), .z3ram3_size_log2(DDR3 ? 27 : 24), .ddr3_extra_boards(DDR3 ? 3 : 0), .RTG_DDR3(DDR3), .DDR3_L2(0), .SDRAM_L2(L2),
 	.ap040_has_mmu(AP080 ? 0 : 1), .ap040_free_core(1), .ap040_faster(AP080 ? 0 : 1), .ap080(AP080), .cpu_clk_divide(AP080 ? 10 : 20)
 ) vt (
@@ -99,7 +99,7 @@ end
 //--------------------------------------------------------------------------
 import "DPI-C" function void dd_read(input int addr, output bit [127:0] line);
 import "DPI-C" function void dd_write(input int addr, input bit [127:0] line, input int be);
-generate if (MAGGIE == 0) begin : g_port
+generate if (HONIG == 0) begin : g_port
 int           d_cnt = 0;
 logic [127:0] d_next = 0, d_q = 0;
 logic         d_v = 0;

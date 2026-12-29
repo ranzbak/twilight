@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# honig.sh [plain|coh|teeth|cohteeth]...: the span unit in the whole machine (honig.c, README.md).  JOBS_T legs at a time (default 4).
+# coh legs need a core with EXT_WRITER: CORE080=<folder> in the environment, or lib/AP68080.  Logs: build/kick/mg_*.log.
+set -uo pipefail
+cd "$(dirname "$0")"
+L=../../build/kick; mkdir -p "$L"; rm -f "$L"/mg_*.res
+free() { while (( $(jobs -rp | wc -l) >= ${JOBS_T:-4} )); do wait -n; done; }
+leg() { # <tag> <PASS, or the pattern of the FAIL> <run.sh arguments>
+	local t=$1 must=$2 got; shift 2
+	JOBS=2 ./run.sh AP080=1 DDR3=1 TAG="mg_$t" +fast=3 +slow=3 +turbo=3 +beat=100000 "$@" > "$L/mg_$t.txt" 2>&1
+	got=$(grep "^KICK" "$L/mg_$t.log" || tail -n 1 "$L/mg_$t.txt")
+	if [ "$must" = PASS ]; then [[ $got == "KICK PASS"* ]] && r=ok || r=BAD
+	else [[ $got =~ KICK\ FAIL.*($must) ]] && r=ok || r="BAD (not: $must)"; fi
+	echo "$r $t: ${got%; first milestone*} $(grep -o '([0-9.]* ms of Amiga time)' "$L/mg_$t.log")" | tee "$L/mg_$t.res"
+}
+for a in "${@:-plain}"; do case $a in
+plain) leg plain PASS HONIG=1 ROM=honig & free ;;
+teeth)
+	leg x_busy  "test 03"  HONIG=1 ROM=honig FAULT=mgbusy & free
+	leg x_resp  "test|no instruction|time" HONIG=1 ROM=honig FAULT=mgresp +w_total=100 & free
+	# FAULT=mgfence survives here (README.md): sim/honig/port finds it
+	leg x_push  "test (0[45]|1)"  HONIG=1 ROM=honig_coh & free ;;          # no push, and the cache knows nothing
+coh) leg coh PASS HONIG=1 COH=1 ROM=honig_coh & free ;;
+cohteeth) leg x_stb "test (05|1)" HONIG=1 COH=1 ROM=honig_coh FAULT=mgstb & free ;;
+*) echo "honig.sh: $a?"; exit 2 ;;
+esac; done
+wait
+cat "$L"/mg_*.res | grep -q "^BAD" && { echo "=== HONIG FAILED"; exit 1; }
+echo "=== HONIG OK"

@@ -92,8 +92,8 @@ BEGIN
 end rtl;
 -- END z3_ddr3_decode
 
--- BEGIN maggie_port (sim/maggie/port/run.sh extracts this entity)
--- The registers of the Maggie 3D unit on the CPU's port, off the chipset (TG68K generic maggie, plan/maggie/README.md
+-- BEGIN honig_port (sim/honig/port/run.sh extracts this entity)
+-- The registers of the Honig 3D unit on the CPU's port, off the chipset (TG68K generic honig, plan/honig/README.md
 -- "Registers").  It answers every access that touches $00DFF250-$00DFF28F, $00DFF3EA or $00DFF3FC, reads and
 -- writes, and such an access never reaches the chipset, whose decode has bits 8-1 only and no read/write line.
 -- All other addresses, the mirrors of these included, stay as they are.
@@ -110,7 +110,7 @@ library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
-entity maggie_port is
+entity honig_port is
 	port(
 		clk     : in  std_logic;
 		reset   : in  std_logic;                      -- low
@@ -131,9 +131,9 @@ entity maggie_port is
 		reg_busy : in  std_logic;
 		reg_q    : in  std_logic_vector(15 downto 0)
 	);
-end maggie_port;
+end honig_port;
 
-architecture rtl of maggie_port is
+architecture rtl of honig_port is
 	TYPE state_t IS (S_IDLE, S_STEP, S_READ, S_END);
 	SIGNAL st     : state_t := S_IDLE;
 	SIGNAL p      : unsigned(9 downto 0);                  -- the byte address of this step
@@ -247,7 +247,7 @@ begin
 	rd_stb <= '1' WHEN st = S_END ELSE '0';
 	rdata  <= rsh;
 end rtl;
--- END maggie_port
+-- END honig_port
 
 library ieee;
 use ieee.std_logic_1164.all;
@@ -435,10 +435,10 @@ entity TG68K is
 		-- machines.  0: every longword is two word cycles, as before.
 		-- findings/chip32/plan.md.
 		chip32           : integer := 1;
-		-- 1: the Maggie 3D unit's registers (maggie_port above) and its busy
+		-- 1: the Honig 3D unit's registers (honig_port above) and its busy
 		-- in bit 14 of $DFF002.  Needs ap080.  0: those addresses are the
-		-- chipset's, as before.  plan/maggie/README.md.
-		maggie           : integer := 0
+		-- chipset's, as before.  plan/honig/README.md.
+		honig           : integer := 0
 	);
 	port(
 		clk             : in     std_logic;
@@ -599,7 +599,7 @@ entity TG68K is
 		rtg_blt_d32     : out    std_logic_vector(31 downto 0);
 		rtg_crtc_we     : out    std_logic;                    -- akiko.vhd: the RTG CRTC's window (rtl/rtg/rtg_crtc.v)
 		rtg_crtc_q      : in     std_logic_vector(15 downto 0) := X"8320";
-		-- maggie: the unit's register port (rtl/maggie/maggie.v) and its busy
+		-- honig: the unit's register port (rtl/honig/honig.v) and its busy
 		mg_we           : out    std_logic;
 		mg_long         : out    std_logic;
 		mg_a            : out    std_logic_vector(5 downto 1);
@@ -608,7 +608,7 @@ entity TG68K is
 		mg_q            : in     std_logic_vector(15 downto 0) := (others => '0');
 		mg_busy         : in     std_logic                     := '0';
 		mg_wr_idle      : in     std_logic                     := '1'; -- ddr3_fastram's wr_idle
-		-- ... and its writes to memory, for the core's data cache (ap68080_minimig.sv, MAGGIE_COH)
+		-- ... and its writes to memory, for the core's data cache (ap68080_minimig.sv, HONIG_COH)
 		mg_ext_stb      : in     std_logic                     := '0';
 		mg_ext_busy     : in     std_logic                     := '0';
 		mg_ext_addr     : in     std_logic_vector(21 downto 6) := (others => '0');
@@ -938,7 +938,7 @@ ARCHITECTURE logic OF TG68K IS
 	SIGNAL ak_rsh     : std_logic_vector(31 downto 0);  -- bytes shifted in
 	SIGNAL ak_done    : std_logic;
 	SIGNAL x_bltf     : std_logic;   -- the blitter's long-word window
-	SIGNAL x_mg       : std_logic;                      -- maggie_port's
+	SIGNAL x_mg       : std_logic;                      -- honig_port's
 	SIGNAL mg_done    : std_logic;
 	SIGNAL mg_rd      : std_logic;
 	SIGNAL mg_rdata   : std_logic_vector(31 downto 0);
@@ -1392,11 +1392,11 @@ BEGIN
 	                    AND sel_nmi_vector = '0' ELSE '0';
 	x_a16   <= NOT (x_sdram OR x_ddr OR x_akiko OR x_c32);
 
-	-- The Maggie 3D unit.  x_a16 keeps saying '1' for its accesses: that only
+	-- The Honig 3D unit.  x_a16 keeps saying '1' for its accesses: that only
 	-- lets clkena_r run as on an idle bus (bus_release), and saves the decode
 	-- there.  x_a16_s, which the adapter and the chipset cycle go by, says '0'.
-	g_mg : IF maggie /= 0 GENERATE
-		mg_port : ENTITY work.maggie_port
+	g_mg : IF honig /= 0 GENERATE
+		mg_port : ENTITY work.honig_port
 			PORT MAP(
 				clk     => clk,
 				reset   => reset,
@@ -1417,7 +1417,7 @@ BEGIN
 				reg_busy => mg_reg_busy,
 				reg_q    => mg_q
 			);
-		-- Programs wait for the unit with the blitter's busy bit (plan/maggie, M07).
+		-- Programs wait for the unit with the blitter's busy bit (plan/honig, M07).
 		PROCESS(clk)
 		BEGIN
 			IF rising_edge(clk) THEN
@@ -1429,7 +1429,7 @@ BEGIN
 			END IF;
 		END PROCESS;
 	END GENERATE;
-	g_nomg : IF maggie = 0 GENERATE
+	g_nomg : IF honig = 0 GENERATE
 		x_mg     <= '0';
 		mg_done  <= '0';
 		mg_rd    <= '0';
@@ -1439,8 +1439,8 @@ BEGIN
 		mg_a     <= (OTHERS => '0');
 		mg_d     <= (OTHERS => '0');
 	END GENERATE;
-	ASSERT maggie = 0 OR ap080 /= 0
-		REPORT "TG68K: maggie needs ap080 (maggie_port relies on its handshake)"
+	ASSERT honig = 0 OR ap080 /= 0
+		REPORT "TG68K: honig needs ap080 (honig_port relies on its handshake)"
 		SEVERITY failure;
 
 	-- x_req AS THE clk_114 SEQUENCERS SEE IT.  (AP68040; the AP68080 is at the
@@ -1633,7 +1633,7 @@ BEGIN
 			odd_v := akiko_addr(0) = '1';
 			two_v := NOT odd_v AND ak_left(2 DOWNTO 1) /= "00";
 
-			-- maggie_port's answer leaves through Akiko's register: no wider mux in front of x_rdata_r
+			-- honig_port's answer leaves through Akiko's register: no wider mux in front of x_rdata_r
 			IF mg_rd = '1' THEN
 				ak_rsh <= mg_rdata;
 			END IF;

@@ -86,9 +86,9 @@ module minimig_virtual_top #(
     parameter DDR3_L2 = 1,    // second-level cache on the DDR3 (ddr3_fastram L2)
     parameter SDRAM_L2 = 1,   // the same on the SDRAM (cpu_cache_new WAYS); 0 keeps its line buffer and write combining
     parameter SDRAM_WCOMB = 1, // write combining there (WCOMB below); 0 needs RTG_DDR3 for the RTG blitter
-    // 1: the Maggie 3D span unit (rtl/maggie, plan/maggie/README.md), registers at $DFF250-$DFF28F, on the island's rtg_*
+    // 1: the Honig 3D span unit (rtl/honig, plan/honig/README.md), registers at $DFF250-$DFF28F, on the island's rtg_*
     // port together with rtg_blit2.  Needs ap080 and RTG_DDR3.
-    parameter MAGGIE = 0,
+    parameter HONIG = 0,
     parameter cpu_clk_divide = 30,
     parameter integer sdram_clk_lead_x10 = 1215, // amiga_clk_xilinx.v
     // 1: an aligned longword to chip RAM is one chipset cycle, as on the AGA
@@ -321,7 +321,7 @@ wire [7:0]     z3ram2_base;    // RTG_DDR3: the SDRAM Zorro III board's base
 wire [23:0]    z3ram3x_base;   // ddr3_extra_boards: their bases ...
 wire [2:0]     z3ram3x_cfg;    // ... and configured bits
 wire           ddr3_wr_idle;   // ddr3_fastram: no CPU write pending (the blitter's fence)
-wire [ 47-1:0] cpu_boards;     // the fast RAM boards as the CPU sees them (below; up here for g_maggie)
+wire [ 47-1:0] cpu_boards;     // the fast RAM boards as the CPU sees them (below; up here for g_honig)
 // The first ZIII board (SDRAM) is offered as RTG video memory (OSD System,
 // "SDRAM Z3 board"); minimig_autoconfig.v, TG68K.vhd.
 wire           z3ram_rtg;
@@ -816,7 +816,7 @@ wire [23:4]  blt_rd_ofs, blt_wr_ofs;
 wire [25:4]  bl_rd_adr, bl_wr_adr;
 wire [15:0]  bl_rd_dat, blt_wr_be, bl_wr_dqm;
 wire [127:0] bl_wr_dat;
-// MAGGIE: the unit's register port (TG68K.vhd maggie_port)
+// HONIG: the unit's register port (TG68K.vhd honig_port)
 wire         mg_we, mg_long, mg_reg_busy, mg_busy;
 wire [5:1]   mg_a;
 wire [31:0]  mg_d;
@@ -841,7 +841,7 @@ if (BLIT != 0 && BLIT2 != 0 && RTG_DDR3 && havertg) begin : g_blit2
         .req_wdata(b2_req_wdata), .req_accept(b2_req_accept),
         .resp_valid(b2_resp_valid), .resp_rdata(b2_resp_rdata)
     );
-    if (MAGGIE != 0) begin : g_maggie
+    if (HONIG != 0) begin : g_honig
     // the boards as TG68K.vhd's z3_ddr3_decode gets them; a register: they come from clk_28 logic and never change under a job
     reg  [31:0]  mg_base = 32'd0;
     reg  [3:0]   mg_ena  = 4'd0;
@@ -856,7 +856,7 @@ if (BLIT != 0 && BLIT2 != 0 && RTG_DDR3 && havertg) begin : g_blit2
         mg_ext_busy <= mg_busy;
         mg_ext_addr <= DDR3_RTG_REQ_ADDR[21:6];
     end
-    maggie #(.SIZE_LOG2(z3ram3_size_log2), .EXTRA(ddr3_extra_boards)) mymaggie (
+    honig #(.SIZE_LOG2(z3ram3_size_log2), .EXTRA(ddr3_extra_boards)) myhonig (
         .clk(CLK_114), .reset_n(tg68_rst_114),
         .reg_we(mg_we), .reg_long(mg_long), .reg_a(mg_a), .reg_d(mg_d), .reg_busy(mg_reg_busy), .reg_q(mg_q), .busy(mg_busy),
         .z3_base(mg_base), .z3_ena(mg_ena), .rtg_ena(mg_rtg), .hold(rtg_vid_low),
@@ -865,7 +865,7 @@ if (BLIT != 0 && BLIT2 != 0 && RTG_DDR3 && havertg) begin : g_blit2
         .req_valid(DDR3_RTG_REQ_VALID), .req_wr(DDR3_RTG_REQ_WR), .req_addr(DDR3_RTG_REQ_ADDR), .req_wdata(DDR3_RTG_REQ_WDATA),
         .req_accept(DDR3_RTG_REQ_ACCEPT), .resp_valid(DDR3_RTG_RESP_VALID), .resp_rd(DDR3_RTG_RESP_RD), .resp_rdata(DDR3_RTG_RESP_RDATA)
     );
-    end else begin : g_nomaggie
+    end else begin : g_nohonig
     assign DDR3_RTG_REQ_VALID = b2_req_valid;
     assign DDR3_RTG_REQ_WR    = b2_req_wr;
     assign DDR3_RTG_REQ_ADDR  = b2_req_addr;
@@ -943,12 +943,12 @@ end else begin : g_noblit
     assign bl_wr_dat = 128'd0;
     assign bl_wr_dqm = 16'hFFFF;
 end
-if (MAGGIE == 0) begin : g_nomg
+if (HONIG == 0) begin : g_nomg
     assign mg_reg_busy = 1'b0;
     assign mg_busy     = 1'b0;
     assign mg_q        = 16'd0;
 end else if (!(BLIT != 0 && BLIT2 != 0 && RTG_DDR3 && havertg && haveddr3 && ap080 != 0)) begin : g_mg_error
-    MAGGIE_needs_RTG_DDR3_BLIT2_havertg_and_ap080 stop_here ();
+    HONIG_needs_RTG_DDR3_BLIT2_havertg_and_ap080 stop_here ();
 end
 endgenerate
 
@@ -1169,7 +1169,7 @@ TG68K #(
     // divider is clk_114's (10) times it.
     .cpu_clk_ratio(cpu_clk_divide/10),
     .chip32(chip32),
-    .maggie(MAGGIE)
+    .honig(HONIG)
 ) tg68k (
     .clk          (CLK_114          ),
     .clk_cpu      (CLK_38           ),

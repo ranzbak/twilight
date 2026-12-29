@@ -10,7 +10,7 @@
 #   chip32   the same, long words in one chipset cycle:            must PASS
 #   ddr3     t_port: data and code on the DDR3 ports, line bursts: must PASS
 #   mixed    t_port, code on the 7 MHz bus, data on the DDR3:      must PASS
-#   maggie   t_maggie: the span unit's registers (TG68K.vhd maggie = 1),
+#   honig    t_honig: the span unit's registers (TG68K.vhd honig = 1),
 #            code on the SDRAM and on the 7 MHz bus:              must PASS
 #   mut_mg, mut_dma   its accesses on the chipset too, and its busy not in
 #            $DFF002                                              MUST FAIL
@@ -34,7 +34,7 @@ LIB040=${LIB040:-$R/lib/AP68040/rtl}
 [ -f "$LIB040/ap040_bus16_adapter.v" ] || LIB040=$R/project_1/vm_lib/AP68040/rtl
 [ -f "$LIB040/ap040_bus16_adapter.v" ] || LIB040=$R/vm_lib/AP68040/rtl
 mkdir -p build
-for t in "$C/tb/asm/t_skel.s" asm/t_port.s asm/t_maggie.s; do
+for t in "$C/tb/asm/t_skel.s" asm/t_port.s asm/t_honig.s; do
 	b=build/$(basename "$t" .s)
 	"$VASM" -quiet -Fbin -m68040 -no-opt -L "$b.lst" -o "$b.bin" "$t"
 	python3 "$C/tb/bin2hex.py" "$b.bin" "$b.hex"
@@ -46,11 +46,12 @@ synth() { # TG68K.vhd, Verilog, more generics
 }
 synth "$R/rtl/soc/TG68K.vhd" build/tg68k.v
 CORE=$(cd "$C" && for f in $(bash tools/rtl_files.sh); do echo "$C/$f"; done)
+COH=$(grep -q EXT_WRITER "$C/rtl/ap68080.sv" && echo +define+HONIG_COH || true)      # a core with the ports for a unit behind its cache gets them connected
 build() { # name, tg68k.v, wrapper
 	verilator --binary --timing -j "${JOBS:-2}" -O3 -Wno-fatal -Werror-PINMISSING -Werror-IMPLICIT \
 		-Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-UNUSEDSIGNAL -Wno-PINCONNECTEMPTY -Wno-DECLFILENAME \
-		--top-module tb_ap080_port --Mdir "build/obj_$1" -o tb -I"$C/rtl" -I"$C/rtl/fpu" -I"$C/rtl/gen" -CFLAGS -O1 \
-		$R/rtl/maggie/maggie_regs.v $CORE "$3" "$LIB040/ap040_bus16_adapter.v" "$2" tg68k_rules.sv tb_ap080_port.sv > "build/verilate_$1.log" 2>&1 \
+		--top-module tb_ap080_port --Mdir "build/obj_$1" -o tb -I"$C/rtl" -I"$C/rtl/fpu" -I"$C/rtl/gen" -CFLAGS -O1 $COH \
+		$R/rtl/honig/honig_regs.v $CORE "$3" "$LIB040/ap040_bus16_adapter.v" "$2" tg68k_rules.sv tb_ap080_port.sv > "build/verilate_$1.log" 2>&1 \
 		|| { grep -A3 "%Error" "build/verilate_$1.log" | head -30; exit 1; }
 }
 leg() { # leg, build, must, plusargs
@@ -70,18 +71,18 @@ leg chip16 pass PASS +prog=build/t_skel.hex +turbo=0 +aga=0
 leg ddr3   pass PASS +prog=build/t_port.hex +turbo=1 +minline=100
 leg mixed  pass PASS +prog=build/t_port.hex +turbo=0 +aga=0 +minline=100
 fi
-# LEGS=maggie in the environment: only these
-synth "$R/rtl/soc/TG68K.vhd" build/tg68k_mg.v -gmaggie=1
+# LEGS=honig in the environment: only these
+synth "$R/rtl/soc/TG68K.vhd" build/tg68k_mg.v -ghonig=1
 build mg build/tg68k_mg.v "$W"
-leg maggie   mg PASS +prog=build/t_maggie.hex +maggie +turbo=1 +aga=1
-leg maggie16 mg PASS +prog=build/t_maggie.hex +maggie +turbo=0 +aga=0
+leg honig   mg PASS +prog=build/t_honig.hex +honig +turbo=1 +aga=1
+leg honig16 mg PASS +prog=build/t_honig.hex +honig +turbo=0 +aga=0
 if [ "${MUT:-1}" = 1 ]; then
 	sed 's/x_a16 AND NOT x_mg;/x_a16;/' "$R/rtl/soc/TG68K.vhd" > build/TG68K_mg.vhd
 	cmp -s "$R/rtl/soc/TG68K.vhd" build/TG68K_mg.vhd && { echo "mut_mg: the edit found nothing"; exit 1; }
 	sed 's/ OR mg_dmaconr;/;/' "$R/rtl/soc/TG68K.vhd" > build/TG68K_dma.vhd
 	cmp -s "$R/rtl/soc/TG68K.vhd" build/TG68K_dma.vhd && { echo "mut_dma: the edit found nothing"; exit 1; }
-	for m in mg dma; do synth build/TG68K_$m.vhd build/tg68k_x$m.v -gmaggie=1; build x$m build/tg68k_x$m.v "$W"
-		leg mut_$m x$m FAIL +prog=build/t_maggie.hex +maggie +turbo=1 +timeout=3000000; done
+	for m in mg dma; do synth build/TG68K_$m.vhd build/tg68k_x$m.v -ghonig=1; build x$m build/tg68k_x$m.v "$W"
+		leg mut_$m x$m FAIL +prog=build/t_honig.hex +honig +turbo=1 +timeout=3000000; done
 fi
 if [ "${MUT:-1}" = 1 ] && [ "${LEGS:-all}" = all ]; then
 	sed "s/= ~cpu_ph;/= 1'b1;/" build/tg68k.v > build/tg68k_ph.v

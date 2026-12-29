@@ -28,6 +28,10 @@ their EightThirtyTwo OSD host CPU ([fpga/README.md](fpga/README.md)).
   built in with `FAST_AMMX=1` and off by default. It holds the instructions we
   found in existing 68080 software, as far as they fit on the FPGA; it does not
   make the CPU a 68080 ([doc/workbench-setup.md](doc/workbench-setup.md#8-ammx-programs)).
+- **Honig 3D engine (optional, experimental):** draws textured, lit and blended
+  spans into the graphics card's or the fast RAM's memory. It tries to be
+  compatible with the Maggie 3D engine of the Apollo team's Vampire cards
+  ([below](#the-honig-3d-engine)). Off by default.
 - **Chipset:** OCS, ECS or AGA, PAL or NTSC.
 - **Memory:** up to 2 MB chip RAM, 1.5 MB slow RAM, 8 MB Zorro II fast RAM,
   and Zorro III fast RAM on the SDRAM and, 256 MB, on the core board's DDR3.
@@ -43,6 +47,25 @@ their EightThirtyTwo OSD host CPU ([fpga/README.md](fpga/README.md)).
   run by a VexRiscv RV32IMC soft CPU.
 
 Details and addresses: [doc/hardware.md](doc/hardware.md).
+
+### The Honig 3D engine
+
+The Honig 3D engine tries to be compatible with the Apollo team's Maggie 3D
+engine: the same registers, addresses and ID numbers, so that programs and the
+`maggie.library` written for Maggie should run on it unmodified. It is a
+reimplementation, written from scratch from public documentation and the
+library's source, and not the Apollo team's hardware or a project of theirs.
+That is why it has a name of its own.
+
+**Why Honig?** Maggie sounds just like Maggi, the brand of soups and stock
+cubes. In a Dutch supermarket, Maggi shares the shelf with Honig, another brand
+of soups. And Honig happens to be the surname of this core's author.
+
+What is known, what we had to guess and what is not built yet:
+[doc/honig.md](doc/honig.md). It needs the 68080 core, the RTG card on the DDR3,
+and the build switch `HONIG=1`. Its test program is
+[amiga_sw/HonigFlag](amiga_sw/HonigFlag/README.md); `maggie.library` itself has
+not been tried on the board yet.
 
 ## Status (October 2026)
 

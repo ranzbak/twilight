@@ -44,7 +44,7 @@ module ap68080_minimig (
 	input  wire         snoop_stb,
 	input  wire  [31:0] snoop_addr,
 
-	// the span unit's writes to memory (rtl/maggie), for the data cache: used only with MAGGIE_COH defined (a core with EXT_WRITER)
+	// the span unit's writes to memory (rtl/honig), for the data cache: used only with HONIG_COH defined (a core with EXT_WRITER)
 	input  wire         ext_stb,
 	input  wire         ext_busy,
 	input  wire  [21:6] ext_addr,
@@ -79,7 +79,7 @@ always_ff @(posedge clk) ipl_r <= ipl_n;
 // checkpoint and compared with the RTL (tools/vivado/core_netlist.tcl, the core's syn/netlist_regress.sh NET=).
 // PIPES: two instructions a clock; the core's own default is one.
 (* dont_touch = "yes" *) ap68080 #(
-`ifdef MAGGIE_COH
+`ifdef HONIG_COH
 	.EXT_WRITER   (1),
 `endif
 `ifdef AP080_FPU_BANK
@@ -87,7 +87,7 @@ always_ff @(posedge clk) ipl_r <= ipl_n;
 `endif
 	.PIPES        (2)
 ) core (
-`ifdef MAGGIE_COH
+`ifdef HONIG_COH
 	.ext_stb      (ext_stb),
 	.ext_busy     (ext_busy),
 	.ext_addr     (ext_addr),

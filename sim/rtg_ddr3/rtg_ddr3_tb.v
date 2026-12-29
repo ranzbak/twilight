@@ -125,8 +125,8 @@ task mwr(input [23:0] l, input [127:0] v);
     if (f == sn) sn = sn + 1;
   end
 endtask
-`elsif MAGGIE
-// the whole 256 MB for sim/maggie/mem: block F as below, 2 x 64 KB of each
+`elsif HONIG
+// the whole 256 MB for sim/honig/mem: block F as below, 2 x 64 KB of each
 // other 16 MB block (its ends), with the line's address kept: a write to a
 // line that shares a place with another one is an address nobody asked for
 localparam LIW = 24;
@@ -194,14 +194,14 @@ end
 function [7:0] bd_rb(input [23:0] o);
   reg [127:0] l;
   begin
-    l = mrd({4'hF, o[23:4]});   // BOARDS, MAGGIE: the RTG block
+    l = mrd({4'hF, o[23:4]});   // BOARDS, HONIG: the RTG block
     bd_rb = l[16 * o[3:1] + (o[0] ? 0 : 8) +: 8];
   end
 endfunction
 task bd_wb(input [23:0] o, input [7:0] v);
   reg [127:0] l;
   begin
-    l = mrd({4'hF, o[23:4]});   // BOARDS, MAGGIE: the RTG block
+    l = mrd({4'hF, o[23:4]});   // BOARDS, HONIG: the RTG block
     l[16 * o[3:1] + (o[0] ? 0 : 8) +: 8] = v;
     mwr({4'hF, o[23:4]}, l);
   end
@@ -300,13 +300,13 @@ reg          bl_we32 = 1'b0;
 reg  [5:0]   bl_a32 = 6'd0;
 reg  [31:0]  bl_d32 = 32'd0;
 wire         bl_busy;
-// the blitter's port: p2 itself, or (MAGGIE) the memory side of the Maggie 3D
-// unit, which shares p2 with it (sim/maggie/mem)
+// the blitter's port: p2 itself, or (HONIG) the memory side of the Honig 3D
+// unit, which shares p2 with it (sim/honig/mem)
 wire         bp_valid, bp_accept, bp_ack;
 wire [15:0]  bp_wr;
 wire [31:0]  bp_addr;
 wire [127:0] bp_wdata, bp_rdata;
-`ifdef MAGGIE
+`ifdef HONIG
 reg          mm_rst_n = 1'b0;
 `include "mg_mem.vh"
 wire         bl_rst_n = sys_rst_n && mm_rst_n;
@@ -984,7 +984,7 @@ initial begin
   lg_write(8'h08, stride);
   lg_write(8'h0A, words);
   while (!measuring) @(posedge clk);
-`ifdef MAGGIE
+`ifdef HONIG
   mg_legs;                       // the clients on; +mgonly ends here
 `endif
   // CPU, then the blitter, each alone (scan-out on)
@@ -1034,7 +1034,7 @@ initial begin
     join
   end
   while (!done) @(posedge clk);
-`ifdef MAGGIE
+`ifdef HONIG
   mg_finish;
   n_coh = n_coh + mg_err;
 `endif

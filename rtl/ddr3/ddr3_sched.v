@@ -68,7 +68,7 @@ module ddr3_sched
     ,input  [127:0]  p2_wdata_i
     ,output          p2_accept_o
     ,output          p2_ack_o
-    ,output          p2_ack_rd_o        // the ack is a read's data (maggie_mem has both under way)
+    ,output          p2_ack_rd_o        // the ack is a read's data (honig_mem has both under way)
 
     ,output [127:0]  rdata_o
 

@@ -277,22 +277,22 @@ add_src $R/rtl/rtg/rtg_blit.v
 add_src $R/rtl/rtg/rtg_blit_sdram.v
 add_src $R/rtl/rtg/rtg_blit_ddr3.v
 add_src $R/rtl/rtg/rtg_blit2.v
-# MAGGIE=1 in the environment: the Maggie 3D span unit (minimig_virtual_top
-# MAGGIE, plan/maggie/README.md); with AP080=1 only.
-set maggie [expr {[info exists ::env(MAGGIE)] && $::env(MAGGIE) eq "1"}]
-if {$maggie} {
-    if {!$ap080} { error "build_ap040.tcl: MAGGIE=1 needs AP080=1" }
-    foreach f [lsort [glob $R/rtl/maggie/*.v]] { add_src $f }
+# HONIG=1 in the environment: the Honig 3D span unit (minimig_virtual_top
+# HONIG, plan/honig/README.md); with AP080=1 only.
+set honig [expr {[info exists ::env(HONIG)] && $::env(HONIG) eq "1"}]
+if {$honig} {
+    if {!$ap080} { error "build_ap040.tcl: HONIG=1 needs AP080=1" }
+    foreach f [lsort [glob $R/rtl/honig/*.v]] { add_src $f }
 }
-# MAGGIE_COH=1 as well: the unit's writes go to the core's data cache; needs a
+# HONIG_COH=1 as well: the unit's writes go to the core's data cache; needs a
 # lib/AP68080 with the parameter EXT_WRITER.  A define, as an older core does
 # not have the ports; cleared at the end like the generics.
-set maggie_coh [expr {[info exists ::env(MAGGIE_COH)] && $::env(MAGGIE_COH) eq "1"}]
-if {$maggie_coh && !$maggie} { error "build_ap040.tcl: MAGGIE_COH=1 needs MAGGIE=1" }
+set honig_coh [expr {[info exists ::env(HONIG_COH)] && $::env(HONIG_COH) eq "1"}]
+if {$honig_coh && !$honig} { error "build_ap040.tcl: HONIG_COH=1 needs HONIG=1" }
 # FPU_BANK=2: the core's FPU registers 8 to 31 (lib/AP68080 with the parameter FPU_BANK), a define for the same reason
 set fpu_bank [expr {[info exists ::env(FPU_BANK)] && $::env(FPU_BANK) ne "" ? $::env(FPU_BANK) : 0}]
 set core_defs {}
-if {$maggie_coh} { lappend core_defs MAGGIE_COH=1 }
+if {$honig_coh} { lappend core_defs HONIG_COH=1 }
 if {$fpu_bank != 0} { lappend core_defs AP080_FPU_BANK=$fpu_bank }
 set_property verilog_define $core_defs [get_filesets sources_1]
 # The RTG card's own raster minimig_virtual_top instantiates (R9).
@@ -780,7 +780,7 @@ set ddr3_l2  [expr {[info exists ::env(DDR3_L2)] && $::env(DDR3_L2) eq "0" ? 0 :
 set sdram_l2 [expr {[info exists ::env(SDRAM_L2)] && $::env(SDRAM_L2) eq "0" ? 0 : 1}]
 # SDRAM_WCOMB=0: no write combining there either
 set sdram_wc [expr {[info exists ::env(SDRAM_WCOMB)] && $::env(SDRAM_WCOMB) eq "0" ? 0 : 1}]
-set_property generic "HAVEDDR3=1 DDR3_BIST_VIO=0 DDR3_L2=$ddr3_l2 SDRAM_L2=$sdram_l2 SDRAM_WCOMB=$sdram_wc DDR3_FASTRAM_ILA=$fila CPU040_DEBUG_ILA=$ila AP040_POST_STORES=$post CPU_CLK_DIVIDE=$cpudiv CHIP32=$chip32 SDRAM_CLK_LEAD_X10=[expr {-$sdph}]$pipe_gen$rv_gen[expr {$maggie ? { MAGGIE=1} : {}}]" \
+set_property generic "HAVEDDR3=1 DDR3_BIST_VIO=0 DDR3_L2=$ddr3_l2 SDRAM_L2=$sdram_l2 SDRAM_WCOMB=$sdram_wc DDR3_FASTRAM_ILA=$fila CPU040_DEBUG_ILA=$ila AP040_POST_STORES=$post CPU_CLK_DIVIDE=$cpudiv CHIP32=$chip32 SDRAM_CLK_LEAD_X10=[expr {-$sdph}]$pipe_gen$rv_gen[expr {$honig ? { HONIG=1} : {}}]" \
     [get_filesets sources_1]
 
 # The host CPU's sources in, retired ones out, for this run only (restored below).
@@ -873,7 +873,7 @@ set syn_dir [expr {[info exists ::env(SYNTH_DIRECTIVE)] ? $::env(SYNTH_DIRECTIVE
 set opt_dir [expr {[info exists ::env(OPT_DIRECTIVE)] ? $::env(OPT_DIRECTIVE) : "Default"}]
 set_property STEPS.SYNTH_DESIGN.ARGS.DIRECTIVE $syn_dir $synthrun
 set_property STEPS.OPT_DESIGN.ARGS.DIRECTIVE $opt_dir $impl
-puts "build_ap040.tcl: synth_design $syn_dir, opt_design $opt_dir, DDR3_L2=$ddr3_l2, SDRAM_L2=$sdram_l2, SDRAM_WCOMB=$sdram_wc, MAGGIE=$maggie, MAGGIE_COH=$maggie_coh, FPU_BANK=$fpu_bank"
+puts "build_ap040.tcl: synth_design $syn_dir, opt_design $opt_dir, DDR3_L2=$ddr3_l2, SDRAM_L2=$sdram_l2, SDRAM_WCOMB=$sdram_wc, HONIG=$honig, HONIG_COH=$honig_coh, FPU_BANK=$fpu_bank"
 set gen_now  "[get_property generic [get_filesets sources_1]] SYNTH_DIRECTIVE=$syn_dir AREA_BLOCKS=$area_blocks $core_defs"
 set gen_file $R/project_1/.last_generics
 set gen_was  ""

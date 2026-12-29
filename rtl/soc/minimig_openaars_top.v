@@ -105,8 +105,8 @@ module minimig_openaars_top #(
   parameter DDR3_L2 = 1,
   parameter SDRAM_L2 = 1,
   parameter SDRAM_WCOMB = 1,
-  // 1: the Maggie 3D span unit (minimig_virtual_top MAGGIE); needs AP080 and RTG_DDR3
-  parameter MAGGIE = 0,
+  // 1: the Honig 3D span unit (minimig_virtual_top HONIG); needs AP080 and RTG_DDR3
+  parameter HONIG = 0,
   // AP68040 island clock divider: 30 = clk_114/3 (stage D3),
   // 40 = clk_114/4 (pre-D3 rate, D3 architecture otherwise intact),
   // 20 = clk_114/2 = 56.72 MHz (the faster core, AP040_FASTER = 1),
@@ -694,7 +694,7 @@ minimig_virtual_top
   .DDR3_L2(DDR3_L2),
   .SDRAM_L2(SDRAM_L2),
   .SDRAM_WCOMB(SDRAM_WCOMB),
-  .MAGGIE(MAGGIE),
+  .HONIG(HONIG),
   .cpu_clk_divide(CPU_CLK_DIVIDE),
   .sdram_clk_lead_x10(SDRAM_CLK_LEAD_X10),
   .chip32(CHIP32),
