@@ -57,3 +57,6 @@ the model's picture. Pixels a second within 30 % of the 30 million of S5. One mu
   while a job is loaded would save up to 12 clocks a job (estimate 25 LUTs, not built).
 - Not checked: Vivado, xsim with the Micron model, the board; the CPU's cache against the unit (M05); textures in the DDR3 fast RAM boards through the whole unit (the translation is M04's, tested there);
   the pictures by eye.
+
+## Size and timing (2026-12-29, Vivado, out of context, placed and routed, clock 8.73 ns)
+`tools/vivado/ooc_maggie/unit.tcl`: 1,931 LUTs (491 as memory), 3,448 flip-flops, 5 RAMB36, 2 RAMB18, 35 DSP, WNS +1.489 ns.
