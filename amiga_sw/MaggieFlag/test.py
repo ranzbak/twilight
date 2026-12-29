@@ -27,12 +27,17 @@ def call(f, *args):
     uc.reg_write(UC_M68K_REG_A7, sp); uc.emu_start(sym[f], END); return uc.reg_read(UC_M68K_REG_D0)
 dds = open('build/flag.dds', 'rb').read()[128:]; ctypes.memmove(at + TEX, dds, len(dds))
 want = [int(x, 16) for x in re.findall(r'0x[0-9a-f]{8}', open('expect.h').read())]
+def leftovers():                                                # another program's values in every register but the length, which starts, and our status
+    for a in range(0xdff250, 0xdff290, 2):
+        if a not in (0xdff25e, 0xdff264): so.hw_write(a, 0x5a5a, 2)
 call('tex2_make', RAM + TEX); fail = 0
 for i, w in enumerate(want):
+    leftovers()
     call('test_fill', i, RAM + AREA); call('test_draw', i, RAM + AREA, RAM + TEX); s = call('test_sum', RAM + AREA)
     print('test %d: %08x %s' % (i, s, 'ok' if s == w else 'WRONG, not %08x' % w)); fail += s != w
 for bits, sc, phase in ((32, 1, 0), (16, 2, 460), (16, 1, 777)):
     uc.mem_write(0x70000, b''.join(x.to_bytes(4, 'big') for x in (RAM + DST, 640 * sc * bits // 8, bits, sc)))
+    leftovers()
     writes[0] = 0; call('flag_picture', 0x70000, RAM + TEX, phase)
     px = subprocess.run(['build/host', 'picture', 'build/flag.dds', str(phase), str(bits), str(sc)], capture_output=True, check=True).stdout.split(b'255\n', 1)[1]
     raw = ctypes.string_at(at + DST, 640 * 360 * sc * sc * bits // 8)
