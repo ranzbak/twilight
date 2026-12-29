@@ -38,3 +38,8 @@ a job of 1 pixel 24, a run of 16 pixels 41. The last picture: 8,544 jobs, 460,88
 **Slower than m1a by 2.8 ms a picture**, some 37 clocks a job. Probable cause, not proven: with `HONIG_COH` the CPU's stores go to memory while the unit is in use, and a job
 starts when they are there; the flag's inner loop has four stores a job (two spilled registers, two counters). The line `... and 4 stores` of HonigFlag measures it.
 If it is so: keep stores out of the loop that hands over the jobs, and weigh idea I04 again.
+
+## Demos on the board
+| Demo | Image | Date | Result |
+|---|---|---|---|
+| Intrinsic Gravity, the torus ("donut") drawn by the unit | m2c | 2026-12-29 | **74 % quicker** than before (Paul's report). Still to come: pictures a second before and after, with which image, and whether the picture is right |
