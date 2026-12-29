@@ -181,7 +181,7 @@ static void tests(void)                         /* in fast RAM and in the locked
 
 static void speeds(void)                        /* on the locked buffer: far enough from the end for 256 lines */
 {
-	ULONG t, e[3];
+	ULONG t, e[4];
 	SAY("Speed\n", 0);
 	for (int i = 0; i < FILLS && !stuck; i++) {
 		int n = 0;
@@ -196,8 +196,9 @@ static void speeds(void)                        /* on the locked buffer: far eno
 	t = eclock(); job_regs(20000); e[0] = eclock() - t;
 	t = eclock(); job_one(20000, pic.dst); idle(); e[1] = eclock() - t;
 	t = eclock(); job_run(20000, pic.dst); idle(); e[2] = eclock() - t;
-	for (int i = 0; i < 3; i++) {
-		static const char *const what[3] = { "a register write", "a job of 1 pixel", "a run of 16 pixels" };
+	t = eclock(); job_store(20000, pic.dst); idle(); e[3] = eclock() - t;
+	for (int i = 0; i < 4; i++) {
+		static const char *const what[4] = { "a register write", "a job of 1 pixel", "a run of 16 pixels", "... and 4 stores" };
 		const ULONG q = ns(e[i], 20000);
 		SAY("  %-20s %4ld ns, %3ld clocks at 113.44 MHz\n", (LONG)what[i], q, (q * 1134 + 5000) / 10000);
 	}

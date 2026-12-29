@@ -31,3 +31,4 @@ void job_setup(const struct pic *p, u32 tex);
 void job_regs(int n);                           // n long writes that start nothing
 void job_one(int n, u32 dst);                   // n jobs of 1 pixel: address, start
 void job_run(int n, u32 dst);                   // n runs of 16 pixels that go on: dV, light, start
+void job_store(int n, u32 dst);                 // the same with four stores before each start

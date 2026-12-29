@@ -138,3 +138,12 @@ void job_run(int n, u32 dst)
 		else { ML(0x7c, n); MW(0x82, 0); MW(0x5e, 16 | CONTINUE); }
 	} while (--n);
 }
+void job_store(int n, u32 dst)                  // job_run with four stores into fast RAM before each start, as cloth() has them
+{
+	static volatile u32 s[4] __attribute__((unused));
+	do {
+		s[0] = n; s[1] = n; s[2] = n; s[3] = n;
+		if (!(n & 31)) { ML(0x54, dst); ML(0x7c, n); MW(0x82, 0); MW(0x5e, 16); }
+		else { ML(0x7c, n); MW(0x82, 0); MW(0x5e, 16 | CONTINUE); }
+	} while (--n);
+}

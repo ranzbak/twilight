@@ -23,6 +23,8 @@ It needs a 68080 (a 68040 flag is enough), Picasso96 with a mode of that size, a
   software model. The CPU's cache is flushed before and after, so WRONG here is the unit or its registers.
 - `without a flush of the CPU's cache`: the same jobs with a cache full of the old bytes. Only this one WRONG: the unit draws well, but the CPU's cache does not notice.
 - `a register write`, `a job of 1 pixel`, `a run of 16 pixels`: one long write; two writes; three writes.
+- `... and 4 stores`: the same run with four stores into fast RAM before it starts. With the cache kept in step (`MAGGIE_COH`) stores go to memory while
+  Maggie is in use, and a job waits for them: the difference is what that costs.
   Compare with the simulated unit: 2 clocks a write, 15 to 18 for the first after a job starts.
 - `the CPU's jobs`, `waiting for Maggie`: the unit has no queue, so the CPU's next register write waits until the job before is done, and that time counts as `the CPU's jobs`.
   `waiting for Maggie` is only the last job of a picture. The figures are those of the last 50 minutes at most.
