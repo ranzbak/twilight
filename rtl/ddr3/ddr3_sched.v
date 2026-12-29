@@ -68,6 +68,7 @@ module ddr3_sched
     ,input  [127:0]  p2_wdata_i
     ,output          p2_accept_o
     ,output          p2_ack_o
+    ,output          p2_ack_rd_o        // the ack is a read's data (maggie_mem has both under way)
 
     ,output [127:0]  rdata_o
 
@@ -564,6 +565,7 @@ wire rd_ret2 = rd_valid_q && rid_head == 2'd2;
 assign p0_ack_o   = rd_ret0 || wack0_q;
 assign p1_ack_o   = rd_ret1;
 assign p2_ack_o   = rd_ret2 || wack2_q;
+assign p2_ack_rd_o = rd_ret2;
 assign p0_rdata_o = p0_data_q;
 assign rdata_o    = rd_data_q;
 

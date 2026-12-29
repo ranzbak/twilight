@@ -1,0 +1,21 @@
+the waiting job is overwritten|regs|s/put     = w_v \&\& !job;/put     = w_v;/
+the write behind a waiting job is lost|regs|s/w_v <= reg_we || (w_v \&\& job);/w_v <= reg_we;/
+reg_busy a clock late|regs|s/reg_busy = w_v || job/reg_busy = job/
+word halves: a word also writes the other half|regs|s/w_long || !w_a\[1\]);/1'b1);/
+sign of the target step|regs|s/{16{reg_d\[15\]}}/16'd0/
+TEXMODE does not count as a new texture|regs|s/w_a\[5:2\] == TEXMIP ||/(w_a[5:2] == TEXMIP \&\& !cpu_lo) ||/
+a word to the status register changes the step|regs|s/(dmod ? cpu_lo : /(/
+second-order step forgotten|span|s/a_du (.clk(clk), .run(run), .ce(step ||/a_du (.clk(clk), .run(run), .ce(/
+ddV is ddU|span|s/default: rd_a = 4'hb/default: rd_a = 4'ha/
+depth pointer not carried on|span|s@step || k == 4'd7),@step || k == 4'd7 || k == 4'd12),@
+target pointer loaded in a continued job|span|s/(k == 4'd8 \&\& !job_cont)), .x(x_da)/k == 4'd8), .x(x_da)/
+light loaded in a continued job|span|s/(k == 4'd12 \&\& !job_cont)) l/k == 4'd12) l/
+light not cleared before its start value|span|s/if (k == 4'd8)                            x_l /if (k == 4'd15) x_l /
+level chosen again in a continued job|span|s/if (k == K_LAST \&\& !job_cont) px_size/if (k == K_LAST) px_size/
+level read a clock too early|span|s/if (k == K_LAST \&\& !job_cont) px_size/if (k == 4'd12 \&\& !job_cont) px_size/
+px_first in a continued job|span|s/px_first <= !job_cont/px_first <= 1'b1/
+the batch changes while pixels are drawn|span|s/(idle || !job_tex)/1'b1/
+a continued job starts from the registers|span|s/job_cont ? K_ALL : K_FIRST;/K_FIRST;/
+one pixel too many|span|s/{1'b1, ~job_len}) + 12'd1/{1'b1, ~job_len})/
+after a reset the texture registers are not loaded|regs|s/^ *job_tex <= 1'b1;/        job_tex <= 1'b0;/
+a reset does not stop the job|span|s/^        left <= 12'd0;//
