@@ -11,8 +11,12 @@ In `S:Startup-Sequence`, after `SetPatch`:
 
     C:Set68080 >NIL:
 
-It must not run before `SetPatch`: that loads 68040.library, and MMULib's takes a CPU
-with a readable PCR for a 68060 and refuses to start. A reset or a reboot hides PCR again.
+The line must come after `SetPatch`, which loads 68040.library. Before it, the command does
+nothing, says so and returns 5 (since version 1.3). Version 1.2 did not check, and the boot
+then ends in **guru 8000000E**: MMULib's 680x0.library takes a CPU with a readable PCR for a
+68060 and loads 68060.library; that finds no 68060 FPU and clears the FPU mark in AttnFlags,
+so exec starts new tasks without an FPU frame, and the next task switch fails.
+A reset or a reboot hides PCR again.
 
 `Set68080 OFF` clears the flag; so does a reboot. PCR stays readable until the reboot.
 If the flag is set already, as on a real 68080, the command changes nothing.

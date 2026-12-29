@@ -28,6 +28,7 @@ lvo	macro
 	lvo	_LVOForbid,forbid
 	lvo	_LVOPermit,permit
 	lvo	_LVOFindTask,ftask
+	lvo	_LVOFindName,findname
 	lvo	_LVOOpenLibrary,openlib
 	lvo	_LVOCloseLibrary,done
 	lvo	_LVOReadArgs,readargs
@@ -75,6 +76,10 @@ case	macro
 	endm
 	case	0,$044F,0,$044F,0,$044F,0,$044F,0	; the flag is there: a real 68080
 	case	1,$044F,0,$004F,0,$004F,0,$004F,0	; OFF
+	clr.l	(lib).l				; before SetPatch: no 68040.library, so the key is not written
+	case	0,$004F,5,$004F,5,$004F,5,$004F,0
+	case	2,$004F,5,$004F,5,$004F,5,$004F,0
+	move.l	#1,(lib).l
 	case	0,$004F,0,$044F,5,$004F,5,$004F,1
 	case	0,$044F,0,$044F,0,$044F,0,$044F,0
 	case	1,$044F,0,$004F,0,$004F,0,$004F,0
@@ -136,6 +141,14 @@ permit:	subq.w	#1,(nest).l
 	rts
 ftask:	move.l	#TASK,d0
 	rts
+findname:				; the library list and the right name, or nothing
+	moveq	#0,d0
+	cmp.l	#BASE+378,a0
+	bne.s	.no
+	cmp.l	#'6804',(a1)
+	bne.s	.no
+	move.l	(lib).l,d0
+.no:	rts
 openlib:
 	move.l	a6,d0
 	rts
@@ -146,6 +159,7 @@ readargs:
 	move.l	#1,d0
 	rts
 argoff:	dc.l	0,0
+lib:	dc.l	1
 num:	dc.w	0
 nest:	dc.w	0
 	include	"test_set68080.i"

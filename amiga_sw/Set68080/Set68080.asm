@@ -5,13 +5,17 @@
 ; $808) must be readable and say 68080.  On another CPU both trap, caught here, and
 ; the flag stays as it is: one Startup-Sequence for a 68080 and an MMU core.
 ; AMMX: also on a 68040 core with AMMX (FAST_AMMX=1), which has no PCR.
+; Not before 68040.library is there (SetPatch loads it): MMULib's 680x0.library takes a
+; CPU whose PCR can be read for a 68060 and loads 68060.library, which clears exec's mark
+; for an FPU; the next new task then ends in guru 8000000E, in the FRESTORE of the switch.
 ; A flag that is set already is a real 68080's, or an earlier run's: nothing is touched.
-; Return code: 0 done, 5 not a 68080 (below 10, or a script would end), 20 bad
+; Return code: 0 done, 5 not a 68080 or no 68040.library yet (below 10, or a script would end), 20 bad
 ; arguments or no dos.library 36.
 
 _LVOSupervisor   equ	-30
 _LVOForbid       equ	-132
 _LVOPermit       equ	-138
+_LVOFindName     equ	-276
 _LVOFindTask     equ	-294
 _LVOOpenLibrary  equ	-552
 _LVOCloseLibrary equ	-414
@@ -19,6 +23,7 @@ _LVOReadArgs     equ	-798
 _LVOFreeArgs     equ	-858
 _LVOPutStr       equ	-948
 AttnFlags	equ	296
+LibList		equ	378
 tc_TrapCode	equ	50
 AFB_68080	equ	10
 PCR_KEY		equ	$04400101	; what a real 68080's PCR reads after reset
@@ -41,7 +46,7 @@ start:	moveq	#20,d7
 	exg	a5,a6			; a6 = exec, a5 = dos
 	lea	badtxt(pc),a2
 	move.l	d0,d6
-	beq.s	.say
+	beq	.say
 	moveq	#0,d7
 	lea	offtxt(pc),a2
 	tst.l	off
@@ -49,22 +54,31 @@ start:	moveq	#20,d7
 	jsr	_LVOForbid(a6)
 	and.w	#~(1<<AFB_68080),AttnFlags(a6)
 	jsr	_LVOPermit(a6)
-	bra.s	.say
+	bra	.say
 .on:	lea	wastxt(pc),a2
 	btst	#AFB_68080-8,AttnFlags(a6)
-	bne.s	.say
-	bsr.s	probe
+	bne	.say
+	bsr	probe
 	moveq	#5,d7
 	lea	notxt(pc),a2
 	tst.l	d0
-	beq.s	.say
+	beq	.say
+	jsr	_LVOForbid(a6)
+	lea	LibList(a6),a0
+	lea	libname(pc),a1
+	jsr	_LVOFindName(a6)
+	move.l	d0,d2
+	jsr	_LVOPermit(a6)
+	lea	earlytxt(pc),a2
+	tst.l	d2
+	beq	.say
 	exg	a5,d5			; (Supervisor takes the routine in a5)
 	lea	key(pc),a5
 	jsr	_LVOSupervisor(a6)
 	exg	a5,d5
 	lea	mmutxt(pc),a2
 	or.l	ammx,d0
-	beq.s	.say
+	beq	.say
 	moveq	#0,d7
 	lea	ontxt(pc),a2
 	jsr	_LVOForbid(a6)
@@ -142,14 +156,16 @@ key:	movem.l	d1-d2/a0-a2,-(sp)
 	rte
 
 dosname:	dc.b	"dos.library",0
+libname:	dc.b	"68040.library",0
 template:	dc.b	"OFF/S,AMMX/S",0
 badtxt:		dc.b	"Set68080 [OFF] [AMMX]",10,0
 ontxt:		dc.b	"68080 flag set",10,0
 wastxt:		dc.b	"68080 flag was set already, nothing changed",10,0
 offtxt:		dc.b	"68080 flag cleared",10,0
 notxt:		dc.b	"Not a 68080: no AMMX. 68080 flag not set",10,0
+earlytxt:	dc.b	"68040.library is not loaded: run Set68080 after SetPatch. 68080 flag not set",10,0
 mmutxt:		dc.b	"Not a 68080 but a 68040 with AMMX. 68080 flag not set (Set68080 AMMX sets it)",10,0
-		dc.b	"$VER: Set68080 1.2 (29.12.2026)",0
+		dc.b	"$VER: Set68080 1.3 (29.12.2026)",0
 
 	section	data,bss
 off:	ds.l	1			; ReadArgs' two results
