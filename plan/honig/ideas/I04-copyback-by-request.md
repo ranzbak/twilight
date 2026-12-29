@@ -13,3 +13,5 @@ fence for older stores and the dropping of lines that the unit writes stay.
 - Worth about 3 % for Metamorphosis (7.4 -> 7.6 pictures a second, their estimate), only with M09. Other programs: not asked.
 - An Apollo machine does not have the bit; a program that sets it must run there without it (a write to an unused register). To check first: what a
   write to `$DFF264` does on their unit.
+
+2026-12-29: Paul does not want modes that Maggie 3D lacks (I05), for the sake of later compatibility. This bit would be one of ours too, in our own `$DFF264`: ask Paul with that said.

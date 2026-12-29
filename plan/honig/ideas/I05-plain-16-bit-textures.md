@@ -1,7 +1,8 @@
 # I05 Textures of plain 16-bit pixels (RGB565)
 
 Asked on 2026-12-29 by the session that ports Metamorphosis: use the last finished picture as a texture and move or zoom it for the pictures in
-between, so that the camera glides at 15 pictures a second or more while whole ones come at 3 or 4. **Paul decides; nothing is built.**
+between, so that the camera glides at 15 pictures a second or more while whole ones come at 3 or 4. **Decided by Paul on 2026-12-29: not built.**
+Maggie 3D does not have it, and additions of our own make it harder to stay compatible later.
 
 - What: a mode bit of ours; rows of a power of two, wrap or clamp, point sampled. A real V4 does not have it and would read the picture as DXT1.
 - Cost, an estimate from reading `rtl/honig/honig_tex.v`, not synthesised: 120 to 250 LUTs, no DSP, no block RAM. The pixel pipeline alone has +1.10 ns;
