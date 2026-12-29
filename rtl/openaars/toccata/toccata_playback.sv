@@ -1,311 +1,123 @@
 /********************************************/
-/* toccata_playback.v                       */
-/* Toccata sound playback                   */
+/* toccata_playback.sv                      */
+/* Toccata sample clock and playback        */
 /*                                          */
-/* 2022-2023, ranzbak@gmail.com             */
+/* 2022-2026, ranzbak@gmail.com             */
 /********************************************/
-
 
 module toccata_playback #(
     parameter int CLK_FREQUENCY = 28_359_380
 ) (
-    input  logic        clk,
-    input  logic        rst,
+    input  wire         clk,
+    input  wire         rst,
 
-    // Control parameters
-    input  wire         pen,        // Playback, disable - 0, enable - 1
-    input  wire  [2:0]  freq_sel,   // See table below
-    input  wire         sm,         // 0 - Mono, 1 - Stereo
-    input  wire         lc,         // 0 - Linear, 1 - companded (not supported)
-    input  wire         fmt,        // 0 - 8 bit unsigned, 1 - 16 bit 2 complement
-    input  wire         css,        // 0 - 24.576, 1 - 16.9344
+    // AD1848 registers 8 and 9
+    input  wire         pen,        // playback enabled
+    input  wire         cen,        // capture enabled
+    input  wire  [2:0]  freq_sel,
+    input  wire         sm,         // 0 - mono, 1 - stereo
+    input  wire         lc,         // 1 - companded, not supported: played as 8 bit
+    input  wire         fmt,        // 0 - 8 bit unsigned, 1 - 16 bit two's complement, low byte first
+    input  wire         css,        // crystal: 0 - 24.576 MHz, 1 - 16.9344 MHz
 
-    // FIFO interface
-    output logic        rst_fifo,   // Reset FIFO if sm, lc, fmt change
-    output logic        rd_en,      // Enable read from FIFO
-    input  wire  [7:0]  data_in,    // Data from the FIFO
-    input  wire         empty,      // 1 - FIFO is empty
+    output logic        tick,       // one clock per sample period, while pen or cen
 
-    // Audio interface
-    (* DEBUG = "true", KEEP = "true" *)
-    output logic [15:0] ldata,      // Left DAC data
-    (* DEBUG = "true", KEEP = "true" *)
-    output logic [15:0] rdata,      // Right DAC data
-    (* DEBUG = "true", KEEP = "true" *)
-    output logic        endata      // Strobe on new sample data
+    // FIFO
+    output wire         rd_en,
+    input  wire  [7:0]  data_in,
+    input  wire  [10:0] level,
+
+    output logic [15:0] ldata,
+    output logic [15:0] rdata,
+    output logic        busy,       // a sample is being read: ldata and rdata are changing
+    output logic        underrun
 );
 
+// Clocks per sample, less one: the crystal's divider at our own clock
+function automatic logic [12:0] period(input int div, input int crystal);
+    return 13'((longint'(CLK_FREQUENCY) * div + longint'(crystal) / 2) / longint'(crystal) - 1);
+endfunction
 
-// Frequency and frequency deviders
-// AD1848 = 24.576MHz
-// Deviders :
-// 3072 - 8kHz
-// 1536 - 16kHz
-// 896  - 27.43kHz
-// 768  - 31.27kHz
-// 448  - 54.86kHz // Net supported in hardware
-// 384  - 64kHz    // Net supported in hardware
-// 512  - 48kHz
-// 2560 - 9.6kHz
-// Deviders based on CLK_FREQUENCY 24.576MHz
-localparam int DEV_0_8_KHZ = CLK_FREQUENCY / 8000;
-localparam int DEV_0_16_KHZ = CLK_FREQUENCY / 16000;
-localparam int DEV_0_27_43_KHZ = CLK_FREQUENCY / 27430;
-localparam int DEV_0_31_27_KHZ = CLK_FREQUENCY / 31270;
-localparam int DEV_0_54_86_KHZ = CLK_FREQUENCY / 54860;
-localparam int DEV_0_64_KHZ = CLK_FREQUENCY / 64000;
-localparam int DEV_0_48_KHZ = CLK_FREQUENCY / 48000;
-localparam int DEV_0_9_6_KHZ = CLK_FREQUENCY / 9600;
-// Deviders based on CLK_FREQUENCY 16.9344MHz
-localparam int DEV_1_5_5125_KHZ = CLK_FREQUENCY / 5512;
-localparam int DEV_1_11_025_KHZ = CLK_FREQUENCY / 11025;
-localparam int DEV_1_18_9_KHZ = CLK_FREQUENCY / 18900;
-localparam int DEV_1_22_05_KHZ = CLK_FREQUENCY / 22050;
-localparam int DEV_1_37_8_KHZ = CLK_FREQUENCY / 37800;
-localparam int DEV_1_44_1_KHZ = CLK_FREQUENCY / 44100;
-localparam int DEV_1_33_075_KHZ = CLK_FREQUENCY / 33075;
-localparam int DEV_1_6_615_KHZ = CLK_FREQUENCY / 6615;
+localparam int X0 = 24_576_000, X1 = 16_934_400;
+localparam logic [15:0][12:0] PERIOD = {
+    period(2560, X1),   // f   6.615 kHz
+    period( 512, X1),   // e  33.075
+    period( 384, X1),   // d  44.1
+    period( 448, X1),   // c  37.8
+    period( 768, X1),   // b  22.05
+    period( 896, X1),   // a  18.9
+    period(1536, X1),   // 9  11.025
+    period(3072, X1),   // 8   5.5125
+    period(2560, X0),   // 7   9.6
+    period( 512, X0),   // 6  48
+    period( 384, X0),   // 5  64, not supported by the AD1848
+    period( 448, X0),   // 4  54.857, not supported by the AD1848
+    period( 768, X0),   // 3  32
+    period( 896, X0),   // 2  27.429
+    period(1536, X0),   // 1  16
+    period(3072, X0)    // 0   8
+};
 
-// Frequency delay counter number of bits needed
-// to contain the devider for the audio frequencies
-localparam int DELAY_COUNTER_BITS = $clog2(DEV_1_5_5125_KHZ) - 1;
-
-// Audio devider reg
-logic [DELAY_COUNTER_BITS:0] audio_dev = DEV_1_5_5125_KHZ[DELAY_COUNTER_BITS:0];
-logic [DELAY_COUNTER_BITS:0] audio_delay = 0;
+logic [12:0] count;
+wire         run = pen | cen;
 
 always_ff @(posedge clk) begin
-    // Sample frequency devider selection, by xtal and register
-    (* FULL_CASE *)
-    case ({css, freq_sel})
-        // CSS is 0, 24.576 MHz
-        4'h0:
-            audio_dev <= DEV_0_8_KHZ[DELAY_COUNTER_BITS:0];
-        4'h1:
-            audio_dev <= DEV_0_16_KHZ[DELAY_COUNTER_BITS:0];
-        4'h2:
-            audio_dev <= DEV_0_27_43_KHZ[DELAY_COUNTER_BITS:0];
-        4'h3:
-            audio_dev <= DEV_0_31_27_KHZ[DELAY_COUNTER_BITS:0];
-        4'h4:
-            audio_dev <= DEV_0_54_86_KHZ[DELAY_COUNTER_BITS:0]; // Not supported in real hardware
-        4'h5:
-            audio_dev <= DEV_0_64_KHZ[DELAY_COUNTER_BITS:0]; // Not supported in real hardwark
-        4'h6:
-            audio_dev <= DEV_0_48_KHZ[DELAY_COUNTER_BITS:0];
-        4'h7:
-            audio_dev <= DEV_0_9_6_KHZ[DELAY_COUNTER_BITS:0];
-        // CSS is 1, 16.9344 MHz
-        4'h8:
-            audio_dev <= DEV_1_5_5125_KHZ[DELAY_COUNTER_BITS:0];
-        4'h9:
-            audio_dev <= DEV_1_11_025_KHZ[DELAY_COUNTER_BITS:0];
-        4'ha:
-            audio_dev <= DEV_1_18_9_KHZ[DELAY_COUNTER_BITS:0];
-        4'hb:
-            audio_dev <= DEV_1_22_05_KHZ[DELAY_COUNTER_BITS:0];
-        4'hc:
-            audio_dev <= DEV_1_37_8_KHZ[DELAY_COUNTER_BITS:0];
-        4'hd:
-            audio_dev <= DEV_1_44_1_KHZ[DELAY_COUNTER_BITS:0];
-        4'he:
-            audio_dev <= DEV_1_33_075_KHZ[DELAY_COUNTER_BITS:0];
-        4'hf:
-            audio_dev <= DEV_1_6_615_KHZ[DELAY_COUNTER_BITS:0];
-    endcase
-
+    tick <= run && count == 0;
+    if (!run || count == 0) count <= PERIOD[{css, freq_sel}];
+    else                    count <= count - 13'd1;
 `ifdef DEBUG
-// $display("audio_dev = %0d", audio_dev);
-// In order to not make the simulation too long,
-// We replace the delay with a value of 5 during simulations.
-    audio_dev <= 20;
+    if (!run || count == 0) count <= 13'd20;    // toccata_top_tb: samples in quick succession
 `endif
 end
 
-// Byte ordering in playback modes
-// 8bit  - mono   : 0 - n bytes in order
-// 8bit  - stereo : sample 1 - left, sample 1 - right ...n
-// 16bit - mona   : sample 1 - byte 1, 2 ...n
-// 16bit - stereo : sample 1 - byte 1, 2 left byte 3, 4 right byte ...n
-logic signed [15:0] tmp_16bit_left;
-logic signed [15:0] tmp_16bit_right;
-logic signed [7:0]  tmp_8bit_left;
-logic signed [7:0]  tmp_8bit_right;
-logic               pb_en;            // Playback enable strobe
-// Change detection registers
-logic               _sm;
-logic               _lc;
-logic               _fmt;
+// Every byte goes straight to its place in the sample:
+//  8 bit mono L=R    8 bit stereo L, R
+// 16 bit mono lo, hi  16 bit stereo L lo, L hi, R lo, R hi
+logic       phase;                  // 0 - read the FIFO, 1 - store the byte
+logic [1:0] index;                  // byte of the sample
 
-typedef enum { idle,
-    STEP_0_MONO,
-    STEP_1_MONO,
-    STEP_2_MONO,
-    STEP_0_STEREO,
-    STEP_1_STEREO,
-    STEP_2_STEREO,
-    STEP_3_STEREO,
-    STEP_4_STEREO
-} pbStateType;
-pbStateType pb_state = idle;
+wire       bit16 = fmt & ~lc;
+wire [1:0] last  = {sm & bit16, sm | bit16};
+wire       high  = ~bit16 | index[0];
+wire       low   = ~bit16 | ~index[0];
+wire       side  = bit16 ? index[1] : index[0];
+wire       left  = ~sm | ~side;
+wire       right = ~sm |  side;
+
+assign rd_en = busy & ~phase;
+
 always_ff @(posedge clk) begin
-    pb_en <= 1'b0;
-    rd_en <= 1'b0;
-    endata <= 1'b0;
-    rst_fifo <= 1'b0;
-
-    // Sync prev regs
-    _sm <= sm;
-    _lc <= lc;
-    _fmt <= fmt;
-
-    if (rst) begin
-        rst_fifo <= 1'b1;
-        pb_state <= idle;
-        tmp_8bit_left <= 8'sh80;
-        tmp_8bit_right <= 8'sh80;
-        tmp_16bit_left <= 16'h0000;
-        tmp_16bit_right <= 16'h0000;
-        ldata <= 16'h0000;
-        rdata <= 16'h0000;
+    if (busy) begin
+        phase <= ~phase;
+        if (phase) begin
+            index <= index + 2'd1;
+            if (index == last) busy <= 1'b0;
+            if (left  & high) ldata[15:8] <= {data_in[7] ^ ~bit16, data_in[6:0]};
+            if (right & high) rdata[15:8] <= {data_in[7] ^ ~bit16, data_in[6:0]};
+            if (left  & low)  ldata[7:0]  <= bit16 ? data_in : 8'h00;
+            if (right & low)  rdata[7:0]  <= bit16 ? data_in : 8'h00;
+        end
     end else begin
-        // Detect changes between previous and current
-        if (sm != _sm || lc != _lc || _fmt != _fmt) begin
-            // Reset FIFO
-            rst_fifo <= 1'b1;
-            // Reset FSM
-            pb_state <= idle;
-        end
-
-        // Trigger sample playback at the correct delay
-        if (pen == 1'b0) begin
-            // Just keep the counter ready
-            audio_delay <= audio_dev;
-        end else begin
-            if (audio_delay == 0) begin
-                // When 0 start sample FSM
-                audio_delay <= audio_dev;
-                pb_en <= 1'b1;
+        phase <= 1'b0;
+        index <= 2'd0;
+        if (tick) begin
+            // Only whole samples; without one the AD1848 plays silence
+            if (level > {9'd0, last}) begin
+                busy     <= 1'b1;
+                underrun <= 1'b0;
             end else begin
-                // counting down to action gain
-                audio_delay <= audio_delay - 1;
+                ldata    <= '0;
+                rdata    <= '0;
+                underrun <= 1'b1;
             end
         end
-
-            // FSM to handle different sample modes
-            //
-            // LC == 1'b1 is for Companded audio, because we don't implement it
-            // we treat it like a normal 8-bit audio stream.
-            (* FULL_CASE *)
-        case (pb_state)
-            idle: begin
-                // Don't start playing if the buffer is empty
-                if (pb_en == 1'b1 && empty == 1'b0) begin
-                    endata <= 1'b1; // signal new data is available
-                    if (sm == 1'b0) begin
-                        pb_state <= STEP_0_MONO;
-                    end else begin
-                        pb_state <= STEP_0_STEREO;
-                    end
-                end
-            end
-            // Handle mono decoding
-            STEP_0_MONO: begin
-                // Pulse read enable to get new byte
-                rd_en <= 1'b1;
-                if (rd_en == 1'b1) begin
-                    pb_state <= pb_state.next();
-                    rd_en <= 1'b0;
-                end
-            end
-            STEP_1_MONO: begin
-                if (fmt == 1'b0 || lc == 1'b1) begin // 8-bit
-                    // Make 8-bit unsigned to 8 bits signed
-                    tmp_8bit_left <= data_in - 8'sh80;
-                    pb_state <= pb_state.next();
-                end else begin // 16 bit
-                    // Store the LSB first
-                    tmp_8bit_left <= data_in;
-                    rd_en <= 1'b1; // Get the MSB
-                    if (rd_en == 1'b1) begin
-                        pb_state <= pb_state.next();
-                        rd_en <= 1'b0;
-                    end
-                end
-            end
-            STEP_2_MONO: begin
-                if (fmt == 1'b0 || lc == 1'b1) begin // 8-bit
-                    // Output the 8-bit signed data on both left and right channels
-                    ldata <= {tmp_8bit_left, 8'h00};
-                    rdata <= {tmp_8bit_left, 8'h00};
-                end else begin // 16 bit
-                    // Output the 16-bit mono on both left and right channels
-                    ldata <= {data_in, tmp_8bit_left};
-                    rdata <= {data_in, tmp_8bit_left};
-                end
-                pb_state <= idle;
-            end
-            // Handle stereo decoding
-            STEP_0_STEREO: begin
-                // Start by initiating the first read
-                rd_en <= 1'b1;
-                if (rd_en == 1'b1) begin
-                    pb_state <= pb_state.next();
-                    rd_en <= 1'b0;
-                end
-            end
-            STEP_1_STEREO: begin
-                if (fmt == 1'b0 || lc == 1'b1) begin // 8-bit
-                    // Make 8-bit unsigned to 8 bits signed
-                    tmp_8bit_left <= data_in - 8'sh80;
-                end else begin // 16 bit
-                    // Get left channel lsb first
-                    tmp_16bit_left[7:0] <= data_in;
-                end
-                rd_en <= 1'b1; // read next byte
-                if (rd_en == 1'b1) begin
-                    pb_state <= pb_state.next();
-                    rd_en <= 1'b0;
-                end
-            end
-            STEP_2_STEREO: begin
-                if (fmt == 1'b0 || lc == 1'b1) begin // 8-bit
-                    // Make 8-bit unsigned to 8 bits signed
-                    tmp_8bit_right <= data_in - 8'sh80;
-                    pb_state <= pb_state.next();
-                end else begin // 16-bit
-                    // Get left chonnel msb
-                    tmp_16bit_left[15:8] <= data_in;
-                    rd_en <= 1'b1; // read next byte
-                    if (rd_en == 1'b1) begin
-                        pb_state <= pb_state.next();
-                        rd_en <= 1'b0;
-                    end
-                end
-            end
-            STEP_3_STEREO: begin
-                if (fmt == 1'b0 || lc == 1'b1) begin // 8-bit
-                    // Output received data
-                    ldata <= {tmp_8bit_left, 8'h00};
-                    rdata <= {tmp_8bit_right, 8'h00};
-                    pb_state <= idle;
-                end else begin // 16-bit
-                    // Get right channel lsb first
-                    tmp_16bit_right[7:0] <= data_in;
-                    rd_en <= 1'b1; // read next byte
-                    if (rd_en == 1'b1) begin
-                        pb_state <= pb_state.next();
-                        rd_en <= 1'b0;
-                    end
-                end
-            end
-            STEP_4_STEREO: begin
-                // Output received data on both channels 16-bit
-                ldata <= tmp_16bit_left;
-                rdata <= {data_in, tmp_16bit_right[7:0]};
-                pb_state <= idle;
-            end
-        endcase
+    end
+    if (rst | ~pen) begin
+        busy     <= 1'b0;
+        underrun <= 1'b0;
+        ldata    <= '0;
+        rdata    <= '0;
     end
 end
+
 endmodule

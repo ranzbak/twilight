@@ -134,7 +134,8 @@ Without it, "Maximum, all" gives only the 8 MB Zorro II board. This is what
 
 - **Paula:** the four Amiga channels.
 - **Toccata:** a Toccata-compatible Zorro II card, emulating the AD1848 codec's
-  playback; recording is a stub.
+  playback with its volume, registers and interrupts as in UAE; recording is a
+  dummy that delivers silence.
 - **Extra channel:** a 16-bit stereo channel fed from the `$EC0000` buffer,
   used for the floppy and hard disk sounds and by `amiga_sw/WavPlay`.
 - **Output:** everything is mixed and sent as I2S to the MAX9850 headphone

@@ -247,7 +247,7 @@ monitor icon (`DEVS:Monitors/Minimig`) and reboot.
 
 - **Paula** (the Amiga's own four channels) works as on any Amiga.
 - **Toccata**: the core has a Toccata-compatible Zorro II sound card (an
-  AD1848-style codec; playback only, recording is a stub). It appears in
+  AD1848-style codec; playback; recording gives silence). It appears in
   ShowConfig after the fast RAM boards. Use it through AHI with a Toccata
   driver (which driver package was used on this board is unverified). The
   card is offered only together with the Zorro III boards; see section 6.

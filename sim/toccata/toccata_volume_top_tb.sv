@@ -19,6 +19,9 @@ int cycle_counter;
 toccata_volume uut (
     .clk(clk),
     .rst(rst),
+    .hold(1'b0),
+    .mute_left(1'b0),
+    .mute_right(1'b0),
     .audio_in_left(audio_in_left),
     .audio_in_right(audio_in_right),
     .attenuation_left(attenuation_left),

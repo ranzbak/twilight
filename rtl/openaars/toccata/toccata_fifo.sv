@@ -1,108 +1,58 @@
 /********************************************/
-/* toccata_fifo.v                           */
-/* Toccata sound playback                   */
+/* toccata_fifo.sv                          */
+/* Toccata playback FIFO, 1024 bytes        */
 /*                                          */
-/* 2022-2023, ranzbak@gmail.com             */
+/* 2022-2026, ranzbak@gmail.com             */
 /********************************************/
 
-module toccata_fifo #(
-    parameter int DATA_WIDTH = 8,
-    parameter int FIFO_DEPTH = 1024
-) (
-    input logic clk,
-    input logic rst,
-    input logic wr_en,
-    input logic rd_en,
-    input logic [DATA_WIDTH-1:0] data_in,
-    output logic full,
-    output logic empty,
-    output logic half_full,
-    output logic half_empty,
-    output logic [DATA_WIDTH-1:0] data_out
+module toccata_fifo (
+    input  wire         clk,
+    input  wire         rst,
+    input  wire         wr_en,      // ignored when full
+    input  wire         rd_en,      // ignored when empty; data_out is valid the clock after
+    input  wire  [7:0]  data_in,
+    output logic [7:0]  data_out,
+    output logic [10:0] level,      // bytes in the FIFO, 0 to 1023
+    output logic        half_empty  // one clock: the level fell through the half
 );
 
-// Internal variables
 (* ram_style = "block" *)
-logic [DATA_WIDTH-1:0] fifo_array [FIFO_DEPTH-1:0];
-// int read_ptr = 0, write_ptr = 0;
-logic [$clog2(FIFO_DEPTH): 0] count; // To handle full and empty states
-logic [$clog2(FIFO_DEPTH)-1: 0] write_ptr = 0;
-logic [$clog2(FIFO_DEPTH)-1: 0] write_ptr_next = 0;
-logic [$clog2(FIFO_DEPTH)-1: 0] read_ptr = 0;
-logic [$clog2(FIFO_DEPTH)-1: 0] read_ptr_next = 0;
+logic [7:0] mem [1024];
+logic [9:0] write_ptr, read_ptr;
+logic [7:0] mem_q;
+logic       armed;
 
-logic [DATA_WIDTH-1:0] output_next;
-
-logic arm_flags;
-
-// Sequential logic for flags.
-// To avoid spurious interrupts if reads and writes happen too close together, we "arm"
-// the half_* flags when the counter reaches the halfway point, then trigger the
-// flag when the counter moves 7 or 8 steps aware from centre.  (Might be able to get away with less)
+wire push = wr_en && level != 11'd1023;
+wire pop  = rd_en && level != 11'd0;
 
 always_ff @(posedge clk) begin
-    if (rst) begin
-        arm_flags <= 1'b0;
-        half_empty <= 1'b0;
-        half_full <= 1'b0;
-    end else begin
-        half_empty <= 1'b0;
-        half_full <= 1'b0;
-        if (count==(FIFO_DEPTH/2))  // count[3:0]==4'b0000
-            arm_flags <= 1'b1;
-        if (count[3:0]==4'b1000) begin // -8
-            half_empty <= arm_flags;
-            arm_flags <= 1'b0;
-        end
-        if (count[3:0]==4'b0111) begin // +7
-            half_full <= arm_flags;
-            arm_flags <= 1'b0;
-        end
+    mem_q <= mem[read_ptr];
+    if (push) mem[write_ptr] <= data_in;
+
+    // Reads and writes close together at the half must not give a row of
+    // interrupts: the flag is armed at 512 and given at 504.
+    half_empty <= 1'b0;
+    if (level == 11'd512)          armed <= 1'b1;
+    else if (level[3:0] == 4'h7)   armed <= 1'b0;
+    else if (level[3:0] == 4'h8) begin
+        half_empty <= armed;
+        armed      <= 1'b0;
     end
-end
 
-always_comb begin
-    // flags
-    full = (count == FIFO_DEPTH - 1);
-    empty = (count == 0);
-
-    // Next pointer state
-    write_ptr_next = write_ptr + 1;
-    read_ptr_next = read_ptr + 1;
-end
-
-
-// Sequential logic for read and write operations
-always_ff @(posedge clk) begin
+    if (push) write_ptr <= write_ptr + 10'd1;
+    if (pop) begin
+        read_ptr <= read_ptr + 10'd1;
+        data_out <= mem_q;
+    end
+    if (push != pop) level <= level + {{10{pop}}, 1'b1};    // +1 or -1
 
     if (rst) begin
-        read_ptr <= 0;
-        write_ptr <= 0;
-        count <= 0;
-        data_out <= 0;
-        output_next <= 0;
-    end else begin
-        // Data out
-        output_next <= fifo_array[read_ptr];
-
-        // Write to the FIFO
-        if (wr_en && !full) begin
-            fifo_array[write_ptr] <= data_in;
-            write_ptr <= write_ptr_next;
-            count <= count + 1;
-        end
-
-        // READ from the FIFO
-        if (rd_en && !empty) begin
-            data_out <= output_next;
-            read_ptr <= read_ptr_next; // Move pointer to next position
-            count <= count - 1; // One less byte in the FIFO
-        end
-
-        // If read and write are both active, count doesn't change: 1 in, 1 out.
-        if (rd_en && !empty && wr_en && !full) begin
-            count <= count;
-        end
+        write_ptr  <= '0;
+        read_ptr   <= '0;
+        level      <= '0;
+        armed      <= 1'b0;
+        half_empty <= 1'b0;
+        data_out   <= '0;
     end
 end
 

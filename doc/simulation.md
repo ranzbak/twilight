@@ -125,6 +125,7 @@ result is given.
 | `sim/osd_keyq` | iverilog | `sim/osd_keyq/run.sh` (add `mutant` for the teeth check) | the OSD key-event queue and the version reply's capability byte | PASS; mutant FAIL (as wanted) |
 | `sim/cia_timer` | iverilog | `RUNTAG=x sim/cia_timer/run.sh` (add `inmode reload` for the mutants) | CIA timer count-source selection and the E-clock-aligned reload; its `run_<mode>/` logs are tracked, hence `RUNTAG` | PASS; both mutants FAIL (as wanted) |
 | `sim/autoconfig` | iverilog | `sim/autoconfig/run.sh` (`-v` for register dumps) | which boards the autoconfig chain offers for every OSD memory setting, and where the OS puts the third Zorro III board | prints a table; the 8 rows marked FAIL are 64 MB platforms (`ram_64meg=1`), not this board |
+| `sim/toccata` | Verilator | `sim/toccata/run.sh` (add `old` for the teeth check) | the Toccata sound card against UAE's behaviour and the AD1848 data sheet: registers, interrupts, sample order and rates, volume, dummy recording | PASS, 30 cases; the card of a4961d8b fails 22 of them (as wanted) |
 | `sim/ddr3` | iverilog | `cd sim/ddr3 && ./run.sh [seed]` | the DDR3 fast RAM's cache backend and clock crossing, against a behavioural memory | `DDR3 FASTRAM TB: 9 passed, 0 failed` |
 | `sim/sdram_coherency` | iverilog | `cd sim/sdram_coherency && ./run.sh fast sg7 +nobg +rounds=50` | CPU and chipset sharing chip RAM through the real `sdram_ctrl` | fails by design on two known controller defects; see below |
 | `sim/sdram_timing` | iverilog | `cd sim/sdram_timing && ./run.sh fast sg7` | on which clock edge SDRAM read data arrives, per process corner | **doesn't build on this branch** (the bench's port list is older than `sdram_ctrl`) |
@@ -140,7 +141,8 @@ this branch on 2026-09-25 `+nobg +rounds=50` gave **57 errors** (50 in the
 about 9 minutes. Whether the extra 5 are a regression or a changed bench is
 unverified. Drop `+nobg` to add background chipset load.
 
-**Without a runner script:** `sim/rtc_spi_clock`, `sim/toccata`,
+**Without a runner script:** `sim/rtc_spi_clock`, the older waveform
+benches in `sim/toccata` (`toccata_*top_tb.sv`),
 `sim/i2c_sender`, `sim/hostcpu-i2c-bridge` (Vivado simulator projects with
 `.wcfg` waveform setups), `sim/autoconfig_add_snd`. (`sim/tg68vswf68ksim`,
 an empty bench, and `sim/rom-hostcpu-test`, which compared the retired
