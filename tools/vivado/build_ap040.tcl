@@ -289,7 +289,12 @@ if {$maggie} {
 # not have the ports; cleared at the end like the generics.
 set maggie_coh [expr {[info exists ::env(MAGGIE_COH)] && $::env(MAGGIE_COH) eq "1"}]
 if {$maggie_coh && !$maggie} { error "build_ap040.tcl: MAGGIE_COH=1 needs MAGGIE=1" }
-set_property verilog_define [expr {$maggie_coh ? "MAGGIE_COH=1" : ""}] [get_filesets sources_1]
+# FPU_BANK=2: the core's FPU registers 8 to 31 (lib/AP68080 with the parameter FPU_BANK), a define for the same reason
+set fpu_bank [expr {[info exists ::env(FPU_BANK)] && $::env(FPU_BANK) ne "" ? $::env(FPU_BANK) : 0}]
+set core_defs {}
+if {$maggie_coh} { lappend core_defs MAGGIE_COH=1 }
+if {$fpu_bank != 0} { lappend core_defs AP080_FPU_BANK=$fpu_bank }
+set_property verilog_define $core_defs [get_filesets sources_1]
 # The RTG card's own raster minimig_virtual_top instantiates (R9).
 add_src $R/rtl/rtg/rtg_crtc.v
 # The RTG scan-out of R10/R12 (findings/rtg-review/r10-r12-stride-format.md),
@@ -868,8 +873,8 @@ set syn_dir [expr {[info exists ::env(SYNTH_DIRECTIVE)] ? $::env(SYNTH_DIRECTIVE
 set opt_dir [expr {[info exists ::env(OPT_DIRECTIVE)] ? $::env(OPT_DIRECTIVE) : "Default"}]
 set_property STEPS.SYNTH_DESIGN.ARGS.DIRECTIVE $syn_dir $synthrun
 set_property STEPS.OPT_DESIGN.ARGS.DIRECTIVE $opt_dir $impl
-puts "build_ap040.tcl: synth_design $syn_dir, opt_design $opt_dir, DDR3_L2=$ddr3_l2, SDRAM_L2=$sdram_l2, SDRAM_WCOMB=$sdram_wc, MAGGIE=$maggie, MAGGIE_COH=$maggie_coh"
-set gen_now  "[get_property generic [get_filesets sources_1]] SYNTH_DIRECTIVE=$syn_dir AREA_BLOCKS=$area_blocks[expr {$maggie_coh ? { MAGGIE_COH=1} : {}}]"
+puts "build_ap040.tcl: synth_design $syn_dir, opt_design $opt_dir, DDR3_L2=$ddr3_l2, SDRAM_L2=$sdram_l2, SDRAM_WCOMB=$sdram_wc, MAGGIE=$maggie, MAGGIE_COH=$maggie_coh, FPU_BANK=$fpu_bank"
+set gen_now  "[get_property generic [get_filesets sources_1]] SYNTH_DIRECTIVE=$syn_dir AREA_BLOCKS=$area_blocks $core_defs"
 set gen_file $R/project_1/.last_generics
 set gen_was  ""
 if {[file exists $gen_file]} {

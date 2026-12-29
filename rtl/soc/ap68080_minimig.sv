@@ -82,6 +82,9 @@ always_ff @(posedge clk) ipl_r <= ipl_n;
 `ifdef MAGGIE_COH
 	.EXT_WRITER   (1),
 `endif
+`ifdef AP080_FPU_BANK
+	.FPU_BANK     (`AP080_FPU_BANK),     // FPU registers 8 to 31 and three operands, for maggie.library (a core with T082)
+`endif
 	.PIPES        (2)
 ) core (
 `ifdef MAGGIE_COH
