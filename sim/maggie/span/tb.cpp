@@ -15,7 +15,9 @@ static std::deque<Px> want;
 static std::vector<Wr> prog;
 static mag M;
 static unsigned news;                  // jobs so far that must have given b_new
-static bool dirty = true;              // the first job loads everything
+static bool dirty = true;              // a texture register was written: the first job loads everything
+static bool dirty_new = true;          // TEXTPT was
+static int top_now;                    // the size of the last job
 static bool from_file;
 static void pixel(const mag_pixel *p, void *) {
     if (!from_file) want.push_back({*p, M.tex, M.col & 0xffffff, M.size & 15, M.mode & 0x1ff, news});
@@ -102,12 +104,12 @@ int main(int argc, char **argv) {
     size_t file_left = from_file ? want.size() : 0;
 
     Vtb_top t; uint64_t clk = 0, pixels = 0, late = 0, held = 0, conts = 0, t0 = 0, hold[3] = {0, 0, 0};
-    unsigned seen = 0, quiet = 0, bad = 0;
+    unsigned seen = 0, bad = 0;
     uint32_t bt[4] = {0, 0, 0, 0}; bool have = false;
     int cpu = 0, gap = 0, rdy = 0, low = 0; bool prev_busy = false, prev_we = false, was_busy = false; int start = -1, kind = 0;
     size_t pc = 0;
     auto fail = [&](const char *s) { printf("FAIL clock %llu, write %zu, pixel %llu: %s\n", (unsigned long long)clk, pc, (unsigned long long)pixels, s); bad++; };
-    t.clk = 0; t.reset_n = 0; t.reg_we = 0; t.px_ready = 0; t.idle = 0; t.bad_addr = 0;
+    t.clk = 0; t.reset_n = 0; t.reg_we = 0; t.px_ready = 0; t.px_idle = t.idle = 0; t.bad_addr = 0;
     for (int i = 0; i < 4; i++) { t.clk = 1; t.eval(); t.clk = 0; t.eval(); }
     t.reset_n = 1;
     // a reset in the middle of a job leaves nothing behind but the registers
@@ -115,18 +117,19 @@ int main(int argc, char **argv) {
     for (int n = 12; n <= 40; n += 28) {           // while it is loaded, while it runs
         for (int i = 0; i < n; i++) {
             t.reg_we = i == 0 || i == 2; t.reg_a = (i ? 0x5e : 0x60) >> 1 & 31; t.reg_d = i ? 1000 : 5; t.reg_long = 0;
-            t.px_ready = 1; t.idle = 1; t.eval(); t.clk = 1; t.eval(); t.clk = 0; t.eval();
+            t.px_ready = 1; t.px_idle = t.idle = 1; t.eval(); t.clk = 1; t.eval(); t.clk = 0; t.eval();
         }
         t.reg_we = 0; t.reset_n = 0;
         for (int i = 0; i < 3; i++) { t.clk = 1; t.eval(); t.clk = 0; t.eval(); }
         t.reset_n = 1; t.eval();
         if (t.px_valid || t.reg_busy) fail("not stopped by a reset");
     }
-    unsigned empty_for = 0; bool err = false;
+    unsigned empty_for = 0; bool err = false; int late_write = 0; bool px_quiet = false, unwritten = false;
     while (!bad && empty_for < 100) {
         if (++clk % 4096 == 1) { cpu = rnd() % 4; rdy = rnd() % 4; }
-        // the pipeline behind: idle low from the clock after a pixel or b_new until some time after the last
-        t.idle = low == 0;
+        if (low == 0) late_write = rnd() % 20;
+        // the pipeline behind: px_idle and idle low from the clock after a pixel until some time after the last
+        t.px_idle = low <= late_write; t.idle = low == 0;
         t.px_ready = rdy == 0 || (rdy == 1 ? rnd() % 2 : rdy == 2 ? rnd() % 4 == 0 : rnd() % 32 > 0);
         t.bad_addr = err;
         t.reg_we = 0; t.reg_a = rnd(); t.reg_d = rnd(); t.reg_long = rnd() & 1;
@@ -139,8 +142,8 @@ int main(int argc, char **argv) {
             if (t.reg_busy) late++;
             t.reg_we = 1; t.reg_a = w.a >> 1 & 31; t.reg_long = w.n == 4;
             t.reg_d = w.n == 4 ? w.d : (rnd() << 16 | w.d);
-            for (int h = 0; h < w.n; h += 2) switch (w.a + h & 0xfe) { case 0x50: case 0x52: case 0x60: case 0x62: case 0x84: case 0x86: dirty = true; }
-            if ((w.a & 0xfe) == 0x5e || ((w.a & 0xfe) == 0x5c && w.n == 4)) { start = dirty ? 2 : w.d >> 15 & 1; news += dirty; dirty = false; conts += w.d >> 15 & 1; }
+            for (int h = 0; h < w.n; h += 2) switch (w.a + h & 0xfe) { case 0x50: case 0x52: dirty_new = true; [[fallthrough]]; case 0x60: case 0x62: case 0x84: case 0x86: dirty = true; }
+            if ((w.a & 0xfe) == 0x5e || ((w.a & 0xfe) == 0x5c && w.n == 4)) { start = dirty ? 2 : w.d >> 15 & 1; news += dirty_new || top_now != (M.size & 15); top_now = M.size & 15; dirty = dirty_new = false; conts += w.d >> 15 & 1; }
             mag_write(&M, w.a, w.d, w.n);
             gap = cpu == 2 ? rnd() % 40 : cpu == 3 ? rnd() % 3 : 0;
         }
@@ -157,9 +160,12 @@ int main(int argc, char **argv) {
         if (t.px_valid && !t.busy) fail("busy is low with a pixel");
         // b_*: only while idle
         uint32_t b[4] = {t.b_tex, t.b_top, t.b_mode, t.b_col};
-        if (have && memcmp(b, bt, sizeof b) && !quiet) fail("a batch register changed while the pipeline was not idle");
+        if (have && memcmp(b, bt, sizeof b) && !px_quiet) fail("a batch register changed while a pixel was in the pipeline");
+        if (have && memcmp(b, bt, sizeof b)) unwritten = true;
+        if (t.idle) unwritten = false;
+        if (t.px_valid && unwritten && t.b_mode & 2) fail("a depth-tested batch does not wait for the writes of the last one");
         memcpy(bt, b, sizeof b); have = true;
-        quiet = t.idle && !t.px_valid;
+        px_quiet = t.px_idle && !t.px_valid;
         if (t.b_new) { seen++; if (!t.idle) fail("b_new while not idle"); }
         if (t.px_valid && t.px_ready) {
             if (want.empty()) { fail("a pixel too many"); break; }

@@ -53,9 +53,11 @@ Two responses of the same client are never in two clocks in a row (a line takes 
 | `px_size[3:0]` | in | log2 of the size of the mip level (`maggie_lod`, M02: from dU, dV and TEXMIP in 2 clocks; kept in a continued job) |
 | `px_light[7:0]`, `px_z[15:0]` | in | the integer parts |
 | `px_daddr[31:0]`, `px_zaddr[31:0]` | in | Amiga addresses of the target pixel and the depth value |
-| `b_tex[31:0]`, `b_top[3:0]`, `b_mode[8:0]`, `b_col[23:0]` | in | TEXTPT, TEXMIP bits 3-0, TEXMODE, TEXLightcolor of the running job. They change **only while `idle` is high** |
-| `b_new` | in | one clock, with or after such a change: the texture cache is emptied. Give it whenever one of these four registers has been **written** since the last job, also with the same value: the texture's contents may be new |
-| `idle` | out | no pixel in the pipeline, every write accepted, texture cache ready. Low from the clock after a pixel was taken, and from the clock after `b_new` |
+| `b_tex[31:0]`, `b_top[3:0]`, `b_mode[8:0]`, `b_col[23:0]` | in | TEXTPT, TEXMIP bits 3-0, TEXMODE, TEXLightcolor of the running job. They change **only while `px_idle` is high** |
+| `b_new` | in | one clock, with or after such a change, before the next pixel: the texture cache is emptied. Give it whenever TEXTPT has been **written** since the last job, also with the same value (the texture's contents may be new), or `b_top` is another |
+| `px_idle` | out | no pixel in the pipeline, texture cache ready. Low from the clock after a pixel was taken |
+| `idle` | out | `px_idle`, and every write accepted. The unit (`maggie.v`) adds `maggie_mem`'s `z_idle` and `d_idle`. A job with another texture (`b_new`) or with the depth test, after a change of these registers, waits for this |
+| `hurry` | in | a job waits for `idle`: write at once |
 
 `maggie_draw` keeps the last line of target and depth for 16 clocks after the last pixel, in case the span goes on, then writes them.
 

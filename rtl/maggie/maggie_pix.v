@@ -9,7 +9,7 @@ module maggie_pix #(
 ) (
     input              clk,
     input              rst,
-    input              b_z, b_nozw, b_16, b_add, b_mul,     // TEXMODE; only change while idle
+    input              b_z, b_nozw, b_16, b_add, b_mul,     // TEXMODE; only change while no_pixel
     input      [23:0]  b_col,
     input              px_take,
     output             px_ready,
@@ -18,6 +18,8 @@ module maggie_pix #(
     input      [31:0]  px_zaddr,
     input      [31:0]  px_daddr,
     output             empty,         // no pixel here and nothing left to write
+    output             no_pixel,
+    input              hurry,         // write at once
     // maggie_tex
     output             q_room,
     input              q_issue,
@@ -201,13 +203,13 @@ always @(posedge clk) begin
 end
 
 // ---- when nothing comes any more, what is in the write buffers goes out ----
-// 16 clocks after the last pixel, or at once if the next one waits for just that
+// 16 clocks after the last pixel, or at once if the next one waits for just that, or its job (hurry)
 reg  [6:0]  pcnt;                     // pixels between the front and the write buffers
 reg  [3:0]  tmo;
 reg         a_wait;
 wire        w_out = ce && w_v;
 wire        none = pcnt == 7'd0;
-wire        drain = none && ((!a_v && (&tmo)) || (a_v && a_wait && !a_go));
+wire        drain = none && ((!a_v && (hurry || (&tmo))) || (a_v && a_wait && !a_go));
 always @(posedge clk) begin
     if (rst) pcnt <= 7'd0;
     else if (a_go != w_out) pcnt <= a_go ? pcnt + 7'd1 : pcnt - 7'd1;
@@ -217,7 +219,8 @@ always @(posedge clk) begin
     else if (!(&tmo)) tmo <= tmo + 4'd1;
 end
 wire z_clean, d_clean;
-assign empty = none && !a_v && z_clean && d_clean;
+assign no_pixel = none && !a_v;
+assign empty = no_pixel && z_clean && d_clean;
 
 maggie_line #(.READ(1)) u_z (
     .clk(clk), .rst(rst), .en(b_z), .rd_en(1'b1),

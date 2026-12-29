@@ -7,7 +7,8 @@
 //   decode        8 * colour of the four texels of the filter, each c0 * w + c1 * (8 - w)
 //
 // The cache: 256 lines = 512 DXT1 blocks, at the block's low coordinates (32 x 16 blocks), so no address is needed to look a line up; the
-// tag is the rest of the coordinates and the level.  Emptied with b_new.  With BILINEAR four memories hold a texel parity each (columns
+// tag is the rest of the coordinates and the level.  Emptied with b_new: the tags have the number of the texture (gen) too, so that only
+// every 16th time the memory is really cleared, in 256 clocks.  With BILINEAR four memories hold a texel parity each (columns
 // even / odd, rows even / odd): the 2 x 2 texels of a filter are always one of each, so nothing has to be turned round but the weights.
 //
 // Without a miss a pixel takes one clock, and one more for each line beyond the first that the filter newly reaches.
@@ -17,7 +18,7 @@ module maggie_tex #(
 ) (
     input              clk,
     input              rst,
-    input              b_new,         // the texture may be another: empty the cache
+    input              b_new,         // the texture may be another: empty the cache.  Only while no pixel is here
     input      [27:0]  b_tex,         // its address / 16
     input      [3:0]   b_top,         // log2 of its size
     input              b_bil,
@@ -97,6 +98,7 @@ maggie_fifo #(.W(49), .A(5), .LIMIT(24)) u_front (
 // ---- look-up ----
 // Lines of a pixel: 0 its own, 1 the next to the right, 2 below, 3 both.  A line is 8 texels wide and 4 high.
 reg  [8:0]  fl;                        // emptying: the index, bit 8 = done
+reg  [3:0]  gen;
 assign flushing = !fl[8];
 wire [6:0]  fh_lx = fh_x[9:3];
 wire [7:0]  fh_ly = fh_y[9:2];
@@ -132,14 +134,14 @@ wire [2:0]  nx_s  = |s_pend ? s_s : fh_s;
 wire [9:0]  nx_tag = {nx_s, nx_lx[6:4], nx_ly[7:4]};
 wire [7:0]  nx_idx = {nx_ly[3:0], nx_lx[3:0]};
 
-(* ram_style = "block" *) reg [10:0] tags [0:255];
-reg  [10:0] tag_q;
-wire        hit    = tag_q == {1'b1, s_tag};
+(* ram_style = "block" *) reg [14:0] tags [0:255];
+reg  [14:0] tag_q;
+wire        hit    = tag_q == {1'b1, gen, s_tag};
 wire        s_miss = s_v && go && s_rv && !hit;
 wire        s_fire = s_v && go && !(s_rv && !hit) && s_pend == 3'd0;
 wire        tag_we = flushing || s_miss;
 wire [7:0]  tag_wa = flushing ? fl[7:0] : s_idx;
-wire [10:0] tag_wd = {!flushing, s_tag};
+wire [14:0] tag_wd = {!flushing, gen, s_tag};
 assign s_load = fh_v && !flushing && (!s_v || s_fire);
 always @(posedge clk) begin
     if (tag_we) tags[tag_wa] <= tag_wd;
@@ -154,9 +156,11 @@ always @(posedge clk) begin
     if (!s_v || go) begin
         s_tag <= nx_tag; s_idx <= nx_idx;
     end
-    if (rst || b_new) fl <= 9'd0;
+    if (rst) gen <= 4'd0;
+    else if (b_new) gen <= gen + 4'd1;
+    if (rst || (b_new && (&gen))) fl <= 9'd0;
     else if (flushing) fl <= fl + 9'd1;
-    if (rst || flushing) begin
+    if (rst || flushing || b_new) begin
         s_v <= 1'b0; s_prev <= 1'b0; s_rv <= 1'b0; s_pend <= 3'd0;
     end else if (s_load) begin
         s_v <= 1'b1; s_prev <= 1'b1; s_rv <= need[0]; s_pend <= need[3:1];

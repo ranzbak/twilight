@@ -61,6 +61,10 @@ Reading: only these three. The others are write-only, as on a V4.
 - That a continued job ignores a U, V, light, Z or address register written since: guess (the library never writes one).
 - dU of a continued job is the register, not the value that ddU changed: guess (the same as long as ddU is 0).
 - The registers do not change when a job runs: guess. The library writes every start value again before each new span.
+- The unit keeps 4 KB of the texture. It reads the texture again after `$DFF250` was written (the same address counts too) or bits 3-0 of `size` have changed;
+  a program that changes a texture in place must write `$DFF250` before the next job. Guess; the library writes it for every batch.
+- What the jobs before have drawn is seen by a job as texture or as depth values if `$DFF250`, or with the depth test on any of `$DFF260`, `$DFF262`, `$DFF284`, was written
+  between them; else the order is not certain. As target it always is. Guess.
 - With the depth test off nothing is read from or written to the depth buffer, whatever bit 3 says: library.
 - Addresses: bit 0 of `dst` and `zdst` is taken as 0, for 32-bit pixels also bit 1: guess.
 - An address outside DDR3 reads as 0 and is not written: ours.
