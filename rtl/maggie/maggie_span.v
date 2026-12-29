@@ -41,7 +41,7 @@ module maggie_span #(
     output reg        b_new,
     input             px_idle,              // no pixel in the pipeline
     input             idle,                 // and everything it drew is in memory
-    output            hurry                 // a job waits for that
+    output reg        hurry                 // a job waits for that (a clock late: idle is a long path)
 );
 localparam [3:0] K_TEX = 4'd0, K_FIRST = 4'd3, K_ALL = 4'd8, K_LAST = 4'd14, K_NONE = 4'd15;
 reg  [3:0]  k = K_NONE;
@@ -54,7 +54,7 @@ assign span_busy = run || !idle;            // while a job is loaded it still co
 reg         other_top;                      // another size: the lines in the cache are of other places
 wire        new_tex = job_new || other_top;
 wire        hold2 = k == 4'd2 && !idle && (new_tex || b_mode[1]);
-assign hurry     = hold2;
+always @(posedge clk) hurry <= hold2;
 
 always @(posedge clk) begin
     if (!reset_n) begin

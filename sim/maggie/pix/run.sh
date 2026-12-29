@@ -50,7 +50,7 @@ mut "not fetched again after a drain"     maggie_line.v 's/rst \|\| drain\) forc
 mut "drain in the clock a pixel goes"     maggie_pix.v  's/ \&\& a_wait \&\& !a_go/ \&\& a_wait/'
 mut "a new job keeps the old line"        maggie_pix.v  's/a_znew <= px_first \|\|/a_znew <=/'
 mut "cache not emptied"                   maggie_tex.v  's/gen \+ 4.d1/gen/'
-mut "tag without the level"               maggie_tex.v  's/tag_q == \{1.b1, s_tag\}/{tag_q[10], tag_q[6:0]} == {1'"'"'b1, s_tag[6:0]}/'
+mut "tag without the level"               maggie_tex.v  's/tag_q == \{1.b1, gen, s_tag\}/{tag_q[14:10], tag_q[6:0]} == {1'"'"'b1, gen, s_tag[6:0]}/'
 mut "line below the last row"             maggie_tex.v  's/fh_ly1 = \(fh_ly \+ 8.d1\) \& .*/fh_ly1 = (fh_ly + 8'"'"'d1);/'
 mut "neighbour line not looked up"        maggie_tex.v  's/fh_cy \&\& 1|fh_all = \{fh_cx \&\& fh_cy, /fh_all = {1'"'"'b0, /'
 mut "clamp: last texel filtered"          maggie_tex.v  's/ \|\| \(b_clamp \&\& \(\&\(f3_u.*/;/'
