@@ -265,7 +265,8 @@ static const struct { unsigned char off, shift, bits, apply; } fields[MMF_FIELDS
     [MMF_Z3RTG]       = { offsetof(configTYPE, autofire),    6, 1, F_MEMORY },
     [MMF_CD32PAD]     = { offsetof(configTYPE, autofire),    2, 1, F_JOY },
     [MMF_AUTOFIRE]    = { offsetof(configTYPE, autofire),    0, 2, F_JOY },
-    [MMF_TURBO]       = { offsetof(configTYPE, cpu),         2, 2, F_CPU },
+    // bit 2 was Turbo chip RAM: the core has none any more and ignores it
+    [MMF_TURBO]       = { offsetof(configTYPE, cpu),         3, 1, F_CPU },
     [MMF_CHIPSLOTS]   = { offsetof(configTYPE, cpu),         4, 1, F_CPU },
     [MMF_SCANLINES]   = { offsetof(configTYPE, scanlines),   0, 2, F_VIDEO },
     [MMF_MASK]        = { offsetof(configTYPE, crt_mask),    0, 2, F_VIDEO },

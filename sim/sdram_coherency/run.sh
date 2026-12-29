@@ -11,6 +11,7 @@
 #                                 cannot fail then: nothing is left to snoop)
 #   MUT=nosnoop|noclr|nofence     the R8 blitter mutants (B1-B5 must fail);
 #                                 +noblit skips the blitter checks
+#   MUT=keepline                  a CPU write into the buffered line does not drop it (must fail)
 #
 # Use the FAST corner for coherency work: at the slow corner the read path is
 # one word late all by itself (findings/constraints/sdram-sim-results.md) and
@@ -26,7 +27,7 @@ R=../../rtl/sdram
 # CPU reset drops the open line) and MUT=nodrbank (slot 2 may read a bank whose
 # line is not written yet) are mutants: the F1-F5 count MUST go up.
 W=${WCOMB:-1}; Y=${WAYS:-1}; T=${CORNER}_${GRADE}_w${W}_y$Y${MUT:+_$MUT}${RUNTAG:+_$RUNTAG}
-CC=$R/cpu_cache_new.v
+CC=${CACHE:-$R/cpu_cache_new.v}   # CACHE=<file>: another version of the cache, to compare
 # R8 mutants (sdram_ctrl): nosnoop (blitter lines not written into the ways),
 # noclr (the line buffer not cleared), nofence (the blit does not wait for the
 # CPU's open line): the B1-B5 count MUST go up.
@@ -34,6 +35,7 @@ CC=$R/cpu_cache_new.v
 SC=$R/sdram_ctrl.v
 case "$MUT" in
   noalias) sed 's/ \&\& !wc_alias)/)/' $CC > build/cc_$MUT.v ;;
+  keepline) sed '/if (cpu_cacheline_match) cpu_cacheline_dirty/d' $CC > build/cc_$MUT.v ;;
   rstdrop) sed 's/if (wc_rst) begin/if (wc_rst || rst) begin/' $CC > build/cc_$MUT.v ;;
   nodrbank) sed 's/!refresh_pending \&\& !cpu_drbank/!refresh_pending/' $SC > build/sc_$MUT.v ;;
   nosnoop) sed 's/(snoop_act || snp_act)/(snoop_act)/' $SC > build/sc_$MUT.v ;;

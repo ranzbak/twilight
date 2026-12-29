@@ -2118,7 +2118,7 @@ int main(int argc, char **argv)
 	key(KEY_DOWN);
 	key(KEY_RIGHT);
 	key(KEY_RIGHT);
-	check("Turbo Right: CHIPRAM", (config.cpu >> 2) & 3, 1);
+	check("Turbo Right: KICK", (config.cpu >> 2) & 3, 2);
 	check("Turbo: the CPU kept", config.cpu & 3, 3);
 	key(KEY_LEFT);
 	key(KEY_DOWN);

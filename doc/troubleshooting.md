@@ -22,7 +22,7 @@ first.
 | HDF won't mount, "not a DOS disk", or FAT errors on the card | a reset, JTAG load or power-off while writing | repair the card and the HDF ([7](#7-damaged-hard-disk-image-or-sd-card)) |
 | OSD shows `** file not found **` under Master | the HDF was renamed or moved | select it again on the Harddisks page |
 | OSD warns "No partition table found" or "No filesystem recognised" | a blank or unusual image | prepare it with HDToolbox and format it, or pick `Hardfile (filesys)` for a single-partition image |
-| A demo or game shows graphics or sound errors | Turbo, or the game doesn't run on a 68040 | try Turbo = none first ([8](#8-games-and-demos)) |
+| A demo or game shows graphics or sound errors | Chip slots, or the game doesn't run on a 68040 | try Chip slots = Standard and Turbo = none first ([8](#8-games-and-demos)) |
 | No sound | volume at 0, or listening on HDMI | Left Shift + keypad +; use the headphone output |
 
 ## 1. No HDMI after a JTAG load
@@ -109,7 +109,7 @@ Workarounds (unverified):
   "020 alpha".
 - Or edit the file on a PC: in `MINMGAR.CFG` (or `MINMGAR1-4.CFG`), set the
   two low bits of the byte at offset 98 (hex `0x62`) to `11`, keeping the
-  other bits (they're the Turbo setting). `00` becomes `03`, for example.
+  other bits (they're the Turbo and Chip slots settings). `00` becomes `03`, for example.
 - For the DDR3 board alone, Memory → Boards: DDR3 only doesn't need the CPU
   field.
 
@@ -123,8 +123,8 @@ or restore the HDF from a backup. Keep a backup of a working HDF.
 
 ## 8. Games and demos
 
-Before blaming the CPU for a demo or game problem, set Turbo to none on the
-Chipset page and try again. Chip RAM then goes over the normal chipset bus.
+Before blaming the CPU for a demo or game problem, set Chip slots to
+Standard and Turbo to none and try again: the timing of the 7 MHz machine.
 Some old games don't run on any 68040, as on a real A4000/040: the caches
 and the missing 68000 timing break them.
 

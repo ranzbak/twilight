@@ -104,6 +104,9 @@ module minimig_openaars_top #(
   // 1: the second-level cache (cpu_cache_new) in front of the DDR3 fast RAM
   parameter DDR3_L2 = 1,
   parameter SDRAM_L2 = 1,
+  parameter SDRAM_WCOMB = 1,
+  // 1: the Maggie 3D span unit (minimig_virtual_top MAGGIE); needs AP080 and RTG_DDR3
+  parameter MAGGIE = 0,
   // AP68040 island clock divider: 30 = clk_114/3 (stage D3),
   // 40 = clk_114/4 (pre-D3 rate, D3 architecture otherwise intact),
   // 20 = clk_114/2 = 56.72 MHz (the faster core, AP040_FASTER = 1),
@@ -234,7 +237,7 @@ wire         ddr3_resp_valid;
 wire [127:0] ddr3_resp_rdata;
 wire         ddr3_vid_req_valid, ddr3_vid_req_accept, ddr3_vid_resp_valid;
 wire [31:0]  ddr3_vid_req_addr;
-wire         ddr3_rtg_req_valid, ddr3_rtg_req_accept, ddr3_rtg_resp_valid;
+wire         ddr3_rtg_req_valid, ddr3_rtg_req_accept, ddr3_rtg_resp_valid, ddr3_rtg_resp_rd;
 wire [15:0]  ddr3_rtg_req_wr;
 wire [31:0]  ddr3_rtg_req_addr;
 wire [127:0] ddr3_rtg_req_wdata, ddr3_rtg_resp_rdata;
@@ -690,6 +693,8 @@ minimig_virtual_top
   .ap080(AP080),
   .DDR3_L2(DDR3_L2),
   .SDRAM_L2(SDRAM_L2),
+  .SDRAM_WCOMB(SDRAM_WCOMB),
+  .MAGGIE(MAGGIE),
   .cpu_clk_divide(CPU_CLK_DIVIDE),
   .sdram_clk_lead_x10(SDRAM_CLK_LEAD_X10),
   .chip32(CHIP32),
@@ -805,6 +810,7 @@ minimig_virtual_top
   .DDR3_RTG_REQ_WDATA(ddr3_rtg_req_wdata),
   .DDR3_RTG_REQ_ACCEPT(ddr3_rtg_req_accept),
   .DDR3_RTG_RESP_VALID(ddr3_rtg_resp_valid),
+  .DDR3_RTG_RESP_RD(ddr3_rtg_resp_rd),
   .DDR3_RTG_RESP_RDATA(ddr3_rtg_resp_rdata)
 );
 
@@ -860,7 +866,7 @@ ddr3_top #(.CLK114(DDR3_CLK114), .BIST(DDR3_BIST_VIO)) ddr3_island (
   .vid_req_accept(ddr3_vid_req_accept), .vid_resp_valid(ddr3_vid_resp_valid),
   .rtg_req_valid(ddr3_rtg_req_valid), .rtg_req_wr(ddr3_rtg_req_wr), .rtg_req_addr(ddr3_rtg_req_addr),
   .rtg_req_wdata(ddr3_rtg_req_wdata), .rtg_req_accept(ddr3_rtg_req_accept),
-  .rtg_resp_valid(ddr3_rtg_resp_valid), .rtg_resp_rdata(ddr3_rtg_resp_rdata),
+  .rtg_resp_valid(ddr3_rtg_resp_valid), .rtg_resp_rd(ddr3_rtg_resp_rd), .rtg_resp_rdata(ddr3_rtg_resp_rdata),
 
   .bist_start(bist_start),
   .bist_pattern(bist_pattern),

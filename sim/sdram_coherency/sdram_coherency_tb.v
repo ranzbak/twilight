@@ -565,6 +565,7 @@ endtask
 //   F3 write line X, write line Y (closes X), read X
 //   F4 one word, then nothing: in the SDRAM within F_BOUND clocks (timeout)
 //   F5 one word, then a CPU reset (cache_rst): read back after it (flushed, not dropped)
+//   F6 read a line, write a word and then a byte into it, read each back (the line buffer; MUT=keepline)
 localparam [22:1] W_F = 22'h020000;
 localparam integer F_N = 40;
 localparam integer F_BOUND = 400;
@@ -638,6 +639,19 @@ task fast_tests;
       cpu_unit(1'b0, 1'b0, a, 4'b1100, 32'd0, f_cu);
       f_chk = f_chk + 1; checks = checks + 1;
       if (f_cu[31:16] !== v) f_fail("F5 cpu reset    ", a, f_cu[31:16], v);
+      // F6
+      a = W_F + 22'h10000 + 64 * j;
+      v = 16'h6600 + j;
+      for (k = 0; k < 4; k = k + 1) cpu_unit(1'b1, 1'b0, a + 2 * k, 4'b1111, {~v, ~v}, f_cu);
+      cpu_unit(1'b0, 1'b0, a, 4'b1111, 32'd0, f_cu);                       // the line is in the buffer now
+      cpu_unit(1'b1, 1'b0, a + 2, 4'b1100, {v, 16'd0}, f_cu);
+      cpu_unit(1'b0, 1'b0, a + 2, 4'b1111, 32'd0, f_cu);
+      f_chk = f_chk + 1; checks = checks + 1;
+      if (f_cu !== {v, ~v}) f_fail("F6 buffered line", a + 2, f_cu[31:16], v);
+      cpu_unit(1'b1, 1'b0, a + 4, 4'b0100, {v, 16'd0}, f_cu);              // one byte, the line is in the buffer again
+      cpu_unit(1'b0, 1'b0, a + 4, 4'b1100, 32'd0, f_cu);
+      f_chk = f_chk + 1; checks = checks + 1;
+      if (f_cu[31:16] !== {~v[15:8], v[7:0]}) f_fail("F6 buffered byte", a + 4, f_cu[31:16], {~v[15:8], v[7:0]});
     end
     cpu_hi = 3'b000;
   end
@@ -1067,7 +1081,7 @@ initial begin
   $display("  cache-inhibited (Kickstart) read   %0d checked, %0d FAILED", ci_chk, ci_err);
   $display("  read across a cacheline_clr pulse  %0d checked, %0d FAILED", clr_chk, clr_err);
   $display("  background CPU reads              %0d checked, %0d FAILED", bg_chk, bg_err);
-  $display("  R11 fast RAM, WCOMB=%0d (F1-F5)     %0d checked, %0d FAILED", `WCOMB, f_chk, f_err);
+  $display("  R11 fast RAM, WCOMB=%0d (F1-F6)     %0d checked, %0d FAILED", `WCOMB, f_chk, f_err);
   $display("  R8 blitter -> CPU (B1-B5)          %0d checked, %0d FAILED", b_chk, b_err);
   $display("  snoop port, chipset writes        %0d checked, %0d FAILED", sn_chk, sn_err);
   if (sn_chk == 0) errors = errors + 1;

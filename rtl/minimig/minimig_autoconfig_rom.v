@@ -18,7 +18,7 @@ module Autoconfig_ROM
 	output [3:0] q
 );
 
-reg [3:0] ram[(2**9)-1:0] /* synthesis ramstyle = "auto" */;
+(* ram_style = "block" *) reg [3:0] ram[(2**9)-1:0] /* synthesis ramstyle = "auto" */;   // else ~50 LUTs
 // Set to "logic" if you don't want to use a RAM block for this.
 integer j;
 

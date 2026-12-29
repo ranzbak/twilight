@@ -85,7 +85,7 @@ wire          sel_custom_mirror;
 wire [16-1:0] nmi_adr_out;
 reg  [16-1:0] custom_mirror_q;
 wire [16-1:0] custom_mirror_out;
-reg  [16-1:0] custom_mirror [0:256-1];
+(* ram_style = "block" *) reg  [16-1:0] custom_mirror [0:256-1];   // else ~100 LUTs
 
 
 //// code ////

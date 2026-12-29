@@ -96,7 +96,8 @@ The defaults are for old games. For Workbench, open the OSD (F12) and set:
 | Page      | Setting            | Value                                                                                  |
 | --------- | ------------------ | -------------------------------------------------------------------------------------- |
 | Chipset   | Chipset            | AGA                                                                                    |
-| Chipset   | Turbo              | BOTH (fast chip RAM and Kickstart; needs AGA, and 2 MB chip RAM for the chip RAM part) |
+| Chipset   | Turbo              | KICK (fast Kickstart; needs AGA)                                                       |
+| Chipset   | Chip slots         | Fast (chip RAM at an A1200's speed, 7 MB/s)                                            |
 | Memory    | CHIP / SLOW / FAST | 2.0 MB / none / Maximum                                                                |
 | Memory    | ROM                | your Kickstart 3.1.4 or 3.2                                                            |
 | Harddisks | IDE, Master        | on, your HDF                                                                           |
@@ -150,8 +151,8 @@ The pages, left to right:
 - **Settings**: load a configuration (Default, 1-4; loading restarts the
   Amiga with it) or save one, and the Chipset, Memory, Video and Audio pages.
   - **Chipset**: the first line shows the FPGA temperature and an HDMI status
-    word; then CPU (fixed: `68040/FPU/MMU`), Turbo (none, CHIPRAM, KICK,
-    BOTH), Video (PAL, NTSC), Chipset (OCS-A500, OCS-A1000, ECS, AGA), CD32Pad.
+    word; then CPU (fixed: `68040/FPU/MMU`), Turbo (none, KICK),
+    Chip slots (Standard, Fast), Video (PAL, NTSC), Chipset (OCS-A500, OCS-A1000, ECS, AGA), CD32Pad.
   - **Memory**: CHIP (0.5-2.0 MB), SLOW (none-1.5 MB), FAST (none, 2 MB,
     4 MB, Maximum), ROM (choose the Kickstart; it asks "Reload Kickstart?"),
     HRTmon (enabled, disabled), Boards (all, DDR3 only).

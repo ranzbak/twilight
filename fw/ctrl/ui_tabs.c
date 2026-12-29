@@ -514,7 +514,7 @@ static const struct ui_item video_items[] = {
 /* ---- Acceleration ---- */
 
 static const char *const v_cpu[] = { "68000", "68010", "68020" };
-static const char *const v_turbo[] = { "none", "CHIPRAM", "KICK", "BOTH" };
+static const char *const v_turbo[] = { "none", "KICK" };
 static const char *const v_chipslots[] = { "Standard", "Fast" };
 
 /* a core with a fixed 68040: the line says so, greyed (the classic page) */
@@ -528,8 +528,8 @@ static const struct ui_item accel_items[] = {
 	{ "CPU", "The CPU the Amiga has (a core with the 68040 has only that).",
 	  .values = v_cpu, .get = mm_get_cpu, .set = mm_set_cpu, .text = mm_text_cpu, .avail = cpu_avail,
 	  .kind = UI_CYCLE, .nvalues = 3 },
-	{ "Turbo", "Chip RAM and/or Kickstart ROM at fast-RAM speed for the CPU.",
-	  .values = v_turbo, .get = mm_get_field, .set = mm_set_field, .kind = UI_CYCLE, .arg = MMF_TURBO, .nvalues = 4 },
+	{ "Turbo", "KICK: the Kickstart ROM at fast-RAM speed for the CPU.",
+	  .values = v_turbo, .get = mm_get_field, .set = mm_set_field, .kind = UI_CYCLE, .arg = MMF_TURBO, .nvalues = 2 },
 	{ "Chip slots", "Standard: the 7 MHz machine. Fast: a chip cycle ends with its slot (the AGA rate).",
 	  .values = v_chipslots, .get = mm_get_field, .set = mm_set_field, .kind = UI_CYCLE, .arg = MMF_CHIPSLOTS, .nvalues = 2 },
 };
