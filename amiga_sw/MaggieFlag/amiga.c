@@ -295,6 +295,7 @@ static const char *run(int stats, int noshow, int hires, int bits)
 		ULONG t1, t2;
 		t0 = eclock();
 		if (t0 - ft >= efreq) { fps = tenths(drawn - fn, t0 - ft); ft = t0; fn = drawn; }
+		if (t0 - begin > 1UL << 31) { begin = t0; cpu = wait = flip = 0; fn -= drawn; drawn = 0; }  /* the sums would run over after 100 minutes: start again every 50 */
 		b = b == 2 ? 0 : b + 1;
 		if (!lock_pic(b, &lock)) { WaitTOF(); continue; }
 		jobs = pixels = 0;

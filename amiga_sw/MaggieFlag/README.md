@@ -24,7 +24,8 @@ It needs a 68080 (a 68040 flag is enough), Picasso96 with a mode of that size, a
 - `without a flush of the CPU's cache`: the same jobs with a cache full of the old bytes. Only this one WRONG: the unit draws well, but the CPU's cache does not notice.
 - `a register write`, `a job of 1 pixel`, `a run of 16 pixels`: one long write; two writes; three writes.
   Compare with the simulated unit: 2 clocks a write, 15 to 18 for the first after a job starts.
-- `the CPU's jobs`, `waiting for Maggie`: much waiting means Maggie sets the pace; none means the CPU does.
+- `the CPU's jobs`, `waiting for Maggie`: the unit has no queue, so the CPU's next register write waits until the job before is done, and that time counts as `the CPU's jobs`.
+  `waiting for Maggie` is only the last job of a picture. The figures are those of the last 50 minutes at most.
 
 A real Vampire V4 has Maggie, too. Where we had to guess its rules (`doc/maggie.md`) it may answer WRONG with a right unit.
 

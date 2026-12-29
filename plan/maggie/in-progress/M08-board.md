@@ -21,5 +21,13 @@ in 1280x720x16 2.80 M (40 a second).
 | Image | Date | 640x360x32 | HIRES 1280x720x16 | Tests |
 |---|---|---|---|---|
 | m1a | 2026-12-29 | 66.7 fps, 14.7 ms | 25.5 fps, 38.8 ms | all ok but "without a flush of the CPU's cache" (Fast RAM and card), expected without `MAGGIE_COH` |
+| m2c | 2026-12-29 | not run yet | about 26 fps, 38.8 ms (see below) | **all ok**, the cache lines too |
+
+m2c, HIRES (1280x720x16), million pixels a second: copy 56.4, bilinear 52.7, bilinear and depth 29.7, multiply 42.1, add 42.1, bilinear multiply 39.8.
+A register write 71 ns (8 clocks), a job of 1 pixel 214 ns (24), a run of 16 pixels 266 ns (30). The last picture: 17,078 jobs, 1,843,522 pixels.
+
+The program printed 60.1 pictures a second and 16.3 ms there, which cannot be: at the speeds above the picture takes 36 ms at least. Its sums of 32 bits run over
+after 100.9 minutes; 38.8 ms a picture and one run over after 2.9 hours give exactly these two figures. That is worked out, not measured: a short run has to confirm it.
+MaggieFlag starts its sums again every 50 minutes since then.
 
 The unit alone in simulation: 9.0 and 24.7 ms.

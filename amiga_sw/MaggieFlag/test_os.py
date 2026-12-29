@@ -9,8 +9,8 @@ LIB = {n: 0x20000 + 0x2000 * i for i, n in enumerate(('exec', 'dos.library', 'in
 D, A = [UC_M68K_REG_D0 + i for i in range(8)], [UC_M68K_REG_A0 + i for i in range(8)]
 
 class Machine:
-    def __init__(s, args, maggie=True, stuck=False, cache=False, key_after=4):
-        s.args, s.maggie, s.stuck, s.key_after = args, maggie, stuck, key_after
+    def __init__(s, args, maggie=True, stuck=False, cache=False, key_after=4, long_at=0):
+        s.args, s.maggie, s.stuck, s.key_after, s.long_at = args, maggie, stuck, key_after, long_at
         s.mem = ctypes.create_string_buffer(SIZE + 4096); s.at = (ctypes.addressof(s.mem) + 4095) & ~4095
         s.so = ctypes.CDLL('./build/host.so'); s.so.hw_write.argtypes = [ctypes.c_uint] * 3; s.so.hw_init(ctypes.c_void_p(s.at), RAM, SIZE)
         s.uc = u = Uc(UC_ARCH_M68K, UC_MODE_BIG_ENDIAN); u.ctl_set_cpu_model(UC_CPU_M68K_M68040)
@@ -93,7 +93,7 @@ class Machine:
                 bm = s.alloc(40, False); s.w32(ret, bm); s.w32(bm, s.alloc(w * hi + 16, True)); s.w32(bm + 4, w); s.w32(bm + 8, 6 if bits == 32 else 10); s.live[ret] = bm
             case ('intuition.library', -774):
                 bm = s.live.pop(a[1]); del s.live[s.r32(bm)]; del s.live[bm]
-            case ('intuition.library', -780): s.shown.append(s.r32(s.r32(a[1]))); s.frames += 1; ret = 1
+            case ('intuition.library', -780): s.shown.append(s.r32(s.r32(a[1]))); s.frames += 1; ret = 1; s.now += (s.frames == s.long_at) << 31      # 50 minutes go by
             case ('intuition.library', -270) | ('intuition.library', -66) | ('intuition.library', -72): pass
             case ('graphics.library', -270): pass
             case ('graphics.library', -756): uc.mem_write(a[1], b'\0' * 88); uc.mem_write(a[1] + 16, s.dims()); ret = 88
@@ -139,11 +139,16 @@ def case(name, want, rc, lacks=(), **kw):
     bad = m.err + ['no "%s"' % w for w in want if w not in m.text] + ['"%s"' % w for w in lacks if w in m.text] + (['return code %d' % got] if got != rc else [])
     print('==== %s: %s, %d pictures shown' % (name, 'ok' if not bad else 'WRONG ' + '; '.join(bad[:6]), m.frames)); return m, bool(bad)
 
-which = sys.argv[1:] or ['show', 'hires', 'none', 'stuck']; fail = 0
+which = sys.argv[1:] or ['show', 'hires', 'long', 'none', 'stuck']; fail = 0
+rate = lambda m: [l for l in m.text.split('\n') if 'pictures a second' in l]
 if 'show' in which:
     m, b = case('MaggieFlag STATS', ['All tests passed', 'pictures a second', '640x360, 32 bit'], 0, ['WRONG'], args=[0, 1, 0, 0]); fail += b; print(m.text)
 if 'hires' in which:
     m, b = case('MaggieFlag HIRES STATS', ['All tests passed', '1280x720, 16 bit'], 0, ['WRONG'], args=[1, 1, 0, 0], key_after=2); fail += b; print(m.text)
+if 'long' in which:
+    m0, b = case('six pictures', ['pictures a second'], 0, args=[0, 1, 0, 0], key_after=6); fail += b
+    m, b = case('six pictures, 50 minutes in between', ['pictures a second'], 0, args=[0, 1, 0, 0], key_after=6, long_at=3); fail += b; print(rate(m0), rate(m))
+    if ': 0.' in rate(m)[0]: print('WRONG: the sums run over'); fail += 1
 if 'none' in which:
     m, b = case('on a core without Maggie', ['This core has no Maggie 3D.'], 10, args=[0, 1, 0, 0], maggie=False); fail += b; print(m.text)
     if 0x3fc in m.reads: print('WRONG: reads the mirror of FMODE'); fail += 1
