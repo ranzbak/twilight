@@ -1,13 +1,13 @@
-; Set68080 [OFF/S] -- set (OFF: clear) bit 10 of ExecBase->AttnFlags, by which
-; programs find an Apollo 68080 and its AMMX instructions.  Only on a CPU that
-; runs PACKUSWB, the youngest of the instructions in lib/AP68040-faster/doc/
-; AMMX.md: without it (a core built with FAST_AMMX=0, a real 68040) the probe
-; takes the line F trap, caught here, and the flag stays as it is.
-; Then it writes the key that makes the PCR register (MOVEC $808) readable on the
-; AP68080, lib/AP68080/doc/ISA.md C11.  On a CPU without that register the write
-; traps, caught here.  A flag that is set already is a real 68080's, or an earlier
-; run's: nothing is touched.
-; Return code: 0 done, 10 no AMMX, 20 bad arguments or no dos.library 36.
+; Set68080 [OFF/S] [AMMX/S] -- set (OFF: clear) bit 10 of ExecBase->AttnFlags, by
+; which programs find an Apollo 68080 and its AMMX instructions.  Only on the AP68080:
+; it must run PACKUSWB, the youngest of the instructions in lib/AP68040-faster/doc/
+; AMMX.md, and after the key of lib/AP68080/doc/ISA.md C11 its PCR register (MOVEC
+; $808) must be readable and say 68080.  On another CPU both trap, caught here, and
+; the flag stays as it is: one Startup-Sequence for a 68080 and an MMU core.
+; AMMX: also on a 68040 core with AMMX (FAST_AMMX=1), which has no PCR.
+; A flag that is set already is a real 68080's, or an earlier run's: nothing is touched.
+; Return code: 0 done, 5 not a 68080 (below 10, or a script would end), 20 bad
+; arguments or no dos.library 36.
 
 _LVOSupervisor   equ	-30
 _LVOForbid       equ	-132
@@ -54,19 +54,22 @@ start:	moveq	#20,d7
 	btst	#AFB_68080-8,AttnFlags(a6)
 	bne.s	.say
 	bsr.s	probe
-	lea	ontxt(pc),a2
-	tst.l	d0
-	bne.s	.set
-	moveq	#10,d7
+	moveq	#5,d7
 	lea	notxt(pc),a2
-	bra.s	.say
-.set:	jsr	_LVOForbid(a6)
-	or.w	#1<<AFB_68080,AttnFlags(a6)
-	jsr	_LVOPermit(a6)
+	tst.l	d0
+	beq.s	.say
 	exg	a5,d5			; (Supervisor takes the routine in a5)
 	lea	key(pc),a5
 	jsr	_LVOSupervisor(a6)
 	exg	a5,d5
+	lea	mmutxt(pc),a2
+	or.l	ammx,d0
+	beq.s	.say
+	moveq	#0,d7
+	lea	ontxt(pc),a2
+	jsr	_LVOForbid(a6)
+	or.w	#1<<AFB_68080,AttnFlags(a6)
+	jsr	_LVOPermit(a6)
 .say:	exg	a5,a6
 	move.l	a2,d1
 	jsr	_LVOPutStr(a6)
@@ -114,9 +117,11 @@ nommx:	lea	res,a2
 	clr.l	(a2)
 	bra.s	back
 
+; d0 = 1: PCR is there now and says 68080, 0: not.
 ; Supervisor mode, where exec takes a trap for a crash: so vector 4 is ours for
-; the one instruction, with interrupts off
-key:	movem.l	d0-d1/a0-a2,-(sp)
+; the two instructions, with interrupts off
+key:	movem.l	d1-d2/a0-a2,-(sp)
+	moveq	#0,d2
 	or.w	#$0700,sr
 	movec	vbr,a0
 	move.l	$10(a0),d1
@@ -125,20 +130,28 @@ key:	movem.l	d0-d1/a0-a2,-(sp)
 	move.l	sp,a2
 	move.l	#PCR_KEY,d0
 	dc.w	$4E7B,$0808		; movec d0,pcr
+	dc.w	$4E7A,$0808		; movec pcr,d0
+	swap	d0
+	cmp.w	#PCR_KEY>>16,d0
+	bne.s	.back
+	moveq	#1,d2
 .back:	move.l	a2,sp			; the frame of the trap, if there was one
 	move.l	d1,$10(a0)
-	movem.l	(sp)+,d0-d1/a0-a2
+	move.l	d2,d0
+	movem.l	(sp)+,d1-d2/a0-a2
 	rte
 
 dosname:	dc.b	"dos.library",0
-template:	dc.b	"OFF/S",0
-badtxt:		dc.b	"Set68080 [OFF]",10,0
-ontxt:		dc.b	"AMMX found, 68080 flag set",10,0
+template:	dc.b	"OFF/S,AMMX/S",0
+badtxt:		dc.b	"Set68080 [OFF] [AMMX]",10,0
+ontxt:		dc.b	"68080 flag set",10,0
 wastxt:		dc.b	"68080 flag was set already, nothing changed",10,0
 offtxt:		dc.b	"68080 flag cleared",10,0
-notxt:		dc.b	"No AMMX in this core, 68080 flag not set",10,0
-		dc.b	"$VER: Set68080 1.1 (25.12.2026)",0
+notxt:		dc.b	"Not a 68080: no AMMX. 68080 flag not set",10,0
+mmutxt:		dc.b	"Not a 68080 but a 68040 with AMMX. 68080 flag not set (Set68080 AMMX sets it)",10,0
+		dc.b	"$VER: Set68080 1.2 (29.12.2026)",0
 
 	section	data,bss
-off:	ds.l	1
+off:	ds.l	1			; ReadArgs' two results
+ammx:	ds.l	1
 res:	ds.l	2

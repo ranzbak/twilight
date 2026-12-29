@@ -361,14 +361,16 @@ CPU core's [AMMX.md](https://github.com/ranzbak/AP68040/blob/minimig-56mhz/doc/A
 
 **Let programs find it.** AmigaOS reports a 68040. Many 68080 programs look at a
 flag first and use their 68040 code, or refuse to start, when it is not set. The command
-[Set68080](../amiga_sw/Set68080) sets that flag. Copy it to `C:` and add this to
-`S:Startup-Sequence`, after `SetPatch`:
+[Set68080](../amiga_sw/Set68080) sets that flag. Copy it to `C:`. This core is a 68040
+with AMMX, not a 68080, so it wants to be asked; type this before you start such a program:
 
 ```
-C:Set68080 >NIL:
+Set68080 AMMX
 ```
 
-`Set68080 OFF` takes the flag back. *Not yet checked on the board.*
+`Set68080 OFF` takes the flag back. On the 68080 core, plain `C:Set68080 >NIL:` in
+`S:Startup-Sequence`, after `SetPatch`, is enough; on a 68040 core the same line does
+nothing, so one card can serve both. *Not yet checked on the board.*
 
 **What to expect:**
 

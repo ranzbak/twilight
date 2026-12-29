@@ -49,31 +49,37 @@ lvo	macro
 	sne	d5
 	and.b	d6,d4
 	and.b	d6,d5
-; \1 OFF; AttnFlags before; return code and AttnFlags with AMMX; without; \7 = 1: the key is written
+; \1 1 OFF, 2 AMMX; AttnFlags before; return code and AttnFlags on a 68080; on a CPU with AMMX and no PCR; without AMMX; \9 = 1: the key is written
 case	macro
 	addq.w	#1,(num).l
 	move.w	#\2,(FLAGS).l
-	move.l	#\1,(argoff).l
+	move.l	#\1&1,(argoff).l
+	move.l	#\1&2,(argoff+4).l
 	movem.l	d4-d6,-(sp)
 	jsr	start
 	movem.l	(sp)+,d4-d6
 	move.w	#\3,d1
 	move.w	#\4,d2
-	tst.b	d6
+	tst.b	d5			; 68080: PCR can be read, or could be with the key
 	bne.s	.a\@
 	move.w	#\5,d1
 	move.w	#\6,d2
-.a\@:	ifne	\7
+	tst.b	d6
+	bne.s	.a\@
+	move.w	#\7,d1
+	move.w	#\8,d2
+.a\@:	ifne	\9
 	move.b	d5,d4
 	endc
 	bsr	check
 	endm
-	case	0,$044F,0,$044F,0,$044F,0	; the flag is there: a real 68080
-	case	1,$044F,0,$004F,0,$004F,0	; OFF
-	case	0,$004F,0,$044F,10,$004F,1
-	case	0,$044F,0,$044F,0,$044F,0
-	case	1,$044F,0,$004F,0,$004F,0
-	case	0,$004F,0,$044F,10,$004F,1
+	case	0,$044F,0,$044F,0,$044F,0,$044F,0	; the flag is there: a real 68080
+	case	1,$044F,0,$004F,0,$004F,0,$004F,0	; OFF
+	case	0,$004F,0,$044F,5,$004F,5,$004F,1
+	case	0,$044F,0,$044F,0,$044F,0,$044F,0
+	case	1,$044F,0,$004F,0,$004F,0,$004F,0
+	case	2,$004F,0,$044F,0,$044F,5,$004F,1	; AMMX: on a 68040 with AMMX too
+	case	0,$004F,0,$044F,5,$004F,5,$004F,1
 	move.w	#$600D,($F102).l
 	bra	*
 
@@ -136,9 +142,10 @@ openlib:
 readargs:
 	move.l	d2,a0
 	move.l	(argoff).l,(a0)
+	move.l	(argoff+4).l,4(a0)
 	move.l	#1,d0
 	rts
-argoff:	dc.l	0
+argoff:	dc.l	0,0
 num:	dc.w	0
 nest:	dc.w	0
 	include	"test_set68080.i"
