@@ -21,3 +21,5 @@ No lost pixel; the CPU's speed without the unit in use is unchanged (Dhrystone a
 - 2026-12-29: the graphics card's memory (board 1, $40000000) is in the core's data cache too, write-through (`region()` and `dc_cb` in ap68080.sv). No dirty line can
   wipe the unit's pixels there, but the CPU can read old ones after a job: the drop of matching lines must cover the card. Until it does, a program calls `CacheClearU()`
   before it reads pixels that a job drew.
+- 2026-12-29: both halves are in (`EXT_WRITER` of the core, `MAGGIE_COH=1` here). On the board without it (m1a) MaggieFlag reads old pixels in Fast RAM and on the card, as expected;
+  image m2c has it and boots. Open: MaggieFlag on m2c, its two lines "without a flush of the CPU's cache" must say ok.

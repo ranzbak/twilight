@@ -38,3 +38,12 @@ reads too. Tests: FMODE and BLTxPT keep their values.
 512 x 256 pixels, 32 bit, no RTG screen, million pixels a second: copy 47, bilinear 46, bilinear and depth 32, multiply 35, add 35, bilinear multiply 34; the same in Fast RAM.
 
 Not done: posted register writes (they would take the 9 down), an RTG screen on beside the unit in this bench, the LUT and netlist checks (Vivado).
+
+## Images (2026-12-29, XC7A100T-2)
+
+| Image | Switches | LUTs | Slices | WNS (ns) | CPU netlist against the source | Board |
+|---|---|---:|---:|---:|---|---|
+| m1a | `MAGGIE=1` | 48,961 | 96.3 % | 0.000 | equal: 181 programs, 24 random seeds | boots; MaggieFlag ran |
+| m2c | and `MAGGIE_COH=1` | 49,322 | 97.0 % | +0.029 | equal: 181 programs, 24 random seeds | boots 07:07; MaggieFlag not run yet |
+
+One mode of the memory port only (`+wait=rand`). Other placements missed the timing: m1b -0.075, m2a -0.008. Ink, Mesh, Gravity and Masagin have not been run on these images yet.

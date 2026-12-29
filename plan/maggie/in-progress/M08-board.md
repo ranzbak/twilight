@@ -16,3 +16,10 @@ Source, credit and licence (CC BY-SA 4.0): `tools/maggie/flag.md`; that file goe
 `amiga_sw/MaggieFlag` (its README says what each line means): the busy bit, nine kinds of job against the model's sums in fast RAM and on the card, the CPU's cache, the speed of
 a register write and of a job, then the flag. `MaggieFlag STATS`, then `MaggieFlag HIRES STATS`. In the simulated unit the flag takes 1.02 M clocks a picture (112 a second at most),
 in 1280x720x16 2.80 M (40 a second).
+
+## Measured on the board
+| Image | Date | 640x360x32 | HIRES 1280x720x16 | Tests |
+|---|---|---|---|---|
+| m1a | 2026-12-29 | 66.7 fps, 14.7 ms | 25.5 fps, 38.8 ms | all ok but "without a flush of the CPU's cache" (Fast RAM and card), expected without `MAGGIE_COH` |
+
+The unit alone in simulation: 9.0 and 24.7 ms.
