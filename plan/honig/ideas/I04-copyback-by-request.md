@@ -15,3 +15,6 @@ fence for older stores and the dropping of lines that the unit writes stay.
   write to `$DFF264` does on their unit.
 
 2026-12-29: Paul does not want modes that Maggie 3D lacks (I05), for the sake of later compatibility. This bit would be one of ours too, in our own `$DFF264`: ask Paul with that said.
+
+2026-12-29, later: Paul stopped the port of Metamorphosis, the only program that asked for this bit. Its session's last figure: at most 3 % at 127 s (24,016 jobs, about
+1.6 M clocks of waiting in a picture of 40 M or more). Worked out from board figures and a simulated CPU part, not measured and not reviewed. Nobody needs the bit now.
