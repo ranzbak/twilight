@@ -92,6 +92,163 @@ BEGIN
 end rtl;
 -- END z3_ddr3_decode
 
+-- BEGIN maggie_port (sim/maggie/port/run.sh extracts this entity)
+-- The registers of the Maggie 3D unit on the CPU's port, off the chipset (TG68K generic maggie, plan/maggie/README.md
+-- "Registers").  It answers every access that touches $00DFF250-$00DFF28F, $00DFF3EA or $00DFF3FC, reads and
+-- writes, and such an access never reaches the chipset, whose decode has bits 8-1 only and no read/write line.
+-- All other addresses, the mirrors of these included, stay as they are.
+--
+-- An access is split as the 16-bit adapter splits one for the chipset: a byte is a word with the byte in both
+-- halves (a custom register takes both, whatever UDS and LDS say), anything odd goes byte first; so a byte write to
+-- $DFF25E starts a job.  Only a long at an address with bit 1 = 0 goes to the unit whole.  Words of the access
+-- outside the unit's registers are dropped, and read as 0; so do its write-only registers.  $DFF264, $DFF3EA and $DFF3FC read
+-- as the unit's reg_q; writes to the last two do nothing.
+--
+-- The write that starts a job ($DFF25E) waits until all earlier CPU writes are in the DDR3 controller (wr_idle).
+-- Everything here is behind one register: strobe and done rise two clocks after req.
+library ieee;
+use ieee.std_logic_1164.all;
+use ieee.numeric_std.all;
+
+entity maggie_port is
+	port(
+		clk     : in  std_logic;
+		reset   : in  std_logic;                      -- low
+		req     : in  std_logic;                      -- a level with its fields until done is taken, then low for a clock
+		we      : in  std_logic;
+		size    : in  std_logic_vector(1 downto 0);   -- 00 byte, 01 word, 10 long
+		addr    : in  std_logic_vector(31 downto 0);
+		wdata   : in  std_logic_vector(31 downto 0);  -- right-aligned
+		sel     : out std_logic;                      -- combinational: this access is ours
+		done    : out std_logic;                      -- a level until req falls
+		rd_stb  : out std_logic;                      -- one clock, the one before done rises: rdata
+		rdata   : out std_logic_vector(31 downto 0);
+		wr_idle : in  std_logic;
+		reg_we   : out std_logic;
+		reg_long : out std_logic;
+		reg_a    : out std_logic_vector(5 downto 1);
+		reg_d    : out std_logic_vector(31 downto 0);
+		reg_busy : in  std_logic;
+		reg_q    : in  std_logic_vector(15 downto 0)
+	);
+end maggie_port;
+
+architecture rtl of maggie_port is
+	TYPE state_t IS (S_IDLE, S_STEP, S_READ, S_END);
+	SIGNAL st     : state_t := S_IDLE;
+	SIGNAL p      : unsigned(9 downto 0);                  -- the byte address of this step
+	SIGNAL left   : unsigned(2 downto 0);                  -- bytes still to move
+	SIGNAL wsh    : std_logic_vector(31 downto 0);         -- left-aligned
+	SIGNAL rsh    : std_logic_vector(31 downto 0);
+	SIGNAL wr     : std_logic;
+	SIGNAL hit    : std_logic;
+	SIGNAL done_r : std_logic := '0';
+	SIGNAL we_r   : std_logic := '0';
+	SIGNAL in_reg, in_q : std_logic;                       -- p is a register to write, one that reads
+	SIGNAL two, whole, start : std_logic;
+begin
+	PROCESS(addr, size)
+		VARIABLE first, last : unsigned(8 downto 0);
+	BEGIN
+		first := unsigned('0' & addr(7 DOWNTO 0));
+		CASE size IS
+			WHEN "00"   => last := first;
+			WHEN "01"   => last := first + 1;
+			WHEN OTHERS => last := first + 3;
+		END CASE;
+		hit <= '0';
+		IF addr(31 DOWNTO 9) = X"00DFF" & "001" THEN
+			IF addr(8) = '0' THEN
+				IF last >= 16#50# AND first <= 16#8F# THEN hit <= '1'; END IF;
+			ELSIF (last >= 16#EA# AND first <= 16#EB#) OR (last >= 16#FC# AND first <= 16#FD#) THEN
+				hit <= '1';
+			END IF;
+		END IF;
+	END PROCESS;
+	sel <= hit;
+
+	in_reg <= '1' WHEN p(9 DOWNTO 8) = "10" AND p(7 DOWNTO 0) >= 16#50# AND p(7 DOWNTO 0) <= 16#8F# ELSE '0';
+	in_q   <= '1' WHEN p(9 DOWNTO 1) = 16#264# / 2 OR p(9 DOWNTO 1) = 16#3EA# / 2 OR p(9 DOWNTO 1) = 16#3FC# / 2 ELSE '0';
+	two    <= NOT p(0) AND (left(2) OR left(1));
+	whole  <= '1' WHEN left = 4 AND p(1 DOWNTO 0) = "00" ELSE '0';
+	start  <= '1' WHEN p(7 DOWNTO 2) = 16#5C# / 4 AND (whole = '1' OR p(1) = '1') ELSE '0';
+
+	PROCESS(clk)
+		VARIABLE n : unsigned(2 DOWNTO 0);
+		VARIABLE q : std_logic_vector(15 DOWNTO 0);
+	BEGIN
+		IF rising_edge(clk) THEN
+			we_r <= '0';
+			IF whole = '1' AND wr = '1' THEN n := "100"; ELSIF two = '1' THEN n := "010"; ELSE n := "001"; END IF;
+			CASE st IS
+				WHEN S_IDLE =>
+					p    <= unsigned(addr(9 DOWNTO 0));
+					wr   <= we;
+					rsh  <= (OTHERS => '0');
+					CASE size IS
+						WHEN "00"   => left <= "001"; wsh <= wdata(7 DOWNTO 0) & X"000000";
+						WHEN "01"   => left <= "010"; wsh <= wdata(15 DOWNTO 0) & X"0000";
+						WHEN OTHERS => left <= "100"; wsh <= wdata;
+					END CASE;
+					IF (req AND hit) = '1' AND done_r = '0' THEN st <= S_STEP; END IF;
+
+				WHEN S_STEP =>
+					reg_long <= whole;
+					reg_a    <= std_logic_vector(p(5 DOWNTO 1));
+					IF whole = '1' THEN
+						reg_d <= wsh;
+					ELSIF two = '1' THEN
+						reg_d <= X"0000" & wsh(31 DOWNTO 16);
+					ELSE
+						reg_d <= X"0000" & wsh(31 DOWNTO 24) & wsh(31 DOWNTO 24);
+					END IF;
+					IF wr = '0' THEN
+						st <= S_READ;
+					ELSIF in_reg = '0' OR (reg_busy = '0' AND (start = '0' OR wr_idle = '1')) THEN
+						we_r <= in_reg;
+						p    <= p + n;
+						left <= left - n;
+						IF n(2) = '0' THEN
+							IF n(1) = '1' THEN wsh <= wsh(15 DOWNTO 0) & X"0000"; ELSE wsh <= wsh(23 DOWNTO 0) & X"00"; END IF;
+						END IF;
+						IF left = n THEN
+							done_r <= '1';
+							st     <= S_IDLE;
+						END IF;
+					END IF;
+
+				WHEN S_READ =>
+					IF in_q = '1' THEN q := reg_q; ELSE q := (OTHERS => '0'); END IF;
+					IF two = '1' THEN
+						rsh <= rsh(15 DOWNTO 0) & q;
+					ELSIF p(0) = '1' THEN
+						rsh <= rsh(23 DOWNTO 0) & q(7 DOWNTO 0);
+					ELSE
+						rsh <= rsh(23 DOWNTO 0) & q(15 DOWNTO 8);
+					END IF;
+					p    <= p + n;
+					left <= left - n;
+					IF left = n THEN st <= S_END; ELSE st <= S_STEP; END IF;
+
+				WHEN S_END =>
+					done_r <= '1';
+					st     <= S_IDLE;
+			END CASE;
+			IF req = '0' THEN done_r <= '0'; END IF;
+			IF reset = '0' THEN
+				st     <= S_IDLE;
+				done_r <= '0';
+				we_r   <= '0';
+			END IF;
+		END IF;
+	END PROCESS;
+	reg_we <= we_r;
+	done   <= done_r;
+	rd_stb <= '1' WHEN st = S_END ELSE '0';
+	rdata  <= rsh;
+end rtl;
+-- END maggie_port
+
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.std_logic_unsigned.all;        -- @suppress "Deprecated package"
@@ -277,7 +434,11 @@ entity TG68K is
 		-- words, misaligned longwords) stays word/byte cycles, as on those
 		-- machines.  0: every longword is two word cycles, as before.
 		-- findings/chip32/plan.md.
-		chip32           : integer := 1
+		chip32           : integer := 1;
+		-- 1: the Maggie 3D unit's registers (maggie_port above) and its busy
+		-- in bit 14 of $DFF002.  Needs ap080.  0: those addresses are the
+		-- chipset's, as before.  plan/maggie/README.md.
+		maggie           : integer := 0
 	);
 	port(
 		clk             : in     std_logic;
@@ -438,6 +599,15 @@ entity TG68K is
 		rtg_blt_d32     : out    std_logic_vector(31 downto 0);
 		rtg_crtc_we     : out    std_logic;                    -- akiko.vhd: the RTG CRTC's window (rtl/rtg/rtg_crtc.v)
 		rtg_crtc_q      : in     std_logic_vector(15 downto 0) := X"8320";
+		-- maggie: the unit's register port (rtl/maggie/maggie.v) and its busy
+		mg_we           : out    std_logic;
+		mg_long         : out    std_logic;
+		mg_a            : out    std_logic_vector(5 downto 1);
+		mg_d            : out    std_logic_vector(31 downto 0);
+		mg_reg_busy     : in     std_logic                     := '0';
+		mg_q            : in     std_logic_vector(15 downto 0) := (others => '0');
+		mg_busy         : in     std_logic                     := '0';
+		mg_wr_idle      : in     std_logic                     := '1'; -- ddr3_fastram's wr_idle
 		-- Audio interface
 		audio_buf       : in     std_logic;
 		audio_ena       : out    std_logic;
@@ -764,6 +934,11 @@ ARCHITECTURE logic OF TG68K IS
 	SIGNAL ak_rsh     : std_logic_vector(31 downto 0);  -- bytes shifted in
 	SIGNAL ak_done    : std_logic;
 	SIGNAL x_bltf     : std_logic;   -- the blitter's long-word window
+	SIGNAL x_mg       : std_logic;                      -- maggie_port's
+	SIGNAL mg_done    : std_logic;
+	SIGNAL mg_rd      : std_logic;
+	SIGNAL mg_rdata   : std_logic_vector(31 downto 0);
+	SIGNAL mg_dmaconr : std_logic := '0';               -- the adapter is at $DFF002 and the unit is busy
 
 	-- The 16-bit adapter's bus side, which now carries only chipset traffic.
 	-- '1' on the cycle the adapter's current sub-cycle is complete.
@@ -1084,6 +1259,7 @@ BEGIN
 				datatg68_c <= frometh;
 			else
 				datatg68_c <= r_data;
+				datatg68_c(14) <= r_data(14) OR mg_dmaconr;
 			end if;
 		end if;
 	end process;
@@ -1209,6 +1385,57 @@ BEGIN
 	                    AND sel_nmi_vector = '0' ELSE '0';
 	x_a16   <= NOT (x_sdram OR x_ddr OR x_akiko OR x_c32);
 
+	-- The Maggie 3D unit.  x_a16 keeps saying '1' for its accesses: that only
+	-- lets clkena_r run as on an idle bus (bus_release), and saves the decode
+	-- there.  x_a16_s, which the adapter and the chipset cycle go by, says '0'.
+	g_mg : IF maggie /= 0 GENERATE
+		mg_port : ENTITY work.maggie_port
+			PORT MAP(
+				clk     => clk,
+				reset   => reset,
+				req     => x_req,
+				we      => x_we,
+				size    => x_size,
+				addr    => x_addr,
+				wdata   => x_wdata,
+				sel     => x_mg,
+				done    => mg_done,
+				rd_stb  => mg_rd,
+				rdata   => mg_rdata,
+				wr_idle => mg_wr_idle,
+				reg_we   => mg_we,
+				reg_long => mg_long,
+				reg_a    => mg_a,
+				reg_d    => mg_d,
+				reg_busy => mg_reg_busy,
+				reg_q    => mg_q
+			);
+		-- Programs wait for the unit with the blitter's busy bit (plan/maggie, M07).
+		PROCESS(clk)
+		BEGIN
+			IF rising_edge(clk) THEN
+				IF cpuaddr(31 DOWNTO 1) = X"00DFF00" & "001" THEN
+					mg_dmaconr <= mg_busy;
+				ELSE
+					mg_dmaconr <= '0';
+				END IF;
+			END IF;
+		END PROCESS;
+	END GENERATE;
+	g_nomg : IF maggie = 0 GENERATE
+		x_mg     <= '0';
+		mg_done  <= '0';
+		mg_rd    <= '0';
+		mg_rdata <= (OTHERS => '0');
+		mg_we    <= '0';
+		mg_long  <= '0';
+		mg_a     <= (OTHERS => '0');
+		mg_d     <= (OTHERS => '0');
+	END GENERATE;
+	ASSERT maggie = 0 OR ap080 /= 0
+		REPORT "TG68K: maggie needs ap080 (maggie_port relies on its handshake)"
+		SEVERITY failure;
+
 	-- x_req AS THE clk_114 SEQUENCERS SEE IT.  (AP68040; the AP68080 is at the
 	-- end of this comment.)  x_* is clk_38 and changes only
 	-- on a kernel edge K, the edge clkena_r was high into; cpu.xdc gives a
@@ -1258,7 +1485,7 @@ BEGIN
 		PROCESS(clk)
 		BEGIN
 			IF rising_edge(clk) THEN
-				x_a16_s <= x_a16;
+				x_a16_s <= x_a16 AND NOT x_mg;
 				x_c32_s <= x_c32;
 				x_req_q <= x_req;
 			END IF;
@@ -1399,6 +1626,11 @@ BEGIN
 			odd_v := akiko_addr(0) = '1';
 			two_v := NOT odd_v AND ak_left(2 DOWNTO 1) /= "00";
 
+			-- maggie_port's answer leaves through Akiko's register: no wider mux in front of x_rdata_r
+			IF mg_rd = '1' THEN
+				ak_rsh <= mg_rdata;
+			END IF;
+
 			CASE ak_st IS
 				WHEN AK_IDLE =>
 					akiko_req <= '0';
@@ -1475,7 +1707,7 @@ BEGIN
 		END IF;
 	END PROCESS;
 
-	x_done <= rs_ack OR rd_ack OR ak_done OR c32_done;
+	x_done <= rs_ack OR rd_ack OR ak_done OR c32_done OR mg_done;
 
 	-- CHIP32's completion level: set when the chipset cycle it started is
 	-- answered (chipset_ready, the same moment the adapter's word cycle is),

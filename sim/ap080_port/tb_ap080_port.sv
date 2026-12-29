@@ -9,6 +9,8 @@
 //   +turbo=0 +aga=0   chipset bus through the 16-bit adapter               //
 // The program writes $600D to $F102 (PASS) or anything else (FAIL, its     //
 // number in $F100).  +minline=<n>: at least n line reads on the DDR3.      //
+// +maggie: t_maggie.s; the unit's real registers, and custom registers with  //
+// Agnus' decode (bits 8-1, a read is a write of $FFFF).                    //
 //--------------------------------------------------------------------------//
 `timescale 1ns/1ps
 module tb_ap080_port;
@@ -27,7 +29,8 @@ wire ena7RD = ph == 6, ena7WR = ph == 14, ena28 = ph[1:0] == 2;
 logic [31:0] addr; logic [15:0] dw, dw2; logic as, uds, lds, uds2, lds2, rw;
 logic dtack = 1; int dwait = 0;
 wire [18:0] ca = addr[19:1];
-wire [15:0] dr  = as ? 16'hDEAD : chip[ca];
+wire        cust = addr[31:16] == 16'h00DF;
+wire [15:0] dr  = as ? 16'hDEAD : cust ? (addr[8:1] == 8'h01 ? 16'hA345 : 16'hFFFF) : chip[ca];
 wire [15:0] dr2 = as ? 16'hBEEF : chip[ca + 1];
 
 logic ram_req, ram_we, ram_ir, ram_ack = 0; logic [24:0] ram_wadr; logic [3:0] ram_bs; logic [31:0] ram_wdat, ram_rdat = 0;
@@ -35,6 +38,30 @@ logic ddr_req, ddr_we, ddr_ir, ddr_ack = 0; logic [26:0] ddr_wadr; logic [3:0] d
 logic l_req, l_ack = 0; logic [127:0] l_rdat = 0;
 int rw8 = 0, dw8 = 0, lw8 = 0;
 logic [31:0] dbg_pc;
+
+// the Maggie unit: its registers, and a job that waits 3 clocks and runs 1000
+bit maggie; initial maggie = $test$plusargs("maggie") != 0;
+logic mg_we, mg_long, mg_reg_busy, mg_busy, mg_job; logic [5:1] mg_a; logic [31:0] mg_d; logic [15:0] mg_q;
+int mg_t = 0, mg_n = 0, nmir = 0, nmg = 0, mg_last = 0, mg_min = 1000, cyc = 0;
+wire mg_taken = mg_job && mg_t == 0;
+maggie_regs regs (.clk, .reset_n(reset), .reg_we(mg_we), .reg_long(mg_long), .reg_a(mg_a), .reg_d(mg_d), .reg_busy(mg_reg_busy), .reg_q(mg_q),
+	.busy(mg_busy), .bad_addr(1'b0), .bad_clr(), .job(mg_job), .job_tex(), .job_new(), .job_cont(), .job_len(), .job_taken(mg_taken),
+	.rd_a(4'd0), .rd_q(), .span_busy(mg_t != 0));
+always @(posedge clk) begin
+	cyc <= cyc + 1;
+	if (mg_taken) mg_t <= 1000; else if (mg_t != 0) mg_t <= mg_t - 1;
+	if (mg_we) begin nmg <= nmg + 1; mg_last <= cyc; if (cyc - mg_last < mg_min) mg_min <= cyc - mg_last; end
+end
+task maggie_end();       // what t_maggie.s has written
+	static logic [31:0] w [16] = '{32'hAAAA0304, 32'h12131415, 32'h23242526, 32'h00550004, 32'h33334444, 32'h55556666, 32'h77777788, 32'h88880000,
+		32'h0, 32'h0, 32'h0, 32'h0, 32'h0, 32'h0, 32'h0, 32'h0000BBBB};
+	for (int i = 0; i < 16; i++) if (i < 7 || i == 15) begin            // (270 to 28C: MOVEM and the clock's loop)
+		automatic logic [31:0] r = {regs.hi[4'(i + 4)], regs.lo[4'(i + 4)]}, m = i == 15 ? 32'h0000FFFF : i == 5 ? 32'h0000FFFF : '1;
+		if ((r & m) != (w[i] & m)) complain($sformatf("register %h is %h, must be %h", 'h250 + 4 * i, r, w[i]));
+	end
+	if (regs.hi[11] != 16'h8888 || nmir != 8 * 2) complain($sformatf("26C is %h, %0d chipset writes", regs.hi[11], nmir));
+	$display("%0d register strobes, %0d clocks between two at the least", nmg, mg_min);
+endtask
 
 TG68K dut (
 	.clk, .clk_cpu(clk), .reset, .clkena_in(ena28), .IPL(3'b111), .dtack, .vpa(1'b1), .ein(1'b1),
@@ -46,6 +73,7 @@ TG68K dut (
 	.fastchip(1'b0), .ichip_ok(1'b1), .rtg_clut_idx(8'd0), .rtg_blt_q(16'd0), .rtg_crtc_q(16'd0), .audio_buf(1'b0), .host_ack(1'b0), .host_q(16'd0),
 	.addr, .data_write(dw), .data_write2(dw2), .as, .uds, .lds, .uds2, .lds2, .rw, .vma(), .wrd(),
 	.ram_req, .ram_we, .ram_ir, .ram_wadr, .ram_bs, .ram_wdat, .ddr_req, .ddr_we, .ddr_ir, .ddr_wadr, .ddr_bs, .ddr_wdat, .ddr_line_req(l_req),
+	.mg_we, .mg_long, .mg_a, .mg_d, .mg_reg_busy, .mg_q, .mg_busy, .mg_wr_idle(1'b1),
 	.dbg_pc, .dbg_fault_addr(), .dbg_ir(), .dbg_sr(), .dbg_exc_vec(), .dbg_flags(), .dbg_phist(), .dbg_rtg(), .sel_eth(), .cache_inhibit(), .cacheline_clr(),
 	.nResetOut(), .skipFetch(), .CACR_out(), .VBR_out(), .rtg_addr(), .rtg_vbend(), .rtg_ext(), .rtg_pixelclock(), .rtg_clut(), .rtg_16bit(),
 	.rtg_clut_r(), .rtg_clut_g(), .rtg_clut_b(), .rtg_spr_we(), .rtg_blt_we(), .rtg_blt_we32(), .rtg_blt_a32(), .rtg_blt_d32(), .rtg_crtc_we(),
@@ -68,8 +96,12 @@ always @(posedge clk) begin
 		else begin
 			dtack <= 0; nchip++;
 			if (!uds2 || !lds2) nc32++;
-			if (addr[31:20] != 0) complain("chipset cycle outside chip RAM");
-			if (!rw) begin
+			if (maggie && cust) begin
+				if (addr inside {[32'hDFF250:32'hDFF28F], [32'hDFF3EA:32'hDFF3EB], [32'hDFF3FC:32'hDFF3FD]}) complain($sformatf("chipset cycle at %h", addr));
+				if (addr[8:1] != 8'h01 && addr != 32'hDFF000 && !rw) begin nmir++; if (trace) $display("chipset write %h %h", addr, dw); end
+			end
+			else if (addr[31:20] != 0) complain("chipset cycle outside chip RAM");
+			if (!rw && !cust) begin
 				chip[ca] = mix(chip[ca], dw, !uds, !lds); wrote(ca, chip[ca]);
 				if (!uds2 || !lds2) chip[ca + 1] = mix(chip[ca + 1], dw2, !uds2, !lds2);
 				if (!uds2 || !lds2) wrote(ca + 1, chip[ca + 1]);
@@ -139,6 +171,7 @@ initial begin
 	repeat (40) @(posedge clk); reset <= 1;
 	while (result == 0 && timeout > 0) begin @(posedge clk); timeout--; end
 	$display("%0d SDRAM units, %0d chipset cycles (%0d long), %0d DDR3 lines, pc %h", nram, nchip, nc32, nline, dbg_pc);
+	if (maggie) maggie_end();
 	if (timeout == 0) $display("time limit");
 	if (nline < minline) $display("ERROR only %0d DDR3 line reads", nline);
 	if (result == 1 && errors == 0 && nline >= minline) $display("AP080 PORT: PASS"); else $display("AP080 PORT: FAIL");

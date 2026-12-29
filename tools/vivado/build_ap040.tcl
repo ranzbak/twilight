@@ -277,6 +277,13 @@ add_src $R/rtl/rtg/rtg_blit.v
 add_src $R/rtl/rtg/rtg_blit_sdram.v
 add_src $R/rtl/rtg/rtg_blit_ddr3.v
 add_src $R/rtl/rtg/rtg_blit2.v
+# MAGGIE=1 in the environment: the Maggie 3D span unit (minimig_virtual_top
+# MAGGIE, plan/maggie/README.md); with AP080=1 only.
+set maggie [expr {[info exists ::env(MAGGIE)] && $::env(MAGGIE) eq "1"}]
+if {$maggie} {
+    if {!$ap080} { error "build_ap040.tcl: MAGGIE=1 needs AP080=1" }
+    foreach f [lsort [glob $R/rtl/maggie/*.v]] { add_src $f }
+}
 # The RTG card's own raster minimig_virtual_top instantiates (R9).
 add_src $R/rtl/rtg/rtg_crtc.v
 # The RTG scan-out of R10/R12 (findings/rtg-review/r10-r12-stride-format.md),
@@ -762,7 +769,7 @@ set ddr3_l2  [expr {[info exists ::env(DDR3_L2)] && $::env(DDR3_L2) eq "0" ? 0 :
 set sdram_l2 [expr {[info exists ::env(SDRAM_L2)] && $::env(SDRAM_L2) eq "0" ? 0 : 1}]
 # SDRAM_WCOMB=0: no write combining there either
 set sdram_wc [expr {[info exists ::env(SDRAM_WCOMB)] && $::env(SDRAM_WCOMB) eq "0" ? 0 : 1}]
-set_property generic "HAVEDDR3=1 DDR3_BIST_VIO=0 DDR3_L2=$ddr3_l2 SDRAM_L2=$sdram_l2 SDRAM_WCOMB=$sdram_wc DDR3_FASTRAM_ILA=$fila CPU040_DEBUG_ILA=$ila AP040_POST_STORES=$post CPU_CLK_DIVIDE=$cpudiv CHIP32=$chip32 SDRAM_CLK_LEAD_X10=[expr {-$sdph}]$pipe_gen$rv_gen" \
+set_property generic "HAVEDDR3=1 DDR3_BIST_VIO=0 DDR3_L2=$ddr3_l2 SDRAM_L2=$sdram_l2 SDRAM_WCOMB=$sdram_wc DDR3_FASTRAM_ILA=$fila CPU040_DEBUG_ILA=$ila AP040_POST_STORES=$post CPU_CLK_DIVIDE=$cpudiv CHIP32=$chip32 SDRAM_CLK_LEAD_X10=[expr {-$sdph}]$pipe_gen$rv_gen[expr {$maggie ? { MAGGIE=1} : {}}]" \
     [get_filesets sources_1]
 
 # The host CPU's sources in, retired ones out, for this run only (restored below).
@@ -855,7 +862,7 @@ set syn_dir [expr {[info exists ::env(SYNTH_DIRECTIVE)] ? $::env(SYNTH_DIRECTIVE
 set opt_dir [expr {[info exists ::env(OPT_DIRECTIVE)] ? $::env(OPT_DIRECTIVE) : "Default"}]
 set_property STEPS.SYNTH_DESIGN.ARGS.DIRECTIVE $syn_dir $synthrun
 set_property STEPS.OPT_DESIGN.ARGS.DIRECTIVE $opt_dir $impl
-puts "build_ap040.tcl: synth_design $syn_dir, opt_design $opt_dir, DDR3_L2=$ddr3_l2, SDRAM_L2=$sdram_l2, SDRAM_WCOMB=$sdram_wc"
+puts "build_ap040.tcl: synth_design $syn_dir, opt_design $opt_dir, DDR3_L2=$ddr3_l2, SDRAM_L2=$sdram_l2, SDRAM_WCOMB=$sdram_wc, MAGGIE=$maggie"
 set gen_now  "[get_property generic [get_filesets sources_1]] SYNTH_DIRECTIVE=$syn_dir AREA_BLOCKS=$area_blocks"
 set gen_file $R/project_1/.last_generics
 set gen_was  ""

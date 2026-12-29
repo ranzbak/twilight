@@ -10,6 +10,10 @@
 #   chip32   the same, long words in one chipset cycle:            must PASS
 #   ddr3     t_port: data and code on the DDR3 ports, line bursts: must PASS
 #   mixed    t_port, code on the 7 MHz bus, data on the DDR3:      must PASS
+#   maggie   t_maggie: the span unit's registers (TG68K.vhd maggie = 1),
+#            code on the SDRAM and on the 7 MHz bus:              must PASS
+#   mut_mg, mut_dma   its accesses on the chipset too, and its busy not in
+#            $DFF002                                              MUST FAIL
 #   mut_ph   clkena_r decided on every clock instead of every other one,
 #            chip16:                                               MUST FAIL
 #   mut_line   the core's line reads not marked as such, ddr3:     MUST FAIL
@@ -30,13 +34,13 @@ LIB040=${LIB040:-$R/lib/AP68040/rtl}
 [ -f "$LIB040/ap040_bus16_adapter.v" ] || LIB040=$R/project_1/vm_lib/AP68040/rtl
 [ -f "$LIB040/ap040_bus16_adapter.v" ] || LIB040=$R/vm_lib/AP68040/rtl
 mkdir -p build
-for t in "$C/tb/asm/t_skel.s" asm/t_port.s; do
+for t in "$C/tb/asm/t_skel.s" asm/t_port.s asm/t_maggie.s; do
 	b=build/$(basename "$t" .s)
 	"$VASM" -quiet -Fbin -m68040 -no-opt -L "$b.lst" -o "$b.bin" "$t"
 	python3 "$C/tb/bin2hex.py" "$b.bin" "$b.hex"
 done
-synth() { # TG68K.vhd, Verilog
-	ghdl --synth --std=08 -fsynopsys --out=verilog -gap080=1 -gcpu_clk_ratio=1 -gap040_free_core=1 -gap040_has_mmu=0 -gz3ram_stripe=8 \
+synth() { # TG68K.vhd, Verilog, more generics
+	ghdl --synth --std=08 -fsynopsys --out=verilog -gap080=1 -gcpu_clk_ratio=1 -gap040_free_core=1 -gap040_has_mmu=0 -gz3ram_stripe=8 ${3:-} \
 		"$R/rtl/soc/ap040_ram_seq.vhd" "$R/rtl/akiko/cornerturn.vhd" "$R/rtl/akiko/akiko.vhd" "$1" -e TG68K \
 		> "$2" 2> build/ghdl.log || { tail build/ghdl.log; exit 1; }
 }
@@ -46,7 +50,7 @@ build() { # name, tg68k.v, wrapper
 	verilator --binary --timing -j "${JOBS:-2}" -O3 -Wno-fatal -Werror-PINMISSING -Werror-IMPLICIT \
 		-Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-UNUSEDSIGNAL -Wno-PINCONNECTEMPTY -Wno-DECLFILENAME \
 		--top-module tb_ap080_port --Mdir "build/obj_$1" -o tb -I"$C/rtl" -I"$C/rtl/fpu" -I"$C/rtl/gen" -CFLAGS -O1 \
-		$CORE "$3" "$LIB040/ap040_bus16_adapter.v" "$2" tg68k_rules.sv tb_ap080_port.sv > "build/verilate_$1.log" 2>&1 \
+		$R/rtl/maggie/maggie_regs.v $CORE "$3" "$LIB040/ap040_bus16_adapter.v" "$2" tg68k_rules.sv tb_ap080_port.sv > "build/verilate_$1.log" 2>&1 \
 		|| { grep -A3 "%Error" "build/verilate_$1.log" | head -30; exit 1; }
 }
 leg() { # leg, build, must, plusargs
@@ -58,13 +62,28 @@ leg() { # leg, build, must, plusargs
 }
 rc=0
 W=$R/rtl/soc/ap68080_minimig.sv
+if [ "${LEGS:-all}" = all ]; then
 build pass build/tg68k.v "$W"
 leg sdram  pass PASS +prog=build/t_skel.hex +turbo=1
 leg chip32 pass PASS +prog=build/t_skel.hex +turbo=0 +aga=1
 leg chip16 pass PASS +prog=build/t_skel.hex +turbo=0 +aga=0
 leg ddr3   pass PASS +prog=build/t_port.hex +turbo=1 +minline=100
 leg mixed  pass PASS +prog=build/t_port.hex +turbo=0 +aga=0 +minline=100
+fi
+# LEGS=maggie in the environment: only these
+synth "$R/rtl/soc/TG68K.vhd" build/tg68k_mg.v -gmaggie=1
+build mg build/tg68k_mg.v "$W"
+leg maggie   mg PASS +prog=build/t_maggie.hex +maggie +turbo=1 +aga=1
+leg maggie16 mg PASS +prog=build/t_maggie.hex +maggie +turbo=0 +aga=0
 if [ "${MUT:-1}" = 1 ]; then
+	sed 's/x_a16 AND NOT x_mg;/x_a16;/' "$R/rtl/soc/TG68K.vhd" > build/TG68K_mg.vhd
+	cmp -s "$R/rtl/soc/TG68K.vhd" build/TG68K_mg.vhd && { echo "mut_mg: the edit found nothing"; exit 1; }
+	sed 's/ OR mg_dmaconr;/;/' "$R/rtl/soc/TG68K.vhd" > build/TG68K_dma.vhd
+	cmp -s "$R/rtl/soc/TG68K.vhd" build/TG68K_dma.vhd && { echo "mut_dma: the edit found nothing"; exit 1; }
+	for m in mg dma; do synth build/TG68K_$m.vhd build/tg68k_x$m.v -gmaggie=1; build x$m build/tg68k_x$m.v "$W"
+		leg mut_$m x$m FAIL +prog=build/t_maggie.hex +maggie +turbo=1 +timeout=3000000; done
+fi
+if [ "${MUT:-1}" = 1 ] && [ "${LEGS:-all}" = all ]; then
 	sed "s/= ~cpu_ph;/= 1'b1;/" build/tg68k.v > build/tg68k_ph.v
 	cmp -s build/tg68k.v build/tg68k_ph.v && { echo "mut_ph: the edit found nothing"; exit 1; }
 	sed 's/\.mem_line *(mem_line)/.mem_line()/' "$W" > build/ap68080_minimig_line.sv
