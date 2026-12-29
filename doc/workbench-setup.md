@@ -370,7 +370,8 @@ Set68080 AMMX
 
 `Set68080 OFF` takes the flag back. On the 68080 core, plain `C:Set68080 >NIL:` in
 `S:Startup-Sequence`, after `SetPatch`, is enough; on a 68040 core the same line does
-nothing, so one card can serve both. *Not yet checked on the board.*
+nothing, so one card can serve both. Checked on the board with the 68080 core (2026-12-29:
+xSysInfo then reports a 68080); *the 68040 core is not checked yet.*
 
 **What to expect:**
 
