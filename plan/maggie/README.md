@@ -16,6 +16,7 @@ progress and result into the file. Only the main session moves files.
 | M04 | Memory side: three streams on the blitter's DDR3 port, address translation | - | the display FIFO never runs dry |
 | M05 | CPU cache against the unit's writes (core half: T083 in AP68080) | M04 | no lost pixel, planted errors found |
 | M06 | The whole unit in simulation | M02, M03, M04 | within 30 % of 30 M pixels a second (S5) |
+| M09 | A deeper queue of jobs, for programs that ask for it | M06 | about 40 LUTs, 1 block RAM |
 | M07 | In the design, behind `MAGGIE` (default 0); one image | M05, M06, T082 | fits, meets timing, demos unchanged |
 | M08 | On the board: Apollo's library with `Windowed`, then a program of ours into an RTG screen | M07 | right pictures |
 
