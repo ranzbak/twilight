@@ -18,3 +18,6 @@ No lost pixel; the CPU's speed without the unit in use is unchanged (Dhrystone a
 ## Notes
 - 2026-12-29: the core's half is T083 in the repository AP68080 (branch t083); it does not wait for T082. The images are built with `DDR3_L2=0`, so `ddr3_fastram` holds no
   data; what it does hold (a read buffer, writes under way) counts. This file's superproject half (fence, wiring) follows with M07.
+- 2026-12-29: the graphics card's memory (board 1, $40000000) is in the core's data cache too, write-through (`region()` and `dc_cb` in ap68080.sv). No dirty line can
+  wipe the unit's pixels there, but the CPU can read old ones after a job: the drop of matching lines must cover the card. Until it does, a program calls `CacheClearU()`
+  before it reads pixels that a job drew.
