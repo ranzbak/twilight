@@ -140,10 +140,9 @@ initial begin
     cs = 1'b1;
 end
 
-// Read-back of the chip's registers before the init rewrites them, after
-// every reset (rb_last) and after the FPGA is loaded (rb_first, kept): 8
-// bytes, byte i (bits 8i+7:8i) = the address rb_addr(i).  A lab debug core
-// (ILA) reads them; nothing else does.
+// Read-back of 8 of the chip's registers (address rb_addr(i)) before every
+// init, visible on the SPI pins only.  Nothing stores the values since
+// 2026-12-29; the transfers stay, so the traffic to the chip is as tested.
 function [7:0] rb_addr;
     input [2:0] i;
     case (i)
@@ -157,9 +156,6 @@ function [7:0] rb_addr;
         default: rb_addr = 8'h00; // IODIRA (both)
     endcase
 endfunction
-(* dont_touch = "true" *) reg [63:0] rb_first = 64'h0;
-(* dont_touch = "true" *) reg [63:0] rb_last  = 64'h0;
-(* dont_touch = "true" *) reg        rb_have  = 1'b0;
 // the re-init period: 2^REINIT_BITS port A + B read pairs (~37 us each)
 parameter integer REINIT_BITS = 14;
 reg [REINIT_BITS-1:0] reinit_cnt = 0;
@@ -383,13 +379,6 @@ always @(posedge clk) begin
             read_mcp(rb_addr(mcp_state - ST_RB0), 1,
                      mcp_state == ST_RB0 + 7 ? ST_SET_IOCON_B1 : mcp_state + 5'd1,
                      st_data, st_seq, st_dv);
-            if (st_dv && st_seq == 5'h01) begin
-                rb_last[(mcp_state - ST_RB0) * 8 +: 8] <= st_data;
-                if (!rb_have)
-                    rb_first[(mcp_state - ST_RB0) * 8 +: 8] <= st_data;
-                if (mcp_state == ST_RB0 + 7)
-                    rb_have <= 1'b1;
-            end
         end
         ST_SET_IOCON_B1: begin
             write_mcp(REG_ADR_IOCON_B1, REG_VAL_IOCON, ST_SET_IOCON);
