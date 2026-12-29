@@ -7,7 +7,7 @@
 #   ./run.sh mutants            planted errors, at least one a block; each must be found
 #   ./run.sh <leg> ..           legs by name
 # RTL=<directory> (default rtl/maggie), NAME=<build>: another version of the unit beside it
-# JOBS (default 1).  SIM=vl (Verilator, the default) or iv (iverilog: sees X; slow)
+# JOBS (default 1).  SIM=vl (Verilator, the default) or iv (iverilog: sees X; slow, for leg x1)
 cd "$(dirname "$0")"
 export SIM=${SIM:-vl} JOBS=${JOBS:-1}
 R=$(cd ../.. && pwd)/rtl; G=../rtg_ddr3; mkdir -p build
@@ -33,18 +33,20 @@ for i in $(seq 1 16); do
   case $((i % 4)) in 0) d=$NO;; 1) d=$D16;; 2) d="$D360 +cpu";; 3) d=$D32;; esac
   L[r$i]="$d +mgseed=$i$([ $((i % 3)) = 0 ] || echo " +lazy")"; W[r$i]="rnd 400 $i"
 done
+L[x1]="$NO +mgseed=1 +lazy"; W[x1]="rnd 30 1"               # short: for SIM=iv
 L[direct]=$D360; W[direct]="direct 360"                 # a program that drives the registers itself
 L[scene]=$D360; W[scene]="scene 2000 1"
 SPEED=""
 for d in none:"$NO" 360:"$D360" 720x16:"$D16" 720x32:"$D32"; do L[speed_${d%%:*}]=${d#*:}; W[speed_${d%%:*}]="speed 0"; SPEED="$SPEED speed_${d%%:*}"; done
 L[cpu]="$D360 +cpu"; W[cpu]="speed 0"                      # the CPU reads and writes DDR3 without a pause
+L[cpu0]="$D360 +cpu"; W[cpu0]="idle"                     # the same CPU traffic, the unit idle
 L[think]=$D360;      W[think]="speed 60"                   # the CPU has 60 clocks of other work in every job
 L[batch]=$D360;      W[batch]="batch"
-SPEED="$SPEED scene direct batch think cpu"
+SPEED="$SPEED scene direct batch think cpu cpu0"
 one() {      # leg, build, work, plusargs: one line; the log in build/
   local f=build/$1_$2.log s=build/$1_$2.txt r=FAIL
   build/gen $3 > $s 2> build/$1_$2.gen
-  nice -n 19 $([ $SIM = iv ] && echo vvp -n) build/tb_$2 $4 +stream=$s > $f 2>&1
+  nice -n 19 timeout ${LIMIT:-600} $([ $SIM = iv ] && echo vvp -n) build/tb_$2 $4 +stream=$s > $f 2>&1
   grep -q "TB: PASS" $f && ! grep -q "ERROR\|FAIL" $f && r=pass
   echo "$r $1: $(grep -h "^MAGGIE unit" $f | sed 's/^MAGGIE //') $(grep -h "scan-out: " $f | sed 's/.*words, //;q') $(grep -hm1 "^FAIL\|ERROR" $f)"
   [ $r = FAIL ] || rm $s

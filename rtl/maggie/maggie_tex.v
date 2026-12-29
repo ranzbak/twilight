@@ -302,6 +302,8 @@ generate if (BILINEAR != 0) begin : g_4
         localparam integer CO = b % 2, RO = b / 2;
         (* ram_style = "block" *) reg [40:0] mem [0:511];
         reg  [40:0] m_q;
+        integer     n;                                      // texels with weight 0 may never have been fetched: 0 and not X for a simulator
+        initial for (n = 0; n < 512; n = n + 1) mem[n] = 41'd0;
         wire [8:0]  ra = {RO != 0 ? e_yo : e_ye, CO != 0 ? e_xo : e_xe};
         // its four texels: rows RO and RO + 2, columns CO and CO + 2
         localparam integer T = 4 * RO + CO;

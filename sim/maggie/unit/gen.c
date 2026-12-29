@@ -3,6 +3,7 @@
 //   gen scene <triangles> <seed> [file.ppm]  textured triangles, 640x360, registers in the order maggie.library writes them
 //   gen direct <rows>                        as a program that drives the registers itself: a zooming picture, 512 x <rows>, 32 bit
 //   gen speed <think>                        the speed cases; <think>: clocks the CPU needs for something else in every job
+//   gen idle                                 nothing: the CPU's memory speed without the unit
 //   gen batch                                many batches of a few short jobs: mode and colour change, or the texture too
 #include "../../../tools/maggie/model.h"
 #include <math.h>
@@ -52,9 +53,11 @@ static void rnd(int batches) {
     for (int b = 0; b < batches; b++) {
         mag r = M;
         mag_rnd_batch(&r, 10);
-        int near = one_in(2), outside = one_in(12), reuse = b && one_in(8), all_regs = M.tex >= BASE + MAG_Z_AREA || !b;
+        int near = one_in(2), outside = one_in(12), reuse = b && one_in(6), high = 0, all_regs = M.tex >= BASE + MAG_Z_AREA || !b;
         if (reuse) {                                 // the picture just drawn is the texture: no wait in between
-            r.tex = BASE + MAG_D_AREA + (mag_rnd() % 0x8000 & ~31u); r.size = (r.size & 16) | (5 + mag_rnd() % 3);
+            uint32_t o = M.dst - (BASE + MAG_D_AREA);
+            if (one_in(4) || o > 0x1f800) o = mag_rnd() % 0x8000;                           // somewhere in it, or just the last span
+            r.tex = BASE + MAG_D_AREA + (o & ~15u); r.size = o < 0x8000 ? (r.size & 16) | (5 + mag_rnd() % 3) : 5; high = o < 0xc000 ? 0x10000 : 0;
         } else if (one_in(3) || outside) {           // the CPU looks at the picture and changes a texture
             changed('M'); printf("C 0 %x\n", bad);
             for (int i = 0; i < 200; i++) mag_put(&M, BASE + mag_rnd() % MAG_Z_AREA, mag_rnd(), 1);
@@ -78,7 +81,7 @@ static void rnd(int batches) {
         } else batch_regs(&r);
         for (int j = 1 + mag_rnd() % 20; j--;) {
             int n = mag_rnd_span(&r), go;
-            if (reuse) { r.dst = BASE + MAG_D_AREA + 0x10000 + (r.dst & 0x7ffc); }
+            if (reuse) { r.dst = BASE + MAG_D_AREA + 0x80 + high + (r.dst & 0x7ffc); }
             else if (near) { r.dst = BASE + MAG_D_AREA + 0x100 + (r.dst & 0x3c); r.zdst = BASE + MAG_Z_AREA + 0x100 + (r.zdst & 0x3e); }
             if (outside && one_in(3)) {              // chip RAM, or the gap above the RTG card
                 // a copy asks for its line only if a pixel of it is drawn: 2 = the bench does not look
@@ -269,6 +272,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "direct")) direct(n);
     else if (!strcmp(argv[1], "speed")) speed(n);
     else if (!strcmp(argv[1], "batch")) batch();
+    else if (!strcmp(argv[1], "idle")) { world(); all(); W(0x5e, 0); puts("T 80000 0\nC 0 0"); }
     else return 2;
     return 0;
 }

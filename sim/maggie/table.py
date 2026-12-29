@@ -15,6 +15,6 @@ for c in sorted(T['speed_360']):
 print('\nCPU with 60 clocks of other work in each job, 360: clocks a job, of these held')
 for c, m in sorted(T['think'].items()):
     if c >= 2000: print(c, m[6], m[7])
-for n in 'batch', 'scene':
-    try: print(n, *re.findall(r'^CASE .*', open(f'{d}/{n}_{b_}.log').read(), re.M), sep='\n')
+for n in 'direct', 'batch', 'scene', 'cpu', 'cpu0':
+    try: print(n, *re.findall(r'^CASE [089]... .*|^CASE 0 .*|^CPU.*', open(f'{d}/{n}_{b_}.log').read(), re.M), sep='\n')
     except OSError: pass

@@ -25,7 +25,7 @@ maggie `ifdef UNIT_PARAM #(`UNIT_PARAM) `endif mu (
 localparam [23:0] RL0 = 24'hF40000;      // the model's memory: $40400000, 4 MB
 reg  [127:0] want [0:(1 << 18) - 1];
 reg  [18:0]  top = 19'd0;                // lines of it in use
-integer      mg_err = 0, n_check = 0, n_res = 0, n_job = 0, n_z = 0;
+integer      mg_err = 0, n_check = 0, n_res = 0, n_job = 0, n_z = 0, n_cpu = 0;
 reg          blits = 1'b0, lazy = 1'b0;
 
 // what the blocks rely on
@@ -70,20 +70,25 @@ end
 integer un_n;
 task un_idle;      // polls the status, as a program does
   begin
-    rg_a <= 5'h12;
     un_n = 0;
     repeat (3) @(posedge clk);
     while (rg_q[0] && un_n < 200000) begin @(posedge clk); un_n = un_n + 1; end
     if (rg_q[0]) begin mg_err = mg_err + 100; $display("FAIL not idle at %0t", $time); end
   end
 endtask
-task un_write(input lng, input [23:0] a, input [31:0] v);
+reg rg_busy_p = 1'b0;     // of the clock before: a strobe is allowed one clock late (README.md, reg_we), and this CPU makes use of it
+always @(posedge clk) rg_busy_p <= rg_busy;
+task un_write(input lng, input [23:0] a, input [31:0] v);   // changes at the falling edge: no doubt which clock's reg_busy it sees
   begin
     if (lazy && ($random & 3) == 0) repeat ({$random} % 40) @(posedge clk);
-    while (rg_busy) begin if (ms_on) ms_held = ms_held + 1; @(posedge clk); end
-    rg_we <= 1'b1; rg_long <= lng; rg_a <= a[5:1]; rg_d <= v;
-    @(posedge clk);
-    rg_we <= 1'b0; rg_a <= 5'h12; rg_d <= $random;
+    if (clk) @(negedge clk);
+    un_n = 0;
+    while (rg_busy && rg_busy_p && un_n < 200000) begin un_n = un_n + 1; @(negedge clk); end
+    if (ms_on) ms_held = ms_held + un_n;
+    if (un_n == 200000) begin mg_err = mg_err + 100; $display("FAIL reg_busy hangs at %0t", $time); end
+    rg_we = 1'b1; rg_long = lng; rg_a = a[5:1]; rg_d = lng ? v : {16'hDEAD, v[15:0]};
+    @(negedge clk);
+    rg_we = 1'b0; rg_a = 5'h12; rg_d = $random;
   end
 endtask
 task un_check(input [31:0] bad);
@@ -165,10 +170,11 @@ task mg_legs;
         end
       end
       if ($test$plusargs("cpu"))         // the CPU writes and reads the DDR3 all the time
-        for (i = 0; !done; i = i + 4) begin cpu_wr(24'hB80000 + i % 65536, i); cpu_rd(24'h840000 + i % 65536, v); end
+        for (i = 0; !done; i = i + 4) begin cpu_wr(24'hB80000 + i % 65536, i); cpu_rd(24'h840000 + i % 65536, v); n_cpu = n_cpu + 1; end
     join
     $display("RTG_DDR3 scan-out: %0d words, %0d underruns, FIFO lowest %0d, %0d wrong words", n_words, n_under, minlvl, n_bad);
     $display("MAGGIE unit: %0d jobs, %0d checks, %0d resets, %0d blits, %0d clocks, %0d errors", n_job, n_check, n_res, n_z, $time / T, mg_err);
+    if (n_cpu != 0) $display("CPU %0.1f clocks for a long written and one read", $time / T * 1.0 / n_cpu);
     if (mg_err == 0 && n_under == 0 && n_bad == 0 && n_blit_err == 0 && n_fold == 0 && n_bad_cpu == 0 && n_job != 0) $display("RTG_DDR3 TB: PASS");
     else $display("RTG_DDR3 TB: FAIL");
     $finish;
