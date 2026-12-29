@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The whole Maggie unit (rtl/maggie/maggie.v, plan/maggie M06): register writes in, memory compared with tools/maggie/model.c, on the real DDR3
 # controller with its model, the display, the blitter and the CPU of sim/rtg_ddr3.  Work: unit/gen.c, bench: unit/mg_mem.vh.
-#   ./run.sh                    random work in 4 legs and the scene of 2,000 triangles (JOBS=4: a minute)
+#   ./run.sh                    random work in 4 legs, a program that drives the registers itself, and the scene of 2,000 triangles (JOBS=4: a minute)
 #   ./run.sh full               16 random legs
 #   ./run.sh speed              speed and clocks a job, four displays (doc/maggie-memory.md)
 #   ./run.sh mutants            planted errors, at least one a block; each must be found
@@ -33,13 +33,14 @@ for i in $(seq 1 16); do
   case $((i % 4)) in 0) d=$NO;; 1) d=$D16;; 2) d="$D360 +cpu";; 3) d=$D32;; esac
   L[r$i]="$d +mgseed=$i$([ $((i % 3)) = 0 ] || echo " +lazy")"; W[r$i]="rnd 400 $i"
 done
+L[direct]=$D360; W[direct]="direct 360"                 # a program that drives the registers itself
 L[scene]=$D360; W[scene]="scene 2000 1"
 SPEED=""
 for d in none:"$NO" 360:"$D360" 720x16:"$D16" 720x32:"$D32"; do L[speed_${d%%:*}]=${d#*:}; W[speed_${d%%:*}]="speed 0"; SPEED="$SPEED speed_${d%%:*}"; done
 L[cpu]="$D360 +cpu"; W[cpu]="speed 0"                      # the CPU reads and writes DDR3 without a pause
 L[think]=$D360;      W[think]="speed 60"                   # the CPU has 60 clocks of other work in every job
 L[batch]=$D360;      W[batch]="batch"
-SPEED="$SPEED scene batch think cpu"
+SPEED="$SPEED scene direct batch think cpu"
 one() {      # leg, build, work, plusargs: one line; the log in build/
   local f=build/$1_$2.log s=build/$1_$2.txt r=FAIL
   build/gen $3 > $s 2> build/$1_$2.gen
@@ -52,17 +53,7 @@ export -f one
 legs() { local b=$1 l; shift; for l; do printf '%s\0%s\0%s\0%s\0' "$l" "$b" "${W[$l]}" "${L[$l]}"; done; }
 go() { xargs -0 -n 4 -P $JOBS bash -c 'one "$@"' _; }
 
-# name | leg | file | sed -E expression
-MUTANTS='regs: the write behind a waiting job is lost|r1|regs|s/w_v <= reg_we \|\| \(w_v && job\)/w_v <= reg_we/
-regs: a new texture address does not count|r1|regs|s/w_a\[5:2\] == TEXTPT \|\| //
-span: depth pointer not carried on|r1|span|s/step \|\| k == 4.d7\),/step || k == 4'"'d7 || k == 4'd12"'),/
-tex: a line asked for one place off|r1|tex|s/t_req_line <= b_tex \+/t_req_line <= 28'"'d1 + b_tex +"'/
-pix: depth compare turned round|r1|pix|s/r1_z < zold/r1_z > zold/
-line: a line under way ignored|r1|line|s/busy = va != vb/busy = 1'"'b0"'/
-mem: a read does not look for a queued write|r1|mem|s/^wire         queued = .*/wire         queued = 1'"'b0"';/
-mem: after a reset nothing waits for the old answers|r1|mem|s/flush    <= 1.b1;/flush    <= 1'"'b0"';/
-unit: the status does not wait for the queues|r1|unit|s/draw_idle && z_idle && d_idle/draw_idle/
-unit: depth and target answers swapped|r1|unit|s/(\.t_resp_valid.*)//; s/\.z_resp_valid\(z_resp_valid\), \.z_resp_rdata\(z_resp_rdata\), \.z_idle/.z_resp_valid(d_resp_valid), .z_resp_rdata(z_resp_rdata), .z_idle/; s/\.d_resp_valid\(d_resp_valid\), \.d_resp_rdata\(d_resp_rdata\), \.d_idle/.d_resp_valid(z_resp_valid), .d_resp_rdata(d_resp_rdata), .d_idle/'
+# unit/mutants.txt: name | leg | file | sed -E expression
 mutant() {   # number, the line above
   local name leg file expr d=build/mut_rtl$1; IFS='|' read -r name leg file expr <<< "$2"
   rm -rf $d; mkdir -p $d; cp $R/maggie/*.v $d/
@@ -76,11 +67,11 @@ mutant() {   # number, the line above
 case "$1" in
   mutants)
     k=0
-    while IFS= read -r m; do k=$((k + 1)); while [ $(jobs -rp | wc -l) -ge $JOBS ]; do wait -n; done; mutant $k "$m" & done <<< "$MUTANTS" > build/mutants.txt
+    while IFS= read -r m; do k=$((k + 1)); while [ $(jobs -rp | wc -l) -ge $JOBS ]; do wait -n; done; mutant $k "$m" & done < unit/mutants.txt > build/mutants.txt
     wait; cat build/mutants.txt
-    [ $(grep -c '^mutant' build/mutants.txt) = $(wc -l <<< "$MUTANTS") ]; exit ;;
-  "") set -- r1 r2 r3 r4 scene ;;
-  full) set -- $(printf 'r%d ' $(seq 1 16)) scene ;;
+    [ $(grep -c '^mutant' build/mutants.txt) = $(wc -l < unit/mutants.txt) ]; exit ;;
+  "") set -- r1 r2 r3 r4 direct scene ;;
+  full) set -- $(printf 'r%d ' $(seq 1 16)) direct scene ;;
   speed) set -- $SPEED ;;
 esac
 for l; do [ -n "${W[$l]+x}" ] || { echo "unknown leg $l"; exit 1; }; done

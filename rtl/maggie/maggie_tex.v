@@ -2,7 +2,7 @@
 //
 //   coordinates   U, V -> texel and fraction: the shift by the level's size is a multiplication, wrap and clamp; 4 clocks, then a FIFO
 //   look-up       one tag a clock for each 16-byte line the pixel needs and the pixel before did not; a miss asks for the line and
-//                 leaves a "fill" in the FIFO before the pixel
+//                 leaves a "fill" in the FIFO before the pixel (128 deep, block RAM: the reads run that far ahead)
 //   head          fills write their line when it is there, pixels read: a line is replaced only when no earlier pixel needs it
 //   decode        8 * colour of the four texels of the filter, each c0 * w + c1 * (8 - w)
 //
@@ -234,7 +234,7 @@ wire [3:0]  e_yo, e_ye;
 wire [1:0]  e_x, e_y;
 wire [7:0]  e_fu, e_fv, e_l;
 generate if (BILINEAR != 0) begin : g_e4
-    maggie_fifo #(.W(47), .A(5), .LIMIT(28)) u_entry (
+    maggie_fifo #(.W(47), .A(7), .LIMIT(120), .STYLE("block")) u_entry (
         .clk(clk), .rst(rst), .wr(s_miss || s_fire), .room(e_room),
         .d({s_miss, s_miss ? {s_idx[7:4], s_idx[3:0], 1'b0} : {s_y[5:2], s_x[6:2]}, s_ye, s_xe, s_x[1:0], s_y[1:0], s_fu, s_fv, s_l}),
         .valid(e_v), .q({e_fill, e_yo, e_xo, e_ye, e_xe, e_x, e_y, e_fu, e_fv, e_l}), .rd(e_rd));

@@ -1,6 +1,7 @@
 // Work for the whole Maggie unit as a text stream (its commands: mg_mem.vh), with the memory tools/maggie/model.c expects.
 //   gen rnd <batches> <seed>                 random jobs in every mode; resets (odd seeds) or blits beside them (even)
 //   gen scene <triangles> <seed> [file.ppm]  textured triangles, 640x360, registers in the order maggie.library writes them
+//   gen direct <rows>                        as a program that drives the registers itself: a zooming picture, 512 x <rows>, 32 bit
 //   gen speed <think>                        the speed cases; <think>: clocks the CPU needs for something else in every job
 //   gen batch                                many batches of a few short jobs: mode and colour change, or the texture too
 #include "../../../tools/maggie/model.h"
@@ -191,6 +192,25 @@ static void scene(int n, const char *ppm) {
     }
 }
 
+// ---- direct: everything once a picture, then for each row only target address and V, while the row before is still drawn ----
+static void direct(int rows) {
+    static const struct { int size; uint32_t step; int wait; } pic[] = { { 9, 0x100, 1 }, { 9, 0x7a00, 1 }, { 8, 0xc300, 1 }, { 7, 0x18000, 0 }, { 6, 0x60000, 1 } };
+    world(); make_texture(BASE + 0x80000 + 128, 9, 2); memset(M.mem + Z_AT, 0, 640 * 360 * 2); all();
+    for (int i = 0; i < 5; i++) {
+        printf("N %x 0\nS 0 0\n", 8000 + i); pixels = jobs = 0;
+        L(0x50, BASE + 0x80000 + 128 + mag_mip_offset(9, pic[i].size)); W(0x60, pic[i].size);
+        L(0x70, 0); L(0x78, pic[i].step); L(0x7c, 0); W(0x80, 0x8000); L(0x84, 0x00ffffff);
+        W(0x62, MAG_BILINEAR | MAG_ZTEST); W(0x66, 4); L(0x58, BASE + Z_AT); L(0x88, 0); L(0x8c, 0);
+        for (int y = 0; y < rows; y++) {
+            L(0x54, BASE + D_AT + y * 2560); L(0x74, y * pic[i].step);
+            if (pic[i].wait) puts("D 0 0");                  // it waits for not busy; one picture without
+            W(0x5e, 512);
+        }
+        printf("E %x %x\n", pixels, jobs);
+        changed('M'); puts("C 0 0");
+    }
+}
+
 // ---- speed: polygons with sides that lean a little; the texture 1:1 and turned by 14 degrees ----
 static uint32_t depth = 60000;                       // nearer from case to case
 static void polygon(int x0, int y0, int w, int h, int run, int think) {
@@ -246,6 +266,7 @@ int main(int argc, char **argv) {
     if (argc < 2) return 2;
     if (!strcmp(argv[1], "rnd")) rnd(n);
     else if (!strcmp(argv[1], "scene")) scene(n, argc > 4 ? argv[4] : 0);
+    else if (!strcmp(argv[1], "direct")) direct(n);
     else if (!strcmp(argv[1], "speed")) speed(n);
     else if (!strcmp(argv[1], "batch")) batch();
     else return 2;

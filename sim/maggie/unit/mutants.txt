@@ -1,0 +1,14 @@
+regs: the write behind a waiting job is lost|r1|regs|s/w_v <= reg_we \|\| \(w_v && job\)/w_v <= reg_we/
+regs: a new texture address does not count|r1|regs|s/if \(put && w_a\[5:2\] == TEXTPT\)/if (1'b0)/
+span: depth pointer not carried on|r1|span|s/step \|\| k == 4.d7\),/step || k == 4'd7 || k == 4'd12),/
+span: another texture before the last picture is written|r3|span|s/ && !idle && \(new_tex \|\|/ \&\& !idle \&\& (/
+span: the running job sees V being written|direct|span|s/default: rd_a = 4.hb;/4'd14: rd_a = 4'hb; default: rd_a = 4'hd;/; s/k == 4.d14\) x_v/k >= 4'd14) x_v/
+tex: a line asked for one place off|r1|tex|s/t_req_line <= b_tex \+/t_req_line <= 28'd1 + b_tex +/
+tex: the tags do not have the number of the texture|r1|tex|s/gen <= gen \+ 4.d1/gen <= gen/
+pix: depth compare turned round|r1|pix|s/r1_z <= zold/r1_z > zold/
+pix: equal depth does not pass|direct|pix|s/r1_z <= zold/r1_z < zold/
+line: a line under way ignored|r1|line|s/busy = va != vb/busy = 1'b0/
+mem: a read does not look for a queued write|r1|mem|s/^wire         queued = .*/wire         queued = 1'b0;/
+mem: after a reset nothing waits for the old answers|r1|mem|s/flush    <= 1.b1;/flush    <= 1'b0;/
+unit: the status does not wait for the queues|r1|unit|s/draw_idle && z_idle && d_idle/draw_idle/
+unit: depth and target answers swapped|r1|unit|s/z_resp_valid\(z_resp_valid\), \.z_resp_rdata\(z_resp_rdata\), \.z_idle/z_resp_valid(d_resp_valid), .z_resp_rdata(z_resp_rdata), .z_idle/; s/d_resp_valid\(d_resp_valid\), \.d_resp_rdata\(d_resp_rdata\), \.d_idle/d_resp_valid(z_resp_valid), .d_resp_rdata(d_resp_rdata), .d_idle/

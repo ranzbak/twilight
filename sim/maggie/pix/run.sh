@@ -37,8 +37,8 @@ mut() {
   k=$((k + 1)); while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n || true; done
   mut1 "$k" "$@" > "build/mut.$(printf %02d $k).txt" &
 }
-mut "depth compare turned round"          maggie_pix.v  's/r1_z < zold/r1_z > zold/'
-mut "depth: equal passes"                 maggie_pix.v  's/r1_z < zold/r1_z <= zold/'
+mut "depth compare turned round"          maggie_pix.v  's/r1_z <= zold/r1_z > zold/'
+mut "depth: equal does not pass"          maggie_pix.v  's/r1_z <= zold/r1_z < zold/'
 mut "a line buffer flush left out"        maggie_line.v 's/leave = \(w_take \|\| drain\)/leave = (w_take)/'
 mut "a see-through texel drawn"           maggie_tex.v  's/p2_o <= .*/p2_o <= 1;/'
 mut "texel: 5 and 3 eighths swapped"      maggie_tex.v  's/i\[0\] \? 4.d3 : 4.d5/i[0] ? 4'"'"'d5 : 4'"'"'d3/'
