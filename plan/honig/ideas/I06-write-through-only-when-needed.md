@@ -19,3 +19,7 @@ To solve first:
 - The unit's writes drop lines by their address modulo 4 MB. That is safe now because no line is dirty; with copyback on, a dirty line that only looks the same must not be dropped.
 - The push starts at the first store to any of the registers. It would have to wait for the address registers, and still be done before the job starts.
 - It helps only programs whose textures are on the card. Ask Masagin and Gravity where theirs are; a texture the CPU writes for every picture costs more there.
+
+Answer from the Masagin session, 2026-12-29 (its estimates): its textures are in fast RAM, about 60 MB for all scenes, so it would gain nothing as it is. One scene's textures (1 to 20 MB)
+would mostly fit on the card, at about 28 ms a MB for copying them there. Gain then: thin shapes drawn straight on the card 32.8 -> 26.5 clocks a pixel, 20 % of the CPU's part. In its words
+no reason to build it for Masagin alone. Gravity: not asked yet.
