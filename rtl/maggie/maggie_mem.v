@@ -11,11 +11,11 @@
 //           of z, then all of d: one turn of the bus and one change of row a
 //           batch even when both buffers lie in the same bank.  A batch starts
 //           when a queue is full, when a read may want a queued line, or when
-//           nothing has happened for 16 clocks.  The input waits until
+//           nothing has happened for 16 clocks (4 with hurry).  The input waits until
 //           both queues are empty.
 //   reads   go straight out.  The answers come back in order; ids holds whose
 //           they are.
-//   a queued line read: tags remembers, by the low bits of the line, the batch
+//   a queued line read: tags remembers, by a hash of the line, the batch
 //           it was last queued in.  Two lines may share a tag and a batch number
 //           comes back after 16: that costs an early batch, never a wrong byte.
 //   b       the blitter, request by request beside the clients.  Its requests
@@ -42,6 +42,7 @@ module maggie_mem #(
     input      [3:0]   z3_ena,
     input              rtg_ena,
     input              hold,
+    input              hurry,          // send the queued writes as soon as nothing else is asked for
     output reg         bad_addr,
     input              bad_clr,
 
@@ -104,6 +105,7 @@ reg          a_wr;
 reg  [1:0]   a_id = T;
 reg  [15:0]  a_be;
 reg  [31:4]  a_adr;
+reg  [7:0]   tag_a;                    // {client, hash of the line}
 reg  [127:0] a_dat;
 reg  [2:0]   stick = 3'd0;
 
@@ -113,6 +115,7 @@ wire [1:0]   sel = a_id == T ? (stay ? T : v[Z] ? Z : v[D] ? D : T) :
                    a_id == Z ? (stay ? Z : v[D] ? D : v[T] ? T : Z) :
                                (stay ? D : v[T] ? T : v[Z] ? Z : D);
 wire         take = !a_v && !flush && v != 3'd0;
+wire [31:4]  sel_adr = sel == T ? t_req_addr[31:4] : sel == Z ? z_req_addr[31:4] : d_req_addr[31:4];
 assign t_req_accept = take && sel == T;
 assign z_req_accept = take && sel == Z;
 assign d_req_accept = take && sel == D;
@@ -142,12 +145,11 @@ reg  [4:0]   zn = 5'd0, dn = 5'd0;     // lines queued since the last batch
 reg  [4:0]   rp = 5'd0;                // sent in this batch, of the queue it is at
 reg  [3:0]   batch = 4'd1;
 reg  [167:0] wq [0:31];                // {line, byte enables, data}; z below, d above
-reg  [3:0]   tags [0:63];
+reg  [3:0]   tags [0:255];
 integer      i;
-initial for (i = 0; i < 64; i = i + 1) tags[i] = 4'd0;
+initial for (i = 0; i < 256; i = i + 1) tags[i] = 4'd0;
 
 wire         full  = a_id == Z ? zn[4] : dn[4];
-wire [5:0]   tag_a = {a_id == Z, a_adr[8:4]};
 wire         queued = a_id != T && tags[tag_a] == batch;
 wire         push  = a_v && a_wr && ok && !full && st == S_TAKE;
 wire         drop  = a_v && a_wr && !ok;
@@ -242,7 +244,8 @@ always @(posedge clk) begin
         a_id  <= sel;
         stick <= sel == a_id ? stick + 3'd1 : 3'd0;
         a_wr  <= sel == Z ? z_req_wr != 16'd0 : sel == D && d_req_wr != 16'd0;
-        a_adr <= sel == T ? t_req_addr[31:4] : sel == Z ? z_req_addr[31:4] : d_req_addr[31:4];
+        a_adr <= sel_adr;
+        tag_a <= {sel == Z, sel_adr[10:4] ^ sel_adr[17:11]};
         a_be  <= sel == Z ? z_req_wr : d_req_wr;
         a_dat <= sel == Z ? z_req_wdata : d_req_wdata;
     end else if (push || drop || rd_go) a_v <= 1'b0;
@@ -257,7 +260,7 @@ always @(posedge clk) begin
 
     if (m_go && st != S_TAKE) rp <= rp + 5'd1;
     case (st)
-        S_TAKE: if (full_w || want_q || quiet[4]) st <= S_Z;
+        S_TAKE: if (full_w || want_q || quiet[4] || (hurry && quiet[2])) st <= S_Z;
         S_Z: if (q_end) begin
             st <= S_D;
             rp <= 5'd0;

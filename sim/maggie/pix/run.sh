@@ -37,8 +37,8 @@ mut() {
   k=$((k + 1)); while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n || true; done
   mut1 "$k" "$@" > "build/mut.$(printf %02d $k).txt" &
 }
-mut "depth compare turned round"          maggie_pix.v  's/r1_z < zold/r1_z > zold/'
-mut "depth: equal passes"                 maggie_pix.v  's/r1_z < zold/r1_z <= zold/'
+mut "depth compare turned round"          maggie_pix.v  's/r1_z <= zold/r1_z > zold/'
+mut "depth: equal does not pass"          maggie_pix.v  's/r1_z <= zold/r1_z < zold/'
 mut "a line buffer flush left out"        maggie_line.v 's/leave = \(w_take \|\| drain\)/leave = (w_take)/'
 mut "a see-through texel drawn"           maggie_tex.v  's/p2_o <= .*/p2_o <= 1;/'
 mut "texel: 5 and 3 eighths swapped"      maggie_tex.v  's/i\[0\] \? 4.d3 : 4.d5/i[0] ? 4'"'"'d5 : 4'"'"'d3/'
@@ -49,8 +49,8 @@ mut "line under way ignored"              maggie_line.v 's/busy = va != vb/busy 
 mut "not fetched again after a drain"     maggie_line.v 's/rst \|\| drain\) force_new/rst) force_new/'
 mut "drain in the clock a pixel goes"     maggie_pix.v  's/ \&\& a_wait \&\& !a_go/ \&\& a_wait/'
 mut "a new job keeps the old line"        maggie_pix.v  's/a_znew <= px_first \|\|/a_znew <=/'
-mut "cache not emptied"                   maggie_tex.v  's/rst \|\| b_new\) fl/rst) fl/'
-mut "tag without the level"               maggie_tex.v  's/tag_q == \{1.b1, s_tag\}/{tag_q[10], tag_q[6:0]} == {1'"'"'b1, s_tag[6:0]}/'
+mut "cache not emptied"                   maggie_tex.v  's/gen \+ 4.d1/gen/'
+mut "tag without the level"               maggie_tex.v  's/tag_q == \{1.b1, gen, s_tag\}/{tag_q[14:10], tag_q[6:0]} == {1'"'"'b1, gen, s_tag[6:0]}/'
 mut "line below the last row"             maggie_tex.v  's/fh_ly1 = \(fh_ly \+ 8.d1\) \& .*/fh_ly1 = (fh_ly + 8'"'"'d1);/'
 mut "neighbour line not looked up"        maggie_tex.v  's/fh_cy \&\& 1|fh_all = \{fh_cx \&\& fh_cy, /fh_all = {1'"'"'b0, /'
 mut "clamp: last texel filtered"          maggie_tex.v  's/ \|\| \(b_clamp \&\& \(\&\(f3_u.*/;/'

@@ -1,7 +1,8 @@
 // maggie_span: takes the waiting job from maggie_regs and steps it, a pixel a clock (doc/maggie.md, "A job"; plan/maggie/README.md, "Pixels").
 //
 // Loading, a long a clock over rd_q, step k:
-//   0-2    TEXTPT, TEXMIP/TEXMODE, TEXLightcolor   only if one was written since the last job; waits for idle first
+//   0-2    TEXTPT, TEXMIP/TEXMODE, TEXLightcolor   only if one was written since the last job; waits first until the pipeline has no pixel.
+//          Step 2 waits until everything drawn is in memory if this job may read it: as a texture (TEXTPT written, another size) or as depth values
 //   3-7    U, V, Z, depth and target address       only if bit 15 of the length is 0
 //   8-14   dU, dV, dZ, dstep, light, ddU, ddV      always
 // Every accumulator is p <= (running ? p : 0) + x and the bus goes to x alone, first with the start value, then with the step, so nothing
@@ -15,6 +16,7 @@ module maggie_span #(
     // maggie_regs
     input             job,
     input             job_tex,
+    input             job_new,
     input             job_cont,
     input      [10:0] job_len,
     output            job_taken,
@@ -37,7 +39,9 @@ module maggie_span #(
     output reg [8:0]  b_mode,
     output reg [23:0] b_col,
     output reg        b_new,
-    input             idle
+    input             px_idle,              // no pixel in the pipeline
+    input             idle,                 // and everything it drew is in memory
+    output reg        hurry                 // a job waits for that (a clock late: idle is a long path)
 );
 localparam [3:0] K_TEX = 4'd0, K_FIRST = 4'd3, K_ALL = 4'd8, K_LAST = 4'd14, K_NONE = 4'd15;
 reg  [3:0]  k = K_NONE;
@@ -47,6 +51,10 @@ wire        step = run && px_ready;
 assign px_valid  = run;
 assign job_taken = k == K_LAST;
 assign span_busy = run || !idle;            // while a job is loaded it still counts as waiting
+reg         other_top;                      // another size: the lines in the cache are of other places
+wire        new_tex = job_new || other_top;
+wire        hold2 = k == 4'd2 && !idle && (new_tex || b_mode[1]);
+always @(posedge clk) hurry <= hold2;
 
 always @(posedge clk) begin
     if (!reset_n) begin
@@ -54,8 +62,8 @@ always @(posedge clk) begin
         left <= 12'd0;
     end else begin
         if (k != K_NONE)
-            k <= k == K_FIRST - 4'd1 && job_cont ? K_ALL : k + 4'd1;
-        else if (job && !run && (idle || !job_tex))
+            k <= hold2 ? k : k == K_FIRST - 4'd1 && job_cont ? K_ALL : k + 4'd1;
+        else if (job && !run && (px_idle || !job_tex))
             k <= job_tex ? K_TEX : job_cont ? K_ALL : K_FIRST;
         if (step || k == K_LAST)
             left <= (run ? left : {1'b1, ~job_len}) + 12'd1;
@@ -83,7 +91,8 @@ endcase
 // ---- the batch ----
 reg mip;
 always @(posedge clk) begin
-    b_new <= k == 4'd2;
+    b_new <= k == 4'd2 && !hold2 && new_tex;
+    if (k == 4'd1) other_top <= rd_q[19:16] != b_top;
     if (k == 4'd0) b_tex <= rd_q;
     if (k == 4'd1) {mip, b_top, b_mode} <= {rd_q[20], rd_q[19:16], rd_q[8:0]};
     if (k == 4'd2) b_col <= rd_q[23:0];

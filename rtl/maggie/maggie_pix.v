@@ -1,6 +1,7 @@
 // maggie_pix: filter, light, depth test, blend and the lines of the depth buffer and the target (plan/maggie/M02; doc/maggie.md).
 //
 //   front    the addresses of a pixel ask for its lines at once, long before its texels are there; what the back needs waits in a FIFO
+//            (up to 120 pixels, block RAM: so far ahead the reads can run)
 //   colour   texels -> filter (columns, then rows) -> light -> light colour, never stops: 20 clocks into a FIFO that has the room (q_room)
 //   back     old depth and old colour from the lines read, compare, blend, into the write buffers (maggie_line)
 module maggie_pix #(
@@ -9,7 +10,7 @@ module maggie_pix #(
 ) (
     input              clk,
     input              rst,
-    input              b_z, b_nozw, b_16, b_add, b_mul,     // TEXMODE; only change while idle
+    input              b_z, b_nozw, b_16, b_add, b_mul,     // TEXMODE; only change while no_pixel
     input      [23:0]  b_col,
     input              px_take,
     output             px_ready,
@@ -18,6 +19,8 @@ module maggie_pix #(
     input      [31:0]  px_zaddr,
     input      [31:0]  px_daddr,
     output             empty,         // no pixel here and nothing left to write
+    output             no_pixel,
+    input              hurry,         // write at once
     // maggie_tex
     output             q_room,
     input              q_issue,
@@ -57,7 +60,7 @@ end
 wire        i_v, r_pop, i_znew, i_dnew, i_room;
 wire [15:0] i_z;
 wire [2:0]  i_zp, i_dp;
-maggie_fifo #(.W(24), .A(6), .LIMIT(64)) u_wait (
+maggie_fifo #(.W(24), .A(7), .LIMIT(128), .STYLE("block")) u_wait (
     .clk(clk), .rst(rst), .wr(a_go), .d({z_new, d_new, a_z, a_za[2:0], a_da[2:0]}), .room(i_room),
     .valid(i_v), .q({i_znew, i_dnew, i_z, i_zp, i_dp}), .rd(r_pop));
 
@@ -141,7 +144,7 @@ wire [15:0] d16  = dq[16 * r1_dp[1:0] +: 16];
 wire [31:0] d32  = r1_dp[1] ? {dq[47:32], dq[63:48]} : {dq[15:0], dq[31:16]};
 always @(posedge clk) if (ce) begin
     r1_o <= c_o; r1_c <= c_c; r1_z <= i_z; r1_zp <= i_zp; r1_dp <= i_dp; r1_zn <= i_znew; r1_dn <= i_dnew;
-    r2_o <= r1_o && (!b_z || r1_z < zold);
+    r2_o <= r1_o && (!b_z || r1_z <= zold);
     r2_c <= r1_c; r2_z <= r1_z; r2_zp <= r1_zp; r2_dp <= r1_dp; r2_zn <= r1_zn; r2_dn <= r1_dn;
     r2_d <= b_16 ? {d16[15:11], d16[15:13], d16[10:5], d16[10:9], d16[4:0], d16[4:2]} : d32[23:0];
 end
@@ -201,23 +204,24 @@ always @(posedge clk) begin
 end
 
 // ---- when nothing comes any more, what is in the write buffers goes out ----
-// 16 clocks after the last pixel, or at once if the next one waits for just that
-reg  [6:0]  pcnt;                     // pixels between the front and the write buffers
+// 16 clocks after the last pixel, or at once if the next one waits for just that, or its job (hurry)
+reg  [7:0]  pcnt;                     // pixels between the front and the write buffers
 reg  [3:0]  tmo;
 reg         a_wait;
 wire        w_out = ce && w_v;
-wire        none = pcnt == 7'd0;
-wire        drain = none && ((!a_v && (&tmo)) || (a_v && a_wait && !a_go));
+wire        none = pcnt == 8'd0;
+wire        drain = none && ((!a_v && (hurry || (&tmo))) || (a_v && a_wait && !a_go));
 always @(posedge clk) begin
-    if (rst) pcnt <= 7'd0;
-    else if (a_go != w_out) pcnt <= a_go ? pcnt + 7'd1 : pcnt - 7'd1;
-    p_room <= pcnt < 7'd60;
+    if (rst) pcnt <= 8'd0;
+    else if (a_go != w_out) pcnt <= a_go ? pcnt + 8'd1 : pcnt - 8'd1;
+    p_room <= pcnt < 8'd120;
     a_wait <= a_v && !a_go && none;
     if (!none || a_v || rst) tmo <= 4'd0;
     else if (!(&tmo)) tmo <= tmo + 4'd1;
 end
 wire z_clean, d_clean;
-assign empty = none && !a_v && z_clean && d_clean;
+assign no_pixel = none && !a_v;
+assign empty = no_pixel && z_clean && d_clean;
 
 maggie_line #(.READ(1)) u_z (
     .clk(clk), .rst(rst), .en(b_z), .rd_en(1'b1),

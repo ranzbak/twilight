@@ -1,7 +1,8 @@
 // maggie_line: one stream of 16-byte lines, for the depth buffer and for the target (maggie_pix has one each).
 //
 //   front   a pixel that needs another line than the one before it (p_new) waits until no write of that line can be on its way (by a
-//           6-bit hash of the address), then the line is read if the pixels need its contents
+//           6-bit hash of the address), then the line is read if the pixels need its contents; up to 13 reads may wait for maggie_mem,
+//           so that the pixels go on while it sends a batch of writes
 //   back    r_*: a pixel looks its old value up in the line read;  w_*: the pixel's new value goes into the write buffer, and a new line
 //           sends the buffer off.  drain does the same when no pixel comes; the next pixel must then fetch its line again (force_new)
 //
@@ -54,8 +55,8 @@ endfunction
 reg  [6:0]  clr;                       // after a reset: both to 0
 reg         ma [0:63], mb [0:63];
 reg         force_new;
-reg         rq_v;
-reg  [27:0] rq_line;
+wire        rq_v;
+wire [27:0] rq_line;
 reg         h_v;                       // a line that leaves
 reg  [27:0] h_line;
 wire        h_done;
@@ -65,7 +66,7 @@ wire        busy = va != vb;
 wire        lf_room;
 wire        rq_acc;
 assign p_isnew = en && (p_new || force_new);
-assign p_ok    = !p_isnew || (!busy && lf_room && clr[6] && (!rd || !rq_v));
+assign p_ok    = !p_isnew || (!busy && lf_room && clr[6]);
 wire        p_push = p_go && p_isnew;
 wire [5:0]  wa = clr[6] ? ph : clr[5:0], wb = clr[6] ? hh : clr[5:0];
 always @(posedge clk) begin
@@ -73,12 +74,12 @@ always @(posedge clk) begin
     if (!clr[6] || h_done) mb[wb] <= clr[6] && !vh;
     if (rst) clr <= 7'd0;
     else if (!clr[6]) clr <= clr + 7'd1;
-    if (p_push) rq_line <= p_line;
-    if (rst) rq_v <= 1'b0;
-    else rq_v <= (p_push && rd) || (rq_v && !rq_acc);
     if (rst || drain) force_new <= 1'b1;
     else if (p_push) force_new <= 1'b0;
 end
+wire        rq_room;                   // not used: never more lines in there than in u_lines
+maggie_fifo #(.W(28), .A(4), .LIMIT(16)) u_reads (
+    .clk(clk), .rst(rst), .wr(p_push && rd), .d(p_line), .room(rq_room), .valid(rq_v), .q(rq_line), .rd(rq_acc));
 wire        lf_v;
 wire [27:0] lf_q;
 wire        w_take = ce && w_v && w_new;
