@@ -11,3 +11,8 @@ Pictures as the software spans give, but for the documented differences (filter,
 `tools/maggie/flag.png`, the resistor colour code as a Progress flag, is the standard picture for Maggie: `python3 tools/maggie/png2dds.py tools/maggie/flag.png flag.dds`.
 Straight and slanted edges, ten flat colours in known order and digits: a swapped colour, a shifted block or a wrong mip level is seen at once.
 Source, credit and licence (CC BY-SA 4.0): `tools/maggie/flag.md`; that file goes wherever the picture or its texture goes.
+
+## The first program on the board
+`amiga_sw/MaggieFlag` (its README says what each line means): the busy bit, nine kinds of job against the model's sums in fast RAM and on the card, the CPU's cache, the speed of
+a register write and of a job, then the flag. `MaggieFlag STATS`, then `MaggieFlag HIRES STATS`. In the simulated unit the flag takes 1.02 M clocks a picture (112 a second at most),
+in 1280x720x16 2.80 M (40 a second).
