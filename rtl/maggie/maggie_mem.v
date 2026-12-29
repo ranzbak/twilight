@@ -105,6 +105,7 @@ reg          a_wr;
 reg  [1:0]   a_id = T;
 reg  [15:0]  a_be;
 reg  [31:4]  a_adr;
+reg  [7:0]   tag_a;                    // {client, hash of the line}
 reg  [127:0] a_dat;
 reg  [2:0]   stick = 3'd0;
 
@@ -114,6 +115,7 @@ wire [1:0]   sel = a_id == T ? (stay ? T : v[Z] ? Z : v[D] ? D : T) :
                    a_id == Z ? (stay ? Z : v[D] ? D : v[T] ? T : Z) :
                                (stay ? D : v[T] ? T : v[Z] ? Z : D);
 wire         take = !a_v && !flush && v != 3'd0;
+wire [31:4]  sel_adr = sel == T ? t_req_addr[31:4] : sel == Z ? z_req_addr[31:4] : d_req_addr[31:4];
 assign t_req_accept = take && sel == T;
 assign z_req_accept = take && sel == Z;
 assign d_req_accept = take && sel == D;
@@ -148,7 +150,6 @@ integer      i;
 initial for (i = 0; i < 256; i = i + 1) tags[i] = 4'd0;
 
 wire         full  = a_id == Z ? zn[4] : dn[4];
-wire [7:0]   tag_a = {a_id == Z, a_adr[10:4] ^ a_adr[17:11]};
 wire         queued = a_id != T && tags[tag_a] == batch;
 wire         push  = a_v && a_wr && ok && !full && st == S_TAKE;
 wire         drop  = a_v && a_wr && !ok;
@@ -243,7 +244,8 @@ always @(posedge clk) begin
         a_id  <= sel;
         stick <= sel == a_id ? stick + 3'd1 : 3'd0;
         a_wr  <= sel == Z ? z_req_wr != 16'd0 : sel == D && d_req_wr != 16'd0;
-        a_adr <= sel == T ? t_req_addr[31:4] : sel == Z ? z_req_addr[31:4] : d_req_addr[31:4];
+        a_adr <= sel_adr;
+        tag_a <= {sel == Z, sel_adr[10:4] ^ sel_adr[17:11]};
         a_be  <= sel == Z ? z_req_wr : d_req_wr;
         a_dat <= sel == Z ? z_req_wdata : d_req_wdata;
     end else if (push || drop || rd_go) a_v <= 1'b0;
