@@ -35,7 +35,7 @@ eaga_regs drv (.clk, .reset_n(rst), .we(spr_we[2]), .a(ak_a[7:1]), .d(ak_d), .st
 
 logic [4:0] cur = 0; logic [11:0] line = 0;
 wire in_board, in_card, use_addr, scr, hold, ptr_we, ptr_y; wire [31:0] addr; wire [4:0] size; wire [2:0] fmt; wire [15:0] modulo; wire [13:0] ptr_d;
-eaga_prog dut (.clk, .reset_n(rst), .p_we(eg_we), .p_a(reg_a), .p_d(reg_d[15:0]), .p_ra(eg_ra), .p_hold(eg_hold), .q(eg_q), .t_tgl, .t_a, .t_d,
+eaga_prog dut (.clk, .reset_n(rst), .p_we(eg_we), .p_a(reg_a), .p_d(reg_d[15:0]), .p_ra(eg_ra), .p_hold(eg_hold), .q(eg_q), .moving(), .t_tgl, .t_a, .t_d,
 	.we(spr_we[2]), .a(ak_a[7:1]), .d(ak_d), .start, .clut, .f16, .fmt32, .cur, .line, .in_board, .in_card, .addr, .use_addr, .size, .fmt, .modulo, .scr, .hold, .ptr_we, .ptr_y, .ptr_d);
 
 logic take = 1;     // the raster's: the picture's address may change

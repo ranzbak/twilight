@@ -537,6 +537,7 @@ wire [4:0]  eaga_size;      // 1 to 21: its picture is to be shown, 0: not
 wire [31:0] eaga_base;      // its address, taken where eaga_take falls
 wire [15:0] eaga_modulo;    // bytes to skip after a row, signed
 wire [2:0]  eaga_fmt;       // Apollo's format, 1 to 6; else black, and in the driver's raster 0: the driver's format
+wire        eaga_moving;    // 1: one of these has just changed
 wire        eaga_use;       // 1: eaga_base is the picture's address, 0: the driver's is
 wire        eaga_in_board, eaga_in_card;   // where eaga_base lies
 wire [23:1] eaga_start;     // the driver's
@@ -553,9 +554,19 @@ wire        eaga_app = EAGA != 0 && eaga_cur != 5'd0;   // Apollo's raster is on
 reg  [15:0] eaga_mod_q;
 reg  [2:0]  eaga_fmt_q = 3'd0;
 reg         eaga_use_q = 1'b0;
-always @(posedge CLK_114) if (EAGA != 0 && eaga_take && rtg_blank_d2) {eaga_mod_q, eaga_fmt_q, eaga_use_q} <= {eaga_modulo, eaga_fmt, eaga_use};
+// a picture begins only when they have stood still for some clocks: with all of a write or with nothing of it
+// (writes without a pause: after 16 clocks it begins all the same, black)
+reg         eaga_wait = 1'b0;
+reg  [4:0]  eaga_late = 5'd0;
+wire        eaga_cutoff = &eaga_late[3:1];
+wire        eaga_open = eaga_take || (eaga_wait && !eaga_late[4] && (eaga_moving || eaga_cutoff));
+always @(posedge CLK_114) if (EAGA != 0) begin
+    eaga_wait <= eaga_open;
+    eaga_late <= eaga_open && !eaga_take ? eaga_late + 5'd1 : 5'd0;
+end
+always @(posedge CLK_114) if (EAGA != 0 && eaga_open && rtg_blank_d2) {eaga_mod_q, eaga_fmt_q, eaga_use_q} <= {eaga_modulo, eaga_cutoff ? 3'd7 : eaga_fmt, eaga_use};
 // the picture's format is a program's; in the driver's raster too (size 0, RiVA).
-// shortcut: there it must have the driver's bytes a pixel, the row's length stays the driver's; count pixels once a program needs more
+// shortcut: there no more bytes a pixel than the driver's screen has, whose bytes a row are read; count pixels once a program needs more
 wire        eaga_own = eaga_app || eaga_fmt_q != 3'd0;
 wire        rtg_pal  = eaga_own ? eaga_fmt_q == 3'd1 : rtg_clut;   // the colour goes through the palette
 generate
@@ -631,7 +642,7 @@ always @(posedge CLK_114) begin
     else if (crtc_hblank && !crtc_hb_d) crtc_l0 <= 1'b0;   // line 1 starts
 end
 // EAGA: until a line before the picture, so that its address is taken late
-wire rtg_frame_n = (crtc_on ? !(crtc_fstart || crtc_l0 || eaga_take) : !vblank_out) & rtg_ena;
+wire rtg_frame_n = (crtc_on ? !(crtc_fstart || crtc_l0 || eaga_open) : !vblank_out) & rtg_ena;
 
 // clocks a pixel - 1, and the driver's palette modes with two pixels a fetch
 wire [3:0] rtg_pw   = eaga_app ? eaga_pw : rtg_pixelwidth;
@@ -667,7 +678,7 @@ assign vga_strobe = vga_strobe_ctr==3'b000 ? 1'b1 : 1'b0;
 // The pixel strobe for the scaler (and the dither module).  The 256-colour modes' colour comes one clock
 // later (akiko.vhd's palette register), their strobe with it.
 reg rtg_clut_stb;
-always @(posedge CLK_114) rtg_clut_stb <= rtg_pixel_d | (rtg_clut_pixel && !eaga_app);
+always @(posedge CLK_114) rtg_clut_stb <= rtg_pixel_d | (rtg_clut_pixel && (rtg_half || !eaga_own));
 assign VGA_PIXEL=rtg_ena ? (rtg_pal ? rtg_clut_stb : rtg_pixel_d) : vga_strobe;
 
 assign rtg_blank = crtc_on ? crtc_vblank | crtc_hblank : rtg_vblank | hblank_out;
@@ -1011,7 +1022,7 @@ eaga_prog myprog
     .t_tgl(eaga_t_tgl), .t_a(eaga_t_a), .t_d(eaga_t_d),
     .we(rtg_spr_we[2]), .a(tg68_host_addr[7:1]), .d(tg68_host_d), .start(eaga_start), .clut(rtg_clut), .f16(rtg_16bit), .fmt32(rtg_fmt32),
     .cur(eaga_cur), .line(eaga_line), .in_board(eaga_in_board), .in_card(eaga_in_card),
-    .addr(eaga_base), .use_addr(eaga_use), .size(eaga_size), .fmt(eaga_fmt), .modulo(eaga_modulo),
+    .addr(eaga_base), .use_addr(eaga_use), .size(eaga_size), .fmt(eaga_fmt), .modulo(eaga_modulo), .moving(eaga_moving),
     .scr(eaga_scr), .hold(eaga_hold),
     .ptr_we(eg_ptr_we), .ptr_y(eg_ptr_y), .ptr_d(eg_ptr_d)
 );
@@ -1022,6 +1033,7 @@ assign eaga_base   = 32'd0;
 assign eaga_modulo = 16'd0;
 assign eaga_fmt    = 3'd0;
 assign eaga_use    = 1'b0;
+assign eaga_moving = 1'b0;
 assign {eaga_scr, eaga_hold} = 2'b00;
 assign {eg_ptr_we, eg_ptr_y, eg_ptr_d} = 16'd0;
 end endgenerate

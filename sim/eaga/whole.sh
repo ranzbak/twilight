@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Without EAGA the three files S05 wires are what they were in the commit (or the directory) BASE, proven by yosys: TG68K.vhd
+# with what is under it, minimig.v and minimig_virtual_top.v.  The modules below these two and the core are black boxes turned
+# inside out: every input of theirs is an output of the design and is compared, every output a free input.  An input that only
+# one side has is named (NEW: a pin that S04 or S05 added; GONE is a failure).
+#   BASE=<commit> ./whole.sh [TG68K] [minimig] [minimig_virtual_top]
+#   BASE=<commit> ./whole.sh faults     one at an input of a module below: each MUST FAIL
+set -e; export LC_ALL=C
+cd "$(dirname "$0")"; mkdir -p build/whole
+SLOT=${SLOT-$HOME/.cache/simslot.sh}; [ -x "$SLOT" ] || SLOT=
+ROOT=$(cd ../.. && pwd)
+if [ "$1" = faults ]; then rc=0
+  for f in "TG68K TG68K.vhd s/mem_burst *=> [a-z0-9_]*/mem_burst => '0'/" "TG68K TG68K.vhd s/ext_addr *=> [a-z0-9_]*/ext_addr => (others => '0')/" "TG68K TG68K.vhd s/ak_go <= (q_req AND x_akiko)/ak_go <= (x_req AND x_akiko)/" \
+    "minimig minimig.v s/\.reg_address(reg_address)/.reg_address(8'd0)/" "minimig minimig.v s/\.dbr(dbr)/.dbr(1'b0)/" \
+    "minimig_virtual_top minimig_virtual_top.v s/\.we(rtg_crtc_we & havertg)/.we(1'b0)/" "minimig_virtual_top minimig_virtual_top.v s/\.clut(rtg_pal)/.clut(1'b0)/" \
+    "minimig_virtual_top minimig_virtual_top.v s/\.mg_ext_busy(mg_ext_busy | eaga_hold)/.mg_ext_busy(1'b0)/" "minimig_virtual_top minimig_virtual_top.v s/\.split(split)/.split(12'd0)/"; do
+    read -r m file e <<< "$f"
+    if FILE=$file SED=$e "$0" $m > build/whole/fault.log 2>&1; then echo "MISSED $f"; rc=1
+    elif grep -q "TB: FAIL" build/whole/fault.log; then echo "found  $f: $(grep -m1 "^first" build/whole/fault.log)"; else echo "BROKEN $f"; tail -3 build/whole/fault.log; rc=1; fi
+  done; exit $rc
+fi
+side() {   # gold|gate, the directory with its rtl, module: build/whole/<module>_<side>.il
+  local s=$1 T=$2 m=$3 o=build/whole/$3_$1 p=() libs f
+  case $m in
+  TG68K)
+    ghdl --synth --std=08 -fsynopsys --out=verilog -gap080=1 -gap040_free_core=1 -gap040_has_mmu=0 -gcpu_clk_ratio=1 -ghavertg=true -ghonig=1 -ghaveaudio=true -ghavec2p=false -ghaveddr3=true -gz3ram3_size_log2=27 \
+      -gddr3_extra_boards=3 -grtg_ddr3=1 -gz3ram_stripe=0 $T/rtl/soc/ap040_ram_seq.vhd $T/rtl/akiko/cornerturn.vhd $T/rtl/akiko/akiko.vhd $T/rtl/soc/TG68K.vhd -e TG68K > $o.v 2> $o.ghdl.log || { tail $o.ghdl.log; exit 2; }
+    python3 whole.py $T/rtl/soc/TG68K.vhd ap68080_minimig ap040_bus16_adapter > $o.lib.v; libs=$o.lib.v ;;
+  minimig) cp $T/rtl/minimig/minimig.v $o.v; python3 whole.py $T/rtl/audio/AudioMix.vhd AudioMix > $o.lib.v; { for f in toccata/toccata pcf2123/rtc_spi_clock; do sed -n '/^module /,/^ *);/p' $T/rtl/openaars/$f.sv; echo endmodule; done; } >> $o.lib.v; libs="$o.lib.v $T/rtl/net/a2065.v $(ls $T/rtl/{minimig,eaga}/*.v | grep -v /minimig.v)" ;;
+  minimig_virtual_top) cp $T/rtl/soc/minimig_virtual_top.v $o.v
+    { python3 whole.py $T/rtl/soc/TG68K.vhd TG68K; python3 whole.py $T/rtl/host/cfide.vhd cfide; python3 whole.py $T/rtl/audio/AudioMix.vhd AudioMix; python3 whole.py $T/rtl/rtg/VideoStream.vhd VideoStream; python3 whole.py $T/rtl/host/host_bridge.vhd host_bridge; sed -n '/^module ap68080_reset/,/^endmodule/p' $T/rtl/soc/ap68080_minimig.sv; } > $o.lib.v
+    libs="$o.lib.v $T/rtl/clock/amiga_clk.v $T/rtl/sdram/sdram_ctrl.v $T/rtl/soc/fpga_temp.v $T/rtl/host/sdcard_spi.v $(ls $T/rtl/minimig/minimig.v $T/rtl/{rtg,eaga,ddr3,honig}/*.v)"; p=(-set havertg 1 -set HONIG 1 -set RTG_DDR3 1 -set haveddr3 1 -set ap080 1) ;;
+  esac
+  libs=$(echo $libs)
+  yosys -q -l $o.log -p "read_verilog -sv -lib -I$ROOT/fpga/openaars -I$T/rtl/soc $libs; read_verilog -sv -DSOC_SIM -I$ROOT/fpga/openaars -I$T/rtl/soc $o.v; $([ ${#p[@]} = 0 ] || echo "chparam ${p[*]} $m;")
+    hierarchy -check -top $m; proc; flatten; opt -full; rename -hide w:n*_* w:*.n*_*; memory -nomap; memory_map; opt -full; expose -evert t:* t:\$* %d t:\$paramod* %u; delete =A:blackbox
+    tee -q -o $o.outs select -list o:*; tee -q -o $o.ins select -list i:*; rename -top $s; write_rtlil $o.il" > $o.out 2>&1 || { tail -5 $o.out; exit 2; }
+  sed -i 's/genblk[0-9]*\.//g' $o.il $o.outs $o.ins
+  sed 's/.*\///; s/$/ (in)/' $o.ins > $o.names; sed 's/.*\///' $o.outs >> $o.names; sort -o $o.names $o.names
+}
+rc=0; b=${BASE:?a commit or a directory}
+[ -d "$b" ] || { rm -rf build/whole/base; mkdir -p build/whole/base; (cd $ROOT; git archive "$b" rtl) | tar x -C build/whole/base; b=build/whole/base; }
+N=$ROOT; [ -z "$SED" ] || { N=build/whole/new; rm -rf $N; mkdir -p $N; cp -r $ROOT/rtl $N/; f=$(ls $N/rtl/*/$FILE); cp $f build/whole/was; sed -i "$SED" $f; ! cmp -s $f build/whole/was || { echo "the edit found nothing"; exit 2; }; }
+[ -z "$SLOT" ] || [ -n "$IN_SLOT" ] || IN_SLOT=1 exec $SLOT "$0" "$@"
+for m in ${*:-TG68K minimig minimig_virtual_top}; do
+  side gold "$b" $m; side gate $N $m
+  o=build/whole/$m
+  gone=$(comm -23 ${o}_gold.names ${o}_gate.names | tr '\n' ' '); new=$(comm -13 ${o}_gold.names ${o}_gate.names)
+  cut=$(sed -E 's/^(.*) \(in\)$/delete -port gate\/i:\1;/; t; s/^(.+)$/delete gate\/o:\1;/' <<< "$new" | tr '\n' ' ')      # nothing may hang on a new input
+  yosys -q -l $o.log -p "read_rtlil ${o}_gold.il; read_rtlil ${o}_gate.il; $cut equiv_make gold gate eq; hierarchy -top eq; opt -full; equiv_simple -undef; equiv_induct -undef; equiv_status -assert" > $o.out 2>&1 && r=PASS || r=FAIL
+  [ -z "$gone" ] || r=FAIL
+  echo "WHOLE TB: $r $m: $(grep -vc '(in)' ${o}_gold.names) outputs and inputs of the modules below, by name; $(grep -h 'Of those cells\|Found .* cells' $o.log | tail -1 | sed 's/^ *//')"
+  [ -z "$gone" ] || echo "GONE $gone"; [ -z "$new" ] || echo "NEW $(tr '\n' ',' <<< "$new")"
+  [ $r = PASS ] || { rc=1; echo "first: $(grep -m3 Unproven $o.log | sed 's/^ *//' | tr '\n' ' ')"; tail -2 $o.out; }
+done
+exit $rc

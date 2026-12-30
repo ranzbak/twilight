@@ -46,6 +46,7 @@ module eaga_prog (
   output wire [4:0]  size,         // Apollo's size, 0: the driver's raster or the chipset
   output wire [2:0]  fmt,          // Apollo's size on: the format, 0 black.  Else 0: the driver's
   output reg  [15:0] modulo,
+  output wire        moving,       // one of these changed in the last four clocks: no picture may begin with them
   // the CPU's data cache (S04)
   output wire        scr,          // a mode or the driver's screen is on, as written
   output wire        hold,         // ... and names a picture outside the card
@@ -106,6 +107,11 @@ module eaga_prog (
     if (!reset_n || take) written <= 1'b0;
     else if (w_mode)      written <= 1'b1;
   end
+
+  // (a write shows in addr a clock later, in what in_board and in_card say of it two, in the latches behind three)
+  reg  [3:0]  sh = 4'd0;
+  always @(posedge clk) sh <= {sh[2:0], take || (w_we && (w_a == AL || w_a == MOD || w_a == MODE))};
+  assign moving = |sh;
 
   // ---- who is shown.  Its own address counts, or, over the driver's screen, that one's until it has written one
   reg         board_r, card_r;     // about the address a clock ago
