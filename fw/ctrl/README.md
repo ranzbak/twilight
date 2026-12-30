@@ -1276,6 +1276,33 @@ switch it on; its OSD debug lines (`DEBUG1`..`DEBUG3`) are as before. The SD
 layer's own output is unchanged: `sd_debug` (per card command), the error
 lines, and the event ring `sdc_trace` (`sdc.h`).
 
+## Network card (`net/`)
+
+A Commodore A2065: the register file, 32 KB of RAM and a serial port with
+FIFOs are logic, the Am7990 behind them and the link to the PC are this
+firmware. The interface is `plan/complete/net-contract.md`. A core without
+the card reads 0 from its ID register and runs as before.
+
+| File | What it is |
+|---|---|
+| `net/net_hw.h` | the registers, and all that `lance.c` needs from outside; on a PC the accesses are functions of the test |
+| `net/lance.c` | the Am7990: init block, descriptor rings, address filter |
+| `net/link.c` | frames with CRC, change of speed, log, statistics |
+| `net/net.c` | the interrupt handler (`IRQ_NET`), `net_poll()`, `putchar`'s way to the line |
+
+* Everything runs with the interrupts off, in the handler or in
+  `net_poll()`, so no part interrupts another. The Amiga's STOP is looked for
+  before each descriptor write.
+* `putchar()` never waits when the card is there: 8 KB of memory in front of
+  the send FIFO, then `[...]` in the text. With a PC connected the text goes
+  out as LOG frames. Only `rv_putc()` (the crash message of `arch/trap.c`)
+  waits for the line.
+* `net_init()` makes the start 64 ms longer: the PC gets time to change its
+  speed before the log.
+* Tests: `make -C fw/ctrl/test run-net_test` (a model of the card, damaged
+  frames, a STOP at every access), `sim/net_fw/run.py` (the same code on the
+  simulated CPU: clocks, instructions, waits).
+
 ## OSD reply wait (Phase 4 Task 11)
 
 `SPI_reply()` (`hardware.c`, the six `OSD_CMD_VERSION` bytes in
