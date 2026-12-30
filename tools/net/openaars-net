@@ -1,0 +1,583 @@
+#!/usr/bin/env python3
+"""The PC side of the OpenAARS network card.
+
+One USB serial line to the board becomes a network interface (TAP), a virtual serial port (pty) and a log.
+The line protocol is plan/complete/net-contract.md, sections 3 and 7; how to use this program is in README.md.
+
+Three threads: the reader only moves bytes from the serial port to a 1 MB pipe, the writer only moves
+frames from a socket to the serial port, the main thread does everything else.
+"""
+import argparse
+import contextlib
+import fcntl
+import os
+import select
+import signal
+import socket
+import struct
+import sys
+import termios
+import threading
+import time
+import tty
+import zlib
+
+BOOT_BAUD = 115200
+SILENCE = 3.0           # seconds without a good frame: the link is gone
+IDLE = 0.3              # a frame does not pause this long; what is held back is text or a broken frame
+MAX_CONTENT = 1600      # type, data and CRC
+WINDOW = 65536          # STREAM bytes the card may have under way to us
+STREAM_CHUNK = 1024
+SPEEDS = 2000000, 1000000, 460800, 115200
+
+HELLO, HELLO_OK, ALIVE, LOG, ETHER, STREAM, CREDIT = 0x00, 0x01, 0x02, 0x03, 0x10, 0x20, 0x21
+FROM_CARD = bytes([HELLO_OK, ALIVE, LOG, ETHER, STREAM, CREDIT])
+JUNK, MORE = -1, -2     # not a frame: the first piece of it, the following pieces
+
+TEXT = bytes(range(32, 127)) + b'\t\n\r'
+SAFE = bytes(c if c in TEXT else ord('.') for c in range(256))     # nothing from the line may steer a terminal
+# What 115,200 baud text looks like to a receiver at 2 Mbaud: one bit is 17 bit times long, so a byte
+# holds one edge at most.  The CP2105 gives a zero per falling edge (findings/serial/README.md).
+SLOW_TEXT = bytes([0x00, 0x80, 0xC0, 0xE0, 0xF0, 0xF8, 0xFC, 0xFE, 0xFF])
+SLOW_TEXT_BYTES = 16
+SLOW_TEXT_TIME = 0.02   # a damaged frame full of zeros has its 7E by then
+
+# From the kernel's headers; Python has no names for them.
+TCGETS2, TCSETS2, BOTHER, TERMIOS2 = 0x802C542A, 0x402C542B, 0o010000, '4I20s2I'
+TIOCGPTPEER = 0x5441
+TUNSETIFF, IFF_TAP, IFF_NO_PI = 0x400454CA, 0x0002, 0x1000
+
+
+def encode(kind, data=b''):
+    content = bytes([kind]) + data
+    content += zlib.crc32(content).to_bytes(4, 'little')
+    return b'~' + content.replace(b'}', b'}]').replace(b'~', b'}^') + b'~'
+
+
+class Deframer:
+    """Splits what comes in into frames (type, data) and everything else (JUNK or MORE, bytes).
+
+    Each 7E may end one frame and begin the next, so one lost 7E costs one frame.  A piece that
+    cannot be a frame is given out at once; no byte of it disappears, the 7E included.
+    """
+
+    def __init__(self, types):
+        self.types = types
+        self.held = b''         # may still become a frame
+        self.lead = 0           # 7Es before it that belong to no frame yet
+        self.passing = False    # the current piece is not a frame
+
+    def feed(self, data):
+        for i, part in enumerate(data.split(b'~')):
+            if i:
+                yield from self._delimiter()
+            if part and self.passing:
+                yield MORE, part
+            elif part:
+                self.held += part
+                if self.held[0] not in self.types or len(self.held) > 2 * MAX_CONTENT:
+                    yield from self.flush()
+
+    def flush(self):
+        if self.held or self.lead:
+            junk = b'~' * self.lead + self.held
+            self.held, self.lead, self.passing = b'', 0, True
+            yield JUNK, junk
+
+    def _delimiter(self):
+        if self.passing:
+            self.passing, self.lead = False, 1
+        elif not self.held:
+            self.lead += 1
+        else:
+            held, lead, self.held = self.held, self.lead, b''
+            content = held.replace(b'}^', b'~').replace(b'}]', b'}')
+            body, crc = content[:-4], content[-4:]
+            if body and len(content) <= MAX_CONTENT and zlib.crc32(body) == int.from_bytes(crc, 'little'):
+                self.lead = 0
+                if lead > 1:
+                    yield JUNK, b'~' * (lead - 1)
+                yield body[0], body[1:]
+            else:
+                self.lead = 1
+                yield JUNK, b'~' * lead + held
+
+
+def get_baud(fd):
+    return struct.unpack(TERMIOS2, fcntl.ioctl(fd, TCGETS2, bytes(44)))[6]
+
+
+def set_line(fd, baud):
+    """Raw 8N1 without flow control.  Returns the speed the driver really took."""
+    cc = bytearray(20)                  # c_line, then c_cc
+    cc[1 + termios.VMIN] = 1
+    cflag = termios.CS8 | termios.CREAD | termios.CLOCAL | BOTHER
+    fcntl.ioctl(fd, TCSETS2, struct.pack(TERMIOS2, 0, 0, cflag, 0, bytes(cc), baud, baud))
+    return get_baud(fd)
+
+
+class Line:
+    """The serial port with its two threads.  Main reads from `rx` (end of file: unplugged), sends with send()."""
+
+    def __init__(self, port, baud):
+        self.fd = os.open(port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+        try:
+            self.old = fcntl.ioctl(self.fd, TCGETS2, bytes(44))
+            fcntl.ioctl(self.fd, termios.TIOCEXCL)      # a second reader would steal bytes
+            self.top_baud = set_line(self.fd, baud)     # the CP2105's second port stops at 921,600
+            self.baud = set_line(self.fd, BOOT_BAUD)
+        except OSError:
+            os.close(self.fd)
+            raise
+        os.set_blocking(self.fd, True)
+        self.fullest = 0        # longest read; the kernel holds 4,095 bytes, then the chip loses them
+        self.rx, rx_in = os.pipe()
+        with contextlib.suppress(OSError):
+            fcntl.fcntl(rx_in, fcntl.F_SETPIPE_SZ, 1 << 20)
+        os.set_blocking(self.rx, False)
+        self.tx, self.tx_out = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        self.tx.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 16384)  # little, or answers wait behind bulk data
+        self.tx.setblocking(False)
+        self.threads = [threading.Thread(target=self._reader, args=(rx_in,), daemon=True),
+                        threading.Thread(target=self._writer, daemon=True)]
+        for t in self.threads:
+            t.start()
+
+    def _reader(self, pipe):
+        with contextlib.suppress(OSError):
+            while data := os.read(self.fd, 65536):
+                self.fullest = max(self.fullest, len(data))
+                os.write(pipe, data)
+        os.close(pipe)
+
+    def _writer(self):
+        # Blocking writes: poll() calls a serial port writable only when it is nearly empty.
+        with contextlib.suppress(OSError):
+            while data := self.tx_out.recv(65536):
+                while data:
+                    data = data[os.write(self.fd, data):]
+
+    def room(self):
+        return bool(select.select([], [self.tx], [], 0)[1])
+
+    def send(self, frame):
+        try:
+            self.tx.send(frame)
+            return True
+        except OSError:         # full, or the port is gone (rx tells)
+            return False
+
+    def speed(self, baud):
+        """What still waits was meant for the old speed: thrown away, both directions.
+
+        Not what the USB driver and the chip already have (4 KB at most): that goes out at the new speed,
+        and the CRC stops it.
+        """
+        with contextlib.suppress(BlockingIOError):
+            while True:
+                self.tx_out.recv(65536, socket.MSG_DONTWAIT)
+        with contextlib.suppress(OSError, termios.error):   # unplugged: the end of rx tells
+            termios.tcflush(self.fd, termios.TCIOFLUSH)
+            with contextlib.suppress(BlockingIOError):
+                while os.read(self.rx, 1 << 20):
+                    pass
+            self.baud = set_line(self.fd, baud)
+
+    def restore(self):
+        """The port as it was found, for the next program."""
+        with contextlib.suppress(OSError):
+            fcntl.ioctl(self.fd, termios.TIOCNXCL)
+            fcntl.ioctl(self.fd, TCSETS2, self.old)
+
+    def close(self):
+        """Only after the reader has ended."""
+        with contextlib.suppress(OSError, termios.error):
+            termios.tcflush(self.fd, termios.TCIOFLUSH)
+        self.tx.close()
+        self.threads[1].join(5)
+        self.tx_out.close()
+        os.close(self.rx)
+        os.close(self.fd)
+
+
+class Bridge:
+    def __init__(self, port, baud, tap, pty, log, say):
+        """tap: file descriptor or None; pty: master side, not blocking; log(bytes), say(str)."""
+        self.port, self.baud, self.tap, self.pty, self.log, self._say = port, baud, tap, pty, log, say
+        self.stop = False
+        self.opened = lambda: None      # called each time the port has been opened
+        self.line = None
+        self.up = False
+        self.stream = False     # connected, and the card has the serial port
+        self.said = None
+        self.card_text = b''
+        self.to_pty = b''
+        self.pending = b''      # looks like text, but frames flow: shown only if the card turns out to have gone
+        self.since = self.fails = 0     # start of this connection; connections in a row that broke at once
+        self.log_told = self.tap_told = False
+        self.damaged = self.eth_in = self.eth_out = self.eth_lost = 0
+
+    def say(self, text):
+        if text != self.said:           # a port that stays away is reported once
+            self._say(text)
+        self.said = text
+
+    def show(self, data):
+        try:
+            self.log(data.translate(SAFE))
+            self.log_told = False
+        except OSError as e:
+            if not self.log_told:
+                self.say(f'the log cannot be written: {e.strerror}; going on without it')
+            self.log_told = True
+
+    def run(self):
+        try:
+            self.keep_open()
+        finally:
+            if self.line:
+                self.line.restore()
+
+    def keep_open(self):
+        while not self.stop:
+            try:
+                self.line = Line(self.port, self.baud)
+            except OSError as e:
+                self.say(f'waiting for {self.port}: {e.strerror}')
+                time.sleep(0.5)
+                continue
+            self.say(f'{self.port} open, {BOOT_BAUD} baud, waiting for the card')
+            if self.line.top_baud < self.baud * 0.98:
+                self.say(f'this port does {self.line.top_baud} baud at most (CP2105: use the if00 port)')
+            self.opened()
+            self.serve()
+            if not self.stop:
+                self.say(f'{self.port} is gone')
+                self.line.close()
+                self.line = None
+
+    def serve(self):
+        line = self.line
+        self.up = self.stream = False
+        self.deframer = Deframer(FROM_CARD)
+        self.texty = False
+        self.pending = b''
+        self.noise = self.slow = 0
+        last_rx = self.last_good = time.monotonic()
+        next_second = 0
+        while not self.stop:
+            if time.monotonic() >= next_second:
+                next_second = time.monotonic() + 1
+                if self.up:
+                    line.send(encode(ALIVE))
+                    if self.stream:
+                        self.grant()
+                        if not self.credit():       # a whole window lost on the line: only this tells the card
+                            line.send(self.stream_frame(b''))
+                else:
+                    line.send(encode(HELLO, struct.pack('>BI', 1, self.ask())))
+
+            readable, writable = [line.rx], []
+            if not self.up:
+                if self.tap is not None:        # a card without a cable: read and thrown away
+                    readable.append(self.tap)
+            elif line.room():
+                if self.tap is not None:
+                    readable.append(self.tap)
+                if self.credit():
+                    readable.append(self.pty)
+            else:
+                writable.append(line.tx)
+            if self.to_pty:
+                writable.append(self.pty)
+            readable, writable, _ = select.select(readable, writable, [], SLOW_TEXT_TIME if self.slow else 0.1)
+
+            if line.rx in readable:
+                data = os.read(line.rx, 1 << 18)
+                if not data:
+                    return
+                last_rx = time.monotonic()
+                self.receive(self.deframer.feed(data))
+            elif time.monotonic() - last_rx > IDLE:
+                self.receive(self.deframer.flush())
+            if self.up and self.slow and self.deframer.passing and time.monotonic() - self.slow > SLOW_TEXT_TIME:
+                self.down(f'the card writes at {BOOT_BAUD} baud again')
+            if self.up and line.rx not in readable and time.monotonic() - self.last_good > SILENCE:
+                self.down(f'no good frame for {SILENCE:.0f} seconds')
+            if self.tap in readable:
+                self.from_tap()
+            if self.up and self.pty in readable and self.credit():
+                self.from_pty()
+            if self.to_pty:
+                self.write_pty()
+
+    def receive(self, pieces):
+        deframer = self.deframer
+        for kind, data in pieces:
+            if kind < 0:
+                self.junk(kind, data)
+            else:
+                self.last_good = time.monotonic()
+                self.noise = self.slow = 0
+                self.pending = b''
+                self.frame(kind, data)
+            if self.deframer is not deframer:
+                return                  # new speed: the rest was read at the old one
+
+    def junk(self, kind, data):
+        if not self.up:
+            self.show(data)
+            return
+        # Text is what follows a good frame without a 7E between; after a 7E it may be the rest of a broken frame.
+        printable = not data.strip(TEXT)
+        self.texty = printable and (data[:1] != b'~' if kind == JUNK else self.texty)
+        if self.texty:
+            self.show(data)
+            return
+        if printable and len(self.pending) < WINDOW:
+            self.pending += data
+        if kind == JUNK:
+            self.damaged += 1
+            self.noise = self.slow = 0
+        tail = len(data) - len(data.rstrip(SLOW_TEXT))
+        self.noise = tail + (self.noise if tail == len(data) else 0)
+        if self.noise >= SLOW_TEXT_BYTES and not self.slow and self.line.baud >= 5 * BOOT_BAUD:
+            self.slow = time.monotonic()
+
+    def frame(self, kind, data):
+        if kind == LOG:
+            self.show(data)
+        elif kind == ALIVE:
+            self.card_text = data
+        elif kind == ETHER and 14 <= len(data) <= 1514:
+            self.eth_in += 1
+            if self.tap is not None:
+                try:
+                    os.write(self.tap, data.ljust(60, b'\0'))
+                    self.tap_told = False
+                except OSError as e:
+                    self.eth_lost += 1
+                    if not self.tap_told and not isinstance(e, BlockingIOError):
+                        self.say(f'the network interface takes nothing: {e.strerror}.  Is it up?  (sudo ip link set ... up)')
+                        self.tap_told = True
+        elif kind == STREAM and len(data) >= 5 and data[0] == 0 and self.stream:
+            gap = (int.from_bytes(data[1:5], 'big') - self.received) & 0xFFFFFFFF
+            if gap < 1 << 31:           # lost bytes count as received, or the window shrinks
+                self.received += gap + len(data) - 5
+                if len(self.to_pty) + len(data) - 5 <= WINDOW:
+                    self.to_pty += data[5:]
+                else:                   # more than its credit
+                    self.damaged += 1
+            else:
+                self.damaged += 1
+        elif kind == CREDIT and len(data) == 5 and data[0] == 0 and self.stream:
+            self.credit_total = int.from_bytes(data[1:], 'big')
+        elif kind == HELLO_OK and len(data) >= 5:
+            self.hello_ok(data)
+        else:
+            self.damaged += 1
+
+    def hello_ok(self, data):
+        version, baud = struct.unpack('>BI', data[:5])
+        if version != 1 or not 1200 <= baud <= 12_000_000:
+            self.say(f'the card answers with version {version}, {baud} baud: not understood')
+            return
+        if baud != self.line.baud:
+            self.line.speed(baud)
+            self.deframer = Deframer(FROM_CARD)
+        if abs(self.line.baud - baud) > baud * 0.02:
+            self.down(f'the card wants {baud} baud, this port gives {self.line.baud}')
+            self.slower()
+            return
+        self.up = True
+        self.since = time.monotonic()
+        self.pending = self.to_pty = b''
+        with contextlib.suppress(OSError, termios.error):       # STREAM starts empty
+            termios.tcflush(self.pty, termios.TCIOFLUSH)        # both sides hold a part
+            other = fcntl.ioctl(self.pty, TIOCGPTPEER, os.O_RDWR | os.O_NOCTTY)
+            termios.tcflush(other, termios.TCIOFLUSH)
+            os.close(other)
+        self.stream = bool(int.from_bytes(data[11:], 'big') & 1)
+        self.credit_total = self.sent = self.received = self.granted = 0
+        self.line.send(encode(ALIVE))
+        if self.stream:
+            self.grant()
+        self.say(f'connected, {baud} baud, MAC address {data[5:11].hex(":")}'
+                 + ('' if self.stream else ', no serial port on this card'))
+
+    def down(self, why):
+        self.say(f'{why}: back to {BOOT_BAUD} baud, waiting for the card')
+        if self.up:
+            self.fails = self.fails + 1 if time.monotonic() - self.since < 5 else 0
+        self.up = self.stream = False
+        self.noise = self.slow = 0
+        if self.line.baud != BOOT_BAUD:
+            self.line.speed(BOOT_BAUD)
+            self.deframer = Deframer(FROM_CARD)
+        elif self.pending:
+            self.show(self.pending)
+        self.pending = b''
+        if self.fails == 3:
+            self.slower()
+
+    def ask(self):
+        return min(self.baud, self.line.top_baud)
+
+    def slower(self):
+        self.fails = 0
+        for speed in SPEEDS:
+            if speed < self.ask():
+                self.say(f'{self.ask()} baud does not work here: {speed} baud until this program is started again')
+                self.baud = speed
+                break
+
+    # STREAM.  Offsets and CREDIT are totals since HELLO-OK: 32 bits, wrapping; repeating a CREDIT is harmless.
+
+    def credit(self):
+        left = (self.credit_total - self.sent) & 0xFFFFFFFF
+        return left if left < 1 << 31 else 0
+
+    def allowed(self):
+        return self.received - len(self.to_pty) + WINDOW
+
+    def stream_frame(self, data):
+        return encode(STREAM, b'\0' + (self.sent & 0xFFFFFFFF).to_bytes(4, 'big') + data)
+
+    def grant(self):
+        total = self.allowed()
+        if self.line.send(encode(CREDIT, b'\0' + (total & 0xFFFFFFFF).to_bytes(4, 'big'))):
+            self.granted = total
+
+    def from_pty(self):
+        try:
+            data = os.read(self.pty, min(self.credit(), STREAM_CHUNK))
+        except BlockingIOError:         # flushed by the program that wrote it
+            return
+        if self.line.send(self.stream_frame(data)):
+            self.sent += len(data)
+
+    def write_pty(self):
+        with contextlib.suppress(BlockingIOError):
+            n = os.write(self.pty, self.to_pty)
+            self.to_pty = self.to_pty[n:]
+            if self.stream and self.allowed() - self.granted >= WINDOW // 2:
+                self.grant()
+
+    def from_tap(self):
+        try:
+            data = os.read(self.tap, 2048)
+        except BlockingIOError:
+            return
+        except OSError as e:
+            self.say(f'the network interface is gone ({e.strerror}); log and serial port go on')
+            os.close(self.tap)
+            self.tap = None
+            return
+        if self.up:
+            if 14 <= len(data) <= 1514 and self.line.send(encode(ETHER, data)):
+                self.eth_out += 1
+            else:
+                self.eth_lost += 1
+
+    def statistics(self):
+        line = self.line
+        return (f'{"connected" if self.up else "not connected"}, Ethernet {self.eth_out} to and {self.eth_in} '
+                f'from the Amiga, {self.eth_lost} lost here, {self.damaged} damaged, '
+                f'longest read {line.fullest if line else 0} of 4095; '
+                f'card: {self.card_text.translate(SAFE).decode().strip()}')
+
+
+def open_tap(name):
+    if not os.path.exists(f'/sys/class/net/{name}'):    # as root the kernel would make it here
+        sys.exit(f'There is no network interface {name}.  Make it once (README.md):\n'
+                 f'  sudo ip tuntap add dev {name} mode tap user "$USER"\n'
+                 'or start with --no-tap for the log and the serial port only.')
+    fd = os.open('/dev/net/tun', os.O_RDWR | os.O_NONBLOCK)
+    try:
+        fcntl.ioctl(fd, TUNSETIFF, struct.pack('16sH22x', name.encode(), IFF_TAP | IFF_NO_PI))
+    except OSError as e:
+        sys.exit(f'{name}: {e.strerror} (made for another user, no TAP, or used by another program?)')
+    return fd
+
+
+def open_pty():
+    """Returns the master side and the name.  The other side stays open here, so that its raw mode stays
+    and programs can come and go."""
+    master, slave = os.openpty()
+    tty.setraw(slave)
+    os.set_blocking(master, False)
+    return master, os.ttyname(slave)
+
+
+def main():
+    p = argparse.ArgumentParser(description='OpenAARS network card: the PC side (see README.md)')
+    p.add_argument('--port', help='serial port of the board, /dev/serial/by-id/...CP2105...-if00-port0')
+    p.add_argument('--baud', type=int, default=2000000, help='speed to ask the card for (default %(default)s)')
+    p.add_argument('--tap', default='oanet0', help='network interface (default %(default)s)')
+    p.add_argument('--no-tap', action='store_true', help='log and serial port only')
+    p.add_argument('--serial-link', metavar='PATH', help='symbolic link to the virtual serial port')
+    p.add_argument('--log', metavar='FILE', help='append the log of the board to FILE, not to the screen')
+    p.add_argument('--stats', action='store_true', help='print statistics every 10 seconds')
+    p.add_argument('--as-root', action='store_true', help='run as root all the same; it is not needed')
+    p.add_argument('--selftest', action='store_true', help='test without board, root or network')
+    args = p.parse_args()
+    sys.setswitchinterval(0.001)        # the reader has 20 ms before the kernel's 4 KB are full
+    if args.selftest:
+        import selftest
+        sys.exit(selftest.main(sys.modules[__name__]))
+    if not args.port:
+        p.error('--port is needed')
+    if not SPEEDS[-1] <= args.baud <= SPEEDS[0]:
+        p.error(f'--baud: {SPEEDS[-1]} to {SPEEDS[0]}')
+    if os.geteuid() == 0 and not args.as_root:
+        p.error('no root needed: make the interface for your own user (README.md), or add --as-root')
+    link = args.serial_link
+    if link and os.path.lexists(link) and not os.path.islink(link):
+        p.error(f'--serial-link: {link} exists and is not a symbolic link; left as it is')
+
+    def say(text):
+        with contextlib.suppress(OSError):
+            print(f'openaars-net: {text}', file=sys.stderr, flush=True)
+
+    # shortcut: a stopped screen (Ctrl-S, less) stops the link too; use --log if that is a habit
+    try:
+        out = open(args.log, 'ab', buffering=0) if args.log else open(1, 'wb', buffering=0, closefd=False)
+    except OSError as e:
+        sys.exit(f'{args.log or "standard output"}: {e.strerror}')
+    tap = None if args.no_tap else open_tap(args.tap)
+    pty, name = open_pty()
+    say(f'serial port for ZModem: {name}')
+    bridge = Bridge(args.port, args.baud, tap, pty, out.write, say)
+
+    def make_link():                    # only now: a second copy that cannot have the port leaves it alone
+        try:
+            if os.path.islink(link):
+                if os.readlink(link) == name:
+                    return
+                os.unlink(link)
+            os.symlink(name, link)
+            say(f'serial port for ZModem: {link}')
+        except OSError as e:
+            say(f'--serial-link {link}: {e.strerror}; use {name}')
+    if link:
+        bridge.opened = make_link
+    if args.stats:
+        def statistics():
+            while True:
+                time.sleep(10)
+                say(bridge.statistics())
+        threading.Thread(target=statistics, daemon=True).start()
+    for s in signal.SIGTERM, signal.SIGHUP:
+        if signal.getsignal(s) != signal.SIG_IGN:       # nohup
+            signal.signal(s, signal.default_int_handler)
+    try:
+        bridge.run()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if link and os.path.islink(link) and os.readlink(link) == name:
+            os.unlink(link)
+
+
+if __name__ == '__main__':
+    main()

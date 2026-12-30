@@ -1,0 +1,157 @@
+# EAGA (Extended AGA): one screen for RTG and for programs written for SAGA (S01, 2026-12-30, second version)
+
+**Decision: one screen unit, EAGA (`rtl/eaga`, switch `EAGA`, default 0), with one raster, fetch, FIFO and palette and two sets of registers in front:** Apollo's addresses (`$DFF1EC` and the others) and the window our
+driver uses (`$B80100`). Whoever took the screen last is shown, as on an Apollo card. A second screen would repeat at least the 569 LUTs these parts take now.
+Cost: **+470 LUTs (305 to 820), +435 flip-flops, 4 DSP, no block RAM** for what the samples, Apollo's P96 driver and the MPEG player RiVA need. The new pointer (+110) and pictures in chip RAM (+110) come after it. All of it: **+665 (425 to 1,120)**.
+Agnus and Denise do not change, and old software must not notice EAGA (section 6).
+
+Marks: **M** measured in image m6a (Vivado), **Y** a sketch through yosys, **C** calculated, **E** estimate, **S** a source. Yosys against Vivado on our present RTG blocks: 0.75 to 1.3 times, but the FIFO took three times as much (34 against 103).
+
+## 1. Registers and modes
+
+| Address | What | Decision |
+|---|---|---|
+| `$DFF1EC` L | picture address, any Amiga address | taken when the low word (`$1EE`) arrives |
+| `$DFF1E6` W | bytes skipped after a row, signed | next row = row + width x bytes a pixel + this |
+| `$DFF1F4` W | mode: high byte size, low byte format | valid only if size (0-21) and format are both in Apollo's list; **everything else counts as 0** |
+| `$DFE1E6/1EC/1F4/1D0/1D2` read | the last value written | every sample saves and restores through them |
+| `$DFF388` L | palette `[number,R,G,B]` | the RTG palette's RAM, one table for both |
+| `$DFF204` L, read | line the screen is at, bits 19-8 | from the raster's counter, for Apollo's P96 driver |
+| `$DFF1D0/1D2` | pointer: drivers write X + 16, Y + 8; 16383 hides it | subtracted again; bit 13 set = hidden |
+| `$DFF800-83F`, `$DFF3A2/3A4/3A6` | old pointer: 16x16, 2 bit, three colours | a second door to our sprite; `vampiregfx.card` uses it |
+| `$DFF390` W, `$DFF394` L, `$DFF3A8/3AA`; `$DFD000-7FF` | new pointer: 32x32, 8 bit, half transparent; its image at an earlier address | S07 (Paul: build it). From S05 on `$DFD000-7FF` is swallowed, since the chipset would take it for its own registers |
+| `$DFF1F6`, `$DFF1F8` | an unexplained 1 from ApolloOS; the V2's clock generator | ignored |
+
+**How they arrive.** The chipset's register bus has only address bits 8-1 and shows CPU reads as `$FFFF` (`agnus.v:176`, `gary.v:117`), so:
+- **CPU: only through Honig's port** (`honig_port` in `TG68K.vhd`), which knows the whole address and the direction. Writes to `$DFF1D0-1F6` go on to the chipset as today and are only listened to, so their timing stays; ours from `$DFF200` up, `$DFD000-7FF` and the reads at `$DFE1xx` are answered by the port and never reach the chipset.
+- **Copper: a read-only tap** on `reg_address`/`custom_data_in` in `minimig.v`, only while `dbr` = 1. No other DMA shows these addresses.
+
+**`vampiregfx.card` 1.56 must run unchanged** (read from its machine code). With our board number (5) it uses only the registers above. It asks for `MEMF_FAST+MEMF_LOCAL`, which Zorro memory, as far as I know, does not have, so **it may find no memory here** (S06; a small program can set the bit).
+Without `vampire.resource` it leaves drawing to Picasso96's CPU routines. Old and new Apollo documents differ in `$DFF390` (or `$392`) and `$DFD000` only.
+
+**Sizes.** All 21 of Apollo's, from a small table, all at 50 Hz (Paul); Apollo runs 13 of them at 60. The HDMI scaler enlarges the small ones; 640x200 shows each row twice.
+
+| Format | State |
+|---|---|
+| `$01` 8 bit, `$02` R5G6B5, `$03` 1R5G5B5, `$04` R8G8B8, `$05` A8R8G8B8 | yes. `$04` needs a byte shifter behind the FIFO, which also lets 8-bit pictures start on any pixel |
+| `$06` YUV 4:2:2 | **yes** (S02): 16 bits a pixel, bytes Y0 U Y1 V (S: RiVA). **Guess:** BT.601 with Y 16 to 235, Y = 0 black. RiVA's own conversion does this (takes 16 from Y; its text leaves 601 or 709 open); nothing shows what Apollo's hardware does. One set of constants |
+| `$0E` | black: its layout is in no source |
+| `$08`-`$0B` Atari; 1920x1080 in 24 or 32 bit | black (Paul). 1080p in 8 to 16 bit is one row of the table, so it stays |
+
+## 2. Who is shown
+
+**A program takes the screen** with a write of `$DFF1F4` with size not 0, or, over a P96 screen, with `$1EE` (its address in the driver's raster). **The driver takes it** with a write of ON = 1, or with the low word of its start address while ON is 1.
+The second condition is mine: moving a hidden P96 screen must not end a program's picture. **Size 0 gives it back**: to the P96 screen if ON is 1, else to the chipset. A program's picture needs a valid mode **and** an address, not 0, that EAGA can show.
+
+| Event | Shown |
+|---|---|
+| Program over AGA, ends with 0 or the old values (`$0000`) | its picture, then the chipset |
+| Program over a P96 screen, ends with 0 or the old values (`$0002`, old address) | its picture, then the P96 screen |
+| Program starts over AGA; P96 opens a screen; the program ends with 0 | program; P96; still P96. If it goes on flipping in between: its address in the P96 raster, as on Apollo's card |
+| Program shown; P96 closes its screen (ON = 0) or only pans while ON = 0 | still the program |
+| Size 0 with a valid format over a P96 screen (`$0006`: RiVA on a screen 500 or wider) | the P96 raster and row step, that format, the program's address |
+| The same without a P96 screen | the chipset |
+| RiVA ends: `$0002`, buffers freed, screen closed | for a moment its freed memory as 565; then the next P96 screen's start address, or ON = 0 and the chipset (followed through driver 0.8, `SetPanning` and `SetSwitch`) |
+| Reset | the chipset |
+
+- With a P96 screen `$DFE1F4` reads size 0 with its format, `$DFE1EC` the true address of its picture.
+- **RiVA on a 320x240 P96 screen** writes `$0306` (320x256): 16 rows too many, the next buffer's memory at the bottom. A V4 does the same, since 320x240 is size 2 there too. Good enough; screens of 640 and more are right.
+- The driver's own copies: start address, control, format, stride, words, split line and address, the eight raster values, ON, DISP, IE. Its registers stay and a selector chooses, so **driver 0.8 works unchanged, its pointer too**.
+- An 8-bit program leaves its colours in the palette, so an 8-bit P96 screen has wrong colours after it. Accepted.
+
+## 3. Raster, flips, HDMI
+
+**In Apollo's modes the raster follows the chipset's vertical blank.** Programs time themselves with that interrupt; a raster beside it would tear a two-buffer program every few seconds. The table's rasters are as long as 312 chipset lines (2,266,368 clocks of clk_114, within 400), and the pulse sets the raster
+back to the start of its blank.
+
+**When it follows: if the last two chipset pictures took 2,260,992 to 2,277,375 clocks**, one compare of the counter's upper bits. That holds 312 and 313 lines and nothing else (a line is 7,264 clocks).
+The review's rule, 312 lines only, would have excluded the normal case: **ordinary PAL here has 313 lines** (2,273,632). Reset sets the long frame (`agnus_beamcounter.v:366`) and Kickstart 3.1 writes `$A300` to `VPOSW` (seen in `sim/kick`: 142,102 clk7 a frame).
+312 came from the old P96 way through BEAMCON0, which forces short frames; the HDMI clock is matched to that. So HDMI frames have 752 lines while EAGA follows (C), outside the 750 +-1 of the P96 modes, but the same as every AGA picture on this board today.
+Interlace alternates the two and is followed as well.
+
+NTSC, DblPAL, other programmed rasters, a stopped beam: the raster runs free at 50 Hz. Three buffers stay right, two can tear. Cost of a switch: to free, nothing visible; back to following, one cut picture and up to 3 HDMI frames of another length, as a P96 mode change now. After the restart the sync must come later than the pulse can fall (8,000 clocks).
+
+**The picture address is taken at the end of the vertical blank**, 0.8 ms after its start, together with the modulo. Then "write, wait for the blank, draw" and "wait for the blank, write, draw" are both right. **Limit, accepted:** the first flip in the second order may tear once, when the cache push (up to 1.5 ms, M in T083) holds the write past that point.
+
+HDMI: **the scaler needs no change.** 8 of the 21 rasters ran through its RTL, free: 749 or 750 lines a frame, no sync fault, line buffer never overrun; 1280x720 right pixel for pixel. The three sizes with one clock a pixel come out one pixel to the right, first column black; today's 1440x900 P96 mode does the same, so S03 repairs an old fault.
+
+## 4. Memory
+
+- **Any DDR3 address**, translated once a picture with `honig_mem`'s decode. Chip RAM and SDRAM boards: S08, the last part, black until then. `AllocMem(MEMF_ANY)`, what the samples use, gives DDR3 first.
+- **The CPU's cache.** Fast RAM is copyback, so a drawing may still be in the cache. **Only a store of the CPU can start a push** (`ap68080_dcache.sv` 662-683). S04: a store of a valid mode to `$DFF1F4`, or to `$DFF1EC-1EF` while a mode or a P96 screen is on, pushes all changed lines and turns write-through on;
+  EAGA then holds it with `ext_busy`, taken from the mode and address **written**, not the ones shown, for as long as they name a picture outside the card. Clearing the registers pushes nothing.
+- **Limit: a Copper write to `$1EC`/`$1F4` starts no push.** A program that lets the Copper set its pictures must write `$DFF1EC` or `$DFF1F4` once with the CPU after the mode is set; from then on write-through holds and the Copper's flips are right.
+- Price: drawing with the CPU in cached fast RAM is up to 9 times slower (M, Masagin). Programs that draw with Honig pay this already; P96 with our driver pays nothing; with Apollo's P96 driver, whose screens lie in fast RAM, every program pays.
+- **The cure is T086's map, and it is one mechanism with S04**: first S04 (everything write-through), then T086 with the picture's blocks as marks. What T086 must do is in `planned/H01-write-through-per-block.md`. The largest picture (1280x1024x32) is 80 blocks of 64 KB, 81 if not aligned.
+- **Bandwidth** (C): 640x360x32 46 MB/s, 1280x720 in 16 / 32 bit 92 / 185, 1280x1024x32 262, of about 435.
+
+## 5. What goes, is shared, stays
+
+| Part | Decision | LUTs now (M) | change (range) | flip-flops |
+|---|---|---:|---:|---:|
+| Row addresses (`rtg_linegen`) | shared; 28-bit address, the driver's stride kept | 56 | +30 Y (20 to 60) | -50 |
+| Fetch (`rtg_fetch_ddr3`) | shared; 32-bit words | 185 | +10 E (0 to 30) | +30 |
+| FIFO and unpacking (`rtg_fifo`) | shared; 512 x 32 in the same half block RAM, byte shifter | 103 | -25 Y (-40 to 40) | +40 |
+| YUV to RGB | new; 4 DSP | 0 | +50 Y (40 to 70) | +30 |
+| Raster (`rtg_crtc`) | shared; follows, late address | 67 | +10 Y (10 to 30) | -10 |
+| Chipset picture length | new | 0 | +30 Y (20 to 40) | +25 |
+| Registers, table of 21 rasters, translation, read-back | new | 0 | +125 Y (100 to 170) | +155 |
+| Copper tap, two writers in turn | new | 0 | +25 Y (15 to 35) | +45 |
+| Who is shown, valid or not, selectors for the driver's copies | new | 0 | +85 Y (60 to 120) | +75 |
+| CPU port (`honig_port`): address, direction, listening | shared | 116 | +30 Y (15 to 60) | +20 |
+| Palette, second writer | shared | Akiko | +30 E (20 to 50) | +40 |
+| `$DFF204` | new reader | - | +15 E (10 to 25) | +20 |
+| Old pointer's door in `rtg_sprite` | shared | 158 | +45 Y (30 to 70) | +5 |
+| Core: push at `$DFF1EC`/`$DFF1F4` | a compare with the value | - | +10 E (5 to 20) | +10 |
+| **Needed (S02 to S05)** | | | **+470 (305 to 820)** | **+435** |
+| New pointer (S07) | shares position and counters with the sprite; +0.5 block RAM | - | +110 Y (80 to 150) | +75 |
+| Chip RAM and SDRAM boards (S08) | the SDRAM port and `rtg_fetch_sdram.v` again | - | +110 Y, E (80 to 160) | +100 E |
+| Old raster through BEAMCON0, `VideoStream` for RTG (S09) | goes | in the top | -25 E (-40 to -10) | ? |
+| **All** | | | **+665 (425 to 1,120)** | **+610** |
+
+- **Blitter (`rtg_blit2`, 1,081 M) not merged into Honig**: Honig has no 8-bit target, cannot copy upwards over itself, and has no text, patterns or lines.
+- **New pointer**: the three sizes with one clock a pixel show half transparent as solid. Bit 7 of the second byte = solid is a guess that fits both sources.
+- **For Natty**: the scan-out's DDR3 port takes a second reader with one tag bit, which S02 reserves.
+
+## 6. Old Amiga software
+
+**Gate of S02 to S08: with no EAGA mode set, everything is the same clock for clock as with `EAGA=0`.** Bench: `sim/kick` (whole machine, `AP080=1 DDR3=1`), built twice; Kickstart 3.1 to the boot screen, then a ROM of our own with bitplanes, sprites, Copper, blitter and interrupts that clears and fills `$DFF000-1FE`, with the CPU and with the Copper.
+Compared on every clk_28: `red`, `green`, `blue`, `_hsync`, `_vsync`, `_cpu_ipl`, `_cpu_dtack`, `dbr`, `reg_address`, `custom_data_in`, `ram_address`, `_ram_we` of `minimig`; on every clk_114 the SDRAM pins. A mutant that answers `$DFF1F4` in the port must fail.
+
+| Old software that ... | Result |
+|---|---|
+| clears `$DFF000-1FE`, on AGA or over a P96 screen | size 0, address 0: nothing changes |
+| fills it with `$FFFF`, or a Copper list runs into junk | not a listed mode: counts as 0 |
+| writes a valid mode by accident (231 of 65,536) | still nothing: the address must also lie in a fast RAM board or the card. A CPU store of such a value costs one push (up to 1.5 ms) |
+| writes both by accident | **a wrong picture until the next write or reset.** A machine without fast RAM cannot get there (until S08). No further condition closes it: Apollo's programs neither set FMODE bit 4 nor read `$DFE1F4` first |
+| uses mirrors of chipset registers at just our addresses above `$DFF200`, `$DFE1xx` or `$DFD000` | the access is ours. I know of none |
+| Kickstart 1.3 to 3.2 at start-up | no ROM names our registers by address; loops are for the bench to show |
+
+## 7. What would break this, and what I could not find out
+
+- Bitplanes, sprites or Copper colours **over** a chunky picture: not shown. Whether Apollo mixes them is in no document I found. If it does: a task of its own.
+- A program that counts on 60 blanks a second runs 17 % slower.
+- Apollo's 32-bit Copper move (FMODE bit 4) is a change of Agnus; the list goes wrong from there. `$DFF1xx` by the Copper works.
+- `$DFF380/384`, PIP, zoom, scanlines, other reads at `$DFE0xx`/`$DFE1xx`: X01.
+- Unknown: when exactly Apollo takes `$DFF1EC`; its YUV matrix; `$0E`. A V4 owner's probe can answer these (I02 of Honig).
+- Not checked: Vivado (the slices are 93 % full); 13 rasters; any raster in step with the chipset, 313 lines above all (first test of S03).
+
+## 8. Tasks
+
+Each is behind `EAGA`, leaves a working image and passes the gate of section 6. **LUT gates count with yosys**, new files minus the ones they replace: `yosys -p "read_verilog -sv <files>; synth_xilinx -family xc7 -flatten -top <block>; stat -tech xilinx"`, "Estimated number of LCs" + 4 for each RAM32M (VHDL first through `ghdl --synth --out=verilog`).
+**S02 to S05 together: 620**; more = stop and report. Slices and WNS: the coordinator, in Vivado, after S05.
+
+| Task | What | Test | Gate (block) |
+|---|---|---|---|
+| **S02** Pixel path | rows, fetch, FIFO with 32-bit words, 24 bit, YUV, any DDR3 address; reader tag for Natty | `sim/rtg_ddr3` all legs, equal to the old path in 8, 15, 16, 32 bit; 24 bit, odd start, negative modulo; YUV against a model, `$00800080` black; 1280x1024x32 with blitter, Honig and CPU, FIFO never empty | +110 (`eaga_pixel` with the fetch); if 1280x1024x32 or 1440x900x32 runs dry: black |
+| **S03** Raster | table, copy, following, length, late address. **Starts from B01's scaler** (ring of 12,288 words) once merged | `crtc_run.sh`: 21 sizes free (750 +-1 lines) and in step with 312 and 313 lines (as the chipset's own picture); interlace, PAL to NTSC and back, DblPAL, no pulse; first column; two-buffer flip in both orders; mutants: early address, no following, only 312 followed | +130 (`eaga_raster`) |
+| **S04** Cache (AP68080 session) | push, `ext_busy` for a picture outside the card | the core's cache bench, `sim/ddr3_cpu`: draw cached, flip, DDR3 equals the drawing; zeros push nothing; a Copper flip after one CPU write; mutants | +20 (`ap68080_dcache`), core timing not worse |
+| **S05** Registers | port, tap, read-back, palette, who is shown, `$DFF204`, old pointer | the writes of `StaticCube`, `AsmSample`, `ZBuffer_v2`, driver 0.8, `vampiregfx.card` and RiVA (with its end), in turn and mixed: every row of section 2; **each alias by read and by write**; half an address; byte writes; CPU and Copper at once; `sim/rtg_sprite`; HONIG tests unchanged | +360 (`eaga_regs`, `honig_port`, `rtg_sprite`, palette) |
+| **S06** Board | Apollo's 10 samples, `vampiregfx.card` 1.56 and RiVA-0.55-apollo, unmodified; a test program: sizes x formats, read-back, flips | Paul looks. P96 modes, Mesh, Garden as before. **Old software:** AGA: Nexus 7, The Cure, Banshee, Super Stardust; OCS: Desert Dream, Turrican II, Lemmings, Pinball Dreams | no RTL |
+| **S07** New pointer | `$DFF390/394`, `$DFD000`, `$DFF3A8/3AA`; the last image written is shown | `sim/rtg_sprite`: edges, half transparent, an incomplete image | +150 (`rtg_sprite`), +0.5 block RAM |
+| **S08** Chip RAM, last | the SDRAM port again, for all chip RAM there is | `sim/rtg_vram`, `sim/sdram_coherency`; 640x360x16 with 8 bitplanes and the blitter | after C01 **and G02**; +160 (`sdram_ctrl`, fetch); SDRAM path not worse, else drop it |
+| **S09** Clean-up | the `NOCRTC` path goes | all RTG benches | 0 or less |
+
+After S04: H01/T086. Then X01.
+
+Sources: `ApolloKnowledgeBase/core/saga-registers` (62ec7f3, 3d0baf57); flype44/Vampire `sagacard` 0b231e3c; SAGADriver 3.4 and RiVA 0.55 (read only, nothing copied); ApolloOS `sagagfx` 1424cf33; the samples of `MaggieLibrary-0.5.3`; `findings/rtg-review/{r9-crtc,rtg-ddr3}.md`; T083, T086 in AP68080; m6a's `util_hier.rpt`.

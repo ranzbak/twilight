@@ -284,6 +284,9 @@ if {$honig} {
     if {!$ap080} { error "build_ap040.tcl: HONIG=1 needs AP080=1" }
     foreach f [lsort [glob $R/rtl/honig/*.v]] { add_src $f }
 }
+# NET_A2065=1 in the environment: the A2065 network card (minimig_virtual_top NET_A2065)
+set net_a2065 [expr {[info exists ::env(NET_A2065)] && $::env(NET_A2065) eq "1"}]
+if {$net_a2065} { foreach f [lsort [glob $R/rtl/net/*.v]] { add_src $f } }
 # HONIG_COH=1 as well: the unit's writes go to the core's data cache; needs a
 # lib/AP68080 with the parameter EXT_WRITER.  A define, as an older core does
 # not have the ports; cleared at the end like the generics.
@@ -780,7 +783,7 @@ set ddr3_l2  [expr {[info exists ::env(DDR3_L2)] && $::env(DDR3_L2) eq "0" ? 0 :
 set sdram_l2 [expr {[info exists ::env(SDRAM_L2)] && $::env(SDRAM_L2) eq "0" ? 0 : 1}]
 # SDRAM_WCOMB=0: no write combining there either
 set sdram_wc [expr {[info exists ::env(SDRAM_WCOMB)] && $::env(SDRAM_WCOMB) eq "0" ? 0 : 1}]
-set_property generic "HAVEDDR3=1 DDR3_BIST_VIO=0 DDR3_L2=$ddr3_l2 SDRAM_L2=$sdram_l2 SDRAM_WCOMB=$sdram_wc DDR3_FASTRAM_ILA=$fila CPU040_DEBUG_ILA=$ila AP040_POST_STORES=$post CPU_CLK_DIVIDE=$cpudiv CHIP32=$chip32 SDRAM_CLK_LEAD_X10=[expr {-$sdph}]$pipe_gen$rv_gen[expr {$honig ? { HONIG=1} : {}}]" \
+set_property generic "HAVEDDR3=1 DDR3_BIST_VIO=0 DDR3_L2=$ddr3_l2 SDRAM_L2=$sdram_l2 SDRAM_WCOMB=$sdram_wc DDR3_FASTRAM_ILA=$fila CPU040_DEBUG_ILA=$ila AP040_POST_STORES=$post CPU_CLK_DIVIDE=$cpudiv CHIP32=$chip32 SDRAM_CLK_LEAD_X10=[expr {-$sdph}]$pipe_gen$rv_gen[expr {$honig ? { HONIG=1} : {}}][expr {$net_a2065 ? { NET_A2065=1} : {}}]" \
     [get_filesets sources_1]
 
 # The host CPU's sources in, retired ones out, for this run only (restored below).
@@ -872,9 +875,14 @@ set_property INCREMENTAL_CHECKPOINT {} $synthrun
 set syn_dir [expr {[info exists ::env(SYNTH_DIRECTIVE)] ? $::env(SYNTH_DIRECTIVE) : "Default"}]
 set opt_dir [expr {[info exists ::env(OPT_DIRECTIVE)] ? $::env(OPT_DIRECTIVE) : "Default"}]
 set_property STEPS.SYNTH_DESIGN.ARGS.DIRECTIVE $syn_dir $synthrun
+# MAX_BRAM: the block RAM limit synthesis works to, in RAMB18 (-1: the device's 270).  Its
+# estimate is made before two ROM reads share a RAMB18 (292 of 270 where the finished
+# design has 245), and what is over goes into LUTs: crt_post's decode tables, 64 LUTs each.
+set max_bram [expr {[info exists ::env(MAX_BRAM)] ? $::env(MAX_BRAM) : -1}]
+set_property STEPS.SYNTH_DESIGN.ARGS.MAX_BRAM $max_bram $synthrun
 set_property STEPS.OPT_DESIGN.ARGS.DIRECTIVE $opt_dir $impl
-puts "build_ap040.tcl: synth_design $syn_dir, opt_design $opt_dir, DDR3_L2=$ddr3_l2, SDRAM_L2=$sdram_l2, SDRAM_WCOMB=$sdram_wc, HONIG=$honig, HONIG_COH=$honig_coh, FPU_BANK=$fpu_bank"
-set gen_now  "[get_property generic [get_filesets sources_1]] SYNTH_DIRECTIVE=$syn_dir AREA_BLOCKS=$area_blocks $core_defs"
+puts "build_ap040.tcl: synth_design $syn_dir, MAX_BRAM=$max_bram, opt_design $opt_dir, DDR3_L2=$ddr3_l2, SDRAM_L2=$sdram_l2, SDRAM_WCOMB=$sdram_wc, HONIG=$honig, HONIG_COH=$honig_coh, FPU_BANK=$fpu_bank, NET_A2065=$net_a2065"
+set gen_now  "[get_property generic [get_filesets sources_1]] SYNTH_DIRECTIVE=$syn_dir MAX_BRAM=$max_bram AREA_BLOCKS=$area_blocks $core_defs"
 set gen_file $R/project_1/.last_generics
 set gen_was  ""
 if {[file exists $gen_file]} {

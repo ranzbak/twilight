@@ -1,8 +1,17 @@
 #include "hardware.h"
+#include "net/net.h"
+
+/* net/net.c has the real one; the host tests link without it */
+__attribute__((weak)) int net_putc(int c)
+{
+	(void)c;
+	return 0;
+}
 
 int putchar(int c)
 {
-	RS232(c);
+	if (!net_putc(c))
+		RS232(c);
 	return(c);
 }
 

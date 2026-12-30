@@ -71,3 +71,65 @@ Receive: no free descriptor -> MISS, as the data sheet.  Address filter: own add
 ## 5. PC program
 `tools/net/openaars-net` (Python 3, standard library only; C if it does not reach 200 KB/s): `--port`, `--baud 2000000`, TAP interface `oanet0`, a pty for the STREAM, the log to a file
 or the screen.  It needs no root itself: the README gives the one `ip tuntap add ... user` line and optional NAT.  Self-test without board or root: `--selftest`.
+
+## 6. Decisions after reading UAE (2026-12-30, found by N04); they go before the text above
+Logic (N01):
+1. While EVENT.STOP or EVENT 4 (card reset) is pending, firmware writes to CSR0 and CSR0C have no effect.  A new STOP in the clock in which the firmware clears that event: the event stays set.
+2. STOP going 0 -> 1 also sets CSR3 to 0.  INIT does not.
+3. Masks: CSR1 `$FFFE`, CSR2 `$00FF`, CSR3 `$0007`.  STOP leaves RAP.  Card reset: CSR0 `$0004`, CSR1-3 and RAP 0, card RAM as it was.
+4. Autoconfig serial number: MAC bytes 2 to 5, so `$10xxxxxx`.  `$0000-$003F`: the ROM answers byte reads only, word reads give 0.  `$4000-$4003`: byte reads 0, byte writes nothing.
+   Until the firmware has set the MAC address the low part is `$000001`.
+5. STOP and INIT or STRT in one write, also when already stopped: only STOP counts (not as UAE).
+6. INTR = BABL, MISS, MERR, RINT, TINT or IDON; not CERR.
+7. Every STOP written raises EVENT.STOP and takes back INIT, STRT and TDMD, also when CSR0.STOP is already 1.
+8. While EVENT.STOP or EVENT 4 is pending, a firmware clear of INIT, STRT or TDMD has no effect; only bits 2 and 4 can be cleared.  Otherwise a STOP and a new INIT between
+   the firmware's read and its clear would lose that INIT.
+9. Before the card is there: a core without it answers any value at the card's ID register (the access lands on the SD engine and takes two bytes from its FIFO).  The firmware reads it
+   **once, before the first SD access**, compares with exactly `$A265`, and leaves all other card registers alone if it differs.
+10. UCFG bit 0 = 0: the receiver runs already (step 33), the send FIFO is held empty.  The firmware waits 100 us after the last character of the old serial port before it sets the bit.
+11. IRQPEND is not masked by IRQEN.  RXMARK is 0 after reset; its interrupt needs at least one byte.  UDATA2 read with fewer than two bytes takes nothing.  A byte sent without room is lost, not counted.
+12. EVENT 4 comes once per Amiga reset, at its start, and at power-up.
+13. The card comes after the Toccata in the autoconfig chain: only with the 8 MB Zorro II setting and a 68020 or higher.
+14. The firmware uses 32-bit accesses to the card's registers and RAM only: the byte enables do not reach the card.
+
+Firmware (N02):
+1. Order of events: card reset, STOP, INIT, STRT, TDMD.  After a STOP nothing of an older transmit or receive may reach CSR0 or a descriptor, also not from `net_poll()` when the
+   interrupt handler has taken the STOP in between: a generation count, checked with interrupts off right before the write.
+2. A received frame gets 4 bytes FCS behind it, in the order of the line (low byte first), and the length in RMD3 counts them.
+3. MODE_LOOP: the frame goes back into the receiver through the address filter and not to the line, internal and external alike (not as UAE).
+4. MODE_DTCR set and TMD1 bit 13 clear: the driver has put the FCS itself, cut the last 4 bytes.  Otherwise send as it is.
+5. A frame under 60 bytes is sent without an error (the far side pads); not as UAE.
+6. Without TDMD the transmit ring is looked at too, in `net_poll()`.  The pointer waits at a descriptor it does not own (not as UAE).
+7. INIT and STRT in one write: DTX and DRX from the new mode word.
+8. LADRF: the real hash (CRC-32, 6 top bits).  Promiscuous takes everything.
+9. PADR and LADRF are words with the low byte first; frame data is not swapped; CSR3.BSWP is ignored.
+10. No free descriptor in the middle of a frame: the last own one gets BUFF and ERR and goes back to the host, RINT, the receiver stays on (not as UAE).
+    No free descriptor at the start: MISS.
+11. Taking events: clear STOP and card reset **alone**, read EVENT again, and repeat until neither is set.  Only then clear INIT, STRT and TDMD, and act on them.  One clear for all
+    of them loses a second STOP that came after the read (found by N04, test `race-init`).
+12. OWN set without STP at the start of a transmit frame: clear OWN, no error, go to the next descriptor (UAE goes on too, but leaves OWN set).
+13. A ring that comes to its end inside a frame (one descriptor per ring entry is used once per frame).  Transmit, no ENP found: ERR, BUFF and UFLO, transmitter off, TINT, nothing sent.
+    Receive, ring shorter than the frame: BUFF and ERR in the last descriptor, also when the driver has given earlier ones back meanwhile.  a2065.device reaches neither.
+14. One call of the handler or of `net_poll()` ends whatever the Amiga writes meanwhile (N04, test `one-call-ends`).
+
+Tests (N04): where it says "not as UAE" the text here is the reference.
+
+## 7. Decisions about the line (2026-12-30, questions of N03); they go before the text above
+1. CREDIT is a running total since HELLO-OK: "you may have sent this many bytes in all", 32 bit big endian, starts at 0, wraps.
+2. STREAM: unit (1 byte), **offset of the first byte since HELLO-OK (32 bit big endian)**, bytes.  A receiver that finds a gap counts the lost bytes as received, so a frame lost on the
+   line costs its bytes and not the window.  A frame whose offset lies behind what was received is dropped.
+3. After HELLO-OK the card sends nothing until the first good frame from the PC at the new speed.  If none comes in 3 seconds it goes back to 115,200 and text.
+4. "Length over 1,600" = type + data + CRC without the escapes.
+5. One `7E` may end a frame and start the next; send both.
+6. The PC says HELLO once a second until it is answered.
+7. When the card goes back to text by itself or after a reset, it sends 40 line feeds first and waits 50 ms before the log, so the PC can change its speed.
+   A card that is reset in the middle of a frame and speaks again within 0.3 s loses about 1,300 characters of log on the PC: accepted; N05 measures how long a restart takes.
+8. Unit 0 only.  Features in HELLO-OK: bit 0 = STREAM is there; the PC sends no STREAM or CREDIT without it.
+9. A sender of STREAM that is out of credit sends a STREAM frame without data once a second, with the offset it has reached; the receiver counts the gap as in 2.  Both sides do this.
+10. The receiver repeats its CREDIT once a second while the link is up and features bit 0 is set.  Both sides.
+11. Features in HELLO-OK: one byte behind the MAC address; a longer field is one big endian number.  No byte there = 0.
+12. A frame that stands still for 0.3 s is given up, on both sides; the next `7E` starts a new one.
+13. HELLO-OK starts STREAM afresh: both sides throw away the STREAM bytes that still wait, sent or received, and all offsets and credits are 0.
+14. The PC takes three connections that fail or break within 5 s at a speed as "this speed does not work" and says HELLO with the next lower one: 2,000,000, 1,000,000, 460,800, 115,200.
+    It stays there until it is started again and says so once.  The card needs nothing for this.
+15. While frames flow, only `7E`-free bytes at the start of a line may be shown as text; a broken frame is counted, never shown.

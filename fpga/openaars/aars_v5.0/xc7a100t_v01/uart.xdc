@@ -31,3 +31,5 @@ set_property -dict {PACKAGE_PIN Y21 IOSTANDARD LVTTL} [get_ports uart1_rxd]
 # Don't care about the timing
 set_false_path -from [get_ports {uart0_rxd uart0_cts uart1_rxd uart1_cts}]
 set_false_path -to [get_ports {uart0_txd uart0_rts uart1_txd uart1_rts}]
+# an open line idles high: no bytes out of noise (as on the v4 board)
+set_property PULLTYPE PULLUP [get_ports uart1_rxd]
