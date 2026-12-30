@@ -138,7 +138,7 @@ module paula_floppy
 	wire	[7:0] track;
 
 	reg		dmaon; //disk dma read/write enabled
-	wire	lenzero; //disk length counter is zero
+	reg		lenzero; //disk length counter is zero
 	wire	spidat; //spi data word transfer strobe
 	reg		trackwr; //write track (command to host)
 	reg		trackrd; //read track (command to host)
@@ -660,8 +660,17 @@ module paula_floppy
 		end
 	end
 
-	//dsklen zero detect
-	assign lenzero = (dsklen[13:0]==0) ? 1'b1 : 1'b0;
+	//dsklen zero detect: dsklen[13:0]==0 in a register, set together with dsklen (part of the DMA request, see paula_floppy_fifo's full)
+	always @(posedge clk) begin
+		if (clk7_en) begin
+			if (reset)
+				lenzero <= 1'b1;
+			else if (reg_address_in[8:1]==DSKLEN[8:1])
+				lenzero <= data_in[13:0]==14'd0;
+			else if (fifo_wr)
+				lenzero <= dsklen[13:0]==14'd1;
+		end
+	end
 
 	//--------------------------------------------------------------------------------------
 	//disk data read path

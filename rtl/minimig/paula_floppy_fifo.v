@@ -15,7 +15,7 @@ module paula_floppy_fifo
 	input	rd,					//read from fifo
 	input	wr,					//write to fifo
 	output	reg empty,			//fifo is empty
-	output	full,				//fifo is full
+	output	reg full,			//fifo is full
 	output	[11:0] cnt       // number of entries in FIFO
 );
 
@@ -76,7 +76,16 @@ always @(posedge clk) begin
   end
 end
 		
-assign full = (equal && (in_ptr[11]!=out_ptr[11])) ? 1'b1 : 1'b0;	
+// full = (cnt == 2048), worked out for the next pointers and kept in a register: it
+// starts Agnus's DMA request and with it the longest path into the SDRAM controller.
+always @(posedge clk) begin
+  if (clk7_en) begin
+  	if (reset)
+  		full <= 1'b0;
+  	else
+  		full <= (cnt + wr - rd) == 12'd2048;
+  end
+end
 
 
 endmodule
