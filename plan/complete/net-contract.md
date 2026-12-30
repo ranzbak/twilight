@@ -108,6 +108,9 @@ Firmware (N02):
 11. Taking events: clear STOP and card reset **alone**, read EVENT again, and repeat until neither is set.  Only then clear INIT, STRT and TDMD, and act on them.  One clear for all
     of them loses a second STOP that came after the read (found by N04, test `race-init`).
 12. OWN set without STP at the start of a transmit frame: clear OWN, no error, go to the next descriptor (UAE goes on too, but leaves OWN set).
+13. A ring that comes to its end inside a frame (one descriptor per ring entry is used once per frame).  Transmit, no ENP found: ERR, BUFF and UFLO, transmitter off, TINT, nothing sent.
+    Receive, ring shorter than the frame: BUFF and ERR in the last descriptor, also when the driver has given earlier ones back meanwhile.  a2065.device reaches neither.
+14. One call of the handler or of `net_poll()` ends whatever the Amiga writes meanwhile (N04, test `one-call-ends`).
 
 Tests (N04): where it says "not as UAE" the text here is the reference.
 
