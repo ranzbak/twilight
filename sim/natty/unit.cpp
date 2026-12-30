@@ -1,0 +1,273 @@
+// Natty by itself (rtl/natty/natty.v): register writes in, the two sums out, compared pass by pass with a model written from doc/natty.md.
+// The model gets nothing out of the unit but what a program can see: the request bits and DMACON2.  From the first request after a start
+// it knows when every later sample, request and end must come.
+#include "Vnatty.h"
+#include "verilated.h"
+#include <cstdio>
+#include <cstdlib>
+#include <cstdint>
+#include <vector>
+typedef uint32_t u32;
+static Vnatty *d;
+static int fails, checks, events;
+static long cyc;                                   // clocks since the reset; a pass is 256
+static const char *leg = "";
+#define FAIL(...) do { if (fails++ < 5) { printf("FAIL %s pass %ld: ", leg, cyc >> 8); printf(__VA_ARGS__); printf("\n"); } } while (0)
+static u32 rs = 1;
+static u32 rnd(u32 n) { rs ^= rs << 13; rs ^= rs >> 17; rs ^= rs << 5; return rs % n; }
+
+// ---- memory: 1 MB seen at BASE; an answer comes lat_min..lat_max clocks after the request
+static const u32 BASE = 0x5AB00000;
+static std::vector<uint8_t> mem(1 << 20);
+static int lat_min = 20, lat_max = 60, m_wait = -1, m_idx, fetched;
+static u32 m_addr;
+static void mem_step() {
+  d->f_we = 0; d->f_last = 0; d->f_d = rnd(65536);
+  if (m_wait > 0) { m_wait--; return; }
+  if (m_wait == 0) {
+    u32 p = (m_addr & 0xFFFF0) + 2 * m_idx;
+    d->f_we = 1; d->f_idx = m_idx; d->f_d = mem[p] << 8 | mem[p + 1]; d->f_last = m_idx == 7;
+    if (d->rd_req == 0 || (u32)d->rd_addr << 4 != m_addr) FAIL("the request went away");
+    if (m_idx++ == 7) { m_wait = -1; fetched++; }
+  } else if (d->rd_req) {
+    m_addr = (u32)d->rd_addr << 4; m_idx = 0; m_wait = lat_min + rnd(lat_max - lat_min + 1);
+    if ((m_addr ^ BASE) >> 20 & ~1u) FAIL("reads at %08x", m_addr);        // (one line on past the 1 MB)
+  }
+}
+
+// ---- the model
+struct Ch {
+  u32 ptr, len; int vol, ctrl, per;                // as written
+  bool dma, wait, play, newblk, fin; long since;   // wait: started, no sample yet
+  u32 adr; uint64_t left; int mode; bool once;     // the block; samples left
+  long due; int l, r;
+};
+static Ch m[16];
+static bool fuzzy, elastic;                        // fuzzy: a volume or a stop on its way in this pass.  elastic: late memory, not compared here
+static long maxstart = 64;
+static void take(Ch &c) {
+  c.mode = c.ctrl & 4 ? 2 : c.ctrl & 1; c.once = c.ctrl >> 1 & 1;
+  c.adr = c.ptr & (c.mode ? ~3u : ~1u); c.left = 2 * (uint64_t)(c.len ? c.len : 1);
+}
+static int b(u32 a) { return (int8_t)mem[a & 0xFFFFF]; }
+static int w(u32 a) { return b(a) * 256 + mem[(a + 1) & 0xFFFFF]; }
+static void sample(Ch &c, long now) {
+  if (c.mode == 2) { c.l = w(c.adr); c.r = w(c.adr + 2); c.adr += 4; }
+  else if (c.mode) { c.l = c.r = w(c.adr); c.adr += 2; }
+  else             { c.l = c.r = b(c.adr) * 256; c.adr += 1; }
+  c.due += c.per < 32 ? 32 : c.per;
+  if (--c.left == 0) { if (c.once) c.fin = true; else c.newblk = true; }
+}
+static int c_req, c_end;
+static int want_l, want_r; static bool cmp;
+static void model(long pass, int req) {            // the end of a pass; req: the channels that asked in it
+  int64_t sl = 0, sr = 0;
+  for (int i = 0; i < 16; i++) {
+    Ch &c = m[i]; bool ev = false, got = req >> i & 1;
+    if (c.newblk) { take(c); c.newblk = false; c.wait = false; c.since = -1; }      // since -1: its first sample asks
+    if (c.dma && c.wait) {
+      if (got) { c.wait = false; c.play = true; c.due = 8 * pass; ev = true; sample(c, pass); c.since = 0; }
+      else if (pass - c.since > maxstart) { FAIL("channel %d does not start", i); c.wait = c.dma = false; }
+    } else if (c.play && 8 * pass >= c.due && !elastic) {
+      if (c.fin) { c.play = c.dma = c.fin = false; ev = true; }
+      else { ev = c.since == -1; c.since = 0; sample(c, pass); }
+    }
+    if (got != ev && !fuzzy && !elastic) FAIL("channel %d: request %d, expected %d", i, got, ev);
+    events += got;
+    if (c.play) { sl += c.l * (c.vol >> 8); sr += c.r * (c.vol & 255); }
+  }
+  want_l = sl >> 8; want_r = sr >> 8; cmp = !fuzzy && !elastic;
+}
+static long to_latch(Ch &c) {                      // passes until its next block is taken
+  if (!c.play || c.fin) return 1000000;
+  if (c.newblk) return 0;
+  return (c.due + (long)(c.left - 1) * (c.per < 32 ? 32 : c.per)) / 8 - (cyc >> 8);
+}
+
+// ---- the clock.  hook: every pass, after the model, with the requests seen
+static void (*hook)(int req);
+static bool writing_soft;
+static std::vector<int> trace_l;                   // elastic: every pass's left sum
+static int dbg_req;
+static void edge() { d->clk = 0; d->eval(); d->clk = 1; d->eval(); cyc++; }
+static void tick() {
+  int c = cyc & 255; mem_step();
+  if (writing_soft) fuzzy = true;
+  if (c == 6 && (cyc >> 8) > 0) {
+    int l = (int)(d->left << 12) >> 12, r = (int)(d->right << 12) >> 12;
+    if (cmp) { checks++; if (l != want_l || r != want_r) FAIL("sound %d %d, expected %d %d", l, r, want_l, want_r); }
+    if (elastic) trace_l.push_back(l);
+  }
+  if (c == 254 && !d->we) {
+    // (the program's own accesses keep clear of the last clocks, see wr)
+    int sa = d->a; d->a = 0x21E >> 1; d->eval(); int rq = d->q;
+    d->a = 0x202 >> 1; d->eval(); int dm = d->q; d->a = sa;
+    int all = rq << 4 | c_req; c_req = 0;
+    model(cyc >> 8, all);
+    int want = 0; for (int i = 4; i < 16; i++) want |= m[i].dma << (i - 4);
+    if (!fuzzy && !elastic && dm != want) FAIL("DMACON2 reads %04x, expected %04x", dm, want);
+    fuzzy = false; dbg_req = all;
+    if (rq) { d->we = 1; d->lng = 0; d->a = 0x29C >> 1; d->d = rq; }              // seen: cleared
+  }
+  edge();
+  d->we = 0; c_req |= d->c_req; c_end |= d->c_end;
+  if ((cyc & 255) == 0 && hook) hook(dbg_req);
+}
+static void passes(long n) { for (long e = (cyc >> 8) + n; (cyc >> 8) < e; ) tick(); }
+static void wr(int a, u32 v, bool l = false) {
+  while (d->busy || (cyc & 255) > 248) tick();
+  d->a = a >> 1; d->d = l ? v : (v & 0xFFFF) | rnd(65536) << 16; d->lng = l; d->we = 1; tick();
+}
+static void settle() { while (d->busy) tick(); }
+// one register of a channel, by a long or by words
+static void reg(int i, int off, u32 v) {
+  bool l = off < 8;
+  writing_soft = off == 8;
+  if (l && rnd(4)) wr(0x400 + 16 * i + off, v, true);
+  else if (l) { wr(0x400 + 16 * i + off, v >> 16); wr(0x402 + 16 * i + off, v); }
+  else wr(0x400 + 16 * i + off, v);
+  settle(); writing_soft = false;
+  Ch &c = m[i];
+  if (off == 0) c.ptr = v; else if (off == 4) c.len = v; else if (off == 8) c.vol = v & 0xFFFF;
+  else if (off == 10) c.ctrl = v & 0xFFFF; else if (off == 12) c.per = v & 0xFFFF;
+}
+static void setup(int i, u32 ptr, u32 len, int vol, int ctrl, int per) {
+  reg(i, 0, ptr); reg(i, 4, len); reg(i, 8, vol); reg(i, 10, ctrl); reg(i, 12, per);
+}
+static void dma_on(int bits) {
+  if (bits >> 4) wr(0x296, 0x8000 | bits >> 4);
+  if (bits & 15) { d->c_set = bits & 15; tick(); d->c_set = 0; }
+  for (int i = 0; i < 16; i++) if (bits >> i & 1 && !m[i].dma) {
+    Ch &c = m[i]; take(c); c.dma = c.wait = true; c.play = c.newblk = c.fin = false; c.since = cyc >> 8;
+  }
+}
+static void dma_off(int bits) {
+  while ((cyc & 255) > 248) tick();
+  fuzzy = true;
+  if (bits >> 4) wr(0x296, bits >> 4);
+  if (bits & 15) { d->c_clr = bits & 15; tick(); d->c_clr = 0; }
+  fuzzy = true;
+  for (int i = 0; i < 16; i++) if (bits >> i & 1) m[i].dma = m[i].play = m[i].wait = m[i].newblk = m[i].fin = false;
+}
+static void reset() {
+  d->reset_n = 0; d->we = 0; d->c_set = d->c_clr = 0; m_wait = -1; d->f_we = d->f_last = 0; d->inten = 1;
+  for (int i = 0; i < 5; i++) edge();
+  d->reset_n = 1; cyc = 0; cmp = false; fuzzy = elastic = false; c_req = c_end = 0; hook = 0;
+  for (Ch &c : m) { c.dma = c.wait = c.play = c.newblk = c.fin = false; }
+}
+static void start(const char *n, int lo = 20, int hi = 60) { leg = n; reset(); lat_min = lo; lat_max = hi; maxstart = 64; }
+
+// ---- 1: a buffer and the next, written anew at every request (ApolloRadio, rtsigh, The Arniex)
+static int ring_ch, ring_n; static u32 ring_buf[2];
+static void ring_fill(int k) { for (int i = 0; i < 256; i++) mem[(ring_buf[k] & 0xFFFFF) + i] = rnd(256); }
+static int ring_todo;
+static void ring_hook(int req) { if (req >> ring_ch & 1) ring_todo++; }
+static void t_ring(const char *n, int ch, int lat) {
+  start(n, lat, lat); ring_ch = ch; ring_n = 0; ring_todo = 0; ring_buf[0] = BASE + 0x1230; ring_buf[1] = BASE + 0x2344; maxstart = lat / 100 + 10;
+  ring_fill(0); setup(ch, ring_buf[0], 32, 0x8080, 5, 80); hook = ring_hook;
+  dma_on(1 << ch);
+  while (ring_n < 12 && !fails) {
+    tick();
+    if (ring_todo) { ring_todo--; ring_n++; int k = ring_n & 1; ring_fill(k); reg(ch, 0, ring_buf[k]); reg(ch, 4, 32); }
+  }
+  if (ring_n < 12) FAIL("only %d blocks", ring_n);
+}
+// the same block for ever, longer than its memory takes: every sample once and in order, each at least as long as it should be
+static void t_late(int lat) {
+  start("late", lat, lat); elastic = true; trace_l.clear(); maxstart = 1000000;
+  for (int i = 0; i < 128; i++) { mem[0x3000 + 2 * i] = 1 + i; mem[0x3001 + 2 * i] = 7 * i; }
+  setup(9, BASE + 0x3000, 64, 0xFFFF, 1, 100); dma_on(1 << 9);
+  passes(8000);
+  std::vector<std::pair<int, int>> v;
+  for (int x : trace_l) if (v.empty() || v.back().first != x) v.push_back({x, 1}); else v.back().second++;
+  if (v.size() < 200) FAIL("only %zu samples", v.size());
+  for (size_t i = 1; i + 1 < v.size(); i++) {
+    int k = (i - 1) & 127, e = (int16_t)((1 + k) * 256 + (7 * k & 255)) * 255 >> 8; checks++;
+    if (v[i].first != e) { FAIL("late: sample %zu is %d, expected %d", i, v[i].first, e); break; }
+    if (v[i].second < 12) { FAIL("late: sample %zu for %d passes", i, v[i].second); break; }
+  }
+}
+// ---- 3: all channels, anything
+static void random_ch(int i, bool fast) {
+  int per = fast ? 59 + rnd(40) : rnd(8) ? 59 + rnd(600) : rnd(3) ? 32 + rnd(3000) : rnd(40);
+  if (lat_max > 60 && per < 59) per = 59;          // (below the documented minimum, and slow memory: may be late)
+  int len = rnd(6) ? 1 + rnd(200) : rnd(4);
+  setup(i, BASE + rnd(0xF0000), len, rnd(65536), rnd(8) | rnd(2) * rnd(65536) << 3, per);
+}
+static void t_random(const char *n, u32 seed, int lo, int hi, long len) {
+  start(n, lo, hi); rs = seed * 2654435761u | 1; maxstart = 200;
+  for (int i = 0; i < 16; i++) random_ch(i, false);
+  for (long e = (cyc >> 8) + len; (cyc >> 8) < e && !fails; ) {
+    int i = rnd(16); Ch &c = m[i];
+    if (!c.dma) { settle(); if (rnd(2)) random_ch(i, false); dma_on(1 << i | rnd(65536) & rnd(65536) & rnd(65536)); if (rnd(2)) reg(i, 0, BASE + rnd(0xF0000)); }
+    else if (rnd(6) == 0) dma_off(1 << i | rnd(65536) & rnd(65536) & rnd(65536));
+    else if (rnd(3) == 0) reg(i, 8, rnd(65536));
+    else if (to_latch(c) > 12 && !c.wait) switch (rnd(4)) {
+      case 0: reg(i, 0, BASE + rnd(0xF0000)); break;
+      case 1: reg(i, 4, 1 + rnd(200)); break;
+      case 2: reg(i, 10, rnd(8)); break;
+      default: if (c.per > 128 && c.due / 8 - (cyc >> 8) > 8) reg(i, 12, 128 + rnd(500));
+    }
+    passes(rnd(30));
+  }
+}
+// ---- 4: the ends of the rules
+static void t_ends() {
+  int modes[] = {0, 1, 2, 3, 4, 5, 6, 7, 0xFFF8, 0xFFF5};
+  for (int ct : modes) for (int len = 0; len < 6; len++) {
+    start("ends", 20, 200);
+    int i = rnd(16), p = BASE + 0x5000 + rnd(32);
+    setup(i, p, len, 0xFF40, ct, len & 1 ? 32 : 61); dma_on(1 << i); passes(100);
+    if (ct & 2 && (m[i].dma || (i < 4 && !(c_end >> i & 1)))) FAIL("mode %d has not ended", ct);
+    dma_off(1 << i); passes(3);
+  }
+  // DMA on, and the next block written at once; then once more while it is on, which is nothing
+  start("at once"); setup(12, BASE + 0x100, 1, 0x8080, 0, 70); dma_on(1 << 12);
+  reg(12, 0, BASE + 0x9000); reg(12, 4, 50); passes(60); wr(0x296, 0x8100); passes(500);
+  // stopped and started within a pass: the new block from its start, silence between
+  for (int k = 0; k < 40; k++) {
+    start("restart"); setup(7, BASE + 0x777, 900, 0x8080, 5, 65); dma_on(1 << 7); passes(100);
+    reg(7, 0, BASE + 0x4000); for (int j = rnd(256); j--; ) tick();
+    dma_off(1 << 7); dma_on(1 << 7); passes(100);
+  }
+}
+// the loudest there is: no overflow in the sums; 16 channels at 60 kHz, started together, all looping together
+static void t_full(int lo, int hi) {
+  start("full", lo, hi);
+  for (int i = 0; i < 0x4000; i++) mem[0x10000 + i] = i & 1 ? (i & 256 ? 0xFF : 0) : (i & 256 ? 0x7F : 0x80);
+  for (int i = 0; i < 16; i++) setup(i, BASE + 0x10000 + 64 * i, 96, 0xFFFF, 5, 59);
+  dma_on(0xFFFF); passes(6000);
+}
+// ---- 5: DMACON2, INTENA2, INTREQ2 and the interrupt
+static int rd(int a) { d->a = a >> 1; d->eval(); return d->q; }
+static void t_regs() {
+  start("regs"); elastic = true;                   // (the requests here are the program's, not the channels')
+  int en = 0, rq = 0; long last = 0;
+  for (int k = 0; k < 400; k++) {
+    if ((cyc & 255) > 200) passes(1);              // tick() reads and clears the requests at the end of a pass
+    if (cyc >> 8 != last) { rq = 0; last = cyc >> 8; }
+    int v = rnd(65536), on = v >> 15 & 1, x = v & 0xFFF;
+    if (rnd(2)) { wr(0x29A, v); en = on ? en | x : en & ~x; } else { wr(0x29C, v); rq = on ? rq | x : rq & ~x; }
+    d->inten = rnd(4) != 0; tick(); tick(); checks++;
+    if (rd(0x21C) != en) FAIL("INTENA2 %04x, expected %04x", d->q, en);
+    if (rd(0x21E) != rq) FAIL("INTREQ2 %04x, expected %04x", d->q, rq);
+    if (d->irq != (d->inten && en & rq)) FAIL("the interrupt line is %d", d->irq);
+  }
+  d->inten = 1; elastic = false; reset();
+  // a request sets its bit with INTENA2 off, and the line is on with it
+  leg = "irq"; setup(15, BASE, 40, 0x8080, 1, 100); wr(0x29A, 0x8800); dma_on(1 << 15);
+  bool seen = false; for (int i = 0; i < 2000; i++) { tick(); seen |= d->irq; }
+  if (!seen) FAIL("no interrupt from channel 15");
+}
+int main(int argc, char **argv) {
+  Verilated::commandArgs(argc, argv);
+  int seed = argc > 1 ? atoi(argv[1]) : 0;
+  d = new Vnatty; for (auto &x : mem) x = rnd(256);
+  if (seed) t_random("random", seed, seed & 1 ? 20 : 40, seed & 1 ? 60 : 100, 60000);
+  else {
+    t_ring("ring0", 5, 0); t_ring("ring30", 5, 30); t_ring("ring2000", 5, 2000); t_ring("ring ch0", 0, 30); t_ring("ring ch15", 15, 30);
+    t_late(20000); t_ends(); t_full(20, 60); t_regs();
+  }
+  printf("%d checks, %d requests, %d lines read\n%s\n", checks, events, fetched, fails || !checks ? "TB: FAIL" : "TB: PASS");
+  return fails != 0;
+}
