@@ -1,0 +1,384 @@
+/* See link.h. */
+#include "link.h"
+#include "net_hw.h"
+
+#define T_HELLO     0x00
+#define T_HELLO_OK  0x01
+#define T_ALIVE     0x02
+#define T_LOG       0x03
+#define T_ETHER     0x10
+#define T_STREAM    0x20
+#define T_CREDIT    0x21
+
+#define TICKS_1S    172
+#define TICKS_3S    517
+
+#define BAUD_BOOT   115200u
+#define BAUD_MAX    2000000u	/* what the board's CP2105 can do */
+/* baud = 28,359,380 * step / 8192: 3461.84 a step, here times 4 */
+#define STEP(baud)  (((baud) * 4 + 6923) / 13847)
+
+/* Bytes for the line, already framed.  A frame of n content bytes takes at
+   most 2 n + 2; two full Ethernet frames fit whatever is in them. */
+#define RING        8192u	/* a power of 2 */
+#define WORST(n)    (2 * (1 + (n) + 4) + 2)
+static uint8_t ring[RING];
+static uint32_t head, tail;	/* free running */
+static uint32_t irqen;
+
+/* A change of speed waits until the line has sent everything up to hold;
+   what comes after goes out at the new speed. */
+static uint32_t hold;
+static uint16_t new_step;	/* 0: none */
+
+static uint8_t up;		/* 1: frames, 0: plain text */
+static uint16_t now, last_good, last_alive;
+static uint32_t baud;
+static uint8_t mac[6];
+
+static uint8_t logbuf[256];
+static uint16_t logn;
+static uint8_t log_due;		/* a line end came, or logbuf is full */
+static uint8_t text_lost;
+
+/* one frame of the line: the type at [3], so that an Ethernet frame is
+   aligned; behind the data there is room for lance_receive()'s padding */
+#define RXMAX       1600
+static uint8_t rxbuf[4 + RXMAX + 64] __attribute__((aligned(4)));
+static unsigned rxlen;
+static uint32_t rxcrc = 0xFFFFFFFF;
+static uint8_t rxesc;
+
+static int room(unsigned n)
+{
+	return RING - (head - tail) >= n;
+}
+
+static uint32_t escape(uint32_t crc, const uint8_t *p, unsigned n)
+{
+	const uint8_t *end = p + n;
+	uint32_t h = head;
+
+	while (p != end) {
+		unsigned c = *p++;
+		crc = net_crctab[(crc ^ c) & 0xFF] ^ (crc >> 8);
+		if (c - 0x7D < 2) {
+			ring[h++ % RING] = 0x7D;
+			c ^= 0x20;
+		}
+		ring[h++ % RING] = c;
+	}
+	head = h;
+	return crc;
+}
+
+/* the caller has asked for room */
+static void frame(uint8_t type, const uint8_t *p, unsigned n)
+{
+	uint8_t c[4];
+	uint32_t crc;
+	unsigned i;
+
+	ring[head++ % RING] = 0x7E;
+	crc = ~escape(escape(0xFFFFFFFF, &type, 1), p, n);
+	for (i = 0; i < 4; i++, crc >>= 8)
+		c[i] = crc;
+	escape(0, c, 4);
+	ring[head++ % RING] = 0x7E;
+}
+
+/* ---- lance.c's side.  Without a PC the frames go nowhere, as with the
+   cable pulled out, and the Amiga's driver does not wait. */
+int net_eth_room(void)
+{
+	return !up || room(WORST(ETH_MAX));
+}
+
+void net_eth_send(const uint8_t *f, unsigned len)
+{
+	if (up)
+		frame(T_ETHER, f, len);
+}
+
+/* ---- speed */
+static void set_speed(uint32_t b)
+{
+	baud = b;
+	hold = head;
+	new_step = STEP(b);
+}
+
+static void hello(const uint8_t *p)
+{
+	uint32_t b = (uint32_t)p[1] << 24 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 8 | p[4];
+	uint8_t ok[12];
+	unsigned i;
+
+	/* the answer to the last one is still on its way, or no room: the PC
+	   asks again */
+	if (new_step || !room(WORST(sizeof ok)))
+		return;
+	if (b < BAUD_BOOT)
+		b = BAUD_BOOT;
+	if (b > BAUD_MAX)
+		b = BAUD_MAX;
+	ok[0] = 1;
+	for (i = 0; i < 4; i++)
+		ok[1 + i] = b >> (24 - 8 * i);
+	for (i = 0; i < 6; i++)
+		ok[5 + i] = mac[i];
+	ok[11] = 0;	/* features: none (no STREAM yet, N06) */
+	frame(T_HELLO_OK, ok, sizeof ok);
+	set_speed(b);
+	up = 1;
+	last_alive = now;
+}
+
+static void link_down(void)
+{
+	unsigned i;
+
+	up = 0;
+	tail = head;	/* frames nobody hears */
+	set_speed(BAUD_BOOT);
+	for (i = 0; i < logn; i++)
+		ring[head++ % RING] = logbuf[i];
+	logn = log_due = 0;
+}
+
+/* ---- log */
+static void log_flush(void)
+{
+	if (logn && room(WORST(sizeof logbuf))) {
+		frame(T_LOG, logbuf, logn);
+		logn = log_due = 0;
+	}
+}
+
+void link_putc(int c)
+{
+	static const char gap[] = "\n[...]\n";
+	const char *g;
+
+	if (up) {
+		if (logn == sizeof logbuf) {
+			net_count[NC_LOG]++;
+			return;
+		}
+		logbuf[logn++] = c;
+		if (c == '\n' || logn == sizeof logbuf)
+			log_due = 1;
+		return;
+	}
+	if (!room(text_lost ? 512 : 1)) {
+		net_count[NC_LOG]++;
+		text_lost = 1;
+		return;
+	}
+	if (text_lost)
+		for (g = gap; *g; g++)
+			ring[head++ % RING] = *g;
+	text_lost = 0;
+	ring[head++ % RING] = c;
+}
+
+/* ---- statistics.  No printf: this runs in the interrupt handler, on the
+   main loop's stack. */
+static uint8_t *number(uint8_t *p, const char *name, uint32_t v)
+{
+	char d[10];
+	unsigned n = 0;
+
+	while (*name)
+		*p++ = *name++;
+	do
+		d[n++] = '0' + v % 10;
+	while (v /= 10);
+	while (n)
+		*p++ = d[--n];
+	return p;
+}
+
+static void alive(void)
+{
+	static const char names[NC_N][10] = {
+		"tx ", " rx ", " miss ", " filter ", " txerr ", " bad ", " loglost "
+	};
+	uint8_t text[160], *p = text;
+	uint32_t e = net_rd(NET_UERR);
+	unsigned i;
+
+	if (!room(WORST(sizeof text)))
+		return;
+	for (i = 0; i < NC_N; i++)
+		p = number(p, names[i], net_count[i]);
+	p = number(p, " framing ", e >> 8);
+	p = number(p, " overrun ", e & 0xFF);
+	p = number(p, " baud ", baud);
+	frame(T_ALIVE, text, p - text);
+}
+
+void link_time(uint16_t ticks)
+{
+	now = ticks;
+	if (!up)
+		return;
+	if ((uint16_t)(now - last_good) > TICKS_3S) {
+		link_down();
+	} else if ((uint16_t)(now - last_alive) >= TICKS_1S) {
+		last_alive = now;
+		log_flush();	/* a line without an end */
+		alive();
+	}
+}
+
+/* ---- receive */
+static void frame_in(void)
+{
+	uint8_t *data = rxbuf + 4;
+	unsigned n = rxlen - 5;
+
+	if (rxlen < 5 || rxlen > RXMAX || rxcrc != 0xDEBB20E3)
+		goto bad;
+	switch (rxbuf[3]) {
+	case T_HELLO:
+		if (n < 5 || data[0] != 1)
+			goto bad;
+		hello(data);
+		break;
+	case T_ETHER:
+		if (n < ETH_MIN || n > ETH_MAX)
+			goto bad;
+		if (up)
+			lance_receive(data, n);
+		break;
+	case T_ALIVE:
+	case T_STREAM:	/* shortcut: taken and dropped, until N06 gives it a far end */
+	case T_CREDIT:
+		break;
+	default:
+		goto bad;
+	}
+	last_good = now;
+	return;
+bad:
+	net_count[NC_BAD]++;
+}
+
+void link_rx(void)
+{
+	unsigned n = net_rd(NET_RXLVL), len = rxlen, esc = rxesc;
+	uint32_t crc = rxcrc, v = 0, c;
+	int second;
+
+	if (n > LINK_RX_MAX)
+		n = LINK_RX_MAX;
+	while (n) {
+		if (n == 1) {
+			c = net_rd(NET_UDATA) & 0xFF;
+			second = 0;
+			n = 0;
+		} else {
+			v = net_rd(NET_UDATA2);
+			c = v >> 8;
+			second = 1;
+			n -= 2;
+		}
+	again:
+		if (c - 0x7D < 2) {
+			if (c == 0x7D) {
+				esc = 0x20;
+			} else {
+				if (len) {	/* not between two frames */
+					rxlen = len;
+					rxcrc = crc;
+					frame_in();
+				}
+				len = 0;
+				crc = 0xFFFFFFFF;
+				esc = 0;
+			}
+		} else {
+			c ^= esc;
+			esc = 0;
+			crc = net_crctab[(crc ^ c) & 0xFF] ^ (crc >> 8);
+			if (len < RXMAX)
+				rxbuf[3 + len] = c;
+			len++;
+		}
+		if (second) {
+			second = 0;
+			c = v & 0xFF;
+			goto again;
+		}
+	}
+	rxlen = len;
+	rxcrc = crc;
+	rxesc = esc;
+}
+
+/* ---- send */
+int link_tx_busy(void)
+{
+	return head != tail || new_step;
+}
+
+void link_tx(int more)
+{
+	uint32_t avail, n, state, en;
+
+	if (log_due)
+		log_flush();
+	if (head == tail && !new_step) {
+		avail = 0;
+	} else {
+		state = net_rd(NET_TXFREE);
+		avail = (new_step ? hold : head) - tail;
+		if (new_step && !avail && !(state & TXFREE_BUSY)) {
+			net_wr(NET_UCFG, 1 | new_step << 1);
+			new_step = 0;
+			avail = head - tail;
+		}
+		n = state & TXFREE_MASK;
+		if (n > avail)
+			n = avail;
+		avail -= n;
+		while (n >= 2) {
+			/* pairs up to the end of the ring */
+			const uint8_t *p = ring + tail % RING, *end;
+			uint32_t k = RING - tail % RING;
+			if (k > n)
+				k = n;
+			k &= ~1u;
+			if (!k)
+				break;	/* the last byte of the ring by itself */
+			for (end = p + k; p != end; p += 2)
+				net_wr(NET_UDATA2, (uint32_t)p[0] << 8 | p[1]);
+			tail += k;
+			n -= k;
+		}
+		if (n) {
+			net_wr(NET_UDATA, ring[tail++ % RING]);
+			avail += n - 1;
+		}
+	}
+	en = NIRQ_EVENT | NIRQ_RX | (avail || more ? NIRQ_TX : 0);
+	if (en != irqen)
+		net_wr(NET_IRQEN, irqen = en);
+}
+
+void link_init(const uint8_t m[6])
+{
+	unsigned i;
+
+	for (i = 0; i < 6; i++)
+		mac[i] = m[i];
+	baud = BAUD_BOOT;
+	net_wr(NET_RXLVL, 1);
+	net_wr(NET_UERR, 0);
+	/* 256 bytes: at 2 Mbaud an interrupt every 1.3 ms; the end of a frame
+	   comes with the idle line */
+	net_wr(NET_RXMARK, 256);
+	net_wr(NET_UCFG, 1 | STEP(BAUD_BOOT) << 1);
+	link_tx(0);
+}

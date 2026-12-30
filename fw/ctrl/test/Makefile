@@ -36,7 +36,7 @@ PY      = python3 -I
 CFLAGS  = -std=gnu2x -funsigned-char -D_DEFAULT_SOURCE -DHOSTTEST -Wall -Wextra -Wno-unused-parameter $(WERROR) -O1 -g \
           -fsanitize=address,undefined -fno-sanitize-recover=all \
           -U_FORTIFY_SOURCE -D__NO_INLINE__ -fno-builtin -I$(SRC) -I$(SRC)/arch -I$(TD) -I$(B)
-HDRS    = $(wildcard $(SRC)/*.h $(SRC)/arch/*.h $(TD)/*.h)
+HDRS    = $(wildcard $(SRC)/*.h $(SRC)/arch/*.h $(SRC)/net/*.h $(TD)/*.h)
 
 all: run
 
@@ -106,6 +106,10 @@ $(B)/osdcfg.inc: $(SRC)/osd.c
 	grep -q '^void ConfigAutofire' $@
 $(eval $(call TEST,migrate_test,$$(MIG_SRCS),,$$(GOLD)/migrate.txt))
 $(B)/migrate_test $(B)/migrate_test_32: $(B)/osdcfg.inc
+
+# net_test: the network card (net/lance.c the Am7990, net/link.c the serial
+# link to the PC) on a model of the card's registers, RAM and FIFOs
+$(eval $(call TEST,net_test,$$(SRC)/net/lance.c $$(SRC)/net/link.c,,))
 
 # sdc_test: the SD card peripheral driver (sdc.c, findings/sdcard-engine
 # Task 9) with the real arch/irq.c on the mock's interrupt controller, the
@@ -423,7 +427,7 @@ check_io: $(SRC)/check_io.awk $(TD)/check_io.sh $(wildcard $(TD)/check_io/*)
 
 run: fmt check_io cardpath run-mock_selftest run-cue_test run-cdaudio_test run-atapi_test run-cdrom_test \
      run-openhf_test run-lib_test run-hwmap_test run-spireply_test run-diskstat_test run-swap_test run-adv7511_test run-cec_test run-fat_test run-mmc_test \
-     run-config_test run-hdd_test run-cdpath_test run-fdd_test run-drivesounds_test run-boot_test run-sdc_test run-sdproto_test run-rom_test run-osd2_test run-ui_test run-coldboot_test run-migrate_test
+     run-config_test run-hdd_test run-cdpath_test run-fdd_test run-drivesounds_test run-boot_test run-sdc_test run-sdproto_test run-rom_test run-osd2_test run-ui_test run-coldboot_test run-migrate_test run-net_test
 
 clean:
 	$(RM) -r out mut

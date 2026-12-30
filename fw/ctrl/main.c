@@ -69,6 +69,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "stackcheck.h"
 #include "diskstat.h"
 #include "ui.h"
+#include "net/net.h"
 
 static unsigned long adv_timer = 0;
 #define ADV_PERIOD 43   // TIMER counts (5.805 ms, cfide's 44.1 kHz / 256): 250 ms
@@ -377,6 +378,7 @@ int main(void)
 {
 	int rtc;
 	StackFill();
+	net_init();	// before the first printf: the debug UART's pin changes hands
 	debugmsg[0]=0;
 	debugmsg2[0]=0;
 
@@ -454,6 +456,7 @@ int main(void)
 			else
 				diskstat_period_start();
 		}
+		net_poll();
 		drivesounds_fill();
 		//if(c64keyboard_checkreset())
 		//	OsdDoReset(SPI_RST_USR | SPI_RST_CPU,0);
@@ -519,6 +522,7 @@ int main(void)
 					;	// as above: nothing else inside a block
 		        HandleUI();
 				reset_button_poll();
+				net_poll();
 				stackhw_poll();
             }
 		}

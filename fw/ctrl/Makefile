@@ -54,7 +54,7 @@ SRCS := hardware.c config.c fat.c fdd.c fpga.c boot.c hdd.c main.c menu.c \
         c64keys.c akiko.c audio.c drivesounds.c rtc.c i2c.c adv7511.c cec.c \
         atapi.c cdrom.c cue.c cdaudio.c rvlibc.c cfgswap.c stackcheck.c \
         diskstat.c sdc.c sdproto.c osd2.c menu_model.c ui.c ui_tabs.c \
-        ui_about.c ui_supporters.c
+        ui_about.c ui_supporters.c net/lance.c net/link.c net/net.c
 OBJS := $(addprefix $(B)/,$(SRCS:.c=.o))
 
 ifeq ($(CLANG),1)
@@ -80,6 +80,9 @@ endif
 LDFLAGS := $(RV_LDFLAGS_FW) --specs=nano.specs $(ARCH_LDFLAGS) \
            -Wl,-Map,$(B)/$(PROJECT).map
 LIBS    := -lc_nano $(RV_LIBS_FW)
+
+# the per-byte loops of the network card
+$(B)/net/lance.o $(B)/net/link.o: CFLAGS += -O2
 
 all: $(B)/$(FW_FILE)
 
@@ -282,7 +285,7 @@ check_l:
 # the 20 largest stack frames of the firmware (-fstack-usage: bytes, kind)
 stack: $(OBJS)
 	@if [ "$(CLANG)" = 1 ]; then echo "make stack: no -fstack-usage in clang"; exit 1; fi
-	@cat $(B)/*.su | awk -F'\t' '{ print $$2 "\t" $$3 "\t" $$1 }' | sort -rn | head -20
+	@cat $(B)/*.su $(B)/*/*.su | awk -F'\t' '{ print $$2 "\t" $$3 "\t" $$1 }' | sort -rn | head -20
 
 clean:
 	$(RM) -r $(B)

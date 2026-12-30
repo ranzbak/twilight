@@ -39,7 +39,8 @@
 #define IRQ_ADV7511        3   /* ADV7511 INT pin, LEVEL */
 #define IRQ_SDCARD         4   /* SD card peripheral (rtl/host/sdcard_spi.v, cfide
                                   irq_src(4)), LEVEL; sdc.c's handler */
-/* 5..15: spare (cfide's irq_src port) */
+#define IRQ_NET            5   /* network card (net/net.c), LEVEL */
+/* 6..15: spare (cfide's irq_src port) */
 
 #ifdef __cplusplus
 extern "C" {
