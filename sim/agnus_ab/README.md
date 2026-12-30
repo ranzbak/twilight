@@ -49,6 +49,12 @@ A fixed list of coverage points must be reached, else the run fails: every regis
 minterm, shift, channel set, fill mode and octant, large blits, Copper WAIT, SKIP and stops, beam modes, each pointer bit, its carry and its wrap at 2 MB in each
 of the 26 pointers, and the pairs of engines that can want the same slot.
 
+Results of 2026-12-30: the usual run is 41.5 million clocks (73 frames) in about a minute, 1309 of 1309 coverage points; all 94 faults of `mutants.txt` are found
+(20 minutes with `J=4` on 16 cores). Verilator counts every line and branch reached except two default cases that cannot come, and every signal bit toggled except
+those that are constant: `turbo`, bit 0 of the horizontal registers, address bits that a unit never drives, `ddfdiff`, which nothing sets.
+One fault was left out because it changes nothing that can be seen: `sof && ~a1k` without `~a1k` in `agnus_bitplanedma.v` closes an A1000's window one 7 MHz
+cycle earlier, where no bitplane slot is.
+
 ## For G02, the 8 MB chip RAM
 
 `G02=1 ./run.sh` expects `address_out [22:1]` and an option input, `.chip8m(chip8m)`; for another name set `G02_PORT`, for example `G02_PORT=', .chip_8mb(chip8m)'`.

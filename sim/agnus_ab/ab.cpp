@@ -448,7 +448,7 @@ static void d_blitter() {
 	}
 	// sizes: 0 = 64 words and 1024 lines, the large blits of ECS
 	Blit b = rblit(); b.c0 = 0x9F0; b.c1 = 0; b.size = 2 << 6; blit(b); b.size = 1; blit(b); b.c0 = 0x100; b.size = 2; blit(b);
-	for (int i = 0; i < 16; i++) { poke(BLTADAT, 1 << i); b.c0 = 0x1F0; b.size = 1 << 6 | 1; blit(b); peek(DMACONR); }     // BZERO: each bit alone
+	b.fwm = b.lwm = 0xFFFF; for (int i = 0; i < 16; i++) { poke(BLTADAT, 1 << i); b.c0 = 0x1F0; b.size = 1 << 6 | 1; blit(b); peek(DMACONR); }     // BZERO: each bit alone
 	b.size = -1; b.sv = 2; b.sh = 2047; b.c0 = 0x1F0; blit(b); b.sv = 1; b.sh = 1500; b.c0 = 0xDFC; blit(b); b.sv = 5000; b.sh = 1; b.c0 = 0x1AA; blit(b); b.sv = 3; b.sh = 0x807; blit(b); b.sv = 0x4001; b.sh = 1; b.c0 = 0x100; blit(b);
 	for (int i = 0; i < 5; i++) { poke(BLTCON0L, 0x5A + i); poke(BLTSIZH, 3); lines(3); }  // BLTSIZV keeps its value
 	// the CPU next to the blitter, nasty or not; DMA off and on; writes during a blit
