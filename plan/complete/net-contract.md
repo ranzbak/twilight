@@ -84,6 +84,13 @@ Logic (N01):
 7. Every STOP written raises EVENT.STOP and takes back INIT, STRT and TDMD, also when CSR0.STOP is already 1.
 8. While EVENT.STOP or EVENT 4 is pending, a firmware clear of INIT, STRT or TDMD has no effect; only bits 2 and 4 can be cleared.  Otherwise a STOP and a new INIT between
    the firmware's read and its clear would lose that INIT.
+9. Before the card is there: a core without it answers any value at the card's ID register (the access lands on the SD engine and takes two bytes from its FIFO).  The firmware reads it
+   **once, before the first SD access**, compares with exactly `$A265`, and leaves all other card registers alone if it differs.
+10. UCFG bit 0 = 0: the receiver runs already (step 33), the send FIFO is held empty.  The firmware waits 100 us after the last character of the old serial port before it sets the bit.
+11. IRQPEND is not masked by IRQEN.  RXMARK is 0 after reset; its interrupt needs at least one byte.  UDATA2 read with fewer than two bytes takes nothing.  A byte sent without room is lost, not counted.
+12. EVENT 4 comes once per Amiga reset, at its start, and at power-up.
+13. The card comes after the Toccata in the autoconfig chain: only with the 8 MB Zorro II setting and a 68020 or higher.
+14. The firmware uses 32-bit accesses to the card's registers and RAM only: the byte enables do not reach the card.
 
 Firmware (N02):
 1. Order of events: card reset, STOP, INIT, STRT, TDMD.  After a STOP nothing of an older transmit or receive may reach CSR0 or a descriptor, also not from `net_poll()` when the
@@ -117,3 +124,8 @@ Tests (N04): where it says "not as UAE" the text here is the reference.
 9. A sender of STREAM that is out of credit sends a STREAM frame without data once a second, with the offset it has reached; the receiver counts the gap as in 2.  Both sides do this.
 10. The receiver repeats its CREDIT once a second while the link is up and features bit 0 is set.  Both sides.
 11. Features in HELLO-OK: one byte behind the MAC address; a longer field is one big endian number.  No byte there = 0.
+12. A frame that stands still for 0.3 s is given up, on both sides; the next `7E` starts a new one.
+13. HELLO-OK starts STREAM afresh: both sides throw away the STREAM bytes that still wait, sent or received, and all offsets and credits are 0.
+14. The PC takes three connections that fail or break within 5 s at a speed as "this speed does not work" and says HELLO with the next lower one: 2,000,000, 1,000,000, 460,800, 115,200.
+    It stays there until it is started again and says so once.  The card needs nothing for this.
+15. While frames flow, only `7E`-free bytes at the start of a line may be shown as text; a broken frame is counted, never shown.
