@@ -43,11 +43,6 @@ always begin #4407 clk = 1'b1; #4408 clk = 1'b0; end
 reg pin_clk = 1'b0;
 always @(clk) pin_clk <= #DLY_CLK_PIN clk;
 
-// SDRAM read capture clock: clk_114 + 144 deg (MMCM CLKOUT3), see fix-12
-localparam integer T_RDCLK = 551;
-reg rdclk = 1'b0;
-always @(clk) rdclk <= #T_RDCLK clk;
-
 reg [3:0] c16 = 4'd0;
 always @(posedge clk) c16 <= c16 + 4'd1;
 wire clk7_en = (c16 < 4'd4);               // one 28 MHz cycle high, every 16 clk_114
@@ -71,12 +66,12 @@ wire [47:0]  chip48;
 reg  [31:0]  hostWR = 32'd0; reg [21:0] hostAddr = 22'd0; reg hostce = 1'b0, hostwe = 1'b0; reg [3:0] hostbytesel = 4'b0000;
 wire [15:0]  hostRD; wire hostena;
 reg  [25:1]  cpuAddr = 25'd0;
-reg  [6:0]   cpustate = 7'b0000100;   // bit2 = ramcs (1 = not selected), [1:0] = state
-wire [15:0]  cpuRD;
-wire         cpuena;
+reg          cpu_req = 1'b0;
+wire [31:0]  cpu_rdat;
+wire         cpu_ack;
 
 sdram_ctrl dut (
-  .sysclk(clk), .rdclk(rdclk), .clk7_en(clk7_en), .reset_in(reset_in), .cache_rst(reset_in),
+  .sysclk(clk), .clk7_en(clk7_en), .reset_in(reset_in), .cache_rst(reset_in),
   .cache_inhibit(1'b0), .cacheline_clr(1'b0), .cpu_cache_ctrl(4'b0011), .reset_out(reset_out),
   .sdaddr(sdaddr), .sd_cs(sd_cs), .ba(ba), .sd_we(sd_we), .sd_ras(sd_ras), .sd_cas(sd_cas),
   .dqm(dqm), .sdata(sdata_fpga),
@@ -85,8 +80,10 @@ sdram_ctrl dut (
   .chipRW(chipRW), .chip_dma(chip_dma), .chipWR(chipWR), .chipWR2(chipWR2), .chipRD(chipRD), .chip48(chip48),
   .rtgAddr(26'd0), .rtgce(1'b0), .rtgfill(), .rtgRd(),
   .audAddr(23'd0), .audce(1'b0), .audfill(), .audRd(),
-  .cpuAddr(cpuAddr), .cpustate(cpustate), .cpuL(1'b0), .cpuU(1'b0), .cpuWR(16'd0), .cpuRD(cpuRD),
-  .enaWRreg(), .ena7RDreg(), .ena7WRreg(), .cpuena(cpuena)
+  .cpu_req(cpu_req), .cpu_we(1'b0), .cpu_ir(1'b1), .cpu_wadr(cpuAddr), .cpu_bs(4'b1100), .cpu_wdat(32'd0),
+  .cpu_rdat(cpu_rdat), .cpu_ack(cpu_ack), .cpu_hit(),
+  .bl_rd_req(1'b0), .bl_rd_adr(22'd0), .bl_wr_req(1'b0), .bl_wr_adr(22'd0), .bl_wr_dat(128'd0), .bl_wr_dqm(16'hFFFF), .bl_fence(1'b0),
+  .enaWRreg(), .ena7RDreg(), .ena7WRreg()
 );
 
 // ---------------------------------------------------------------- board / IOB delay model
@@ -185,15 +182,15 @@ task chip_read(input [23:1] a);
   end
 endtask
 
-// CPU port: instruction read of one word, wait for cpuena (level, like the TG68K wrapper does)
+// CPU port: instruction read of one word, wait for cpu_ack
 task cpu_read(input [25:1] a, output [15:0] d, output integer cyc);
   begin
-    @(posedge clk); cpuAddr = a;                 // address one cycle before select (cpuAddr_r)
-    @(posedge clk); cpustate = 7'b0000000;       // ramcs = 0, state 00 = instruction read
+    @(posedge clk); cpuAddr = a;                 // address one cycle before the request (cpuAddr_r)
+    @(posedge clk); cpu_req = 1'b1;
     cyc = 0;
-    @(posedge clk); while (cpuena !== 1'b1 && cyc < 400) begin @(posedge clk); cyc = cyc + 1; end
-    d = cpuRD;
-    @(posedge clk); cpustate = 7'b0000100;
+    @(posedge clk); while (cpu_ack !== 1'b1 && cyc < 400) begin @(posedge clk); cyc = cyc + 1; end
+    d = cpu_rdat[31:16];
+    @(posedge clk); cpu_req = 1'b0;
     repeat (3) @(posedge clk);
   end
 endtask
