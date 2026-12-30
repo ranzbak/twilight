@@ -1,6 +1,6 @@
 # H02 A whole cache line in one request
 
-Into the plan by Paul, 2026-12-30: "Let's add the long bursts to the plan also to make the AMMX instructions more efficient."  The core's side is T045 in AP68080.  Not started.
+Into the plan by Paul, 2026-12-30: "Let's add the long bursts to the plan also to make the AMMX instructions more efficient."  The core's side is T045 in AP68080.  Step 1 (measuring) is done, its result is at the end; steps 2 and 3 wait for Paul.
 
 **When:** after S04 and H01 (all three change the CPU's data cache or its bus unit); before V01, whose wide path from the cache is worth little while the cache is filled slowly.
 
@@ -27,3 +27,150 @@ Neighbouring dirty lines are not written together, and will not be: only the vic
 3. The benches of both controllers unchanged; the display's worst wait in `sim/rtg_ddr3`; an image; the same programs on the board.
 
 Risks: the CPU's bus unit is in tight paths; a line that is on its way while something else (Honig, Natty, the chipset) writes into it: the rules of H01 and T083 have to hold for all four parts.
+
+## Step 1: result (2026-12-31, branch `cc-h02` in both repositories)
+
+**In short:** build the read side and the write side together, and put the card's gather register on top of the write side.  Both sides give Gravity 5 to 15 %, Masagin 10 to 16, Garden 1 to 16, the MP3 decoder 4.5, Beta 1.
+The gather register gives as much again where the CPU copies its picture to the card: Masagin with all three goes from about 6.1 to 4.7 M clocks a picture (+30 %, partly calculated).
+The gate (5 % on one program) is met by Gravity, Masagin and Garden.  RiVA gains 11 to 12 % in its output loop when that reads memory, 85 % in copies out of memory, nothing in the rest: 12.0 -> 13.2 to 13.6 pictures a second at best, not 20.
+
+### What is modelled
+Everything here is **simulated** with the core's RTL and a model of the memory behind its port (`tb/mem_port_model.sv`), unless it says otherwise.  Nothing was measured on the board tonight; its figures are those of 2026-12-28.
+- *today*: 28 clocks before a read's first beat, 7 before a write (`+slowack=28 +wrack=7`).  A line 140 clocks (board 139), one dirty block out 62 more (board 58-69), a long write to the card 12.0 (board 12.4).  So the model fits the board within 4 %.
+- *read*: a line is one request: first 16 bytes as today, then 4 clocks for each 16 (50 clocks); *read, slow*: 8 (62).  Code lines too.
+- *write*: all dirty blocks of a line are one request, a long word a clock after the 7.  *Both*; *both, slow* with 4 more clocks for each further block, reads and writes.
+- *gather*: stores to the card meet in a register of 16 bytes and go out as one request (17 clocks in the model; you asked for 15).  *Post*: the card takes a long word at once (5 clocks for each); optimistic, for behind the port a long word still takes its way.
+- It needed a change in the core: an **experiment** in `ap68080_dcache/biu/backend.sv` behind `` `ifdef H02_EXP ``, chosen at run time (`+h02rd`, `+h02wr`, `+h02gw`).  Without the define the logic is that of today.  It is no RTL to ship: buffers of 1024 bits, no thought for timing.
+- **Not modelled:** refresh, the display and Honig on the same memory (see the controller's bench below: 1 to 7 clocks a line), the SDRAM boards, turnaround between a write and a read (12 clocks at the controller, once a miss with a dirty victim: so *write* and *both* are too good by up to 12 of about 100 clocks a line
+  where every victim is dirty), interrupts, Honig in use (all stores are written through then, no line is dirty: the write side gives nothing there; that is H01).
+
+### Loops over 512 KB, clocks for each 64 bytes
+| Loop | today | read | read, slow | write | both | both, slow | memory without delay |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| read, one long word a line | 140 | 50 | 62 | 140 | 50 | 62 | 22 |
+| read, MOVE.L or 64-bit LOAD | 152 | 62 | 78 | 152 | 62 | 78 | 34 |
+| write, one long word a line | 202 | 112 | 124 | 174 | 84 | 96 | 50 |
+| write, MOVE.L or STORE | 342 | 252 | 264 | 198 | 108 | 131 | 74 |
+| copy, MOVE.L | 509 | 329 | 353 | 356 | 176 | 211 | 113 |
+| copy, LOAD and STORE | 513 | 334 | 357 | 360 | 181 | 215 | - |
+| texture turned 34 degrees, each pixel 1/8 of a line | 207 | 176 | 179 | 179 | 147 | 153 | - |
+| the same, not turned | 220 | 175 | 181 | 191 | 146 | 154 | - |
+
+A copy goes from 14.3 to 41 MB/s, a read with LOAD from 48 to 117.  64-bit instructions are no faster than MOVE.L here: the memory is what counts, not the path from the cache (V01).
+A line with one dirty block costs 70 clocks to write back today and 39 as one request; with four dirty blocks 217 and 53.  (Calculated from the table; these loops start with a clean cache, so 1/8 of the write-backs is missing.)
+
+### Programs
+Speed gained, in percent; the share of clocks lost in misses today is that of data misses with their write-backs.
+| Program, picture or piece | clocks today | in misses | read | write | both | both, slow |
+|---|---:|---:|---:|---:|---:|---:|
+| Gravity, 13 s, with its way to the card | 2,850,209 | 17 % | +5.1 | (+9.0) | +15.0 | - |
+| Gravity, 60 s, the same | 3,336,147 | 6 % | +1.6 | (+3.4) | +5.1 | - |
+| Masagin, 62.25 s, without its way to the card | 4,472,313 | 11 % | (+4.8) | (+4.8) | +9.9 | - |
+| Masagin, 192.75 s, the same | 6,670,573 | 18 % | (+6.1) | (+9.2) | +16.2 | - |
+| Garden, picture 600, the same | 359,557 | 4 % | (+0.8) | (+0.7) | +1.3 | - |
+| Garden, picture 2915, the same | 3,611,252 | 20 % | (+4.2) | (+10.6) | +16.0 | - |
+| Ink | not finished: its tables alone take longer than the time that was left on the VM | | | | | |
+| MP3 decoder (`mpega.library` 2.4), a frame of 1152 samples, mean of 3 | 314,221 | 6 % | (+1.2) | (+3.0) | +4.5 | - |
+| Beta, 98 s, warm caches | 3,564,665 | 1 % | (+0.4) | (+0.5) | +0.9 | - |
+| Beta, stores written through, as while Honig is in use | 4,181,769 | 0 % | (+0.0) | (+0.0) | +0.1 | - |
+
+- The programs' own benches, with their data, run on this PC and (Gravity, Ink) on the VM; every checksum that a bench prints is the same in every column.
+- Figures in brackets are calculated from counters, not run: how much shorter the waits for the write-back (*write*) or for the line (*read*) became from *today* to *both*.  For Gravity, where the *read* legs ran, the same sum gives +4.9 and +1.6 against +5.1 and +1.6.  "-" did not run: no slot was free.
+- Memory without delay is the end of the road: no request shape gains more than the "in misses" column allows.
+
+### Writes to the card (addition of 2026-12-30)
+| Loop, clocks a long word | today | gather | post | both |
+|---|---:|---:|---:|---:|
+| MOVE.L, MOVEM.L, 64-bit STORE | 12.0 | 4.3 | 5.0 | 2.2 |
+| MOVE16 | 12.0 | 4.3 | 5.6 | 3.6 |
+| MOVE.W, two of them | 24.0 | 5.1 | 10.0 | 3.6 |
+| MOVE.L with 12 clocks of work after each | 12.0 | 12.0 | 12.0 | 12.0 |
+| `to_card()` (Gravity, Masagin, Garden), 640x360x16, all blocks written, rows from the cache: M clocks a picture | 1.59 | **0.71** | 0.80 | 0.66 |
+| ... rows out of memory | 2.41 | 1.51 | 1.62 | 1.36; with H02 both and gather 0.93 |
+
+- MOVEM, MOVE16 and STORE are no faster than MOVE.L today, and gather serves all alike.
+- **Masagin, Garden:** their benches do not contain the way to the card.  With the `to_card()` line above (calculated): a picture of Masagin at 62.25 s is 4.47 + about 1.6 M clocks; gather takes 0.88 M off, +17 %; with both and gather 4.07 + 0.61, **+30 %**.  At 192.75 s 56 % of the blocks are left out:
+  about 0.39 M off 7.4, +6 %.  Garden sends only what has changed: at most the same 0.88 M, less in most pictures; how much was not measured.  Both draw on the card with Honig when it is there, and then nothing of this applies.
+- **Ink, Gravity** have the card in their bench: Gravity's legs with gather did not finish.  It waits for a full store buffer 18 % (13 s) and 8 % (60 s) of the time, 115,200 and 69,272 long writes; gather can take away no more than that: **at most** +22 and +9 % (calculated).  Ink: no figure.
+- **RiVA: nothing.**  Its loops write to the card every 14 (TrueColor) and 22 clocks (16 bit), more than the 12 a write takes; the store buffer is never full.  It writes two rows in turns, so a gather register of one block gets 8 bytes at a time.
+- Gather sits on the write side of H02 (one request with data in beats); alone it needs that port first.
+
+### RiVA (the loops of `~/.cache/riva-bench`, copied; its "today" reproduced to the clock)
+| One strip 640x16, warm pass | today | read | write | both | gather | both + gather | a picture of 640x360, today -> both |
+|---|---:|---:|---:|---:|---:|---:|---|
+| **16 bit out, from memory** | 135,878 | 122,278 | 135,878 | 122,278 | 135,122 | 121,978 | 26.9 -> 24.3 ms |
+| ... from the cache | 110,628 | 110,628 | 110,628 | 110,628 | 110,600 | 110,600 | 21.9 ms, no change |
+| TrueColor out, from memory | 173,379 | 154,499 | 173,379 | 154,499 | 172,313 | 154,801 | 34.4 -> 30.6 ms |
+| ... from the cache | 143,314 | 143,283 | 143,314 | 143,283 | 143,286 | 143,255 | 28.4 ms, no change |
+| luma copy, 40 macroblocks, MOVE.L, from memory | 55,311 | 29,927 | 55,311 | 29,927 | 55,280 | 29,899 | 11.0 -> 5.9 ms |
+| ... 64-bit LOAD/STORE | 53,864 | 29,399 | 53,864 | 29,399 | 53,833 | 29,371 | 10.7 -> 5.8 ms |
+| inverse DCT and add, 40 blocks, cached | 22,987 | 22,721 | 22,823 | 22,557 | 22,959 | 22,529 | depends on the film |
+
+Milliseconds at 113.44 MHz, the core's clock (139 clocks = 1.22 us on the board fits only that); at 56.7 MHz, as the request said, all would be double.  22.5 strips a picture.
+Against the board (Paul, film 640x360 in a window on a 1280x720 screen of 16 bits: 11.96 pictures a second without sound = 83.6 ms, 9.2 with): 16 bit out gives 2.7 ms, the luma copy 5.0 ms if every block is copied out of memory, the
+colour planes about half of that again (calculated).  So 83.6 -> 73 to 76 ms, **12.0 -> 13.2 to 13.6 pictures a second**, without sound, at best.  TrueColor out (Paul's aim) takes 7.5 ms more a picture than 16 bit from memory today and 6.4 ms more with both; it gains 3.7 ms.
+**H02 does not bring RiVA to 20; its time is in the instructions of the loops.**  Limits: the pictures are zeros, the output was not compared, the "card" is written-through memory in this bench.
+
+### The controllers (`sim/ddr3_burst/run.sh`, the real `ddr3_sched.v` and `sdram_ctrl.v`)
+`ddr3_sched`, clocks at its CPU port from the first request, every read to a random row (so with precharge and activate); mean of 300 to 500 lines.  17 clocks between two single reads stand for the way through wrapper and core (chosen so that a line costs today's 139).
+| Beside it | writes of 16 bytes before | four single reads: the line | four in a row: first 16 bytes | the line | longest |
+|---|---:|---:|---:|---:|---:|
+| nothing | 0 | 140.5 | 25.1 | **37.1** | 66 |
+| nothing | 1 / 4 | 153.8 / 158.3 | 35.4 / 36.9 | 47.4 / 48.9 | 68 |
+| the display, 1280x720 in 32 bit | 0 | 147.5 | 26.4 | 38.4 | 75 |
+| the same | 1 / 4 | 169.7 / 181.9 | 39.1 / 43.8 | 51.1 / 55.8 | 97 |
+| display and a blitter that writes without a pause | 0 | 267.3 | 58.6 | 71.3 | 113 |
+| the same | 4 | 264.2 | 52.8 | 65.7 | 115 |
+
+- The other 48 bytes come in **12 clocks**, with the display too: the row is open, and the four reads are in the queue together.  With today's way there and back (139 / 4 = 35 for the first) a line would take 47 clocks: the 50 of the model is right, the slow variant is not needed.
+- A write of 16 bytes is taken in 3.5 clocks, four in 9.5 (posted); they cost the read after them 10 to 12 (turnaround).  Refresh is the longest case, 30 to 40 clocks more, once in 882.
+- The display never ran dry.  Its FIFO's lowest level (of 128 blocks): 119 with single reads, 115 with bursts; with the blitter 112 and **71**.  Enough, but step 3 has to look at 1080-wide modes and Honig.
+- `sdram_ctrl`, 64 bytes as 16 long words, 4 clocks between them (that number is a guess): read 155 clocks, write 246; with the chipset in three of four slots 174 and 257; in bank 0 (chip RAM's) 222 and 623.  A slot moves 16 bytes in 16 clocks and a line's four blocks lie in one bank, so
+  **at best** 64 clocks and about 20 for the first: 85 instead of 155 (calculated).
+- The display's cost on the board and the SDRAM boards' real figures: `MemRate` (`amiga_sw/MemRate`) prints them; it has run in the emulator only.
+
+### Recommendation
+1. **Both sides of H02, DDR3 only, and the gather register with them.**  The write side is worth as much as the read side or more in every program (from the counters, not from runs of its own), as the plan expected; the read side needs fewer LUTs and is all that RiVA's loops use.  They share the port, the counters and the tests.  If only one: the write side.
+2. SDRAM later or never: few programs' data lie there while DDR3 has room, and its slots allow half the gain.
+3. Before RTL: run `MemRate` on the board (3 minutes), because *write* rests on `+wrack=7`, one number from one loop.
+4. An idea, not modelled: read the victim into the write buffer, fetch the line first and write afterwards.  It hides the write-back behind the fill (up to 20-40 clocks a miss with a dirty victim) and the buffer is there anyway; the write has to stay before any read of the same line.
+5. H01 stays worth doing: with Honig in use no line is dirty and every store goes out alone (Beta that way: +17 % clocks, simulated).
+
+## Proposal: the port between core and controllers (paper, nothing built)
+
+One rule for all: what is not said here stays as in `doc/MEMORY.md` section 5 of the core.  Off = `mem_blk` is always 0.
+
+**Core to wrapper** (`mem_*`; three new signals out, none in)
+| Signal | Meaning |
+|---|---|
+| `mem_blk[3:0]` | 0: a request as today.  Otherwise the 16-byte blocks of the line `mem_addr[31:6]` that this request is about, with `mem_line` and `mem_size` = long |
+| `mem_wbe[3:0]` | write with `mem_blk`: the bytes of the long word on `mem_wdata`; stands and changes with it |
+| `mem_write` with `mem_line` | new: data in beats.  The first long word stands with the request; after each `mem_ack` with `mem_burst` the next one stands in the next clock |
+
+- Read: `mem_blk` = 1111 only.  16 beats; the block of `mem_addr[5:4]` first, then upwards round the line; inside the first block the wanted long word first, as now; the others from their first long word.
+  There may be clocks between any two beats, so the screen, Honig and Natty go in between.  The CPU goes on after the wanted long word's block, as now.
+- Write: the named blocks from the lowest up, four beats each.  The line's data are read out of the cache one long word a clock while they go out; no beat may be asked for before the third clock of the request.
+- One request at a time.  A read sees every write before it.  An address that cannot do it (chip RAM, a 16-bit region) answers without `mem_burst`: the core then asks as today, so a wrapper without H02 still works.
+- A write of the chipset, Honig or Natty into a line that is on its way: compared by line number, not by block, from the request to the last beat (T083 does that today for a line of four requests).
+
+**Wrapper to `ddr3_fastram`** (beside `line_req`, `line_ack`, `line_rdat[127:0]`)
+- `line_blk[3:0]`: `line_ack` becomes a pulse for each 16 bytes.  A block's data stand for four clocks only (`ddr3_sched` holds `p0_rdata` until its next read); the core takes a long word a clock, so no buffer is needed.
+- `line_we`, `line_wdat[127:0]`, `line_wbe[15:0]`: one block.  The combine buffer of the RTG window (`wc_*`, 16 bytes with byte enables) is just that register: the beats go into it, for every address, and a full one leaves at once.
+- `ddr3_sched` does not change: it takes four reads into its queue in four clocks and returns them four clocks apart; writes are posted, eight fit.
+
+**Wrapper to `sdram_ctrl`**: the same line port, 16 bytes a slot.  A line lies in one bank, and the two slots of a round need two banks, so a line takes four rounds of 16 clocks at best; keeping the row open for two slots
+would mean new bank rules in a controller that the chipset's timing hangs on.  I would leave SDRAM as it is until the DDR3 side is measured on the board; the fallback above covers it.
+
+**LUTs (guessed from I220 and the parts' widths, not synthesised):** core 150-250 (write buffer of 16 long words in LUTRAM, the sequence, the block counter), wrapper and `ddr3_fastram` 100-150.
+Tight places: `mem_wdata` gets one more source in the bus unit; `line_ack` to the first beat.
+
+### A gather register for the card (paper)
+- **Where:** in the core, between the store buffer (4 long words) and the bus unit.  There all stores pass in order, and the store buffer empties at a long word a clock instead of one in about 12.  Behind the port it would
+  not help: `ddr3_fastram` already gathers the RTG window's writes into 16 bytes (`wc_*`); what costs 12 clocks is the request itself, once for each long word.
+- **What goes in:** stores to memory that is not cached and that the wrapper marks as the card's RAM (`z3ram_rtg` and the like; the core knows only "not cached", so this needs a region input), any size, not locked, not across 16 bytes.
+- **When it must go out:** full; before any store that does not fit (another 16 bytes, a register of RTG, EAGA, Honig or the chipset, fast RAM that is written through); before a read that is not cached, and one of its own line;
+  NOP, CPUSHA/CPUSHL, STOP, RESET, a locked access and an interrupt taken all wait for "store buffer empty" today: that signal gets "and the register too", which also empties it; and after a time without a new store, so that
+  the last pixels appear: 32 clocks in the experiment (0.3 us).  Bus errors: none come from the card's RAM; a late one would be reported for the block, not the long word.
+- **What can go wrong:** the order between card RAM and registers.  All of a CPU's stores leave in program order, so a Honig or blitter start after the pixels stays after them.  Honig, the blitter and the display read the card themselves: they see
+  the pixels when the register is out, as with the store buffer today, only up to 32 clocks later.
+- **Cost (guessed):** 16 LUTs of LUTRAM or 128 flip-flops for the data, 16 + 28 flip-flops for bytes and address, about 60-100 LUTs with compare, timer and rules; the write in beats is the port above, so on top of the write side of H02 it is cheap, alone it needs that port first.
