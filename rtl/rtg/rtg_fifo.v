@@ -25,7 +25,8 @@ module rtg_fifo (
   output reg [15:0] q,
   output     [23:0] rgb32
 );
-  reg [15:0] mem [0:1023];
+  // The full design got LUT RAM here (512 LUTs) without the attribute
+  (* ram_style = "block" *) reg [15:0] mem [0:1023];
   reg [10:0] wptr, rptr, rline;
 
   assign level = wptr - rptr;

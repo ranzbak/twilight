@@ -32,6 +32,9 @@ architecture rtl of VideoStream is
 
 type samplebuffer is array(0 to 511) of std_logic_vector(15 downto 0);
 signal samplebuf : samplebuffer;
+-- The full design got LUT RAM here (about 170 LUTs) without the attribute
+attribute ram_style : string;
+attribute ram_style of samplebuf : signal is "block";
 signal inptr : unsigned(8 downto 0);
 signal outptr : unsigned(8 downto 0);
 signal address : unsigned(25 downto 0);
