@@ -1,0 +1,68 @@
+--- a/src/a2065.cpp
++++ b/src/a2065.cpp
+@@ -23,0 +24 @@
++#include "glue.h"
+@@ -50 +51 @@
+-static uae_u8 boardram[RAM_SIZE];
++static uae_u8 *boardram = glue_ram ();
+@@ -158,0 +160 @@
++	glue_reset (realmac[3] << 16 | realmac[4] << 8 | realmac[5]);
+@@ -288,0 +291,5 @@
++	glue_trace_rx (databuf, len);
++	if (glue_on) {
++		glue_rx (databuf, len);
++		return;
++	}
+@@ -453,0 +461,7 @@
++void glue_send (const uae_u8 *f, int len)
++{
++	memcpy (transmitbuffer, f, len);
++	transmitlen = len;
++	ethernet_trigger (td, sysdata);
++}
++
+@@ -558,0 +573,5 @@
++	if (glue_on) {
++		glue_poll ();
++		rethink_a2065 ();
++		return;
++	}
+@@ -571,0 +591,5 @@
++	if (glue_on) {
++		if (glue_irq ())
++			uae_int_requested |= 4;
++		return;
++	}
+@@ -632,0 +657,2 @@
++static uae_u16 chip_wget2 (uaecptr addr);
++static void chip_wput2 (uaecptr addr, uae_u16 v);
+@@ -634,0 +661,24 @@
++	uae_u16 v = glue_on ? glue_r (addr) : chip_wget2 (addr);
++	glue_trace ("r", addr, v);
++	return v;
++}
++static void chip_wput (uaecptr addr, uae_u16 v)
++{
++	glue_trace ("w", addr, v);
++	if (!glue_on) {
++		chip_wput2 (addr, v);
++		return;
++	}
++	bool init = addr == RDP && glue_r (RAP) == 0 && (v & CSR0_INIT);
++	glue_w (addr, v);
++	if (init && td) {	// as chip_init()
++		ethernet_close (td, sysdata);
++		if (!sysdata)
++			sysdata = xcalloc (uae_u8, ethernet_getdatalenght (td));
++		ethernet_open (td, sysdata, NULL, gotfunc, getfunc, 0);
++	}
++	rethink_a2065 ();
++}
++
++static uae_u16 chip_wget2 (uaecptr addr)
++{
+@@ -650 +700 @@
+-static void chip_wput (uaecptr addr, uae_u16 v)
++static void chip_wput2 (uaecptr addr, uae_u16 v)
+@@ -763,0 +814 @@
++		glue_trace ("b", addr, v);
