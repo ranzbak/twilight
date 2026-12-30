@@ -10,13 +10,13 @@ cd "$(dirname "$0")"; mkdir -p build/whole
 SLOT=${SLOT-$HOME/.cache/simslot.sh}; [ -x "$SLOT" ] || SLOT=
 ROOT=$(cd ../.. && pwd)
 if [ "$1" = faults ]; then rc=0
-  for f in "TG68K TG68K.vhd s/mem_burst *=> [a-z0-9_]*/mem_burst => '0'/" "TG68K TG68K.vhd s/ext_addr *=> [a-z0-9_]*/ext_addr => (others => '0')/" "TG68K TG68K.vhd s/ak_go <= (q_req AND x_akiko)/ak_go <= (x_req AND x_akiko)/" \
-    "minimig minimig.v s/\.reg_address(reg_address)/.reg_address(8'd0)/" "minimig minimig.v s/\.dbr(dbr)/.dbr(1'b0)/" \
+  for f in "TG68K TG68K.vhd s/mem_burst *=> [a-z0-9_]*/mem_burst => '0'/" "TG68K TG68K.vhd s/ext_addr *=> [a-z0-9_]*/ext_addr => (others => '0')/" "TG68K TG68K.vhd s/(q_req AND x_akiko)/(x_req AND x_akiko)/" \
+    "minimig minimig.v s/\.reg_address_in(reg_address)/.reg_address_in(8'd0)/" "minimig minimig.v s/\.adr  *(reg_address)/.adr(8'd0)/" \
     "minimig_virtual_top minimig_virtual_top.v s/\.we(rtg_crtc_we & havertg)/.we(1'b0)/" "minimig_virtual_top minimig_virtual_top.v s/\.clut(rtg_pal)/.clut(1'b0)/" \
-    "minimig_virtual_top minimig_virtual_top.v s/\.mg_ext_busy(mg_ext_busy | eaga_hold)/.mg_ext_busy(1'b0)/" "minimig_virtual_top minimig_virtual_top.v s/\.split(split)/.split(12'd0)/"; do
+    "minimig_virtual_top minimig_virtual_top.v s/\.mg_ext_busy(mg_ext_busy | eaga_hold)/.mg_ext_busy(1'b0)/" "minimig_virtual_top minimig_virtual_top.v s/\.line_end(rtg_line_end)/.line_end(1'b0)/"; do
     read -r m file e <<< "$f"
     if FILE=$file SED=$e "$0" $m > build/whole/fault.log 2>&1; then echo "MISSED $f"; rc=1
-    elif grep -q "TB: FAIL" build/whole/fault.log; then echo "found  $f: $(grep -m1 "^first" build/whole/fault.log)"; else echo "BROKEN $f"; tail -3 build/whole/fault.log; rc=1; fi
+    elif grep -q "TB: FAIL" build/whole/fault.log; then echo "found  $f: $(grep -h "^GONE\|^first\|^ERROR" build/whole/fault.log | cut -c1-160 | tr "\n" " ")"; else echo "BROKEN $f"; tail -3 build/whole/fault.log; rc=1; fi
   done; exit $rc
 fi
 side() {   # gold|gate, the directory with its rtl, module: build/whole/<module>_<side>.il
@@ -33,7 +33,7 @@ side() {   # gold|gate, the directory with its rtl, module: build/whole/<module>
   esac
   libs=$(echo $libs)
   yosys -q -l $o.log -p "read_verilog -sv -lib -I$ROOT/fpga/openaars -I$T/rtl/soc $libs; read_verilog -sv -DSOC_SIM -I$ROOT/fpga/openaars -I$T/rtl/soc $o.v; $([ ${#p[@]} = 0 ] || echo "chparam ${p[*]} $m;")
-    hierarchy -check -top $m; proc; flatten; opt -full; rename -hide w:n*_* w:*.n*_*; memory -nomap; memory_map; opt -full; expose -evert t:* t:\$* %d t:\$paramod* %u; delete =A:blackbox
+    hierarchy -check -top $m; proc; flatten; opt -full; rename -hide w:n*_* w:*.n*_*; memory -nomap; memory_map; async2sync; opt -full; expose -evert t:* t:\$* %d t:\$paramod* %u; delete =A:blackbox
     tee -q -o $o.outs select -list o:*; tee -q -o $o.ins select -list i:*; rename -top $s; write_rtlil $o.il" > $o.out 2>&1 || { tail -5 $o.out; exit 2; }
   sed -i 's/genblk[0-9]*\.//g' $o.il $o.outs $o.ins
   sed 's/.*\///; s/$/ (in)/' $o.ins > $o.names; sed 's/.*\///' $o.outs >> $o.names; sort -o $o.names $o.names

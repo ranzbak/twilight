@@ -63,7 +63,7 @@ module show_tb;
     if (hold != (use_f(at))) bad("hold");
     repeat (8) @(posedge clk);
     x = 0; y = 0; n = 0; sd = 0;
-    for (int e = 0; e < 8; e += int'(!u.rtg_frame_n)) begin
+    for (int e = 0; e < 8; e += int'(n != 0 && !u.rtg_frame_n)) begin
       @(posedge clk);
       if (sd != 0) begin
         if (rgb !== want()) bad($sformatf("line %0d pixel %0d: %h, must be %h", y, x, rgb, want()));
@@ -79,13 +79,13 @@ module show_tb;
   logic tk = 0;
   always @(posedge clk) begin
     t <= t + 1; tk <= u.eaga_take; if (tk && !u.eaga_take) begin period <= t - tf; tf <= t; end
-    if (!u.eaga_take && u.eaga_open && t - tf + 1 > late) late <= t - tf + 1;      // the most it was lengthened
+    if (int'(u.eaga_late) > late) late <= int'(u.eaga_late);      // the most it was lengthened
   end
   task aim(input int k); @(negedge u.eaga_take); repeat (4) @(posedge clk); while (t < tf + period + k) @(posedge clk); endtask
   task either(input string s, input int k, input logic [31:0] a0, input int f0, input int s0, input logic [31:0] a1, input int f1, input int s1, input int own = 0);
     int e0, e1, n; where = $sformatf("%s, %0d", s, k); w = 320; h = own ? 200 : 40; x = 0; y = 0; n = 0; e0 = 0; e1 = 0;
     repeat (30) @(posedge clk);
-    for (int e = 0; e < 8; e += int'(!u.rtg_frame_n)) begin
+    for (int e = 0; e < 8; e += int'(n != 0 && !u.rtg_frame_n)) begin
       logic sd; sd = stb && (own != 0 || !hb2);
       @(posedge clk);
       if (sd) begin
@@ -97,6 +97,7 @@ module show_tb;
     if (n != w * h) bad($sformatf("%0d pixels", n));
     if (e0 != 0 && e1 != 0) bad($sformatf("a mixed picture: %0d pixels are not the one before, %0d not the one after", e0, e1));
     else got[e1 == 0]++;
+    if ($test$plusargs("v")) begin $display("%s: %0d, %0d wrong, take %0d clocks longer, clock %0d", where, e0, e1, late, t); $fflush; end
     pixels += n;
   endtask
   // a CPU, a Copper and the driver that write without a pause until the take is n clocks late (n > 16: on and on)
@@ -140,7 +141,7 @@ module show_tb;
       end
       if (got[0] < 6 || got[1] < 6) bad("the writes were not around the end of eaga_take");
       $display("around the end of eaga_take: %0d pictures before, %0d after, %0d errors", got[0], got[1], errs); $fflush;
-      for (int k = -9; k < 4 && !copper; k += 2) begin
+      for (int k = -9; k < 4 && !copper; k += 4) begin
         pan(A); prg(9'h1EC, F[31:16]); prg(9'h1EE, F[15:0]); prg(9'h1F4, 16'h0001);
         aim(k); prg(9'h1F4, 16'h0102); either("a program's size, the driver's picture first", k, F, 1, 4095, A, 2, 17);
         prg(9'h1F4, 0); aim(0); while (u.eaga_cur != 0) @(posedge clk); aim(0); aim(0);

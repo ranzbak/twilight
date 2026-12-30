@@ -56,6 +56,8 @@ The second condition is mine: moving a hidden P96 screen must not end a program'
 
 - With a P96 screen `$DFE1F4` reads size 0 with its format, `$DFE1EC` the true address of its picture.
 - **Limits, accepted:** a player that ends with `$0002` on a P96 screen that stays open leaves its last address shown until the driver's next panning (the same on Apollo's card). RiVA closes its screen at once. A player that sets a size but never writes `$DFF1E6`, as RiVA does with `$0106` and `$0306`, gets the modulo the program before it left.
+- **Also accepted (S05):** a program's format of size 0 over a P96 screen may not have more bytes a pixel than that screen: the driver's row length is what is read, so the right part of each row would be missing. An address outside the card and the DDR3 boards (chip RAM, the SDRAM board) leaves the P96 screen or the chipset's picture on until S08.
+- **A picture never begins with half of a write.** The raster's "address may change" time is lengthened while a register has just changed, at most 16 clocks (0.14 us); writes without any pause after that give that one picture black.
 - **RiVA on a 320x240 P96 screen** writes `$0306` (320x256): 16 rows too many, the next buffer's memory at the bottom. A V4 does the same, since 320x240 is size 2 there too. Good enough; screens of 640 and more are right.
 - The driver's own copies: start address, control, format, stride, words, split line and address, the eight raster values, ON, DISP, IE. Its registers stay and a selector chooses, so **driver 0.8 works unchanged, its pointer too**.
 - An 8-bit program leaves its colours in the palette, so an 8-bit P96 screen has wrong colours after it. Accepted.
