@@ -30,7 +30,12 @@ module minimig_autoconfig #(
 	// them): product $11, manufacturer $1399, serials 5..7.  0..3; with
 	// Z3RAM3_DDR3_LOG2 = 27, 3 gives 128+64+32+16 MB.  TG68K.vhd
 	// (z3_ddr3_decode) decodes them against z3ram3x_base.
-	parameter Z3RAM3_EXTRA = 0
+	parameter Z3RAM3_EXTRA = 0,
+	// The A2065 network card (rtl/net/a2065.v), Zorro II, last in the chain, at
+	// acdevice 100.  Its ROM nibbles come from the card (net_rom), as the serial
+	// number is the MAC address; the Zorro III Ethernet entry at 'h100 of the
+	// ROM, which no build ever offered, stays unread.
+	parameter NET_A2065 = 1'b0
 ) (
 	input clk,
 	input clk7_en,
@@ -60,9 +65,11 @@ module minimig_autoconfig #(
 	input         z3ram_rtg,
 	input m68020,
 	input ram_64meg,
-	output reg [4:0] board_configured,
-	output reg [4:0] board_shutup,
+	output reg [5:0] board_configured,
+	output reg [5:0] board_shutup,
 	output wire [7:0] toccata_base_addr, // Base address for the cards
+	input       [3:0] net_rom,           // NET_A2065: the card's ROM at address_in[6:1]
+	output reg  [7:0] net_base_addr,     // ... and its base, A23-A16, valid with board_configured[5]
 	// A31-A24 of the base the OS assigned to the third ZIII RAM board, valid
 	// once board_configured[3] is set.  TG68K.vhd decodes that board against
 	// this instead of assuming an address.
@@ -96,7 +103,8 @@ reg z3_base_wr;
 // What follows the third ZIII RAM board in the chain: the Toccata card if it is
 // enabled, otherwise the NULL device that terminates autoconfig.  Also used
 // directly when Z3RAM3 = 0 and that board is skipped altogether.
-wire [2:0] ac_after_z3ram3 = (TOCCATA_SND == 1'b1) ? 3'b101 : 3'b111;
+wire [2:0] ac_last = (NET_A2065 == 1'b1) ? 3'b100 : 3'b111;
+wire [2:0] ac_after_z3ram3 = (TOCCATA_SND == 1'b1) ? 3'b101 : ac_last;
 
 // The device the chain moves to once the OS is done with the current one --
 // whether that is because the board was configured (register 44/48) or because
@@ -114,7 +122,7 @@ function [2:0] ac_next;
 			3'b010  : ac_next = (Z3RAM3 && !RTG_DDR3) ? 3'b011 : ac_after_z3ram3;
 			3'b011  : ac_next = (RTG_DDR3 && !ddr3_only) ? 3'b010 : ac_after_z3ram3;
 			3'b100  : ac_next = 3'b111; // ETH
-			3'b101  : ac_next = 3'b111; // Toccata
+			3'b101  : ac_next = ac_last; // Toccata
 			default : ac_next = 3'b111; // unused / NULL: stay on the terminator
 		endcase
 	end
@@ -141,7 +149,8 @@ assign roma_rd[8:6] = (acdevice == 3'b001 && z3ram_rtg) ? 3'b110 :
 wire       ddr_x = acdevice == 3'b011 && ddr_idx != 2'd0;
 wire [3:0] rom_x = ddr_x && roma_rd[5:0] == 6'h01 ? Z3RAM3_DDR3_LOG2 - 24 - ddr_idx :
                    ddr_x && roma_rd[5:0] == 6'h13 ? ~(4'd4 + ddr_idx) : rom_q;
-assign data_out = sel ? {rom_x,12'hfff} : 16'h0000;
+wire [3:0] rom_n = (NET_A2065 && acdevice == 3'b100) ? net_rom : rom_x;
+assign data_out = sel ? {rom_n,12'hfff} : 16'h0000;
 
 Autoconfig_ROM #(
 	.Z3RAM3_DDR3(Z3RAM3_DDR3),
@@ -165,8 +174,9 @@ begin
 
 	if(reset) begin
 		init<=1'b1;
-		board_configured<=5'b00000;
-		board_shutup<=5'b00000;
+		board_configured<=6'b000000;
+		board_shutup<=6'b000000;
+		net_base_addr<=8'h00;
 		acdevice<=3'b000;
 		roma_wr<=9'h001;
 		ramsize<=4'b1111; // disabled
@@ -228,8 +238,13 @@ begin
 							end
 							3'b101: begin // Toccata sound card
 								board_configured[4] <= 1'b1;
-								acdevice<=3'b111; // NULL device to terminate the chain
+								acdevice<=ac_next(acdevice); // the network card, or the NULL device to terminate the chain
 								board_base_addr[4] <= data_in[7:0]; // Store Toccata base address
+							end
+							3'b100 : if (NET_A2065) begin // A2065 network card
+								board_configured[5] <= 1'b1;
+								acdevice <= ac_next(acdevice);
+								net_base_addr <= data_in[15:8]; // the even address' byte lane
 							end
 							default :
 								;
@@ -281,7 +296,7 @@ begin
 								if (ddr_more) ddr_idx <= ddr_idx + 2'd1;
 								else          acdevice<=ac_next(acdevice);
 							end
-							3'b100 : begin // ETH
+							3'b100 : if (!NET_A2065) begin // ETH (the A2065 is Zorro II: register 48)
 								board_configured[3] <= 1'b1;
 								z3_base_wr <= 1'b1;
 								acdevice<=3'b111; // NULL device to terminate the chain
@@ -303,7 +318,8 @@ begin
 							3'b001: board_shutup[1] <= 1'b1; // ZIII RAM
 							3'b010: board_shutup[2] <= 1'b1; // ZIII RAM 2
 							3'b011: board_shutup[3] <= 1'b1; // ZIII RAM 3
-							3'b100: board_shutup[3] <= 1'b1; // ETH (shares bit 3 with the 44 handler)
+							3'b100: if (NET_A2065) board_shutup[5] <= 1'b1; // A2065
+							        else board_shutup[3] <= 1'b1; // ETH (shares bit 3 with the 44 handler)
 							3'b101: board_shutup[4] <= 1'b1; // Toccata sound card
 							default:
 								;
