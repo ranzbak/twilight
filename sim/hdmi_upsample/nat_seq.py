@@ -49,7 +49,7 @@ def band_of(w):
     """the genlock band's half width in lines for a widest line of w samples (the RTL's band_of)"""
     if RING == 16384:
         return 10 if w > 1024 else 26 if w > 512 else 58
-    return 7 if w > 1664 else 10 if w > 1024 else 20 if w > 832 else 26 if w > 512 else 44 if w > 384 else 58
+    return 7 if w > 1664 else 10 if w > 1024 else 20 if w > 816 else 26 if w > 512 else 44 if w > 384 else 58
 
 
 def gain(b):
@@ -68,12 +68,13 @@ def rtg(W, H, top, T, p0, hz60=0, Lp=0, Lc=0, vpos=0, mrtg=True, c31=None):
     dW = (W << 24) // 1280
     dH = (H << 24) // 720
     if T is None:
-        q, p, B = max(dW, dH), 0, 0
+        q, p, B, Bhi = max(dW, dH), 0, 0, 0
     else:
         q = QHD[hz60] // T
         p = max(Q - (p0 << 24) // T, 0)
         B = band_of(W) * Q // 720
-    d = min(max(q if c31 else max(dW, dH), q - B), q + B)
+        Bhi = 19 * Q // 720 if band_of(W) == 20 else B   # (the RTL's code 6)
+    d = min(max(q if c31 else max(dW, dH), q - B), q + Bhi)
     d = min(max(d, DMIN), DMAX)
     gs, ga = gain(d >> 1), gain(d)
     m1 = (1279 + 2 * XP[hz60]) * d

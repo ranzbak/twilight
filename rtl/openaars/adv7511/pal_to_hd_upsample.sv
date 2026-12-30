@@ -199,15 +199,27 @@ endfunction
 // frame, so that the lines between them (the band + 4 at most) fit the ring.  A
 // mode that needs more is shown with fewer rows, never torn.
 // 16384 words: the three bands of the old ring (its strides of 256 / 512 /
-// 1024 words); 12288 differs above 384, 832 and 1664 samples.
+// 1024 words); 12288 differs above 384, 816 and 1664 samples.  The words at
+// each band's widest line, (band + 4) x W / 2, under 12288 (with more than 750
+// lines a frame the writer gains up to 0.2 line more during an HD line):
+//   W  384: 62 x  192 = 11904        W 1024: 24 x  512 = 12288, see below
+//   W  512: 48 x  256 = 12288 (*)    W 1664: 14 x  832 = 11648
+//   W  816: 30 x  408 = 12240 (*)    W 2048: 11 x 1024 = 11264
+// (832 would be 30 x 416 = 12480: torn, scaler_run.sh ringw832)
+// (*) not reached: a reader slower than the writer by the whole band has its
+// full distance at the last row, where the writer is past the picture's end
+// (1 to 2 lines less; measured 11840 and 12157), and faster by 44 lines at
+// 512 samples takes more than 1240 lines a frame.
+// 817 .. 1024 samples: a reader slower than the writer has the 20 lines, a
+// faster one 19 (code 6): 23 x 512 = 11776.
 function automatic logic [2:0] band_of(logic [11:0] w);
   if (RING_WORDS == 16384)
     band_of = (w > 12'd1024) ? 3'd4 : (w > 12'd512) ? 3'd2 : 3'd0;
   else
-    band_of = (w > 12'd1664) ? 3'd5 : (w > 12'd1024) ? 3'd4 : (w > 12'd832) ? 3'd3 :
+    band_of = (w > 12'd1664) ? 3'd5 : (w > 12'd1024) ? 3'd4 : (w > 12'd816) ? 3'd3 :
               (w > 12'd512)  ? 3'd2 : (w > 12'd384)  ? 3'd1 : 3'd0;
 endfunction
-// ... in input lines per HD line, Q24: 58, 44, 26, 20, 10, 7 lines / 720
+// ... in input lines per HD line, Q24: 58, 44, 26, 20, 10, 7, 19 lines / 720
 function automatic logic signed [27:0] band_q(logic [2:0] c);
   case (c)
     3'd0:    band_q = 28'sd1351497;
@@ -215,6 +227,7 @@ function automatic logic signed [27:0] band_q(logic [2:0] c);
     3'd2:    band_q = 28'sd605843;
     3'd3:    band_q = 28'sd466033;
     3'd4:    band_q = 28'sd233016;
+    3'd6:    band_q = 28'sd442732;
     default: band_q = 28'sd163111;
   endcase
 endfunction
@@ -684,7 +697,7 @@ always_ff @(posedge clk_in) begin
     5'd5:  begin
              r_dh  <= w_qsat;
              r_blo <= $signed({2'b0, r_q}) - band_q(r_ws);
-             r_bhi <= $signed({2'b0, r_q}) + band_q(r_ws);
+             r_bhi <= $signed({2'b0, r_q}) + band_q((r_ws == 3'd3) ? 3'd6 : r_ws);
              r_st  <= 5'd6;
            end
     5'd6:  begin

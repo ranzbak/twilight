@@ -95,7 +95,8 @@
 #              one listed mode whose band 12288 ring words narrow (20
 #              lines, 26 with 16384): fewer rows, the model's picture, no tear
 #   ringw*     the ring at its limit, each band's worst case (coded pixel):
-#              ringw1024 ringw1664 ringw2048, and ringw2100, a line longer
+#              ringw512 ringw816 ringw832 ringw1024 ringw1024b (the reader
+#              faster than the writer) ringw1664 ringw2048, and ringw2100, a line longer
 #              than the writer takes: cut at 2048 samples (W 2048), nothing
 #              written into the next line.  Every word read is the wanted
 #              line's (ring check: tb_crt_frame's tags), "words U" < the ring
@@ -209,6 +210,10 @@ for l in "${!NRTG[@]}"; do
 	c=""; [ $k = area ] && c="+cfg=2000 "
 	ARGS[$l]="+rtg720 $t +rtgimg=build/nat_${md%_t*}.hex $c+first=8 +frames=1 +out=$B/$l"
 done
+ARGS[ringw512]="+rtg720 +rtgw=512 +rtgh=1057 +rtght=649 +rtgvt=1163 +rtgcpp=3 +rtghs=12 +rtgha0=20 +rtgvs=3 +rtgfp=5 +first=8 +frames=2"
+ARGS[ringw816]="+rtg720 +rtgw=816 +rtgh=1105 +rtght=1601 +rtgvt=1180 +rtgcpp=1 +rtghs=12 +rtgha0=20 +rtgvs=3 +rtgfp=28 +first=8 +frames=2"
+ARGS[ringw832]="+rtg720 +rtgw=832 +rtgh=1088 +rtght=1623 +rtgvt=1164 +rtgcpp=1 +rtghs=12 +rtgha0=20 +rtgvs=3 +rtgfp=12 +first=8 +frames=2"
+ARGS[ringw1024b]="+rtg720 +rtgw=1024 +rtgh=1149 +rtght=1928 +rtgvt=1175 +rtgcpp=1 +rtghs=12 +rtgha0=20 +rtgvs=3 +rtgfp=4 +first=8 +frames=2"
 ARGS[ringw1024]="+rtg720 +rtgw=1024 +rtgh=480 +rtght=1349 +rtgvt=560 +rtgcpp=3 +rtghs=40 +rtgha0=100 +rtgvs=5 +rtgfp=3 +first=8 +frames=2"
 ARGS[ringw1664]="+rtg720 +rtgw=1664 +rtgh=1188 +rtght=1849 +rtgvt=1226 +rtgcpp=1 +rtghs=30 +rtgha0=60 +rtgvs=5 +rtgfp=3 +first=8 +frames=2"
 ARGS[ringw2048]="+rtg720 +rtgw=2048 +rtgh=1000 +rtght=2130 +rtgvt=1064 +rtgcpp=1 +rtghs=20 +rtgha0=50 +rtgvs=5 +rtgfp=3 +first=8 +frames=2"
@@ -220,7 +225,7 @@ ARGS[sw720b]="+swrtg=6 +rtghs=22 +rtgha0=224 +rtgvs=5 +rtgfp=15 +first=12 +frame
 ALL="rat50 rat60 ratarea50 ratlace50 ratlace60 ratf60 ratvp50 ratvm50 ratvp60 ratvm60"
 ALL="$ALL nat50s nat50a nat60s nat60a nat50f nat60f edge50 edge50w edge50f edge60f fillold50 fillold60"
 ALL="$ALL nat31 nat31a nat31vp rtg720 rtg1024 rtg720c rtgvsin"
-ALL="$ALL rtg640 rtg640a rtg640v rtg720x480 rtg800 rtg800a rtg768 rtg768a rtg320 rtgclamp rtgtall ringw1024 ringw1664 ringw2048 ringw2100 rtgbp13 rtgbp17 rtgbp25"
+ALL="$ALL rtg640 rtg640a rtg640v rtg720x480 rtg800 rtg800a rtg768 rtg768a rtg320 rtgclamp rtgtall ringw512 ringw816 ringw832 ringw1024 ringw1024b ringw1664 ringw2048 ringw2100 rtgbp13 rtgbp17 rtgbp25"
 ALL="$ALL rtgpos rtgsw sw720 sw720b seqcons tables unitlin natmodel"
 legs=("$@"); [ ${#legs[@]} -eq 0 ] && legs=($ALL)
 # rtgpos compares against rtg640's frame
@@ -239,10 +244,10 @@ bad()  { echo "  FAIL  $1"; fail=1; }
 for l in "${legs[@]}"; do
 	case $l in
 	ringw*)
-		w=${l#ringw}; [ $w = 2100 ] && w=2048
-		m=$(python3 scl_check.py ring $B/$l.log 8 2 31) && pass "$l: ring $m" || bad "$l: ring $m"
-		# (ringw1024's source starts inside its picture: its first word is black, 1 bad)
-		m=$(grep '^wr check:' $B/$l.log); n=0; [ $l = ringw1024 ] && n=1
+		w=${l#ringw}; w=${w%b}; [ $w = 2100 ] && w=2048
+		m=$(python3 scl_check.py ring $B/$l.log 8 2 48) && pass "$l: ring $m" || bad "$l: ring $m"
+		# (ringw512's and ringw1024's source starts inside its picture: its first word is black, 1 bad)
+		m=$(grep '^wr check:' $B/$l.log); n=0; [[ $l = ringw512 || $l = ringw1024 ]] && n=1
 		[[ $m =~ ^wr\ check:\ [1-9][0-9]*\ writes,\ $n\ bad$ ]] && pass "$l: $m" || bad "$l: $m"
 		m=$(grep '^wr frame:' $B/$l.log | tail -1); [[ $m == "wr frame: W $w "* ]] && pass "$l: $m" || bad "$l: $m"
 		grep -q '^vsync FAIL' $B/$l.log && bad "$l: $(grep -c '^vsync FAIL' $B/$l.log) vsync faults"
