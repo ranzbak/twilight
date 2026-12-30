@@ -27,7 +27,7 @@ Start: image m6a, 48,479 LUTs, 121 of 135 block RAMs, 93.3 % of the slices, WNS 
 | A01 | Natty: audio compatible with Apollo's Arne | S01 (memory port) | 500-1,000 | 1-2 |
 | A02 | Interrupt vector 20 for Natty's channels 4-15 (AP68080) | A01, S04 | 5 | 0 |
 | G01 | Test suite for the unchanged Agnus | - | - | - |
-| G02 | 8 MB chip RAM | G01 | 150-350 | 0 |
+| G02 | 8 MB chip RAM (design: `chip8m.md`); its tasks 1-5 leave Agnus alone | task 6 (Agnus): G01 and Paul; task 7: A01 | 100-130 | 0 |
 | H01 | CPU writes at full speed beside the 3D engine (core task T086); second image | C01, B01, N01-N03 merged | 100-250 | 0-1 |
 | H02 | A whole cache line in one request (core task T045): memory in 52 -> about 145 MB/s (calculated); measure first | S04, H01 | ? | 0 |
 | X01 | Other EAGA screen features, one at a time | S01, G01 for the Copper part | 1,150-2,300 | ? |
