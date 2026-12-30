@@ -1,6 +1,8 @@
-# I08 Write-through only for the memory the engine uses
+# H01 Write-through only for the memory the engine uses
 
-2026-12-30, from Paul's question whether the slow-down can be solved. Design on paper: nothing built, simulated or measured. Replaces I04 and I06 if it works. Programs see nothing of it.
+Go from Paul 2026-12-30 ("performance was pretty bad in some demos because of this"). Work: AP68080, branch `t086`, task T086 there.
+
+From Paul's question whether the slow-down can be solved. Design on paper: nothing built, simulated or measured. Replaces I04 and I06 if it works. Programs see nothing of it.
 
 Now (T083, `HONIG_COH`): the first store to `$DFF2xx` pushes the data cache and makes EVERY store of the CPU write-through until 1.2 ms after the last job. Measured (I06): CPU drawing in
 fast RAM 7.4 instead of 0.8 clocks a pixel while a job runs. The stack and buffers that the engine never touches pay as well.
