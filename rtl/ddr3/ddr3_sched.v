@@ -536,6 +536,7 @@ wire [1:0] rid_head = rid_mem[rid_rp];
 
 reg [1:0]   rd_idx_q;
 reg [127:0] rd_data_q;
+reg [127:0] rd_out_q;
 reg [127:0] p0_data_q;
 reg         rd_valid_q;
 wire        last_beat = dfi_rddata_valid_i && rd_idx_q == 2'd3;
@@ -553,9 +554,16 @@ begin
 end
 
 always @(posedge clk_i)
-begin
     if (dfi_rddata_valid_i) rd_data_q <= {dfi_rddata_i, rd_data_q[127:32]};
-    if (last_beat && rid_head == 2'd0) p0_data_q <= {dfi_rddata_i, rd_data_q[127:32]};
+
+// The clients' data leaves on the falling edge in the middle of the ack cycle:
+// clk_114 samples it at the end of that cycle.  From the rising edge it was too
+// early for clk_114's hold (another PLL), and Vivado put a LUT1 into each of
+// 177 lines to delay it.
+always @(negedge clk_i)
+begin
+    rd_out_q <= rd_data_q;
+    if (rd_valid_q && rid_head == 2'd0) p0_data_q <= rd_data_q;
 end
 
 wire rd_ret0 = rd_valid_q && rid_head == 2'd0;
@@ -567,7 +575,7 @@ assign p1_ack_o   = rd_ret1;
 assign p2_ack_o   = rd_ret2 || wack2_q;
 assign p2_ack_rd_o = rd_ret2;
 assign p0_rdata_o = p0_data_q;
-assign rdata_o    = rd_data_q;
+assign rdata_o    = rd_out_q;
 
 //-----------------------------------------------------------------
 // Simulation checks
