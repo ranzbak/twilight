@@ -13,7 +13,9 @@ set_false_path -to [get_ports {io_scl io_sda js_cs js_mosi js_sck max_i2s max_lr
 #
 # Every crossing is single-cycle (Vivado's default, no rule): a 28 MHz register is stable for
 # 4 fast cycles, but a clk_114 consumer may read it in any of them, and only the consumer
-# knows which.  Two rules below say where it is known.  There used to be a blanket 4-cycle
+# knows which.  The other way round it holds too: rtl/net/a2065.v and cfide.vhd take the host
+# bridge's clk_114 request, address and data at the first dll_28 edge after they change, so a
+# clk_114 -> dll_28 multicycle would break them.  Two rules below say where it is known.  There used to be a blanket 4-cycle
 # rule both ways; it hid two latent faults (findings: 2026-12-15 audit):
 #   - clk7_en into sdram_ctrl's phase resync, routed at 15 ns: the edge was never seen,
 #     sdram_state free-ran and the 68040 died while the host port worked (white screen);

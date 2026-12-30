@@ -161,6 +161,8 @@ module minimig #(
   parameter RTG_DDR3 = 1'b0,
   // more DDR3 boards after that one, each half the size (minimig_autoconfig.v)
   parameter Z3RAM3_EXTRA = 0,
+  // the A2065 network card (rtl/net/a2065.v; plan/complete/net-contract.md), the net_* ports
+  parameter NET_A2065 = 1'b0,
   // Which CPU core the SoC around this instance is built with, for the OSD to
   // read back: bit 0 AP68040 fitted, bit 1 selectable, bit 2 FPU, bit 3 MMU.
   parameter [7:0] CORE_CAPS = 8'h00,
@@ -277,7 +279,7 @@ module minimig #(
   output  [15:0] rdata, //right DAC data
   //user i/o
   output  [3:0] cpu_config,
-  output  [4:0] board_configured,
+  output  [5:0] board_configured,
   output  [7:0] z3ram3_base, // A31-A24 the OS gave the third ZIII RAM board
   output  [7:0] z3ram2_base, // ... and the second (RTG_DDR3: the SDRAM board)
   output [23:0] z3ram3x_base, // ... and the extra DDR3 boards (Z3RAM3_EXTRA)
@@ -329,7 +331,19 @@ module minimig #(
   input   sdc_g_wvalid,
   output  sdc_g_wnext,
   output  [15:0] sdc_g_rdata,
-  output  sdc_g_rvalid
+  output  sdc_g_rvalid,
+  // A2065 network card: the OSD CPU's side of it and its serial port (a2065.v).  Only with NET_A2065 = 1.
+  input   net_rst_n,
+  input   net_req,
+  input   net_wr,
+  input   [16:2] net_addr,
+  input   [15:0] net_d,
+  output  [15:0] net_q,
+  output  net_ack,
+  output  net_irq,
+  input   net_rxd,
+  output  net_txd,
+  output  net_txd_ena
 );
 
 //local signals for data bus
@@ -349,6 +363,7 @@ wire  [15:0] gayle_data_out; //Gayle data out
 wire  [15:0] cia_data_out; //cia A+B data bus out
 wire  [15:0] rtc_data_out; //RTC data out
 wire  [15:0] toc_data_out; //Toccata sound card data out
+wire  [15:0] net_data_out; //A2065 network card data out
 wire  [15:0] ar3_data_out; //Action Replay data out
 
 //local signals for spi bus
@@ -382,7 +397,9 @@ wire  aflock;
 wire  cpu_custom;
 wire  autoconfig_done;
 wire  [7:0] toccata_base_addr; // IO base address for Toccata card
-wire  [4:0] autoconfig_shutup; // IO shutup register, when bit 1 board needs to shut up
+wire  [7:0] net_base_addr; // ... and for the A2065 network card
+wire  [3:0] net_rom; // the A2065's autoconfig ROM
+wire  [5:0] autoconfig_shutup; // IO shutup register, when bit 1 board needs to shut up
 wire  dbr; //data bus request, Agnus tells CPU that she is using the bus
 wire  dbwe; //data bus write enable, Agnus tells the RAM it's writing data
 wire  dbs; //data bus slow down, used for slowing down CPU access to chip, slow and custor register address space
@@ -400,9 +417,11 @@ wire  sel_cia_a; //cia A select
 wire  sel_cia_b; //cia B select
 wire  sel_rtc; // RTC select
 wire  sel_toccata; // Toccata sound card select
+wire  sel_net; // A2065 network card select
 wire  sel_autoconfig;
 wire  int2; //intterrupt 2
 wire  int3; //intterrupt 3
+wire  int2_net; //interrupt 2 A2065
 wire  int6; //intterrupt 6
 wire  int6_toc; //intterrupt 6 Toccata
 wire  [7:0] osd_ctrl; //OSD control
@@ -694,7 +713,7 @@ paula PAULA1
   .sof(sof),
   .strhor(strhor_paula),
   .vblint(vbl_int),
-  .int2(int2|gayle_irq|ext_int2),
+  .int2(int2|gayle_irq|ext_int2|int2_net),
   .int3(int3),
   .int6(int6| int6_toc |ext_int6),
   ._ipl(_iplx),
@@ -1166,6 +1185,7 @@ gary GARY1
   .sel_cia_b(sel_cia_b),
   .sel_rtc(sel_rtc),
   .sel_toccata(sel_toccata),
+  .sel_net(sel_net),
   .sel_ide(sel_ide),
   .sel_gayle(sel_gayle),
   .sel_autoconfig(sel_autoconfig),
@@ -1173,7 +1193,8 @@ gary GARY1
   .autoconfig_done(autoconfig_done),
   .autoconfig_shutup(autoconfig_shutup),
   .autoconfig_configured(board_configured), // gary gates sel_toccata on bit 4
-  .toccata_base_addr(toccata_base_addr)
+  .toccata_base_addr(toccata_base_addr),
+  .net_base_addr(net_base_addr)
 );
 
 gayle #(.IDE_PORTS(2)) GAYLE1
@@ -1311,7 +1332,8 @@ minimig_autoconfig #(
   .Z3RAM3_DDR3(Z3RAM3_DDR3),
   .Z3RAM3_DDR3_LOG2(Z3RAM3_DDR3_LOG2),
   .RTG_DDR3(RTG_DDR3),
-  .Z3RAM3_EXTRA(Z3RAM3_EXTRA)
+  .Z3RAM3_EXTRA(Z3RAM3_EXTRA),
+  .NET_A2065(NET_A2065)
 ) autoconfig (
   .clk(clk),
   .clk7_en(clk7_en),
@@ -1336,6 +1358,8 @@ minimig_autoconfig #(
   .slowram_config(memory_config[3:2]),
   .board_configured(board_configured),
   .toccata_base_addr(toccata_base_addr),
+  .net_rom(net_rom),
+  .net_base_addr(net_base_addr),
   .z3ram3_base(z3ram3_base),
   .z3ram2_base(z3ram2_base),
   .z3ram3x_base(z3ram3x_base),
@@ -1389,6 +1413,46 @@ toccata #(
   .out_right(rdata_toc)
 );
 
+generate
+if (NET_A2065 != 0) begin : g_net
+a2065 A2065 (
+  .clk(clk),
+  .rst(reset),
+  .addr(cpu_address_out[15:1]),
+  .data_in(cpu_data_out),
+  .data_out(net_data_out),
+  .rd(cpu_rd),
+  .hwr(cpu_hwr),
+  .lwr(cpu_lwr),
+  .uds(!_cpu_uds),
+  .lds(!_cpu_lds),
+  .sel(sel_net),
+  .irq(int2_net),
+  .rom_nib(net_rom),
+  .h_rst_n(net_rst_n),
+  .h_req(net_req),
+  .h_wr(net_wr),
+  .h_addr(net_addr),
+  .h_d(net_d),
+  .h_q(net_q),
+  .h_ack(net_ack),
+  .h_irq(net_irq),
+  .rxd(net_rxd),
+  .txd(net_txd),
+  .txd_ena(net_txd_ena)
+);
+end else begin : g_nonet
+assign net_data_out = 16'h0000;
+assign int2_net = 1'b0;
+assign net_rom = 4'hf;
+assign net_q = 16'h0000;
+assign net_ack = 1'b0;
+assign net_irq = 1'b0;
+assign net_txd = 1'b1;
+assign net_txd_ena = 1'b0;
+end
+endgenerate
+
 //data multiplexer
 assign cpu_data_in[15:0] = gary_data_out[15:0]
   | cia_data_out[15:0]
@@ -1396,6 +1460,7 @@ assign cpu_data_in[15:0] = gary_data_out[15:0]
   | cart_data_out[15:0]
   | {12'h000, rtc_data_out}
   | toc_data_out[15:0]
+  | net_data_out
   | autoconfig_data_out;
 
 assign custom_data_out[15:0] = agnus_data_out[15:0]

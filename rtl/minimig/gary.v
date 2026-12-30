@@ -93,22 +93,25 @@ module gary
 	output  sel_cia_b,              //select cia B
 	output  sel_rtc,                //select $DCxxxx
 	output  sel_toccata,            //select toccata sound card
+	output  sel_net,                //select A2065 network card
 	output  sel_ide,                //select $DAxxxx
 	output  sel_gayle,              //select $DExxxx
 	output  sel_autoconfig,         // select $E8xxxx
 
 	input         autoconfig_done,   // 1 if the autoconfig is done
-	input   [4:0] autoconfig_shutup, // autoconfig shutup register, silence card if one
-	input   [4:0] autoconfig_configured, // board_configured from minimig_autoconfig; bit 4 = Toccata
-	input   [7:0] toccata_base_addr //base address for the Toccata sound card
+	input   [5:0] autoconfig_shutup, // autoconfig shutup register, silence card if one
+	input   [5:0] autoconfig_configured, // board_configured from minimig_autoconfig; bit 4 = Toccata, 5 = A2065
+	input   [7:0] toccata_base_addr, //base address for the Toccata sound card
+	input   [7:0] net_base_addr     //base address for the A2065 network card
 );
 
 wire    [2:0]   t_sel_slow;
 wire            sel_bank_1;                 // $200000-$3FFFFF
 reg     [7:0]   toccata_base_addr_reg;
+reg     [7:0]   net_base_addr_reg;
 reg             autoconfig_done_reg;
-reg     [4:0]   autoconfig_shutup_reg;
-reg     [4:0]   autoconfig_configured_reg;
+reg     [5:0]   autoconfig_shutup_reg;
+reg     [5:0]   autoconfig_configured_reg;
 
 //--------------------------------------------------------------------------------------
 
@@ -137,6 +140,7 @@ assign ram_address_out = dbr ? {3'b000, dma_address_in[20:1]} : cpu_address_in[2
 always @(posedge clk) begin
 	// Pipeline base address registers
 	toccata_base_addr_reg <= toccata_base_addr;
+	net_base_addr_reg <= net_base_addr;
 	autoconfig_done_reg <= autoconfig_done;
 	autoconfig_shutup_reg <= autoconfig_shutup;
 	autoconfig_configured_reg <= autoconfig_configured;
@@ -196,6 +200,7 @@ assign sel_rtc = cpu_address_in[23:16]==8'b1101_1100 ? 1'b1 : 1'b0;   //RTC regi
 // an unconfigured card decodes a 64 KB window at whatever the (reset: $00) base
 // register holds, i.e. on top of chip RAM.
 assign sel_toccata = (cpu_address_in[23:16] == toccata_base_addr_reg) && (autoconfig_configured_reg[4] == 1'b1) && (autoconfig_shutup_reg[4] == 1'b0) && (autoconfig_done_reg == 1'b1) ? 1'b1 : 1'b0; //Toccata sound card at the autoconfigured base, 64 KB
+assign sel_net = cpu_address_in[23:16] == net_base_addr_reg && autoconfig_configured_reg[5] && !autoconfig_shutup_reg[5] && autoconfig_done_reg; // the A2065, the same way
 
 // The custom registers live at $DF0000-$DFFFFF and NOWHERE ELSE.  This used to
 // decode the whole of $C00000-$DFFFFF minus whatever else was claimed, so every

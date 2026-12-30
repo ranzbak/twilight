@@ -89,6 +89,9 @@ module minimig_virtual_top #(
     // 1: the Honig 3D span unit (rtl/honig, plan/honig/README.md), registers at $DFF250-$DFF28F, on the island's rtg_*
     // port together with rtg_blit2.  Needs ap080 and RTG_DDR3.
     parameter HONIG = 0,
+    // 1: the A2065 network card (rtl/net/a2065.v, plan/complete/net-contract.md): registers and card RAM for the
+    // firmware at 0xFFEE0000 (address bit 20 = 0), interrupt on cfide irq_src(5), its serial port on CTRL_RX / CTRL_TX
+    parameter NET_A2065 = 0,
     parameter cpu_clk_divide = 30,
     parameter integer sdram_clk_lead_x10 = 1215, // amiga_clk_xilinx.v
     // 1: an aligned longword to chip RAM is one chipset cycle, as on the AGA
@@ -313,7 +316,7 @@ wire           tg68_ena7RD;
 wire           tg68_ena7WR;
 wire           tg68_ena28;
 wire [  4-1:0] cpu_config;
-wire [4:0]     board_configured;
+wire [5:0]     board_configured;
 // A31-A24 the OS assigned to the third ZIII RAM board (the DDR3 board when
 // haveddr3); minimig latches it during autoconfig, TG68K decodes against it.
 wire [7:0]     z3ram3_base;
@@ -1719,7 +1722,23 @@ end
 // while it is static (cfide.vhd; findings/osd-riscv/phase4.md).
 wire [1:0] osd_rx_seq;
 
+// The A2065's window on the OSD CPU's register bus: address bit 23 = 1 and bit 20 = 0.  cfide decodes bits 23 and 7:4 only,
+// so with the card it does not see these accesses, not even their address (some of its registers do not look at req).
+wire        net_ack, net_irq, net_txd, net_txd_ena;
+wire [15:0] net_q;
+wire        cfide_ack, cfide_txd;
+wire [15:0] cfide_q;
+wire        net_sel     = (NET_A2065 != 0) && hostaddr[23] && !hostaddr[20];
+assign      host_hwack  = cfide_ack | net_ack;
+assign      host_hwdata = net_sel ? net_q : cfide_q;
+assign      CTRL_TX     = net_txd_ena ? net_txd : cfide_txd;
+
 `ifdef HOSTONLY
+assign net_ack=1'b0;       // no minimig: no network card
+assign net_irq=1'b0;
+assign net_txd=1'b1;
+assign net_txd_ena=1'b0;
+assign net_q=16'h0000;
 assign SPI_DO=1'b1;
 assign osd_rx_seq=2'b00;   // no OSD
 assign OSD_TXT=107'd0;     // no OSD text layer writes
@@ -1770,6 +1789,7 @@ minimig #(
     .Z3RAM3_DDR3_LOG2(z3ram3_size_log2),
     .RTG_DDR3(RTG_DDR3 ? 1'b1 : 1'b0),
     .Z3RAM3_EXTRA(haveddr3 ? ddr3_extra_boards : 0),
+    .NET_A2065(NET_A2065 != 0 ? 1'b1 : 1'b0),
     // the SD card engine's Gayle side; clk_114 / clk_28 = 4 (amiga_clk)
     .SD_ENGINE(SD_ENGINE != 0 ? 1'b1 : 1'b0),
     .SD_CLK_RATIO(4)
@@ -1919,7 +1939,19 @@ minimig #(
     .sdc_g_wvalid (sdc_g_wvalid     ),
     .sdc_g_wnext  (sdc_g_wnext      ),
     .sdc_g_rdata  (sdc_g_rdata      ),
-    .sdc_g_rvalid (sdc_g_rvalid     )
+    .sdc_g_rvalid (sdc_g_rvalid     ),
+    // A2065 network card (NET_A2065 = 1; ignored otherwise)
+    .net_rst_n    (reset_out        ),
+    .net_req      (host_hwreq & net_sel),
+    .net_wr       (host_we          ),
+    .net_addr     (hostaddr[16:2]   ),
+    .net_d        (hostWR[15:0]     ),
+    .net_q        (net_q            ),
+    .net_ack      (net_ack          ),
+    .net_irq      (net_irq          ),
+    .net_rxd      (CTRL_RX          ),
+    .net_txd      (net_txd          ),
+    .net_txd_ena  (net_txd_ena      )
 );
 
 assign rtg_ena = havertg && (rtg_ena_mm || crtc_on);
@@ -1974,12 +2006,12 @@ cfide #(
     // does not disturb the temperature.
     .xadc_temp({4'hA, xadc_temp_raw}),
 
-    .addr(hostaddr),
+    .addr({hostaddr[31:24], hostaddr[23] & ~net_sel, hostaddr[22:2]}),
     .d(hostWR[15:0]),
-    .req(host_hwreq),
+    .req(host_hwreq & ~net_sel),
     .wr(host_we),
-    .ack(host_hwack),
-    .q(host_hwdata),
+    .ack(cfide_ack),
+    .q(cfide_q),
 
     .sd_di(SPI_DO),
     .sd_cs(SPI_CS),
@@ -1988,7 +2020,7 @@ cfide #(
     .sd_dimm(sd_dimm),
     .sd_ack(SD_ACK),
 
-    .debugTxD(CTRL_TX),
+    .debugTxD(cfide_txd),
     .debugRxD(CTRL_RX),
     .menu_button(MENU_BUTTON),
     .reset_button(RESET_BUTTON_N),
@@ -2000,7 +2032,7 @@ cfide #(
     .audio_amiga(aud_ena_cpu),
     .vbl_int(vblank_out),
     .interrupt(host_interrupt),
-    .irq_src({11'd0, sdc_irq}),   // 4: the SD card engine (0 without it)
+    .irq_src({10'd0, net_irq, sdc_irq}),   // 4: the SD card engine, 5: the network card (0 without them)
 
     .amiga_addr(tg68_host_addr),
     .amiga_d(tg68_host_d),
