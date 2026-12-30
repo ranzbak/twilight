@@ -45,5 +45,8 @@ Not done: posted register writes (they would take the 9 down), an RTG screen on 
 |---|---|---:|---:|---:|---|---|
 | m1a | `HONIG=1` | 48,961 | 96.3 % | 0.000 | equal: 181 programs, 24 random seeds | boots; HonigFlag ran |
 | m2c | and `HONIG_COH=1` | 49,322 | 97.0 % | +0.029 | equal: 181 programs, 24 random seeds | boots 07:07; HonigFlag: all tests ok |
+| m3a | and `FPU_BANK=2` | 49,534 | 92.8 % | +0.002 | equal in all four memory modes | boots; samples and Gravity run on it |
+| m4b | m3a, new Toccata, core `e79716e` | 49,479 | 97.2 % | +0.020 | equal in all four memory modes | not loaded |
+| m6a | m4b, buffers in block RAM, Paula FIFO flags in registers, DDR3 read data on the falling edge (`8575dcfe`) | 48,479 | 93.3 % | +0.005 | equal in all four memory modes | not loaded yet |
 
-One mode of the memory port only (`+wait=rand`). Other placements missed the timing: m1b -0.075, m2a -0.008. Ink, Mesh, Gravity and Masagin have not been run on these images yet.
+m1a and m2c: one mode of the memory port only (`+wait=rand`) at first. Other placements missed the timing: m1b -0.075, m2a -0.008, m3c, m4c -0.095; never load those. Ink, Mesh, Gravity and Masagin have not been run on these images yet.
