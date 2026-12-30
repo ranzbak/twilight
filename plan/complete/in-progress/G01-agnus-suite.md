@@ -41,6 +41,7 @@ Amiga decides; the positions in a photo are measured against the test's own rule
 | D2 | the blitter is ready one Copper cycle (2 colour clocks) later on AGA when channel D is used | BLTSIZE, a Copper WAIT with BFD 0; most likely also BBUSY in DMACONR | Blitter/bbusy copbbusy1f, 3, 5, 9f, 13f, `*_A1200.jpeg` against `*_A500_plus.jpeg` | as an A500 plus, on AGA too; FS-UAE the same as ours | A1200: 2 later (line 66 of copbbusy5: $60, ours $5E); A500 plus: exactly ours | Copper lists that chain blits: a hair more free time here than on an A1200, so harmless |
 | D3 | bitplane DMA in the last line of a frame when the window is still open | DIWSTOP past line 311 | Blitter/bbusy and bususage, all (DIWSTOP $572C); not visible in the photos | fetches in line 312 | UAE and WinUAE: the vertical blank starts with the last line and shuts the window (A1000: with line 0) | 80 slots a frame more taken from the blitter and the CPU; pointers one line further at the end of the frame, for programs that do not set them again |
 | D4 | the value for channel B is shifted at every blitter cycle with the shift of that moment, not once when BLTBDAT is written | BLTBDAT written by the CPU, then BLTCON1 with another shift (channel B off) | Blitter/undocumented/undocumented1, `undocumented1_A1200.JPG`, `undocumented1_A500_ECS.JPG` | $0F0F, not shifted | $00F0 on the A1200, as UAE (the A500 adds bits of the old value, but shifts too). **Our own doing:** commit a9d39cd7 (MiSTer's fix 1.6 for Contraz Domination) brought it in; with the line before it (`bltbdat_wrtn`) the test is the same as UAE in every slot. Both cannot be had with one line: the read of BLTCON1 that 1.6 is about must not reach the register at all | programs that fill with a pattern from BLTBDAT and set the shift for it before, then change BLTCON1. MiSTer has the same fault |
+| D5 | DDFSTRT and DDFSTOP with the same value, on ECS and AGA | DDFSTRT = DDFSTOP, any value, 0 too | DDF/DDF doublematch1, reenable1, hwstop1, hwstop2, arosddf4, `*_A1200.JPG` | fetches two units and stops (value 0: nothing) | A1200: such a match starts the fetch when none runs, and it goes on to the hard stop $D8; it ends the fetch when one runs. The start stays set, so the next line begins at $18 by itself. vAmiga's pictures are the same; UAE fetches one unit, also wrong. **Our own doing:** MiSTer's fix 1.8 (Roots 2.0) made the one after another stop; without it the line in which the fetch starts is right | screens that set both to one value, on purpose or before the real values are there (AROS does, the tests are made for it) |
 
 ### UAE's error, or only its way to write it down: ours agrees with the photo
 
@@ -51,3 +52,23 @@ Amiga decides; the positions in a photo are measured against the test's own rule
 | U3 | SKIP for the very place where the Copper is | Copper/Skip/copskip1 (no photo; vAmiga's picture) | does not skip | skips, as vAmiga |
 | U4 | line drawing without channel C | copbbusy9l, 13l | writes down slots in which nothing is moved | keeps them free; the end of the blit is at the same place |
 | U5 | place of the D cycles in fill mode | copbbusy1f, 5f, 9f, 13f, irqtim1f | the D cycle directly after the source | one or two colour clocks later; the end is the same or 2 earlier, and on an A500 plus the photo has ours |
+| U6 | DDFSTOP before DDFSTRT, so that the fetch goes on over the end of the line | DDF/DDF hwstop2, `hwstop2_A1200.JPG` | the two halves in turns, one a line | both halves in every line, as the photo |
+
+### Counts (2026-12-30, 21:20)
+All 655 test programs under `Agnus/` that have a disk ran on UAE (one, diwvmras, has another kind of boot block). 476 of them give the same record with
+another CPU and can be compared; 178 count CPU clocks and are left out. **57 are compared so far**
+(and bususage1, which counts CPU clocks and should not have been): 19 are the same in every slot, 8 differ only in line 312 (D3), 30 in something else:
+
+| Program | Cause |
+|---|---|
+| agaddf1 to 8 | D1 |
+| undocumented1 | D4 |
+| doublematch1, reenable1, hwstop1, arosddf4 | D5 |
+| hwstop2 | D5 and U6 |
+| copbbusy0, 2, 4, 6 (D3 too), invisible10 | U1 |
+| barrel1 | U2 |
+| copskip1 | U3 |
+| copbbusy9l, 13l (D3 too) | U4 |
+| copbbusy1f, 5f, 9f, 13f (D3 too), irqtim1f | U5 |
+| diwv13 | none: the program never sets the bitplane pointers, so the addresses depend on the number of frames since the start; the slots are the same |
+| irqtim15l3 | open: a line drawn with width 3 in BLTSIZE; ours takes more slots. The test's own README says that no real program does this |
