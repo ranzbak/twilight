@@ -41,6 +41,7 @@
 #           boards and the RTG window, no aliasing
 set -e
 cd "$(dirname "$0")"
+[ "$EAGA" != 0 ] || unset EAGA
 mkdir -p build
 R=../../rtl
 FA=$R/ddr3/ddr3_fastram.v; BD=$R/rtg/rtg_blit_ddr3.v; B2=$R/rtg/rtg_blit2.v; DEFS=""

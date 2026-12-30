@@ -25,6 +25,7 @@
 # JOBS (default 1).  SIM=vl (default: Verilator, 13 times faster) or iv (iverilog: sees X; the mutants' default,
 # they stop early)
 cd "$(dirname "$0")"
+[ "$EAGA" != 0 ] || unset EAGA
 if [ -n "$MUT" ] || [ "$1" = mutants ]; then : ${SIM:=iv}; fi
 export SIM=${SIM:-vl}
 mkdir -p build
