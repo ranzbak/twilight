@@ -26,3 +26,27 @@ The table of line places is numbered from the restart, so these rows are looked 
 
 LUT cells (yosys, the scaler alone), before and after: 2591 -> 2560; -nowidelut 2579 -> 2462; -abc9 2098 -> 2071; -nodsp 5577 -> 5608.
 Random switches (12 seeds of the critic's bench): 101 settled pictures the same, of 11 that were wrong or black before 9 are right now and 2 (834x322, the same mode twice) have the 13 wrong rows above; none worse.
+
+## Beside it: 256 colours at 75.62 and 113.44 MHz (the five crtc legs m6, m7, m14, m19, m20)
+
+It is the card's RTL, not the bench's copy of it.  `sim/eaga/run.sh`'s cut of `minimig_virtual_top.v`, run with those modes and a picture whose byte at x is x, gives where the scaler samples:
+
+| Modes | Clocks a pixel | Sampled | EAGA = 0 and 1 |
+|---|---:|---|---|
+| 1440x900, 1280x1024 | 1 | black, 0, 1, 2, 3 | every pixel one to the right, the last one lost |
+| 1280x800, 1344x768, 1152x864 | 1.5 | 0, 0, 2, 2, 4, 4 | half the pixels lost |
+| 1024x768, 800x600 | 2, 3 | 0, 1, 2, 3 | right |
+
+Cause: the palette's register (`akiko.vhd`, `clut_rgb`) brings the colour one clock later than in the 16-bit modes, `VGA_PIXEL` does not know that.
+From two clocks a pixel on the sample still falls inside the pixel.
+
+Proposal, not applied (`minimig_virtual_top.v`, one flip-flop and about one LUT): the strobe of the 256-colour modes a clock later.
+
+    reg rtg_clut_stb;   // 256 colours: the palette's register comes one clock later
+    always @(posedge CLK_114) rtg_clut_stb <= rtg_pixel_d | rtg_clut_pixel;
+    assign VGA_PIXEL=rtg_ena ? (rtg_clut ? rtg_clut_stb : rtg_pixel_d) : vga_strobe;
+
+In the same run all seven modes are then right, with EAGA = 0 and 1.  The 16-bit and 32-bit modes keep their strobe.  Two things change on the screen: the three modes get their full detail, and 1440x900 and 1280x1024 move one pixel left.
+Not looked at: the mouse sprite in these five modes; other boards that take `VGA_PIXEL` for their dither.  With it `tb_crt_frame.v`'s copy, `rtg720c` and the expectations below change too.
+
+Until then `crtc_run.sh` expects what the card gives (`+wrdx=1`, `+wrdup=1`), and two planted faults (`dx2`, `dup0`) must fail.  The 1:1 check of the 1280-wide modes is for 1280x720 only: 800 and 1024 lines are scaled down and never could pass it.
