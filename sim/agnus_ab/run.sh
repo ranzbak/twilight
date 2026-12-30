@@ -22,10 +22,17 @@ esac; done
 B=build/$TAG; mkdir -p "$B"
 # five registers of the Copper are written with "=" in clocked blocks and read by others on the same edge: hardware sees "<=" (sim/kick/run.sh does the same)
 fix() { sed -E 's/^(\s+(copjmp1|copjmp2|strobe1|strobe2|strobe)) = /\1 <= /'; }
+if git cat-file -e "$REF:rtl/minimig/agnus.v" 2>/dev/null; then from="commit $REF"; get() { git show "$REF:rtl/minimig/$1.v"; }
+elif [ -d "$NOGIT" ]; then from="$NOGIT (no commit $REF here)"; get() { cat "$NOGIT/$1.v"; }
+else echo "run.sh: neither commit $REF nor $NOGIT is here"; exit 1; fi
 for f in $F; do
-	{ git show "$REF:rtl/minimig/$f.v" 2>/dev/null || cat "$NOGIT/$f.v"; } | fix | sed -E 's/\bagnus(_[a-z]+)*\b/ref_&/g' > "$B/ref_$f.v"
+	get "$f" > "$B/orig_$f"
+	fix < "$B/orig_$f" | sed -E 's/\bagnus(_[a-z]+)*\b/ref_&/g' > "$B/ref_$f.v"
 	fix < "$SRC/$f.v" > "$B/$f.v"
 done
+sum=$(for f in $F; do cat "$B/orig_$f"; done | sha256sum); sum=${sum%% *}
+[ "$REF" != 1e3d2684 ] || [ "$sum" = ccb96af809c53c3623f47e6440862b434f72ee3d559b2885b6f9de77422a7f1a ] || { echo "run.sh: the reference from $from is not the Agnus of 1e3d2684"; exit 1; }
+echo "reference: $from, sha256 ${sum:0:16}; new: $SRC"
 [ "$(grep -cE '^\s+(copjmp[12]|strobe[12]?) <= ' "$B/ref_agnus_copper.v")" = 9 ] || { echo "run.sh: the edit of agnus_copper.v failed"; exit 1; }
 verilator --cc --exe --build -j 2 --top-module ab --Mdir "$B/obj" -o ab -O3 --x-assign 0 --x-initial 0 --no-timing "${V[@]}" \
 	-Wno-fatal -Wno-lint -Wno-style -Wno-MULTIDRIVEN -Wno-STMTDLY -Werror-PINMISSING -Werror-IMPLICIT \

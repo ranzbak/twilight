@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # mutants.sh [first] [last]: plants each fault of mutants.txt in a copy of Agnus, builds and runs the usual test against it; each must be found.
-# J (2) at a time.  Results: build/mut/result.txt; the last line counts them.
+# J (2) at a time; LIST=<file> another list.  Results: build/mut/result.txt; the last line counts them.
 set -euo pipefail
 cd "$(dirname "$0")"
-mapfile -t L < <(grep -v '^#' mutants.txt)
+mapfile -t L < <(grep -v "^#" "${LIST:-mutants.txt}")
 one() { # <number> <file> <sed command>
 	local d=build/mut/$1 r; mkdir -p "$d/src"
 	cp ../../rtl/minimig/agnus*.v "$d/src"

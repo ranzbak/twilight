@@ -70,15 +70,20 @@ static const std::vector<const char *> cop_n = {"MOVE", "WAIT, position reached"
 	"COPJMP1 by the CPU", "COPJMP2 by the CPU", "COPJMP1 by the Copper", "COPJMP2 by the Copper", "slot $E1 taken and not used", "delayed by bitplanes"};
 static const std::vector<const char *> blt_n = {"BLTSIZE width 0 = 64", "BLTSIZE height 0 = 1024", "BLTSIZH width over 64", "BLTSIZV height over 1024", "one word wide, both masks",
 	"done with BZERO set", "done with BZERO clear", "BLTCON0 written during a blit", "BLTSIZE written during a blit", "CPU missed 3 slots: blitter waits", "nasty with a waiting CPU",
-	"fill carry in 1 at a line's start", "line, one dot, dot left out", "line, texture 0 and 1", "ends with D off", "blit with DMA off part of the time", "slot lost to a higher engine"};
+	"fill carry in 1 at a line's start", "line, one dot, dot left out", "line, texture 0 and 1", "ends with D off", "blit with DMA off part of the time", "slot lost to a higher engine",
+	"BLTSIZH 0 = 2048 words", "BLTSIZV 0 = 32768 lines", "line of 1024 dots", "BZERO, fill carry in over an empty source"};
 static const std::vector<const char *> beam_n = {"end of a long frame", "end of a short frame", "interlace: LOF toggles", "NTSC long line", "end of line, VARBEAMEN", "end of frame, VARBEAMEN",
 	"ERSY holds the counter", "VBL interrupt, line 0", "VBL interrupt, line 1 (A1000)", "BEAMCON0 DUAL (RTG)", "PAL", "NTSC", "hpos wraps past its end", "vpos over 255", "vpos over 511",
 	"DIW opens", "DIW closed by its stop", "DIW closed by the frame", "DDF closed by $D8", "fetch outside $18-$D8 (harddis)", "DMA off in a fetch", "BSCAN2, odd line", "BSCAN2, even line",
 	"SSCAN2 leaves a line out", "sprite pointers read in the last blank line", "DMA switched while a window is open"};
+static const std::vector<const char *> in_n = {"address of a register without an access", "disk request comes between its slots", "disk request goes between its slots", "disk direction changes between its slots",
+	"VPOSR while it does not show line 256 yet", "VPOSR while it does not show line 0 yet"};
+static const std::vector<const char *> rst_n = {"FMODE", "BLTCON0", "BLTCON1", "BEAMCON0", "ERSY", "LACE", "danger bit", "DMACON", "short frame", "blit running", "Copper running", "planes on"};
 static Grp *G_cfg = grp("configuration", 24, [](int i) { return S("%s %s%s%s", i / 12 ? "NTSC" : "PAL", chipn[i / 4 % 3], i & 2 ? " A1000" : "", i & 1 ? " fast floppy" : ""); });
-static Grp *G_wcpu = grp("register written by the CPU", 256, [](int i) { return S("$%03x", 2 * i); }, [](int i) { return is_wreg[2 * i]; });
-static Grp *G_wcop = grp("register written by the Copper", 256, [](int i) { return S("$%03x", 2 * i); }, [](int i) { return is_wreg[2 * i]; });
-static Grp *G_rcpu = grp("register read by the CPU", 256, [](int i) { return S("$%03x", 2 * i); }, [](int i) { return i > 0 && i < 4; });
+static Grp *G_wcpu = grp("register written by the CPU", 256, [](int i) { return S("$%03x", 2 * i); });
+static Grp *G_wcop = grp("register written by the Copper", 256, [](int i) { return S("$%03x", 2 * i); }, [](int i) { return i != 0x08C / 2 && i != 255; });      // these two are the Copper's own fetches
+static Grp *G_rcpu = grp("register read by the CPU", 256, [](int i) { return S("$%03x", 2 * i); });
+static Grp *G_byte = grp("byte written by the CPU", 512, [](int i) { return S("$%03x %s", i & ~1, i & 1 ? "low" : "high"); }, [](int i) { return is_wreg[i & ~1]; });
 static Grp *G_ref = grp("refresh slot", 4, [](int i) { return S("%d", i); });
 static Grp *G_dsk = grp("disk slot", 14, [](int i) { return S("$%02x %s", 4 + i / 2 * 2, i & 1 ? "write to RAM" : "read from RAM"); });
 static Grp *G_aud = grp("audio slot", 8, [](int i) { return S("channel %d %s", i / 2, i & 1 ? "restart" : "next"); });
@@ -97,6 +102,9 @@ static Grp *G_blt = grp("blitter", blt_n.size(), [](int i) { return string(blt_n
 static Grp *G_beam = grp("beam, windows", beam_n.size(), [](int i) { return string(beam_n[i]); });
 static Grp *G_bcon = grp("BEAMCON0 bit", 16, [](int i) { return S("%d", i); });
 static Grp *G_ptr = grp("pointer", 26 * 7, [](int i) { return channel(i / 7) + ptrn[i % 7]; });
+static Grp *G_in = grp("CPU, disk", in_n.size(), [](int i) { return string(in_n[i]); });
+static Grp *G_rst = grp("reset while set", rst_n.size(), [](int i) { return string(rst_n[i]); });
+static Grp *G_vcop = grp("line with a Copper slot", 313, [](int i) { return S("%d", i); });
 static Grp *G_pri = grp("slot wanted by two", 49, [](int i) { return S("%s before %s", eng[i / 7], eng[i % 7]); },
 	[](int i) { static const char *want[] = {"disk/refresh", "disk/bitplane", "disk/blitter", "refresh/bitplane", "refresh/blitter", "audio/bitplane", "audio/blitter", "bitplane/sprite",
 			"bitplane/Copper", "bitplane/blitter", "sprite/blitter", "Copper/blitter", "refresh/Copper", "disk/Copper"};
@@ -111,10 +119,11 @@ static u16 mem[1 << 20];                              // 2 MB of chip RAM
 static u64 nclk = 0;
 static bool cck = false, failed = false, chip8m = false;
 static u64 seed = 1; static string testname; static int testno = 0;
-static struct Acc { bool on, wr, reg, granted; int a; u16 d; } acc;
+static struct Acc { bool on, wr, reg, granted; int a; u16 d; int lane; } acc;     // lane: 3 a word, 2 the high byte, 1 the low byte
 static u16 rdata;                                     // what the last register read returned
 static int cpu_load = 0, aud_p = 0, audr_p = 0, dsk_p = 0, dskw_p = 0;    // percent: chip RAM accesses of the CPU, audio and disk requests
 static int gap = 0;
+static bool aen = false;                              // the CPU's address is a register's; stays after the access, as the address does (gary.v, sel_reg)
 
 struct Fld { const char *n; int w; };                 // as packed in ab.sv, from bit 0 up
 static const Fld OUT[] = {{"hblank_out", 1}, {"rtg_ena", 1}, {"int3", 1}, {"varbeamen", 1}, {"harddis", 1}, {"strhor_paula", 1}, {"strhor_denise", 1}, {"vbl_int", 1}, {"sof", 1}, {"sol", 1},
@@ -134,14 +143,22 @@ static void report() {
 	}
 }
 
-static struct { bool lof, diw, eof; int hp, cop, bpu, tex; } q;      // the cycle before
+static struct { bool lof, diw, eof; int hp, cop, bpu, tex, dsk; } q;      // the cycle before
 static void cover() {                                  // once in a 7 MHz cycle, before its last edge
 	const int hp = t->t_hpos, req = t->t_req, ack = t->t_ack, ra = t->reg_address_out * 2, fm = t->t_fmode, c0 = t->t_bltcon0, c1 = t->t_bltcon1, bc = t->t_beamcon0;
 	const int res = t->t_res & 2 ? 2 : t->t_res & 1, vp = t->t_vpos;
 	const bool cpu_w = t->aen && (t->hwr || t->lwr) && !t->dbr, cop_w = (ack & 32) && ra != 0x08C && ra != 0x1FE;
-	if (cpu_w) HIT(G_wcpu, ra >> 1);
+	if (cpu_w) { HIT(G_wcpu, ra >> 1); if (t->hwr != t->lwr) HIT(G_byte, ra | (int)t->lwr); }
 	if (cop_w) HIT(G_wcop, ra >> 1);
-	if (t->aen && t->rd && !t->dbr) HIT(G_rcpu, ra >> 1);
+	if (t->aen && t->rd && !t->dbr) {
+		HIT(G_rcpu, ra >> 1);
+		if (ra == VPOSR && hp == 4 && !(vp & 255) && vp < 257) HIT(G_in, vp ? 4 : 5);
+	}
+	if (t->aen && !t->rd && !t->hwr && !t->lwr) HIT(G_in, 0);
+	const int dsk = t->disk_dmal | t->disk_dmas << 1;
+	if (hp > 9 && hp < 30) { if ((dsk ^ q.dsk) & 1) HIT(G_in, dsk & 1 ? 1 : 2); if ((dsk ^ q.dsk) & 2) HIT(G_in, 3); }
+	q.dsk = dsk;
+	if ((ack & 32) && vp < 313) HIT(G_vcop, vp);
 	int win = 0;
 	while (win < 7 && !(ack >> win & 1)) win++;
 	for (int i = win + 1; i < 7; i++) if (req >> i & 1) HIT(G_pri, win * 7 + i);
@@ -182,13 +199,16 @@ static void cover() {                                  // once in a 7 MHz cycle,
 		if (!line) HIT(G_chan, (c0 >> 8 & 15) + 16 * (c1 & 16 ? 2 : c1 & 8 ? 1 : 0) + 48 * (c1 >> 1 & 1));
 		HIT(G_blt, t->t_bltzero ? 5 : 6);
 		if (!(c0 & 0x100)) HIT(G_blt, 14);
+		if (!line && (c1 & 0x18) && (c1 & 4) && t->t_bltzero) HIT(G_blt, 20);
 		if (t->t_width > 64) HIT(G_blt, 2);
 	}
 	if (t->t_width == 1 && st == 9) HIT(G_blt, 4);
 	if (cpu_w || cop_w) {
 		const int d = t->data_in;
 		if (ra == BLTSIZE && !(d & 63)) HIT(G_blt, 0);
-		if (ra == BLTSIZE && !(d >> 6)) HIT(G_blt, 1);
+		if (ra == BLTSIZE && !(d >> 6)) { HIT(G_blt, 1); if (line) HIT(G_blt, 19); }
+		if (ra == BLTSIZH && !(d & 0x7FF)) HIT(G_blt, 17);
+		if (ra == BLTSIZV && !(d & 0x7FFF)) HIT(G_blt, 18);
 		if (t->t_bltbusy && ra == BLTCON0) HIT(G_blt, 7);
 		if (t->t_bltbusy && ra == BLTSIZE) HIT(G_blt, 8);
 		if (ra == BEAMCON0 && t->ecs) for (int i = 0; i < 16; i++) if (d >> i & 1) HIT(G_bcon, i);
@@ -254,16 +274,19 @@ static void clk28(int ph) {                            // one period of clk_28, 
 }
 static void slot() {                                   // one 7 MHz cycle; odd ones (cck high) are the chipset's, the CPU has the even ones (minimig_m68k_bridge.v, turbo 0)
 	t->cck = cck;
-	t->aen = t->rd = t->hwr = t->lwr = 0;
+	t->rd = t->hwr = t->lwr = 0;
 	if (!cck) {
-		if (acc.on && acc.granted) { t->aen = acc.reg; t->rd = !acc.wr; t->hwr = t->lwr = acc.wr; t->address_in = acc.a >> 1 & 255; }
+		if (acc.on && acc.granted) { t->rd = !acc.wr; t->hwr = acc.wr && (acc.lane & 2); t->lwr = acc.wr && (acc.lane & 1); }
 		t->bls = acc.on && !acc.granted;
 	} else {
 		if (gap) gap--;
-		else if (!acc.on && cpu_load && pct(cpu_load)) acc = {true, pct(40), false, false, (int)rnd(512), (u16)r64()};
+		else if (!acc.on && cpu_load && pct(cpu_load)) acc = {true, pct(40), false, false, (int)rnd(512), (u16)r64(), 3};
 		t->bls = acc.on;
 	}
-	if (t->strhor_paula) {                               // Paula settles its requests once a line
+	if (acc.on) { aen = acc.reg; t->address_in = acc.a >> 1 & 255; }
+	t->aen = aen;
+	if (dsk_p && !rnd(48)) { t->disk_dmal = pct(dsk_p); t->disk_dmas = pct(dskw_p); }      // these follow the disk FIFO at once (paula_floppy.v)
+	if (t->strhor_paula) {                               // Paula settles the audio requests once a line
 		int l = 0, s = 0; for (int i = 0; i < 4; i++) { l |= pct(aud_p) << i; s |= pct(audr_p) << i; }
 		t->audio_dmal = l; t->audio_dmas = s; t->disk_dmal = pct(dsk_p); t->disk_dmas = pct(dskw_p);
 	}
@@ -275,20 +298,27 @@ static void slot() {                                   // one 7 MHz cycle; odd o
 	cck = !cck;
 }
 static void run(int n) { while (n-- > 0 && !failed) slot(); }
-static void access(int a, bool wr, u16 d) {
+static void access(int a, bool wr, u16 d, int lane) {
 	for (int i = 0; acc.on && i < 20000 && !failed; i++) slot();
-	acc = {true, wr, true, false, a, d};
+	acc = {true, wr, true, false, a, d, lane};
 	for (int i = 0; acc.on && i < 20000 && !failed; i++) slot();
 	acc.on = false;                                      // behind a nasty blit that never ends the CPU gives up
 }
-static void poke(int a, int d) { access(a, true, d); }
-static int peek(int a) { access(a, false, 0); return rdata; }
+static void poke(int a, int d, int lane = 3) { access(a, true, d, lane); }
+static int peek(int a) { access(a, false, 0, 3); return rdata; }
 static void pokel(int a, u32 d) { poke(a, d >> 16); poke(a + 2, d & 0xFFFF); }
 static void lines(int n) {
 	for (int i = 0; n > 0 && i < 200000 && !failed; i++) { const bool s = t->sol; slot(); if (t->sol && !s) n--; }
 }
 static void beam(int v, int cc) { poke(VPOSW, (t->t_lof ? 0x8000 : 0) | v >> 8); poke(VHPOSW, (v & 255) << 8 | cc); }
 static void to_line(int v) { beam(v - 1, 0xD0); lines(1); }   // the start of line v, by moving the beam
+
+static void reset(int n) {                             // the CPU's RESET, in the middle of work; most registers of Agnus keep their value
+	const bool set[] = {t->t_fmode != 0, t->t_bltcon0 != 0, t->t_bltcon1 != 0, t->t_beamcon0 != (t->ntsc ? 0 : 0x20), (bool)t->t_ersy, (bool)t->t_lace, (bool)t->t_cdang, t->t_dmacon != 0,
+		!t->t_lof, (bool)t->t_bltbusy, t->t_copen && t->t_copstate, t->t_ddfrun && (t->t_ack & 8)};
+	for (int i = 0; i < 12; i++) if (set[i]) HIT(G_rst, i);
+	acc.on = false; t->reset = 1; run(n); t->reset = 0;
+}
 
 enum { OCS, ECS, AGA };
 static void power(int ntsc, int cs, int a1k, int fs) {      // a new machine: nothing left from the test before, so each test can be run alone
@@ -297,8 +327,9 @@ static void power(int ntsc, int cs, int a1k, int fs) {      // a new machine: no
 	delete t;
 #endif
 	t = new Vab(ctx);
-	cck = false; acc = {}; cpu_load = aud_p = audr_p = dsk_p = dskw_p = gap = 0; q = {};
+	cck = aen = false; acc = {}; cpu_load = aud_p = audr_p = dsk_p = dskw_p = gap = 0; q = {};
 	t->ntsc = ntsc; t->ecs = cs >= ECS; t->aga = cs == AGA; t->a1k = a1k; t->floppy_speed = fs; t->chip8m = chip8m;
+	t->eval(); if (t->bad_width) { printf("AGNUS_AB FAIL: the new address_out is not [22:1] with G02=1, or not [20:1] without\n"); exit(3); }
 	t->reset = 1; run(20); t->reset = 0;
 	HIT(G_cfg, ntsc * 12 + cs * 4 + a1k * 2 + fs);
 }
@@ -331,6 +362,10 @@ static void d_frames() {                               // whole frames: every ki
 		if (cs == ECS) for (int f = 0; f < 4; f++) { to_line(e + 5); lines(20); for (int i = 0; i < 5; i++) { peek(VPOSR); peek(VHPOSR); } }
 		lines(cs == AGA ? 313 : 40);
 	}
+	power(0, AGA, 0, 0);                                 // a whole frame in which the Copper never waits
+	Cop a(0x4000); for (int i = 0; i < 60; i++) a.move(i & 1 ? BPL1MOD : BPL2MOD, i); a.move(COPJMP2, 0);
+	pokel(COP1LCH, 0x4000); pokel(COP2LCH, 0x4000); poke(DMACON, 0x83A0); poke(BPLCON0, 0x1000); poke(DIWSTRT, 0x2C81); poke(DIWSTOP, 0x2CC1); poke(DDFSTRT, 0x38); poke(DDFSTOP, 0xD0);
+	poke(COPJMP1, 0); lines(314);
 }
 static void d_beam() {                                 // programmable beam modes, every BEAMCON0 bit
 	static const int modes[][6] = {{0x1B80, 113, 100, 20, 0, 4}, {0x0BA0, 226, 60, 26, 2, 5}, {0x1F9F, 130, 70, 28, 3, 6}, {0x9BB8, 56, 40, 20, 1, 3}, {0x7F80, 100, 520, 28, 511, 516}};
@@ -347,7 +382,9 @@ static void d_beam() {                                 // programmable beam mode
 		const int x = s ? 0x55 : 0xAA, y = s ? 0x555 : 0x2AA;
 		poke(BEAMCON0, 0); poke(HTOTAL, 0xE2); poke(VTOTAL, 0x7FE); poke(HSSTRT, x); poke(HSSTOP, x ^ 0xFF); poke(HBSTRT, x ^ 0xFF); poke(HBSTOP, 0x700 | x); poke(HCENTER, x);
 		poke(VSSTRT, y); poke(VSSTOP, y ^ 0x7FF); poke(VBSTRT, y ^ 0x7FF); poke(VBSTOP, y); poke(BEAMCON0, 0x1F80); lines(6);
-		poke(HTOTAL, 40); poke(HSSTRT, 5); poke(HSSTOP, 9); lines(2100);
+		poke(HTOTAL, 40); poke(HSSTRT, 5); poke(HSSTOP, 9);
+		poke(DIWSTRT, 0xE881); poke(DIWSTOP, 0x10C1); poke(DIWHIGH, 3); poke(DDFSTRT, 0x18); poke(DDFSTOP, 0x18); poke(BPLCON0, 0x1000); poke(DMACON, 0x8300);      // lines 1000 to 16: open in 1040
+		lines(2100);
 	}
 	for (int n = 0; n < 2; n++) {
 		power(n, ECS, 0, 0);
@@ -357,6 +394,57 @@ static void d_beam() {                                 // programmable beam mode
 		poke(BPLCON0, 2); lines(1); run(600); peek(VHPOSR); poke(VHPOSW, 0x1005); lines(1); run(300); poke(BPLCON0, 0); lines(2);  // ERSY holds
 		beam(40, 0xF0); lines(2);                            // past the end of the line: the counter wraps
 		beam(600, 0x10); lines(3);
+	}
+	for (int ht : {226, 113, 111}) {                     // the Copper moves the beam in each of its slots around the end of a line
+		power(0, AGA, 0, 0); poke(COPCON, 2); poke(DMACON, 0x8280);
+		if (ht != 226) { poke(HTOTAL, ht); poke(VTOTAL, 311); poke(BEAMCON0, 0xA0); }
+		for (int r : {VHPOSW, VPOSW}) for (int k = 0; k < 16; k++) {
+			Cop c(0x4000); c.wait(0x50, ht == 226 ? 0xC8 : 0x50); for (int i = 0; i < k; i++) c.move(BPL1MOD, i); c.move(r, r == VPOSW ? 0x8000 : 0x5020); c.end();
+			beam(0x4F, 0x30); pokel(COP1LCH, 0x4000); poke(COPJMP1, 0); lines(3);
+		}
+	}
+}
+static void d_vposr() {                                // the beam read around the end of a line, where the readback lags the counter
+	power(0, AGA, 0, 0);
+	for (int v : {100, 255, 312, 511}) for (int i = 0; i < 16; i++) for (int r : {VPOSR, VHPOSR}) { beam(v, 0xE0); lines(1); run(i); peek(r); }
+	poke(VPOSW, 0);                                      // a short frame: line 0 follows 311
+	for (int v : {255, 311}) for (int i = 0; i < 24; i++) { beam(v, 0xE0); run(i); peek(VPOSR); }
+}
+static void d_access() {                               // every register address by the CPU: words, bytes and reads.  A read is a write of $FFFF to Agnus's registers, and starts what they start
+	for (int cs : {AGA, ECS}) for (int k = 0; k < 4; k++) {
+		power(0, cs, 0, 0); poke(DMACON, 0x83E0);
+		for (int a = 0; a < 0x200; a += 2) {
+			if (k) poke(a, a == COPCON ? 2 : (int)rnd(65536), k); else peek(a);
+			run(10);
+			if (a == BLTSIZE || a == BLTSIZH || a == VPOSW || a == VHPOSW || a == BPLCON0 || a == BEAMCON0) { run(300); reset(8); poke(DMACON, 0x83E0); }
+		}
+		peek(DMACONR); peek(VPOSR); lines(4);
+	}
+	power(0, AGA, 0, 0);                                 // what a program does with them: BLTCON0L and DMACON by bytes, the Copper started by a read
+	Cop a(0x4000); a.move(BPL1MOD, 2); a.end(); pokel(COP1LCH, 0x4000); pokel(COP2LCH, 0x4000);
+	poke(DMACON, 0x8280, 2); poke(DMACON, 0x8240, 1); peek(COPJMP1); lines(1); peek(COPJMP2); lines(1);
+	poke(BLTCON0, 0x0F00); poke(BLTCON1, 0); poke(BLTCON0L, 0xF0F0, 1); poke(BLTSIZE, 0x83); lines(2);
+	poke(DMACON, 0x4040, 2); poke(BLTSIZE, 0x83); lines(1); peek(DMACONR);
+}
+static void d_reset() {                                // everything set, a reset, then programs that count on the values after it
+	for (int i = 0; i < 24; i++) {
+		const int n = i >> 2 & 1, cs = i % 3 ? AGA : ECS, v0 = n ? 21 : 26;
+		power(n, cs, 0, 0);
+		for (int p = 0; p < 8; p++) { pokel(SPR0PTH + 4 * p, 0x8000); pokel(BPL1PTH + 4 * p, 0x9000); }
+		mem[0x4000] = (v0 + 1) << 8; mem[0x4001] = (v0 + 3) << 8;
+		Cop a(0xA000); for (int j = 0; j < 400; j++) a.move(BPL1MOD, j); a.end();
+		Cop b(0xB000); b.move(BPL1MOD, 1); b.move(BLTCON0, 0x100); b.move(DSKPTH, 0); b.move(BPL2MOD, 0); b.end();
+		for (int r : wregs) if (r > BLTDMOD && (r < BPL1PTH || r > SPR0POS) && r != DMACON && r != BPLCON0 && r != BEAMCON0) poke(r, rnd(65536));
+		poke(FMODE, 0xC00F); poke(HTOTAL, 113); poke(VTOTAL, 200); poke(COPCON, 2); poke(DIWSTRT, 0x1E81); poke(DIWSTOP, 0xF0C1); poke(DIWHIGH, 0); poke(DDFSTRT, 0x18); poke(DDFSTOP, 0xD8); poke(VPOSW, 0);
+		beam(30, 0); pokel(COP1LCH, 0xA000); poke(COPJMP1, 0); poke(DMACON, 0x83E0); poke(BLTCON0, 0xFFFF); poke(BLTCON1, 0xF01E); poke(BLTSIZE, 100 << 6 | 30);
+		poke(BEAMCON0, i & 1 ? 0x1B80 : i & 2 ? 0x20 : 0); poke(BPLCON0, 0x4000 | (i & 2) | (i & 4) | (cs == AGA) << 4);
+		if (!(i & 2)) lines(2); run(rnd(1800)); reset(in(1, 60));
+		poke(DIWSTRT, v0 << 8 | 0x81); poke(DIWSTOP, 0xF0C1); poke(DDFSTRT, 0x38); poke(DDFSTOP, 0xD0);
+		poke(DMACON, 0x83A0); lines(2); peek(VPOSR); peek(VHPOSR);      // neither a Copper start nor planes yet
+		if (n) { poke(BEAMCON0, 0x80); to_line(260); lines(4); poke(BEAMCON0, 0); }      // VARBEAMEN with the VTOTAL of the reset
+		poke(DMACON, 0x8040); poke(BLTSIZE, 0x83); lines(1);
+		pokel(COP1LCH, 0xB000); poke(COPJMP1, 0); poke(BPLCON0, 0x1000); to_line(v0 - 1); lines(6);
+		for (int j = 0; j < 2; j++) { to_line(n ? 261 : 311); lines(3); }    // LACE
 	}
 }
 static void d_copper() {
@@ -400,10 +488,11 @@ static void d_copper() {
 		power(0, cs, 0, 0);
 		Cop a(0x10000);
 		for (int r : wregs) if (r != COPJMP1 && r != COPJMP2 && r != COP2LCH && r != COP2LCL && r != COPCON && r != DMACON && r != BEAMCON0) a.move(r, r * 0x357 & 0x7F7F);
+		for (int r = 0; r < 0x1FE; r += 2) if (!is_wreg[r] && r != 0x08C) a.move(r, r * 0x357 & 0x7F7F);      // and those of the other chips
 		a.move(DMACON, 0x0100); a.move(BEAMCON0, 0x20); a.move(COPCON, 2); a.movel(COP2LCH, 0x20000); a.move(COPJMP2, 0);
 		Cop b(0x20000); b.movel(COP1LCH, 0x30000); b.move(COPJMP1, 0);
 		Cop c(0x30000); c.end();
-		poke(COPCON, 2); pokel(COP1LCH, 0x10000); poke(COPJMP1, 0); poke(DMACON, 0x8280); lines(6);
+		poke(COPCON, 2); pokel(COP1LCH, 0x10000); poke(COPJMP1, 0); poke(DMACON, 0x8280); lines(9);
 		poke(DMACON, 0x8160); aud_p = 100; dsk_p = 100; lines(6);
 	}
 }
@@ -450,6 +539,15 @@ static void d_blitter() {
 	Blit b = rblit(); b.c0 = 0x9F0; b.c1 = 0; b.size = 2 << 6; blit(b); b.size = 1; blit(b); b.c0 = 0x100; b.size = 2; blit(b);
 	b.fwm = b.lwm = 0xFFFF; for (int i = 0; i < 16; i++) { poke(BLTADAT, 1 << i); b.c0 = 0x1F0; b.size = 1 << 6 | 1; blit(b); peek(DMACONR); }     // BZERO: each bit alone
 	b.size = -1; b.sv = 2; b.sh = 2047; b.c0 = 0x1F0; blit(b); b.sv = 1; b.sh = 1500; b.c0 = 0xDFC; blit(b); b.sv = 5000; b.sh = 1; b.c0 = 0x1AA; blit(b); b.sv = 3; b.sh = 0x807; blit(b); b.sv = 0x4001; b.sh = 1; b.c0 = 0x100; blit(b);
+	b.sv = 1; b.sh = 0; blit(b); b.sv = 0; b.sh = 1; blit(b);                        // 0 = 2048 words, 32768 lines
+	b.sv = 0x4001; b.sh = 65; blit(b, false); lines(3); reset(8); poke(DMACON, 0x8240);      // every bit of the height counts with every width; not to its end
+	{ Blit l = rblit(); l.c0 = 0x0BCA; l.c1 = 1; l.fwm = l.lwm = 0xFFFF; l.size = 2; poke(BLTADAT, 0x8000); poke(BLTBDAT, 0xFFFF); blit(l); }     // a line of 1024 dots
+	for (int i = 0; i < 1024; i++) mem[0x10000 + i] = 0;
+	for (int c1 : {0x0C, 0x14, 0x0E, 0x16}) for (int w = 1; w < 4; w++) {                 // BZERO looks at the filled word, not at the empty source
+		Blit z = rblit(); z.c0 = 0x9F0; z.c1 = c1; z.fwm = z.lwm = 0xFFFF; z.p[0] = 0x20000 + 0x100; z.p[3] = 0x40000; z.m[0] = 0; z.size = 2 << 6 | w; blit(z); peek(DMACONR);
+		z.c0 = 0x5F0; z.c1 = c1; poke(BLTADAT, 0); z.c0 = 0x1F0; blit(z); peek(DMACONR);
+	}
+	for (int c = 0; c < 8; c++) for (int k = 1; k < 16; k++) { Blit m = rblit(); m.c0 |= 0xF00; m.c1 = (m.c1 & 0xF000) | (c & 4) >> 1; m.m[c & 3] = 1 << k; m.size = 3 << 6 | 1; blit(m); }     // each modulo bit alone
 	for (int i = 0; i < 5; i++) { poke(BLTCON0L, 0x5A + i); poke(BLTSIZH, 3); lines(3); }  // BLTSIZV keeps its value
 	// the CPU next to the blitter, nasty or not; DMA off and on; writes during a blit
 	for (int i = 0; i < 24; i++) {
@@ -504,6 +602,14 @@ static void d_bitplanes() {
 		a.end();
 		pokel(COP1LCH, 0x8000); poke(COPJMP1, 0); poke(DIWSTOP, 0xF0C1); poke(DIWSTRT, 0x4081); poke(DMACON, 0x8080); to_line(0x3F); lines(32);
 	}
+	power(0, AGA, 0, 0);                                 // the fetch window's registers written in every cycle around the place where they count
+	poke(DMACON, 0x8300); poke(DIWSTRT, 0x3F81); poke(DIWSTOP, 0xF0C1); to_line(0x3F); lines(1);
+	static const int w[][3] = {{DDFSTOP, 0x78, 0xC0}, {DDFSTOP, 0x78, 0x40}, {DDFSTRT, 0x30, 0x90}, {DDFSTRT, 0x30, 0x18}, {BPLCON0, 0x34, 0x4000}, {FMODE, 0x34, 1}, {BPL1MOD, 0x7C, 0x22}, {BPL1MOD, 0x84, 0x22}};
+	for (auto &x : w) for (int i = 0; i < 24; i++) {
+		poke(BPLCON0, 0x1000); poke(FMODE, 0); poke(DDFSTRT, 0x38); poke(DDFSTOP, 0x80); poke(BPL1MOD, 2);
+		beam(0x40, x[1]); if (x[1] > 0x40) { beam(0x40, 0x30); while ((t->t_hpos >> 1) < x[1] && !failed) slot(); }
+		run(i); poke(x[0], x[2]); lines(2);
+	}
 }
 static void d_sprites() {
 	static const int stepn[] = {1, 2, 2, 4};
@@ -529,6 +635,11 @@ static void d_sprites() {
 		for (int s = 0; s < 8; s++) { poke(SPR0POS + 8 * s, (v0 + 14) << 8 | s * 0x90); poke(SPR0POS + 2 + 8 * s, (v0 + 16) << 8 | (cs && s == 3 ? 6 : 0)); }
 		lines(8); beam(256 + 20, 0); poke(SPR0POS, 0x1640); poke(SPR0POS + 2, 0x1906); lines(8);
 	}
+	power(0, AGA, 0, 0);                                 // a programmed vertical blank in lines 6 to 26: sprites go on through line 0
+	poke(HTOTAL, 226); poke(VTOTAL, 311); poke(VBSTRT, 6); poke(VBSTOP, 26); poke(HSSTRT, 12); poke(HSSTOP, 24); poke(HBSTRT, 4); poke(HBSTOP, 40); poke(VSSTRT, 2); poke(VSSTOP, 5); poke(BEAMCON0, 0x1FA0);
+	poke(DMACON, 0x8220); to_line(305);
+	for (int s = 0; s < 8; s++) { pokel(SPR0PTH + 4 * s, 0x8000 + 0x100 * s); poke(SPR0POS + 8 * s, 0x3600); poke(SPR0POS + 2 + 8 * s, (s ? 4 : 9) << 8 | 4); }      // lines 310 to 4
+	lines(20);
 }
 static void d_io() {                                   // disk, audio, refresh, with bitplanes, sprites and the blitter beside them
 	for (int fs = 0; fs < 2; fs++) for (int k = 0; k < 8; k++) {
@@ -565,6 +676,12 @@ static void d_pointers() {                             // every configuration, e
 	poke(BEAMCON0, 0x20); poke(DMACON, 0x7FFF);
 	for (int set : {0x8000, 0}) for (int b = 0; b < 15; b++) { poke(DMACON, set | 1 << b); peek(DMACONR); }
 	poke(DMACON, 0x83E0); lines(8);
+	Cop c(0x4000); c.move(BPL1MOD, 1); c.end();          // each DMA bit without the others, all engines ready to go
+	for (int m : {0x100, 0x080, 0x040, 0x020, 0x200, 0x300, 0x280, 0x240, 0x220}) {
+		poke(DMACON, 0x7FFF); reset(8); poke(DIWSTRT, 0x1881); poke(DIWSTOP, 0xF0C1); poke(DDFSTRT, 0x38); poke(DDFSTOP, 0xD0); poke(BPLCON0, 0x1000); pokel(COP1LCH, 0x4000);
+		for (int i = 0; i < 8; i++) { pokel(SPR0PTH + 4 * i, 0x8000); poke(SPR0POS + 8 * i, 0x1900); poke(SPR0POS + 2 + 8 * i, 0x2000); }
+		poke(BLTCON0, 0x1FF); poke(BLTSIZE, 0x83); poke(COPJMP1, 0); poke(DMACON, 0x8000 | m); beam(24, 0); lines(4); peek(DMACONR);
+	}
 }
 
 // ---- random tests --------------------------------------------------------------------------------------------------------------------------------
@@ -623,8 +740,10 @@ static void random_test() {
 	while (nclk < end && !failed) {
 		run(pct(70) ? in(1, 60) : in(60, 3000));
 		const int k = rnd(100);
-		if (k < 60) for (int n = in(1, 6); n--;) { const int r = rreg(); poke(r, rval(r)); }
-		else if (k < 70) peek(pick(reads));
+		if (k < 60) for (int n = in(1, 6); n--;) { const int r = rreg(); poke(r, rval(r), pct(95) ? 3 : in(1, 2)); }
+		else if (k < 67) peek(pick(reads));
+		else if (k < 69) peek(rnd(256) * 2);
+		else if (k < 70) poke(rnd(256) * 2, rnd(65536), in(1, 3));
 		else if (k < 76) beam(pick(places), rnd(0xE3));
 		else if (k < 80) cpu_load = pct(40) ? 0 : pct(50) ? 100 : rnd(100);
 		else if (k < 84) { aud_p = rnd(101); audr_p = rnd(60); dsk_p = pct(50) ? 0 : rnd(101); dskw_p = rnd(101); }
@@ -632,7 +751,7 @@ static void random_test() {
 		else if (k < 93) { rlist(lists[rnd(6)]); pokel(COP2LCH, lists[rnd(6)]); poke(COPJMP2, 0); }
 		else if (k < 95) blit(rblit(), false);
 		else if (k < 96) { poke(DMACON, 0x7FFF); poke(DMACON, 0x83E0); poke(BPLCON0, 0x3000); poke(BEAMCON0, 0x20); }
-		else if (k == 96 && pct(20)) { t->reset = 1; run(5); t->reset = 0; }
+		else if (k == 96) { reset(in(1, 60)); for (int r : wregs) if (pct(30)) poke(r, rval(r)); }
 	}
 }
 
@@ -648,7 +767,7 @@ int main(int argc, char **argv) {
 	const bool show = num("cover", 0);
 	make_wregs();
 	const auto t0 = std::chrono::steady_clock::now();
-	static const struct { const char *n; void (*f)(); } dir[] = {{"frames", d_frames}, {"beam", d_beam}, {"copper", d_copper}, {"blitter", d_blitter}, {"bitplanes", d_bitplanes}, {"sprites", d_sprites},
+	static const struct { const char *n; void (*f)(); } dir[] = {{"frames", d_frames}, {"beam", d_beam}, {"beam read", d_vposr}, {"register access", d_access}, {"reset", d_reset}, {"copper", d_copper}, {"blitter", d_blitter}, {"bitplanes", d_bitplanes}, {"sprites", d_sprites},
 		{"disk, audio, refresh", d_io}, {"pointers", d_pointers}};
 	const int ND = sizeof dir / sizeof *dir;
 	printf("agnus_ab: seed %llu, %d directed tests, %ld random tests%s\n", (unsigned long long)seed, ND, nrandom, chip8m ? ", 8 MB option on" : "");

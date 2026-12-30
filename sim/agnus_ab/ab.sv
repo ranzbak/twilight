@@ -11,7 +11,7 @@ module ab(
 	input  logic  [3:0] audio_dmal, audio_dmas,
 	input  logic        disk_dmal, disk_dmas, bls, ntsc, a1k, ecs, aga, floppy_speed,
 	input  logic        chip8m,              // the option of G02; only a G02 build has it
-	output logic        bad,
+	output logic        bad, bad_width,
 	output logic [127:0] ro, no,             // the outputs, packed: OUT in ab.cpp has the fields
 	output logic [15:0] data_out,
 	output logic [20:1] address_out,
@@ -57,6 +57,7 @@ wire        hi_bad = !chip8m && n_ad[22:21] != 2'b00;
 wire [20:1] n_ad;
 wire        hi_bad = 1'b0;
 `endif
+assign bad_width = $bits(n.address_out) != $bits(n_ad);     // a port of another width would be cut or filled up in silence
 `ifndef G02_PORT
  `define G02_PORT
 `endif

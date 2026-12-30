@@ -100,3 +100,45 @@ agnus_blitter_barrelshifter s/5'h1F : shift_onehot = 18'h08000/5'h1F : shift_one
 agnus_blitter_barrelshifter s/shifted_new\[31:16\] | shifted_old\[15:0\]/shifted_new[31:16]/
 agnus_blitter_fill s/carry\[15:0\] | in\[15:0\]/carry[15:0]/
 agnus_blitter_minterm s/ain\[j\] &  bin\[j\] & ~cin\[j\] & lf\[6\]/ain[j] \&  bin[j] \& ~cin[j] \& lf[2]/
+# from the review of 2026-12-30: these got through the first version of the tests
+agnus s/(rd|hwr|lwr)/(rd|hwr)/
+agnus s/(rd|hwr|lwr)/(rd|lwr)/
+agnus s/(aen&(rd|hwr|lwr))/(aen\&(hwr|lwr|rd\&(address_in[8:3]==0)))/
+agnus s/(aen&(rd|hwr|lwr))/aen/
+agnus s/\.blit_busy(blit_busy)/.blit_busy(bl1.start)/
+agnus s/(vpos > 8 || ecs)/(vpos > 8 || aga)/
+agnus_blitter s/else if (store_result && |fill_out/else if (store_result \&\& used \&\& |fill_out/
+agnus_blitter s/|fill_out\[15:0\])$/|minterm_out[15:0])/
+agnus_blitter s/blt_state <= BLT_IDLE;$/blt_state <= blt_next;/
+agnus_blitter s/if (bltbold_init)/if (bltbold_init || !busy)/
+agnus_blitter /BLT_L2: /,/BLT_L3: /s/dma_req = usec;/dma_req = 1'b1;/
+agnus_blitter s/usec & (~bltcon1\[1\] | ~bltcon1\[4\] | first_pixel)/usec \& used \& (~bltcon1[1] | ~bltcon1[4] | first_pixel)/
+agnus_blitter s/enable && next_word && last_word) /enable \&\& next_word \&\& (line ? blt_state==BLT_L4 : last_word)) /
+agnus_blitter s/BLTSIZV\[8:1\]) \/\/ ECS/BLTSIZV[8:1] \&\& !busy) \/\/ ECS/
+agnus_blitter s/bltalwm\[15:0\] <= data_in/if (!busy) bltalwm[15:0] <= data_in/
+agnus_beamcounter s/|hpos\[8:1\] ? hpos\[8:1\] - 8'd1 : ersy ? 8'd0 : htotal\[8:1\]/hpos[8:1] - {7'd0, |hpos[8:1]}/
+agnus_beamcounter s/4'b0000,vpos_rb\[10:8\]/4'b0000,vpos[10:8]/
+agnus_beamcounter s/{2{aga}},long_line/{2{aga}},1'b0/
+agnus_beamcounter s/beamcon0_reg <= #1 {10'b0, ~ntsc, 5'b0};/beamcon0_reg <= #1 beamcon0_reg;/
+agnus_beamcounter s/long_frame_r <= 1'b1;/long_frame_r <= long_frame_r;/
+agnus_beamcounter s/ersy <= 1'b0;/ersy <= ersy;/
+agnus_beamcounter s/HTOTAL \[8:1\] : htotal_reg/HTOTAL [8:1] : if (!varbeamen) htotal_reg/
+agnus_diskdma s/^reg		dmaslot;/reg dl; always @(posedge clk) if (clk7_en \&\& hpos==9'd14) dl <= dmal;\n&/;s/dma = dmal &/dma = (hpos>9'd15 ? dl : dmal) \&/
+agnus_spritedma s/fmode <= #1 16'h0000;/fmode <= #1 fmode;/
+agnus_bitplanedma s/vpos\[10:0\]==vdiwstop\[10:0\]/vpos[9:0]==vdiwstop[9:0]/
+agnus_bitplanedma s/bplcon0 <= #1 6'b00_0000;/bplcon0 <= #1 bplcon0;/
+agnus_copper s/if (reset || clk_ena && strobe)/if (clk_ena \&\& strobe)/
+agnus_beamcounter s/lace <= 1'b0;/lace <= lace;/
+agnus_blitter s/  		width\[10:0\] <= data_in\[10:0\]/  		width[10:0] <= data_in[10:0]==0 ? 11'd1 : data_in[10:0]/
+agnus_blitter s/height\[14:0\] <= data_in\[14:0\]/height[14:0] <= data_in[14:0]==0 ? 15'd1024 : data_in[14:0]/
+agnus_blitter s/~|data_in\[15:6\]/~|data_in[15:6] \& ~line/
+agnus_beamcounter s/vtotal_reg  <= #1 pal ?/vtotal_reg  <= #1 1'b1 ?/
+agnus_spritedma s/if (vbl || (/if (vbl || (vpos[9:0]==10'd0) || (/
+agnus_blitter s/last_line = height_cnt\[14:0\]==1/last_line = (height_cnt[14:0]==1 || height_cnt==15'd16384 \&\& width[10:0]>11'd64)/
+agnus_blitter_adrgen s/{{5{bltmod_out\[15\]}},bltmod_out\[15:1\]}; \/\/ add/{{5{bltmod_out[15] \& ~(bltptr_sel==2'b01 \& ptrsel==modsel \& bltmod_out[14:1]==0)}},bltmod_out[15:1]}; \/\/ add/
+agnus_diskdma s/assign wr = ~dmas;/reg dw; always @(posedge clk) if (clk7_en \&\& hpos==9'd16) dw <= ~dmas;\nassign wr = hpos>9'd16 ? dw : ~dmas;/
+agnus s/if (reg_address\[8:1\]==DMACONR\[8:1\])/if (reg_address[8:1]==DMACONR[8:1] || aen \&\& rd \&\& reg_address[4:1]==DMACONR[4:1])/
+agnus_bitplanedma s/if (reg_address_in\[8:1\]==DDFSTOP_REG\[8:1\])/if (reg_address_in[8:1]==DDFSTOP_REG[8:1] \&\& !soft_stop)/
+agnus_copper s/address_out\[20:1\] <= address_out\[20:1\] + 1'b1/address_out[20:1] <= address_out[20:1] + (vpos==8'd200 \&\& hpos[8:1]==8'd101 ? 20'd2 : 20'd1)/
+agnus_beamcounter s/if (reg_address_in\[8:1\]==VHPOSW\[8:1\])$/if (reg_address_in[8:1]==VHPOSW[8:1] \&\& !end_of_line)/
+agnus_beamcounter s/if (reg_address_in\[8:1\]==VPOSW\[8:1\])$/if (reg_address_in[8:1]==VPOSW[8:1] \&\& !vpos_inc)/
