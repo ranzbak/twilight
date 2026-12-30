@@ -1,6 +1,6 @@
 # Completing the core: plan
 
-Goal (Paul, 2026-12-30): network, SAGA and RTG as one design, Arne audio and 8 MB chip RAM on the XC7A100T, beside the AP68080 and Honig.
+Goal (Paul, 2026-12-30): network, SAGA and RTG as one design, Natty (audio compatible with Apollo's Arne) and 8 MB chip RAM on the XC7A100T, beside the AP68080 and Honig.
 Branch `core-complete` (from `honig`).  The folder a file is in is its status: `planned/`, `in-progress/`, `done/`, `ideas/`.
 Only the coordinator (the main session) moves files, merges, pushes, starts the VM and builds images.
 
@@ -17,7 +17,7 @@ Start: image m6a, 48,479 LUTs, 121 of 135 block RAMs, 93.3 % of the slices, WNS 
 | N05 | The whole chain in simulation; the RISC-V time it takes with the disk running | N01-N04 | - | - |
 | N06 | Amiga driver like `serial.device` over the card (ZModem) | N05 | - | - |
 | S01 | Design of the combined SAGA + RTG screen (document, then its own tasks) | - | 100-850 | 0-1 |
-| A01 | Arne audio | S01 (memory port) | 500-1,000 | 1-2 |
+| A01 | Natty: audio compatible with Apollo's Arne | S01 (memory port) | 500-1,000 | 1-2 |
 | G01 | Test suite for the unchanged Agnus | - | - | - |
 | G02 | 8 MB chip RAM | G01 | 150-350 | 0 |
 | H01 | CPU writes at full speed beside the 3D engine (core task T086); second image | C01, B01, N01-N03 merged | 100-250 | 0-1 |
