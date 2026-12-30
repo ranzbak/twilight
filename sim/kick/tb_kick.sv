@@ -12,7 +12,8 @@ module tb_kick #(
 	parameter int AP080 = 0,
 	parameter int DDR3  = 0,
 	parameter int L2    = 1,                   // SDRAM_L2
-	parameter int HONIG = 0                   // the span unit, the RTG blitter and the real DDR3 scheduler (with AP080, DDR3)
+	parameter int HONIG = 0,                  // the span unit, the RTG blitter and the real DDR3 scheduler (with AP080, DDR3)
+	parameter int EAGA = 0                     // Apollo's screen (with HONIG)
 )(
 	input logic clk_114, clk_cpu, clk_28,      // rising edges aligned, as the MMCM's
 	input logic locked,
@@ -36,7 +37,7 @@ wire  [31:0]  v_addr, r_addr;
 wire  [127:0] r_wdata, r_rdata;
 
 minimig_virtual_top #(
-	.havertg(HONIG), .HONIG(HONIG), .haveaudio(0), .havec2p(0), .havespirtc(0), .havei2c(0), .SD_ENGINE(0),
+	.havertg(HONIG), .HONIG(HONIG), .EAGA(EAGA), .haveaudio(0), .havec2p(0), .havespirtc(0), .havei2c(0), .SD_ENGINE(0),
 	.haveddr3(DDR3), .z3ram3_size_log2(DDR3 ? 27 : 24), .ddr3_extra_boards(DDR3 ? 3 : 0), .RTG_DDR3(DDR3), .DDR3_L2(0), .SDRAM_L2(L2),
 	.ap040_has_mmu(AP080 ? 0 : 1), .ap040_free_core(1), .ap040_faster(AP080 ? 0 : 1), .ap080(AP080), .cpu_clk_divide(AP080 ? 10 : 20)
 ) vt (
@@ -193,19 +194,10 @@ always_ff @(posedge clk_28) if (vt.clk7_en) begin
 end
 
 //--------------------------------------------------------------------------
-// In the place of EAGA's registers (S05; eaga.c): mode and address as the CPU or the Copper wrote them, and what the data cache wants to know of them
+// eaga.c: the CPU or the Copper has written a mode or an address for EAGA
 //--------------------------------------------------------------------------
 import "DPI-C" function void kick_scr();
-logic [15:0] e_mode = '0;
-logic [31:0] e_ptr = '0;
-wire         e_scr  = e_mode[15:8] >= 8'd1 && e_mode[15:8] <= 8'd21 && e_mode[7:4] == 4'd0 && e_mode[3:0] inside {[4'd1:4'd6], [4'd8:4'd11], 4'd14};
-wire         e_hold = e_scr && e_ptr[31:27] == 5'b01001;             // $48000000: the first DDR3 Fast RAM board
-always_ff @(posedge clk_28) if (own && vt.clk7_en && (ra == 9'h1F4 || ra == 9'h1EC || ra == 9'h1EE)) begin
-	if (ra == 9'h1F4) e_mode <= vt.minimig.custom_data_in;
-	if (ra == 9'h1EC) e_ptr[31:16] <= vt.minimig.custom_data_in;
-	if (ra == 9'h1EE) e_ptr[15:0] <= vt.minimig.custom_data_in;
-	kick_scr();
-end
+always_ff @(posedge clk_28) if (own && vt.clk7_en && (ra == 9'h1F4 || ra == 9'h1EC || ra == 9'h1EE)) kick_scr();
 
 // +bus=1: a sum over the chipset's bus, its picture and the SDRAM's pins, every 2**20 clocks, to compare two builds clock for clock
 bit          bus = 1'b0;

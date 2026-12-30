@@ -31,6 +31,7 @@ On the simulation VM (`tools/cloud/hzsim.sh run`, which leaves out `lib/AP68040*
 | `AP080=0\|1`, `DDR3=0\|1` | the core; the DDR3 port with its boards (use with `+fast=3`) |
 | `HONIG=0\|1` | the Honig 3D span unit, the RTG blitter and the real DDR3 scheduler with a memory behind it (with `AP080=1 DDR3=1`) |
 | `COH=0\|1` | the unit's writes go to the core's data cache (`HONIG_COH`); needs a core with the parameter `EXT_WRITER`, `CORE080=<folder>` |
+| `EAGA=0\|1` | Apollo's screen is built in, with its registers; with `HONIG=1`. `ECOH=1` has it too |
 | `ECOH=0\|1` | the same cache knows of the screen unit too (`EAGA_COH`); with `COH=1` and a core with the parameter `EXT_SCREEN` |
 | `ROM=<path>\|memtest\|honig\|honig_coh\|eaga`, `TAG=<name>` | the ROM, or one of the tests below; the name of the log, `build/kick/<TAG>.log` |
 | `FAULT=<name>` | a fault planted in a copy of the RTL (below) |
@@ -101,7 +102,7 @@ Not in it: an RTG screen, whose scan-out takes DDR3 time from the unit.
 ## The screen unit and the CPU's cache
 
 `eaga.c`: pictures are drawn through the copyback cache and shown by a store to the screen unit's registers, `$DFF1EC` and `$DFF1F4`, or by the Copper. `kick.cpp` compares DDR3 with the drawing 256
-clocks after each such store: all of it must be there, or, behind a store that shows nothing, nothing of it. The registers are a stand-in in `tb_kick.sv` until S05 brings the real ones. The head of the file lists the steps.
+clocks after each such store: all of it must be there, or, behind a store that shows nothing, nothing of it. The head of the file lists the steps.
 
 ```
 CORE080=<core with EXT_SCREEN> bash sim/kick/honig.sh eaga eagateeth

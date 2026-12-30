@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# run.sh [AP080=0|1] [ROM=<path>|memtest|chipspd|honig|eaga] [DDR3=0|1] [HONIG=0|1 [COH=0|1 [ECOH=0|1]]] [L2=0|1: SDRAM_L2] [THREADS=n] [BUILD=0|1] [RUN=0|1] [TAG=name] [+plusarg...]
+# run.sh [AP080=0|1] [ROM=<path>|memtest|chipspd|honig|eaga] [DDR3=0|1] [HONIG=0|1 [EAGA=0|1] [COH=0|1 [ECOH=0|1: with EAGA]]] [L2=0|1: SDRAM_L2] [THREADS=n] [BUILD=0|1] [RUN=0|1] [TAG=name] [+plusarg...]
 # Kickstart from reset to the first disk access; the last lines say KICK PASS or KICK FAIL (README.md).
 # Log: build/kick/<TAG>.log. In the environment: JOBS=n compile jobs (3), CORE080=<folder> another AP68080 (COH=1 needs one with EXT_WRITER, ECOH=1 one with EXT_SCREEN).
 set -euo pipefail
 cd "$(dirname "$0")"
 R=$(cd ../.. && pwd)
-AP080=0 DDR3=0 L2=${L2:-1} THREADS=1 BUILD=1 RUN=1 TAG=run HONIG=0 COH=0 ECOH=0
+AP080=0 DDR3=0 L2=${L2:-1} THREADS=1 BUILD=1 RUN=1 TAG=run HONIG=0 EAGA=0 COH=0 ECOH=0
 ROM=/home/paul/work/amiga/sdcard/kickstart/Kickstart-v3.1-rev-40.68-1993-Commodore-A1200.rom
 [ -f "$ROM" ] || ROM=$R/vm_rom/$(basename "$ROM")      # on the VM
 plant() { # <variable with a file's name> <sed arguments>: that file, edited, in a copy
@@ -17,11 +17,12 @@ plant() { # <variable with a file's name> <sed arguments>: that file, edited, in
 lib() { [ -d "$R/lib/$1/rtl" ] && echo "$R/lib/$1" || echo "$R/vm_lib/$1"; }
 PLUS=() FAULT=
 for a in "$@"; do case $a in
-	AP080=[01]|DDR3=[01]|HONIG=[01]|COH=[01]|ECOH=[01]|L2=[01]|THREADS=[0-9]*|BUILD=[01]|RUN=[01]|TAG=*|ROM=*|FAULT=*) declare "$a" ;;
+	AP080=[01]|DDR3=[01]|HONIG=[01]|COH=[01]|ECOH=[01]|EAGA=[01]|L2=[01]|THREADS=[0-9]*|BUILD=[01]|RUN=[01]|TAG=*|ROM=*|FAULT=*) declare "$a" ;;
 	+*) PLUS+=("$a") ;;
 	*) echo "run.sh: unknown argument $a"; exit 2 ;;
 esac; done
-B=build/ap080_${AP080}_ddr3_${DDR3}_t${THREADS}$([ $L2 = 1 ] || echo _l2off)$([ $HONIG = 0 ] || echo _mg)$([ $COH = 0 ] || echo _coh)$([ $ECOH = 0 ] || echo _eaga)${FAULT:+_$FAULT}
+[ $ECOH = 0 ] || EAGA=1
+B=build/ap080_${AP080}_ddr3_${DDR3}_t${THREADS}$([ $L2 = 1 ] || echo _l2off)$([ $HONIG = 0 ] || echo _mg)$([ $COH = 0 ] || echo _coh)$([ $EAGA = 0 ] || echo _eaga)$([ $ECOH = 0 ] || echo _ecoh)${FAULT:+_$FAULT}
 mkdir -p "$B"
 if [ "$ROM" = memtest ] || [ "$ROM" = chipspd ]; then
 	S=$ROM
@@ -79,25 +80,24 @@ scrhold) plant TOP -e "s/ | eaga_hold)/)/" ;;
 ""|norstreq|nosnoop|noack|scrany) ;;
 *) echo "run.sh: unknown FAULT=$FAULT"; exit 2 ;;
 esac
-ghdl --synth --std=08 -fsynopsys --out=verilog -gap040_free_core=1 -ghavertg=$([ $HONIG = 1 ] && echo true || echo false) -ghonig=$HONIG -ghaveaudio=false -ghavec2p=false $G \
+ghdl --synth --std=08 -fsynopsys --out=verilog -gap040_free_core=1 -ghavertg=$([ $HONIG = 1 ] && echo true || echo false) -ghonig=$HONIG -geaga=$EAGA -ghaveaudio=false -ghavec2p=false $G \
 	"$SEQ" "$R/rtl/akiko/cornerturn.vhd" "$R/rtl/akiko/akiko.vhd" "$TG" -e TG68K \
 	> "$B/tg68k.v" 2> "$B/ghdl.log" || { tail "$B/ghdl.log"; exit 1; }
-# the top, in a copy: no generics on TG68K (they are fixed above), the two hooks for the planted faults, and the bench's screen registers
+# the top, in a copy: no generics on TG68K (they are fixed above), the two hooks for the planted faults
 sed -e '/^TG68K #($/,/^) tg68k (/c TG68K tg68k (' \
 	-e "s/^    \.IPL          (tg68_IPL  /    .IPL          (tb_kick.f_vbl \&\& tg68_IPL == 3'b100 ? 3'b111 : tg68_IPL  /" \
-	-e "s/^wire         eaga_scr = 1'b0, eaga_hold = 1'b0;/wire         eaga_scr = tb_kick.e_scr, eaga_hold = tb_kick.e_hold;/" \
 	-e 's/^    \.dtack        (tg68_dtack & /    .dtack        ((tg68_dtack | tb_kick.f_dtack) \& /' "$TOP" > "$B/top.v.new"; mv "$B/top.v.new" "$B/top.v"
-[ "$(diff "$TOP" "$B/top.v" | grep -c '^>')" = 4 ] || { echo "run.sh: the edit of minimig_virtual_top.v failed"; exit 1; }
+[ "$(diff "$TOP" "$B/top.v" | grep -c '^>')" = 3 ] || { echo "run.sh: the edit of minimig_virtual_top.v failed"; exit 1; }
 # two files write flip-flops with "=" that other clocked blocks read on the same edge: hardware sees "<=", Verilator loses the copper's restart
 sed -E 's/^(\s+(copjmp1|copjmp2|strobe1|strobe2|strobe)) = /\1 <= /' "$R/rtl/minimig/agnus_copper.v" > "$B/agnus_copper.v"
 sed -E 's/^(\s+out)=mem/\1<=mem/' "$R/rtl/minimig/paula_floppy_fifo.v" > "$B/paula_floppy_fifo.v"
 [ "$(cat "$B/agnus_copper.v" "$B/paula_floppy_fifo.v" | grep -cE '^\s+(copjmp[12]|strobe[12]?|out) ?<= ?')" = 10 ] || { echo "run.sh: the edit of agnus_copper.v or paula_floppy_fifo.v failed"; exit 1; }
 verilator --cc --exe --build -j "${JOBS:-3}" --threads "$THREADS" -O3 --x-assign fast --x-initial fast --no-timing \
 	-Wno-fatal -Werror-PINMISSING -Werror-IMPLICIT -Wno-lint -Wno-style -Wno-MULTIDRIVEN -Wno-STMTDLY -Wno-TIMESCALEMOD \
-	--top-module tb_kick -GAP080="$AP080" -GDDR3="$DDR3" -GL2="$L2" -GHONIG="$HONIG" $([ $HONIG = 0 ] || echo +define+XILINX_SIMULATOR) $([ $COH = 0 ] || echo +define+HONIG_COH) $([ $ECOH = 0 ] || echo +define+EAGA_COH) --Mdir "$B/obj" -o kick -CFLAGS "-DAP080=$AP080" \
+	--top-module tb_kick -GAP080="$AP080" -GDDR3="$DDR3" -GL2="$L2" -GHONIG="$HONIG" -GEAGA="$EAGA" $([ $HONIG = 0 ] || echo +define+XILINX_SIMULATOR) $([ $COH = 0 ] || echo +define+HONIG_COH) $([ $ECOH = 0 ] || echo +define+EAGA_COH) --Mdir "$B/obj" -o kick -CFLAGS "-DAP080=$AP080" \
 	-MAKEFLAGS "OPT_FAST='-O2 -march=native' OPT_SLOW=-O1 OPT_GLOBAL=-O2" \
 	-I"$C/rtl" -I"$C/rtl/fpu" -I"$C/rtl/gen" -I"$R/rtl/soc" -I"$R/fpga/openaars" \
-	kick.vlt -y "$R/rtl/minimig" -y "$R/rtl/sdram" -y "$R/rtl/rtg" -y "$R/rtl/fifo" -y "$R/rtl/io" -y "$R/rtl/clock" -y "$R/rtl/ddr3" -y "$R/rtl/honig" \
+	kick.vlt -y "$R/rtl/minimig" -y "$R/rtl/sdram" -y "$R/rtl/rtg" -y "$R/rtl/fifo" -y "$R/rtl/io" -y "$R/rtl/clock" -y "$R/rtl/ddr3" -y "$R/rtl/honig" -y "$R/rtl/eaga" \
 	-y "$R/rtl/openaars/pcf2123" +libext+.v+.sv "$R/rtl/openaars/pcf2123/spi_master.v" "$R/rtl/soc/openaars_defines.vh" \
 	"$R/rtl/sdram/dpram_inf_generic.v" "$R/rtl/minimig/minimig_autoconfig_rom.v" $CORE "$(lib AP68040)/rtl/ap040_bus16_adapter.v" \
 	"$B/tg68k.v" "$B/top.v" "$B/agnus_copper.v" "$B/paula_floppy_fifo.v" tb_kick.sv kick.cpp > "$B/verilate.log" 2>&1 || { grep -A4 "%Error\|error:" "$B/verilate.log" | head -60; exit 1; }
