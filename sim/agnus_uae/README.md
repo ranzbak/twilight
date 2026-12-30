@@ -24,7 +24,7 @@ cd MinimigAGA_TC64/sim/agnus_uae
 ./run.sh build
 T=../../../vAmigaTS/Agnus/Copper/Wait/copwait1/copwait1.adf
 ./run.sh uae A500+ $T                    # "copwait1: ok" and build/A500+/copwait1.uae, in seconds
-./run.sh sim A500+ $T                    # build/A500+/copwait1.our and the comparison, about a minute
+./run.sh sim A500+ $T                    # build/A500+/copwait1.our and the comparison, one to four minutes
 ```
 
 The desktop must run X11 or XWayland; the emulator's window is inside one that is never shown. Made here on Ubuntu 25.10 with an FS-UAE that carries local changes

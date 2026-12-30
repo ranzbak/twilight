@@ -32,19 +32,20 @@ Old against new, clock by clock; 2407 coverage points, 135 of 135 planted faults
 ## For Paul: the list of differences
 Our Agnus as it is today, against photos of real Amigas and against UAE. Nothing is repaired. The details, with registers and tests, are in "Part 2" below.
 
-### Seven places where our Agnus is wrong
+### Eight places where our Agnus is wrong
 
 | # | What a program sees | How sure | A repair touches (rtl/minimig) | Risk of the repair for games and demos | Advice |
 |---|---|---|---|---|---|
-| D1 | AGA only. It asks for more bitplanes than the mode can fetch (more than 4 in hires, more than 2 in super hires, FMODE 0). We show 4 (or 2) and the Copper is slowed down; an A1200 shows none | certain: photo and UAE | agnus_bitplanedma.v, one line (`bpu`) and a small table | low: only such wrong modes change, from a wrong picture to an empty one | repair |
+| D1 | It asks for more bitplanes than the mode can fetch (more than 4 in hires, more than 2 in super hires, FMODE 0). We show 4 (or 2) and the Copper is slowed down; an A1200 shows none | certain for AGA: photo and UAE; on ECS UAE says the same, without a photo | agnus_bitplanedma.v, one line (`bpu`) and a small table | low: only such wrong modes change, from a wrong picture to an empty one | repair |
 | D2 | AGA only. "Blitter ready" comes 2 colour clocks (0.56 microseconds) earlier than on an A1200 when the blit writes to memory | certain that an A1200 is later (photos of an A500 plus and an A1200 side by side); UAE does as we do | agnus_blitter.v, the end of `busy` | middle: every game that waits for the blitter goes through it, and earlier hurts nobody | leave |
 | D3 | A picture that is open down to the very last line is also fetched in line 312, which no monitor shows. 80 memory turns a frame are lost, and the bitplane pointers end one line further | likely: UAE and WinUAE say so, no photo can show it | agnus_bitplanedma.v (`vdiwena`), with `last_line` from agnus_beamcounter.v | low to middle: it touches the end of every full-height picture | leave, or last |
 | D4 | It fills with a pattern written straight into the blitter (BLTBDAT) and changes the shift afterwards: the pattern is shifted wrongly | certain: photo and UAE. **Our own doing**, with MiSTer's fix for Contraz Domination | agnus_blitter.v (`bltbhold`): the old line back, and the cause of the Contraz fault kept out in another way | middle: Contraz Domination must be looked at again on the board | repair |
 | D5 | ECS and AGA. Start and stop of the bitplane fetch have the same value: we fetch a little piece, a real machine fetches on to the end of the line, and from the next line on from the far left | certain: five photos. UAE is wrong too, in another way. **Our own doing**, with MiSTer's fix for Roots 2.0 | agnus_bitplanedma.v, the `softena` block | middle: Roots 2.0 must be looked at again on the board | repair, with D6 |
 | D6 | ECS and AGA. The fetch is stopped and started again 8 colour clocks later in the same line: we start again, a real machine does not | certain for 8 clocks (photo); with 16 or more both start again. UAE is wrong in another way | the same block as D5 | low: such a line makes sense only in a test | with D5 |
-| D7 | The Copper changes a bitplane pointer one colour clock before that plane is fetched: we take the new value, a real machine loses it | certain: photo and UAE (drop22); seen in 2 of 21 such programs, the others not run | agnus_bitplanedma.v, the write of the pointers | low: programs made on a real machine avoid that place, because it did not work there | repair is optional |
+| D7 | The Copper changes a bitplane pointer one colour clock before that plane is fetched: we take the new value, a real machine loses it | certain: photo and UAE (drop22); seen in both programs looked at (drop22, drop44), 18 more not run | agnus_bitplanedma.v, the write of the pointers | low: programs made on a real machine avoid that place, because it did not work there | repair is optional |
+| D8 | Bitplane DMA is switched off or on in the middle of a line (DMACON). Off comes about 3 colour clocks too late with us, on 1 too late, so now and then one word more or less is fetched and the rest of the picture is shifted by 16 dots | switching off: certain, the photo of an A500 with ECS shows it stops at once (UAE lies between the two and is not right either). Switching on: likely, only UAE | agnus_bitplanedma.v, `dmaena_delayed`, a delay put there "for compatibility" | middle: it is not known for which program that delay was made. Programs that switch in the border see nothing | first look at more photos for switching on, then repair |
 
-"Certain" means that a photo of a real machine shows it. No game or demo is known that goes wrong because of D1 to D7.
+"Certain" means that a photo of a real machine shows it. No game or demo is known that goes wrong because of D1 to D8.
 
 ### Seven places where UAE is wrong and we are right (nothing to do)
 U1 a blit that writes nothing to memory ends too early in UAE. U2 the shift of a pattern written twice. U3 the Copper's SKIP at the very place where the beam is (against vAmiga's
@@ -57,8 +58,8 @@ ours. U6 fetch stop before fetch start: UAE draws the two halves on alternate li
 - A blit in which filling is switched off half way (Absolute Inebriation, MiSTer's fix 1.12, which we do not have): no test program does it.
 
 ### What is needed from Paul, and G02
-1. Which of D1 to D7 may be repaired? Advice: D1, D4, D5 with D6; D7 if wanted; leave D2 and D3.
-2. G02 (8 MB chip RAM) does not depend on the answer: none of the seven touches the width of the addresses. The order that keeps `sim/agnus_ab` useful: **G02 first**, compared with the
+1. Which of D1 to D8 may be repaired? Advice: D1, D4, D5 with D6; D8 after a second look; D7 if wanted; leave D2 and D3.
+2. G02 (8 MB chip RAM) does not depend on the answer: none of the eight touches the width of the addresses. The order that keeps `sim/agnus_ab` useful: **G02 first**, compared with the
    Agnus of today (`G02=1 ./run.sh`: not one difference is allowed below 2 MB); then each repair as its own commit, compared with the Agnus just before it, where the only differences may
    be the ones in its row, and the test program named there run again with `sim/agnus_uae`.
 
@@ -77,6 +78,7 @@ Amiga decides; the positions in a photo are measured against the test's own rule
 | D5 | DDFSTRT and DDFSTOP with the same value, on ECS and AGA | DDFSTRT = DDFSTOP, any value, 0 too | DDF/DDF doublematch1, reenable1, single1, hwstop1, hwstop2, arosddf4, `*_A1200.JPG` | fetches two units and stops (value 0: nothing) | A1200: such a match starts the fetch when none runs, and it goes on to the hard stop $D8; it ends the fetch when one runs. The start stays set, so the next line begins at $18 by itself. vAmiga's pictures are the same; UAE fetches one unit, also wrong. **Our own doing:** MiSTer's fix 1.8 (Roots 2.0) made the one after another stop; without it the line in which the fetch starts is right | screens that set both to one value, on purpose or before the real values are there (AROS does, the tests are made for it) |
 | D6 | DDFSTRT directly after DDFSTOP: a new start while the last unit is still fetched | DDFSTRT, DDFSTOP (start = stop + 8, stop first) | DDF/DDF single4, `single4_A1200.JPG` | the new start is taken, so the line is fetched from $18 to $D8 without a gap | A1200: the new start is lost; every line after the first has only the part from $18 to DDFSTOP. With a gap of 16 or more (single5) the start is taken, on the A1200 and in ours. UAE is wrong too (the two halves in turns, U6) | very little: needs a stop before the start |
 | D7 | a bitplane pointer written one colour clock before that plane is fetched | BPLxPTH, BPLxPTL, by the Copper in the middle of a line | Registers/BPLPTR drop22, drop44, `drop22_A1200.jpeg` | the write is taken | A1200 and UAE: the write is lost, the plane goes on with the old pointer (first pair of blocks in drop22: no change at $31, a change at $3D, one Copper cycle later) | Copper lists that change a pointer inside the picture without leaving a gap. Most change it in the border, where nothing differs |
+| D8 | bitplane DMA switched off or on inside a line | DMACON bit 8 (BPLEN), by the Copper | Registers/DMACON reenable2, `reenable2_A500_ECS.JPG`; oldDMACON bplen0b, bplon2h | the last fetch is up to 3 colour clocks after the write; the first one 5 after it | ECS, from the order of the lines in the photo of reenable2: a fetch 1 colour clock after the write is gone already (vAmiga's picture is the same as the photo). UAE: off 1, on 4 | programs that switch the bitplanes off and on inside a line |
 
 ### UAE's error, or only its way to write it down: ours agrees with the photo
 
@@ -90,24 +92,36 @@ Amiga decides; the positions in a photo are measured against the test's own rule
 | U6 | DDFSTOP before DDFSTRT, so that the fetch goes on over the end of the line | DDF/DDF hwstop2, single5, `*_A1200.JPG` | the two halves in turns, one a line | both halves in every line, as the photo |
 | U7 | Copper writing register $000 with the danger bit set, OCS | Copper/halt/halt4, `halt4_A500_OCS.JPG` | goes on (the second bar) | stops, one bar, as the photo |
 
-### Counts (2026-12-30, 21:20)
-All 655 test programs under `Agnus/` that have a disk ran on UAE (one, diwvmras, has another kind of boot block). 476 of them give the same record with
-another CPU and can be compared; 178 count CPU clocks and are left out. **57 are compared so far**
-(and bususage1, which counts CPU clocks and should not have been): 19 are the same in every slot, 8 differ only in line 312 (D3), 30 in something else:
+### Counts (2026-12-31)
+655 test programs under `Agnus/` have a disk, and all of them went to UAE. 178 count CPU clocks (another CPU gives another record) and are left out; 19 of Registers/VPOS do not start with
+our loader (they want a font; `vhposr.sv` checks those registers instead); one has another kind of boot block (diwvmras). That leaves 457.
 
-| Program | Cause |
-|---|---|
-| agaddf1 to 8 | D1 |
-| undocumented1 | D4 |
-| doublematch1, reenable1, hwstop1, arosddf4 | D5 |
-| hwstop2 | D5 and U6 |
-| copbbusy0, 2, 4, 6 (D3 too), invisible10 | U1 |
-| barrel1 | U2 |
-| copskip1 | U3 |
-| copbbusy9l, 13l (D3 too) | U4 |
-| copbbusy1f, 5f, 9f, 13f (D3 too), irqtim1f | U5 |
-| diwv13 | none: the program never sets the bitplane pointers, so the addresses depend on the number of frames since the start; the slots are the same |
-| irqtim15l3 | open: a line drawn with width 3 in BLTSIZE; ours takes more slots. The test's own README says that no real program does this |
+**90 of the 457 are compared**, at least one from every folder except Blitter/bltint. 33 are the same in every slot, 12 differ only in line 312 (D3), 45 in something else:
+
+| Program | Whose | Cause |
+|---|---|---|
+| agaddf1 to 8, agaddf16, drop51 | Agnus | D1 |
+| undocumented1 | Agnus | D4 |
+| doublematch1, reenable1, single1, hwstop1, arosddf4 | Agnus | D5 |
+| hwstop2 | both | D5 and U6 |
+| single4 | Agnus | D6 |
+| drop22, drop44 | Agnus | D7 |
+| reenable2, bplen0b, bplon2h | Agnus | D8 |
+| copbbusy0, 2, 4, 6 (D3 too), invisible10, sblit0 | UAE | U1 |
+| barrel1 | UAE | U2 |
+| copskip1 | UAE | U3 |
+| copbbusy9l, 13l (D3 too) | UAE | U4 |
+| copbbusy1f, 5f, 9f, 13f (D3 too), irqtim1f | UAE | U5 |
+| single5 | UAE | U6 |
+| halt4 | UAE | U7 |
+| diwv13, bltspr1 | the bench | the program never sets some of its pointers, so the addresses depend on the number of frames since the start |
+| lc3 | the bench | the CPU switches the Copper on after waiting for a line: it depends on the CPU after all |
+| irqtim15l3, irq4 | not decided | see the list for Paul |
+
+D2 is not in this table: UAE does as we do there, only the photos show it.
+**Not run: 367.** 7 of them are bltint1 to 7: the first one crashed, because its interrupt uses register A3 while the main loop has something else in it when the
+CPU is fast; the others were not tried. The other 360 can be run at any time, about 4 minutes
+each: `cd sim/agnus_uae; ./list.sh ~/.cache/vamigats/src/Agnus > build/list.txt; ./all.sh build/list.txt; ./all.sh sum build/list.txt` (what is there already is not run again).
 
 ### MiSTer's fixes for Agnus (findings/aga-chipset/mister-fixes.md), checked against UAE and the photos
 
