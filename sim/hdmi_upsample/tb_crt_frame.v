@@ -65,6 +65,8 @@
 //                and i_rtg_enable (Workbench -> RTG)
 //   +rtgsw=N     an RTG mode switch: at field N to 1280x720 (+rtg720's
 //                timing, the coded pixel), at N + 8 back to the +rtg* mode
+//   +rtgswv=N +rtgswv2=N   ... the first / the second starting in its line N
+//                (default 0, the vsync)
 //   +hoff=N +voff=N   the OSD Video Pos offsets of the new path (8 bit,
 //                signed, -128..127; default 0, the reference path keeps 0)
 //   +voff2=N +vofframe=F +voffline=L   change VPOS to voff2 during HD frame
@@ -325,7 +327,9 @@ initial if (!$value$plusargs("swrtg=%d", swrtg)) swrtg = -1;
 initial #1 if (swrtg >= 0) rtg = 0;
 // +rtgsw=N: an RTG mode switch at field N to the 1280x720 default (+rtg720's
 // timing, the coded pixel) and back to the +rtg* mode at field N + 8
-integer rtgsw = -1, sw_n = 0;
+integer rtgsw = -1, sw_n = 0, rtgswv = 0, rtgswv2 = 0;
+initial if (!$value$plusargs("rtgswv=%d", rtgswv)) rtgswv = 0;
+initial if (!$value$plusargs("rtgswv2=%d", rtgswv2)) rtgswv2 = 0;
 integer sw_s [0:10];   // the +rtg* mode's timing, kept for the way back
 initial if (!$value$plusargs("rtgsw=%d", rtgsw)) rtgsw = -1;
 initial #2 begin
@@ -342,7 +346,7 @@ always @(posedge clk_114) begin
 			RT_HS = sw_s[6]; RT_HA0 = sw_s[7]; RT_VS = sw_s[8]; RT_FP = sw_s[9]; rt_useimg = sw_s[10];
 		end
 		rt_c <= 0;
-		rt_v <= 0;
+		rt_v <= (sw_n == 0) ? rtgswv : rtgswv2;
 		$display("rtgsw: RTG mode %0d x %0d at field %0d, %0t", rt_w, rt_va, field_no, $time);
 		sw_n = sw_n + 1;
 	end else if (swrtg >= 0 && !rtgsrc && field_no == swrtg) begin

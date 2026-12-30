@@ -296,11 +296,11 @@ assign w_line_end = r_pal_hneg_in;
 // odd in [47:24]; a pair is written at its odd sample, a lone last sample at
 // the line's end.  A line longer than 2048 samples is cut there: r_n stops,
 // so W is 2048 and the picture its first 2048 columns.  Measured per frame
-// (all latched at the restart, no switch inside a frame): W = r_n's largest
-// line end (cleared at every hsync, so no sum over lines: old fault A2), and
-// RTG's first line with samples (r_top, counted from the restart's line 0) and
-// how many (r_hn): the reader blacks the rest, and its rows start there (old
-// fault A3: no back porch assumed).
+// (latched at the restart, no switch inside a frame): W = r_n's largest
+// line end (cleared at every hsync, so no sum over lines: old fault A2).  RTG's
+// first line with samples and how many there are, see "The picture's place":
+// the reader blacks the rest, and its rows start there (old fault A3: no back
+// porch assumed).
 logic        r_rtg_on = 1'b0;            // this frame is RTG
 logic        r_c31_on = 1'b0;            // ... the chipset at 31 kHz (S4: its geometry from the sequencer)
 logic        r_seq_on = 1'b0;            // ... either: the sequencer's geometry
@@ -309,9 +309,6 @@ logic [11:0] r_n      = 12'd0;           // samples so far in this line
 logic [23:0] r_even   = 24'd0;           // the pending even sample
 logic [11:0] r_lno    = 12'hFFF;         // this line, from the restart's line 0 (-1: the line it fell in)
 logic [11:0] r_lmax   = 12'd0, r_wm  = 12'd0;   // widest line so far / the last frame's W
-logic [11:0] r_top    = 12'd0, r_topm = 12'd0;  // first line with samples / the last frame's
-logic [11:0] r_hn     = 12'd0, r_hm  = 12'd0;   // lines with samples / the last frame's
-logic        r_seen   = 1'b0;
 logic        r_nb_tgl = 1'b0;            // toggles at each line end, to clk_out (r_tph)
 logic        w_smp;
 logic        w_skip;                      // a line that is never shown, below the picture
@@ -337,11 +334,6 @@ always_ff @(posedge clk_in) begin
       r_dina  <= {24'd0, r_even};
     end
     if (r_n > r_lmax) r_lmax <= r_n;
-    if (r_n != 12'd0 && !r_lno[11]) begin
-      if (!r_seen) r_top <= r_lno;
-      r_seen <= 1'b1;
-      r_hn   <= r_hn + 12'd1;
-    end
     r_n      <= 12'd0;
     r_lno    <= r_lno + 12'd1;
     r_nb_tgl <= ~r_nb_tgl;
@@ -365,12 +357,46 @@ always_ff @(posedge clk_in) begin
     r_ws     <= band_of(r_lmax);
     r_lno    <= 12'hFFF;
     r_wm     <= r_lmax;
-    r_topm   <= r_top;
-    r_hm     <= r_hn;
     r_lmax   <= 12'd0;
-    r_hn     <= 12'd0;
-    r_seen   <= 1'b0;
   end
+end
+
+// ---------------------------------------------------------------------------
+// The picture's place (RTG): the lines with samples between two blank ones, H
+// of them, the first one TOP lines after the line of the real vsync's end
+// (negative if that falls in the picture).  Not counted from the restart:
+// until 2026-12-30 it was, and a restart inside the picture (a mode change)
+// measured TOP 0 and an H of its own making, the next move followed from that,
+// and the restart ran away to the end of its range or for ever back and forth
+// (scaler_run.sh rtgsw320).  A picture without any blank line is the whole
+// field.  The chipset at 31 kHz has samples on every line: H the lines between
+// two restarts, TOP not used.
+// They change at the picture's end, in a steady picture never.
+// ---------------------------------------------------------------------------
+logic signed [11:0] r_top = 12'sd0, r_topm = 12'sd0;   // this picture's TOP / the last one's
+logic [11:0] r_hn     = 12'd0, r_hm   = 12'd0;   // lines with samples so far / the last picture's H
+logic        r_has    = 1'b0;            // this line has samples (the restart clears r_n)
+logic        r_seen   = 1'b0;            // the line before had
+logic        r_nobl   = 1'b0;            // no blank line since the last vsync
+logic [10:0] r_vp_cnt = 11'd0;           // input hsyncs since the real vsync negedge
+logic        w_blank, w_picend, w_vsin, w_nobl, w_chrst;
+assign w_blank  = w_line_end && !r_has;
+assign w_picend = w_blank && r_seen;
+assign w_vsin   = r_pal_vneg_in && r_has && r_rtg_on;   // vsync edges are at an hsync's start
+assign w_nobl   = w_vsin && r_nobl;
+assign w_chrst  = w_vp_wr_reset && !r_rtg_on;
+always_ff @(posedge clk_in) begin
+  r_has <= !w_line_end && (r_has || w_smp);
+  if (w_line_end) r_seen <= r_has;
+  if (w_blank) r_top <= {1'b0, r_vp_cnt};   // the next line's number
+  else if (w_vsin) r_top <= r_top - {1'b0, r_vp_cnt};   // the count starts again
+  if (w_blank) r_nobl <= 1'b0;
+  else if (w_vsin) r_nobl <= 1'b1;
+  if (w_blank || w_nobl || w_chrst) r_hn <= 12'd0;
+  else if (w_line_end && (r_rtg_on || !r_lno[11])) r_hn <= r_hn + 12'd1;
+  if (w_picend || w_nobl || w_chrst) r_hm <= r_hn;
+  if (w_nobl) r_topm <= 12'sd0;
+  else if (w_picend) r_topm <= r_top;
 end
 
 // ---------------------------------------------------------------------------
@@ -388,9 +414,9 @@ end
 // Decisions are taken at input hsyncs, never near a vsync edge, so clk_out
 // sees a settled r_vp_real; other restarts toggle r_vp_tgl into clk_out.
 // The chipset at 31 kHz (S4) is placed like RTG: the sequencer's move, its
-// VPOS moving y by s 31 kHz lines (half the 15 kHz step: the move must fit
-// LMAX), not the restart; it keeps the chipset's window rules (2M) and
-// predicts from two fields back.
+// VPOS moving y by s 31 kHz lines (half the 15 kHz step), not the
+// restart; it keeps the chipset's window rules (2M) and predicts from two
+// fields back.
 // A geometry move (the chipset's RATIO_VB, the sequencer's move) jumps
 // (Paul's Q6): when it changes, at a mode change and from power-up, the
 // next restart ignores the window rules (r_vp_jump; only one under N / 2
@@ -404,14 +430,13 @@ always_ff @(posedge clk_in)
   r_vp_bias <= r_seq_on ? 8'd0 : w_hz60_in ? RATIO_VB60 : RATIO_VB50;
 // RTG and the chipset at 31 kHz add the sequencer's move in input lines
 // (their VPOS moves y instead, see the sequencer)
-logic [7:0]  r_sl       = 8'd0;     // the sequencer's move
-logic [7:0]  r_vp_lb    = 8'd0;
+logic [10:0] r_sl       = 11'd0;    // the sequencer's move
+logic [10:0] r_vp_lb    = 11'd0;
 always_ff @(posedge clk_in)
-  r_vp_lb <= !r_seq_on ? 8'd0 : r_sl;
+  r_vp_lb <= !r_seq_on ? 11'd0 : r_sl;
 logic [7:0]  r_vp_s     = 8'd0;     // VPOS, taken at each input hsync
 logic [1:0]  r_vp_seen  = 2'd0;     // real vsync negedges seen (to 3)
 logic [1:0]  r_vp_seenl = 2'd0;     // ... taken at each input hsync
-logic [10:0] r_vp_cnt   = 11'd0;    // input hsyncs since the real negedge
 logic [13:0] r_vp_cyc   = 14'h3FFF; // clk_in since the last input hsync
 logic [10:0] r_vp_n1    = 11'd0;    // input hsyncs in the last field
 logic [10:0] r_vp_n2    = 11'd0;    // ... in the one before
@@ -436,8 +461,8 @@ logic signed [10:0] w_vp_su;   // the move in input lines
 logic               w_vp_zero, w_vp_free, w_vp_ok, w_vp_wd, w_vp_lvl, w_vp_x, w_vp_realf;
 logic signed [11:0] w_vp_g;
 logic               r_vp_jump = 1'b1;   // the next restart jumps (above)
-logic [15:0]        r_vp_gq   = 16'd0;  // the geometry moves, a clock ago
-assign w_vp_su    = {{3{r_vp_s[7]}}, r_vp_s} + {{3{r_vp_lb[7]}}, r_vp_lb};
+logic [18:0]        r_vp_gq   = 19'd0;  // the geometry moves, a clock ago
+assign w_vp_su    = {{3{r_vp_s[7]}}, r_vp_s} + r_vp_lb;
 assign w_vp_zero  = (w_vp_su == 11'sd0) || (r_vp_seenl < (r_rtg_on ? 2'd2 : 2'd3));
 assign w_vp_free  = w_vp_zero && !r_vp_vlast;   // the real negedge, no rules
 assign w_vp_g     = {1'b0, r_vp_since};
@@ -567,8 +592,8 @@ end
 // ---------------------------------------------------------------------------
 // The sequencer (native-scaler-plan.md 2.3; sim/hdmi_upsample/nat_seq.py
 // rtg() is the definition, bit for bit).  At each write-side restart it
-// takes the frame that ended -- W, H, its first line TOP (from that frame's
-// restart), the line time T, the restart's place in its line P0 -- and
+// takes the last picture -- W, H, its first line TOP (from the real vsync's
+// line), the line time T, the restart's place in its line P0 -- and
 // gives RTG's geometry, and the chipset's at 31 kHz (S4), Q24 (2^24 = one
 // sample / line):
 //   q  = T_HD / T, input lines per HD line; p = 1 - P0 / T, the restart's
@@ -590,10 +615,9 @@ end
 //        lines); of HD line 0: - 15 d
 //   L  the restart move (input lines, earlier > 0): the largest that keeps
 //        the lag >= 2 at rows 0 and 719, lag(r) = (15 + r) q + LAGC - p -
-//        (y_r + the picture's line after the restart); |L| <= 100
-//   TOP the picture's first line after this frame's restart: TOP - L of
-//        the measured frame's restart + L of this one (the chipset at 31
-//        kHz: the field from the vsync's line, L)
+//        (y_r + the picture's line after the restart)
+//   the picture's first line after this frame's restart: TOP + L of this
+//        restart (the chipset at 31 kHz: the field from the vsync's line, L)
 // It runs ~330 clk_in (six divisions) from the restart; the reader takes
 // its outputs from HD line 8 of the frame (the r_rtg_w pattern: static
 // registers, wizard.xdc's clk_114 -> clk_148 bound).  Until a whole RTG
@@ -606,7 +630,6 @@ localparam logic [47:0] QHD60 = 48'd42252365043;   // 3300
 localparam logic [10:0] KM50 = 11'(1279 + 2 * XP50);
 localparam logic [10:0] KM60 = 11'(1279 + 2 * XP60);
 localparam logic signed [37:0] LAGC = 38'sd5872026;   // 0.35 line, calibrated (scaler_run.sh rtg*)
-localparam logic signed [37:0] LMAX = 38'sd100;
 localparam logic [25:0] DMIN = 26'd4194304, DMAX = 26'd33554432;   // 0.25, 2.0
 
 // T: clk_in per input line, the last one
@@ -626,7 +649,7 @@ logic [4:0]         r_st   = 5'd0;           // step
 logic [1:0]         r_sgo  = 2'd0;           // the restart, two clocks on (P0 taken)
 logic               r_qmrtg = 1'b0;          // the measured frame was RTG
 logic               r_qm31  = 1'b0;          // ... the chipset at 31 kHz
-logic signed [10:0] r_qlc  = 11'sd0, r_qlp = 11'sd0;   // this restart's move, the last one's
+logic signed [10:0] r_qlc  = 11'sd0;     // this restart's move
 // the divider: r_dvn the numerator, shifted out as the quotient shifts in
 logic [47:0]        r_dvn  = 48'd0;
 logic [26:0]        r_dvd  = 27'd1;
@@ -650,8 +673,8 @@ logic signed [37:0] r_ypic = 38'sd0, r_yng = 38'sd0, r_lagb = 38'sd0;
 logic signed [12:0] r_tdisp = 13'sd0;
 logic [25:0]        w_qsat;   // the quotient, saturated to 26 bits
 assign w_qsat = (r_dvn[47:26] != 22'd0) ? 26'h3FFFFFF : r_dvn[25:0];
-logic signed [37:0] w_sl;     // L: floor(lagb), within +-LMAX
-assign w_sl = (r_lagb >>> 24 < -LMAX) ? -LMAX : (r_lagb >>> 24 > LMAX) ? LMAX : r_lagb >>> 24;
+logic [10:0]        w_sl;     // L: floor(lagb)
+assign w_sl = r_lagb[34:24];
 logic signed [7:0]  w_vprtg;
 assign w_vprtg = r_qm31 ? i_hd_voffset : i_hd_voffset_rtg;
 // floor(H / 2), the picture's centre line; the chipset at 31 kHz: its
@@ -663,9 +686,8 @@ assign w_hh = r_qm31 ? 11'(({1'b0, r_vp_n1} + {1'b0, r_vp_n2}) >> 2) : 11'(r_hm 
 always_ff @(posedge clk_in) begin
   r_sgo <= {r_sgo[0], w_vp_wr_reset};
   if (w_vp_wr_reset) begin
-    r_qmrtg <= r_rtg_on;
+    r_qmrtg <= r_rtg_on && !r_vp_nf;   // (a mode change cut that frame)
     r_qm31  <= r_c31_on;
-    r_qlp   <= r_qlc;
     r_qlc   <= (r_vp_fire && !r_vp_nf) ? w_vp_su : 11'sd0;   // a field-length restart is at the negedge
   end
   r_mp <= r_ma * $signed({1'b0, r_mb});
@@ -730,11 +752,10 @@ always_ff @(posedge clk_in) begin
            end
     5'd17: begin
              // the picture's first line from the real vsync's line: RTG's
-             // measured TOP less the measured frame's move; the chipset at
-             // 31 kHz has samples on every line, its picture is the field
-             // from the vsync (a TOP from its own restart would chase L)
-             r_yng   <= r_ypic + (r_qm31 ? 38'sd0 : $signed({$signed({1'b0, r_topm}) - 13'(r_qlp), 24'd0}));
-             r_tdisp <= (r_qm31 ? 13'sd0 : $signed({1'b0, r_topm}) - 13'(r_qlp)) + 13'(r_qlc);
+             // TOP; the chipset at 31 kHz has samples on every line, its
+             // picture is the field from the vsync
+             r_yng   <= r_ypic + (r_qm31 ? 38'sd0 : $signed({r_topm, 24'd0}));
+             r_tdisp <= (r_qm31 ? 13'sd0 : 13'(r_topm)) + 13'(r_qlc);
              r_st    <= 5'd18;
            end
     5'd18: begin
@@ -755,8 +776,8 @@ always_ff @(posedge clk_in) begin
              r_sga  <= r_ga;
              r_sy   <= 36'(r_ypic - $signed({8'd0, r_d, 4'd0}) + $signed({12'd0, r_d}));
              r_stop <= r_tdisp;
-             r_sl   <= (r_qmrtg || r_qm31) ? 8'(w_sl) : 8'd0;
-             r_sval <= (r_qmrtg || r_qm31) && w_sl == 38'(r_qlc);
+             r_sl   <= (r_qmrtg || r_qm31) ? w_sl : 11'd0;
+             r_sval <= (r_qmrtg || r_qm31) && w_sl == r_qlc;
              r_st   <= 5'd0;
            end
     default: r_st <= 5'd0;
