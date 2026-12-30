@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# honig.sh [plain|coh|teeth|cohteeth]...: the span unit in the whole machine (honig.c, README.md).  JOBS_T legs at a time (default 4).
-# coh legs need a core with EXT_WRITER: CORE080=<folder> in the environment, or lib/AP68080.  Logs: build/kick/mg_*.log.
+# honig.sh [plain|coh|teeth|cohteeth|eaga|eagateeth]...: the span unit in the whole machine (honig.c, README.md).  JOBS_T legs at a time (default 4).
+# coh legs need a core with EXT_WRITER: CORE080=<folder> in the environment, or lib/AP68080.
+# eaga legs: the CPU's cache and a picture for the screen unit (eaga.c); a core with EXT_SCREEN.  Logs: build/kick/mg_*.log.
 set -uo pipefail
 cd "$(dirname "$0")"
 L=../../build/kick; mkdir -p "$L"; rm -f "$L"/mg_*.res
@@ -22,6 +23,12 @@ teeth)
 	leg x_push  "test (0[45]|1)"  HONIG=1 ROM=honig_coh & free ;;          # no push, and the cache knows nothing
 coh) leg coh PASS HONIG=1 COH=1 ROM=honig_coh & free ;;
 cohteeth) leg x_stb "test (05|1)" HONIG=1 COH=1 ROM=honig_coh FAULT=mgstb & free ;;
+eaga) leg eaga PASS HONIG=1 COH=1 ECOH=1 ROM=eaga & free ;;
+eagateeth)
+	leg x_scroff  "test 11"  HONIG=1 COH=1 ECOH=1 ROM=eaga FAULT=scroff & free         # no store names a picture
+	leg x_scrany  "test 10"  HONIG=1 COH=1 ECOH=1 ROM=eaga FAULT=scrany & free         # any value does
+	leg x_scrlow  "test 15"  HONIG=1 COH=1 ECOH=1 ROM=eaga FAULT=scrlow & free         # the address never counts
+	leg x_scrhold "test 12"  HONIG=1 COH=1 ECOH=1 ROM=eaga FAULT=scrhold & free ;;     # write-through ends 1.2 ms after the name
 *) echo "honig.sh: $a?"; exit 2 ;;
 esac; done
 wait
