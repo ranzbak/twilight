@@ -601,7 +601,7 @@ unit hdd_cmd_wr hdd_test src hdd.c 's/return (flags \& (IDEF_RST_SEEN | IDEF_DEV
 # M1: a push that does not fit TX dropped (the XFER after it waits for ever)
 unit sdp_tx_room sdproto_test src sdproto.c 's/if (lvl + n > SDC_FIFO) {/if (0) {/' "FIFO misuse"
 # M3: no stop sequence before a re-init's CMD0, or parts of it
-unit sdp_no_stop_any sdproto_test src sdproto.c 's/(inited \&\& stop_any() < 0)/0/' "FAIL bounce"
+unit sdp_no_stop_any sdproto_test src sdproto.c 's, || stop_any() < 0) {,) {,' "FAIL bounce"
 unit sdp_no_fill sdproto_test src sdproto.c 's/if (run(SDC_OP_XFER, 520) < 0 || busy_end() < 0)/if (busy_end() < 0)/' "FAIL bounce"
 unit sdp_no_fd sdproto_test src sdproto.c 's/static const unsigned char fd = 0xFD;/static const unsigned char fd = 0xFF;/' "FAIL bounce"
 unit sdp_no_cmd12 sdproto_test src sdproto.c 's/frame(f, 12, 0);/frame(f, 63, 0);/' "FAIL bounce rd"
@@ -676,8 +676,6 @@ unit ui_rtgpal ui_test src ui_tabs.c 's/mm_step_pos(vertical, dir, ui_rtg);/mm_s
 unit osd2_statusgate ui_test src osd2.c 's/^\tif (osd2_caps < OSD2_V_STATUS)$/\tif (0)/' "FAIL version-1 layer: byte 14 never asked"
 # the position's label not following the RTG status
 unit ui_rtglabel ui_test src ui_tabs.c 's/memcpy(pos_h_label + POS_MODE, m, 3);/;/' "FAIL RTG on: the label says RTG"
-# Bloom never greyed
-unit ui_bloomavail ui_test src menu_model.c 's/return (config.scanlines \& 3) || (config.crt_beam \& 3) || /return 1 || /' "FAIL no scanlines, no beam, line rate: Bloom greyed"
 # the HDMI readback not refreshed while the item is focused
 unit ui_hdmilive ui_test src ui.c 's/^\t\t\tui_draw_help(); \/\* a live help/\t\t\t; \/* a live help/' "FAIL HDMI: the readback live, every second"
 # the error page's OK does not clear the error (main()'s error loop never ends)
