@@ -7,55 +7,91 @@
 +static uae_u8 *boardram = glue_ram ();
 @@ -158,0 +160 @@
 +	glue_reset (realmac[3] << 16 | realmac[4] << 8 | realmac[5]);
-@@ -288,0 +291,5 @@
+@@ -278,0 +281,4 @@
++	line_got (databuf, len);
++}
++void line_in (const uae_u8 *databuf, int len)
++{
+@@ -287 +292,0 @@
+-	struct s2devstruct *dev = (struct s2devstruct*)devv;
+@@ -288,0 +294,5 @@
 +	glue_trace_rx (databuf, len);
 +	if (glue_on) {
 +		glue_rx (databuf, len);
 +		return;
 +	}
-@@ -453,0 +461,7 @@
-+void glue_send (const uae_u8 *f, int len)
+@@ -453,0 +464,7 @@
++void line_out (const uae_u8 *f, int len)
 +{
 +	memcpy (transmitbuffer, f, len);
 +	transmitlen = len;
 +	ethernet_trigger (td, sysdata);
 +}
 +
-@@ -558,0 +573,7 @@
+@@ -539 +556,3 @@
+-		ethernet_trigger (td, sysdata);
++		line_tx (transmitbuffer, transmitlen);
++		transmitlen = 0;
++		transmitnow = 1;
+@@ -558,0 +578,7 @@
++	line_before ();
 +	if (glue_on) {
 +		glue_poll ();
-+		// only when it changes: other threads set their bits of uae_int_requested without a lock
-+		if (glue_irq () != ((uae_int_requested & 4) != 0))
-+			rethink_a2065 ();
++		line_look (true);
++		rethink_a2065 ();
 +		return;
 +	}
-@@ -571,0 +593,5 @@
+@@ -563,0 +590 @@
++	line_look (true);
+@@ -565,0 +593 @@
++// uaenet_int_requested, not uae_int_requested: the disk's thread sets its bit there without a lock, and a change of ours at that moment lost it
+@@ -568,2 +596,2 @@
+-	bool was = (uae_int_requested & 4) != 0;
+-	uae_int_requested &= ~4;
++	bool was = (uaenet_int_requested & 4) != 0;
++	uaenet_int_requested &= ~4;
+@@ -571,0 +600,5 @@
 +	if (glue_on) {
 +		if (glue_irq ())
-+			uae_int_requested |= 4;
++			uaenet_int_requested |= 4;
 +		return;
 +	}
-@@ -632,0 +659,2 @@
+@@ -576 +609 @@
+-		uae_int_requested |= 4;
++		uaenet_int_requested |= 4;
+@@ -580 +613 @@
+-	if (log_a2065 && was && !(uae_int_requested & 4)) {
++	if (log_a2065 && was && !(uaenet_int_requested & 4)) {
+@@ -623,4 +656,2 @@
+-	ethernet_close (td, sysdata);
+-	if (td != NULL) {
+-		if (!sysdata)
+-			sysdata = xcalloc (uae_u8, ethernet_getdatalenght (td));
++	if (td != NULL && !sysdata) {	// slirp and its connections stay: a STOP and INIT is no new network
++		sysdata = xcalloc (uae_u8, ethernet_getdatalenght (td));
+@@ -632,0 +664,2 @@
 +static uae_u16 chip_wget2 (uaecptr addr);
 +static void chip_wput2 (uaecptr addr, uae_u16 v);
-@@ -634,0 +663,24 @@
+@@ -634,0 +668,26 @@
 +	uae_u16 v = glue_on ? glue_r (addr) : chip_wget2 (addr);
 +	glue_trace ("r", addr, v);
++	line_r (addr, v);
 +	return v;
 +}
 +static void chip_wput (uaecptr addr, uae_u16 v)
 +{
 +	glue_trace ("w", addr, v);
++	line_w (addr, v);
 +	if (!glue_on) {
-+		chip_wput2 (addr, v);
++		line_look (false);
++		chip_wput2 (addr, v);	// UAE sends in here
++		line_look (true);
 +		return;
 +	}
 +	bool init = addr == RDP && glue_r (RAP) == 0 && (v & CSR0_INIT);
 +	glue_w (addr, v);
-+	if (init && td) {	// as chip_init()
-+		ethernet_close (td, sysdata);
-+		if (!sysdata)
-+			sysdata = xcalloc (uae_u8, ethernet_getdatalenght (td));
++	if (init && td && !sysdata) {	// as chip_init()
++		sysdata = xcalloc (uae_u8, ethernet_getdatalenght (td));
 +		ethernet_open (td, sysdata, NULL, gotfunc, getfunc, 0);
 +	}
 +	rethink_a2065 ();
@@ -63,8 +99,8 @@
 +
 +static uae_u16 chip_wget2 (uaecptr addr)
 +{
-@@ -650 +702 @@
+@@ -650 +709 @@
 -static void chip_wput (uaecptr addr, uae_u16 v)
 +static void chip_wput2 (uaecptr addr, uae_u16 v)
-@@ -763,0 +816 @@
+@@ -763,0 +823 @@
 +		glue_trace ("b", addr, v);

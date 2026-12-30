@@ -27,3 +27,14 @@ Compared with the contract only, not with UAE: the exclusions listed by name in 
 Second run, 2026-12-30, on `lance.c` of 6013ba5e (cc-n02: bounded loops, time budget) and `a2065.v` of ada0c865 (cc-n01, after the critic): the same tests, no difference; FS-UAE 200 pings: 199 right, 1 lost.
 New test `one-call-ends`: the Amiga writes STOP, STOP and INIT, or resets before every access of the firmware, or gives every descriptor back at once. One call must end, and the card must work afterwards.
 The `lance.c` of c9ba0c75 fails it (endless loop at STOP). 52 of 52 planted errors found.
+
+## N04b: Roadshow 1.15 through a2065.device in FS-UAE, 2026-12-30
+
+`sim/net_uae/fsuae/roadshow.sh`, 7 legs on UAE's card and on ours (`lance.c` of 6013ba5e, `card.cpp` for the logic): all 14 right.
+- Pings of 56, 1,400 and 4,000 bytes; 5 MB down, up and both at once (and 8 times 15 MB down and up a card); DHCP; the device offline and online four times in the middle of transfers;
+  200 KB/s; 1 % of the frames lost; both. Every byte compared, no checksum error, no descriptor with ERR, no BABL, CERR or MERR.
+- MISS only without a speed limit, when 17 to 21 frames come at once for 16 descriptors (more often with our card); none at 200 KB/s. TCP repairs it.
+- At 200 KB/s all 4 transmit descriptors wait most of the time with our card, and the receive ring has never fewer than 14 free.
+- `NetShutdown` and `RemoveNetInterface FORCE` never come back with a2065.device 2.16, `NetShutdown` with either card: not our fault; Roadshow's guide warns of such drivers. Roadshow stopped and started is therefore not tested.
+- UAE's own A2065 loses disk interrupts under load (`uae_int_requested` without a lock; 3 of 6 downloads stopped): repaired in our patch, 16 of 16 right afterwards.
+- Planted: a flipped bit in what the firmware writes is found by Roadshow's checksum counter only, so the script asks for it.

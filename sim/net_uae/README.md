@@ -41,8 +41,27 @@ The firmware runs `at-once` (after every access), `late` (only when the script w
     LANCE=../../../fw/ctrl/net/lance.c ./make.sh
     DRIVER=<a2065.device> ./run.sh                       # UAE's card, then ours; no window appears
 
-The driver must be somebody's own copy (Aminet: `a2065v216a`); it is not in the repository. In the glue, our card touches UAE's `uae_int_requested` only when its interrupt
-changes: other threads set their bits in that word without a lock, and writing it on every line lost the disk's interrupt (9 of 10 boots hung without any firmware running).
+Then with a real TCP/IP program, Roadshow 1.15 (commercial: your own copy, unpacked; `lha x Roadshow.lha`). Without it the test says SKIPPED:
+
+    ROADSHOW=<...>/Roadshow-1.15 DRIVER=<a2065.device> ./roadshow.sh             # every leg, both cards, 15 to 20 minutes
+    ./roadshow.sh -c lance files                         # one card, one leg; TRACE=1 writes every access as a script (big)
+    TRY='AddNetInterface DEVS:NetInterfaces/fixed;ping -c 3 10.0.2.2' ./roadshow.sh -c lance try      # your own lines for the Amiga's shell
+
+| leg | |
+|---|---|
+| `static` | fixed address, pings of 56, 1,400 and 4,000 bytes |
+| `files` | wget: 5 MB down, up, then both at once; what came down goes back up, so both directions are compared byte for byte |
+| `dhcp` | the interface file as Roadshow brings it |
+| `restart` | the device offline and online twice in a download and twice in an upload. Not `NetShutdown`: with a2065.device 2.16 it never comes back, with either card (Roadshow's guide warns of such drivers) |
+| `slow`, `lossy`, `slowlossy` | 200 KB/s each way with both ways at once; 1 % of the frames lost; both together |
+
+`line.cpp` is the line between either card and the emulator's slirp: it lets only 10.0.2.2 (this PC's loopback) and DHCP through, so nothing reaches a network,
+sets the speed, loses frames (with a seed) and counts what waits in the rings. Slirp is kept over a STOP and INIT: UAE starts it anew each time, and every connection would be gone.
+The KB/s say nothing about the board.
+
+The driver must be somebody's own copy (Aminet: `a2065v216a`); it is not in the repository. UAE's A2065 changes `uae_int_requested` without a lock
+while the disk's thread sets its own bit there, and a disk interrupt is lost now and then: boots hang, or a download stops while the file is being written. The patch gives both cards
+the word `uaenet_int_requested`, which nobody else uses.
 
 ## Known differences that are accepted
 
