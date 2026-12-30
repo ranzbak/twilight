@@ -38,6 +38,7 @@ prep() {
   mkdir -p "mut/$n/src" "mut/$n/t"
   cp ../*.c ../*.h ../check_io.awk "mut/$n/src/"
   cp -r ../arch "mut/$n/src/arch"
+  cp -r ../net "mut/$n/src/net"
   mkdir -p "mut/$n/src/tools"
   cp -r ../tools/cfgconv "mut/$n/src/tools/cfgconv"
   cp ./*.c ./*.h ./*.sh "mut/$n/t/"
@@ -118,7 +119,7 @@ checkio() {
 control() {
   prep control
   local t rc=0
-  for t in mock_selftest cue_test cdaudio_test atapi_test cdrom_test openhf_test lib_test hwmap_test spireply_test diskstat_test swap_test fat_test mmc_test config_test hdd_test cdpath_test fdd_test drivesounds_test boot_test sdc_test sdproto_test rom_test osd2_test ui_test migrate_test; do
+  for t in mock_selftest cue_test cdaudio_test atapi_test cdrom_test openhf_test lib_test hwmap_test spireply_test diskstat_test swap_test fat_test mmc_test config_test hdd_test cdpath_test fdd_test drivesounds_test boot_test sdc_test sdproto_test rom_test osd2_test ui_test coldboot_test migrate_test net_test; do
     mk control "run64-$t" > "mut/control/log.$t" 2>&1 || { echo "control: run64-$t FAILED (mut/control/log.$t)"; rc=1; }
   done
   mk control fmt > mut/control/log.fmt 2>&1 || { echo "control: fmt FAILED (mut/control/log.fmt)"; rc=1; }
@@ -758,6 +759,34 @@ unit ui_osdkp0 ui_test src ui.c 's/config.autofire = (config.autofire \& ~0x03) 
 unit ui_osdtoast ui_test src ui.c 's/^\t\tif (config.autofire \& CONFIG_OSD_SMALL)$/\t\tif (0)/' "FAIL small: the toast's window at scale 1"
 # the OSD bits dropped when a config file loads
 unit cfg_osdbits config_test src config.c 's/^\t\t\ttmpconf->filter.lores=tmpconf->filter.hires=0;/\t\t\ttmpconf->autofire \&= 7; tmpconf->filter.lores=tmpconf->filter.hires=0;/' "FAIL (a) the OSD bits loaded as the file holds them"
+
+# ---- the network card (net/) ------------------------------------------------------
+net() { unit "net_$1" net_test src "net/$2" "$3" "${@:4}"; }
+net pollirq net.c '/^void net_poll/,/^}/s/s = irq_save();/s = 0;/' "irq_on || masked"
+net putcirq net.c '/^int net_putc/,/^}/s/s = irq_save();/s = 8;/' "irq_on || masked"
+net nosend net.c 's/more = !tired \&\& lance_transmit();/more = 0;/'
+net nomore net.c 's/(more ? NIRQ_TX : 0)/0/' "FAIL t_transmit"
+net level net.c '/IrqSetMode/d' "FAIL IrqEnable"
+net crashwait net.c '/^void rv_putc/,/^}/s/drain();/;/' "FAIL t_text"
+net termwait net.c 's/while (link_full() \&\& (s \& 8))/while (0)/' "FAIL t_text"
+net notired net.c 's/^\t\ttired = 1;$/\t\ttired = 0;/' "FAIL t_budget"
+net masktired net.c 's/irqs = tired ? 0 : /irqs = /' "FAIL t_budget"
+net tiredever net.c 's/^\t\ttired = 0;$/\t\t;/' "FAIL t_budget"
+net samestep net.c 's/if (polled ? t != since :/if (polled ? 1 :/' "FAIL t_budget"
+net farloop net.c 's/tired \&\& (uint16_t)(t - since) > 1)/0)/' "FAIL t_budget"
+net txlimit lance.c 's/if (len + n <= ETH_MAX + 4)/if (1)/'
+net rxzero lance.c '/^static void deliver/,/^}/s/n = 0x10000 - rd16(a + 4);/n = (0x10000 - rd16(a + 4)) \& 0xFFFF;/'
+net reset lance.c 's/ready = mode = 0;$/mode = 0;/' "FAIL t_init"
+net skipring lance.c 's/^\t\tif (!--left)$/\t\tif (0)/'
+net sendring lance.c 's/if (!(md1 \& MD1_OWN) || !--left) {/if (!(md1 \& MD1_OWN)) {/'
+net rxring lance.c 's/next1 = left ? /next1 = rx.mask ? /' "FAIL t_budget"
+net stopinit lance.c 's/if (!ev || (ev \& (EV_STOP | EV_RESET)))/if (!ev)/' "FAIL t_budget"
+net worst link.c 's/^#define WORST(n) .*/#define WORST(n) ((1 + (n) + 4) + 2 + 3)/' "FAIL t_transmit"
+net timewrap link.c 's/(uint16_t)(now - last_good) > TICKS_3S/now - last_good > TICKS_3S/' "FAIL back_to_text"
+net hellotwice link.c 's/if (state == SWITCH || !room/if (!room/' "FAIL t_hello"
+net maxspeed link.c 's/if (b > BAUD_MAX)/if (0)/' "FAIL t_hello"
+net switchirq link.c 's/if (state == SWITCH \&\& !avail \&\& /if (0 \&\& /' "FAIL t_hello"
+net lostcount link.c 's/^\t\tlost++;$/\t\tlost = 1;/' "FAIL t_text"
 
 echo "$nkilled mutants killed"
 if [ $bad -eq 0 ]; then echo "=== MUTANTS PASS"; else echo "=== MUTANTS FAILED"; fi

@@ -5,6 +5,7 @@
 
 void net_init(void);	/* first thing in main(); does nothing on a core without the card */
 void net_poll(void);	/* every pass of a main loop */
+void net_irq(void);	/* the interrupt handler */
 int net_putc(int c);	/* uart.c's putchar(): 0 = no card, the debug UART has the pin */
 
 #endif

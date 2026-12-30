@@ -48,7 +48,7 @@ static uint8_t mac[6];
 static uint8_t logbuf[256];
 static uint16_t logn;
 static uint8_t log_due;		/* a line end came, or logbuf is full */
-static uint8_t text_lost;
+static uint32_t lost;		/* characters since the last one that found room */
 
 /* one frame of the line: the type at [3], so that an Ethernet frame is
    aligned; behind the data there is room for lance_receive()'s padding */
@@ -225,35 +225,7 @@ static void log_flush(void)
 	}
 }
 
-void link_putc(int c)
-{
-	static const char gap[] = "\n[...]\n";
-	const char *g;
-
-	if (up) {
-		if (logn == sizeof logbuf) {
-			net_count[NC_LOG]++;
-			return;
-		}
-		logbuf[logn++] = c;
-		if (c == '\n' || logn == sizeof logbuf)
-			log_due = 1;
-		return;
-	}
-	if (!room(text_lost ? 512 : 1)) {
-		net_count[NC_LOG]++;
-		text_lost = 1;
-		return;
-	}
-	if (text_lost)
-		for (g = gap; *g; g++)
-			ring[head++ % RING] = *g;
-	text_lost = 0;
-	ring[head++ % RING] = c;
-}
-
-/* ---- statistics.  No printf: this runs in the interrupt handler, on the
-   main loop's stack. */
+/* no printf: this runs in the interrupt handler too, on the main loop's stack */
 static uint8_t *number(uint8_t *p, const char *name, uint32_t v)
 {
 	char d[10];
@@ -269,6 +241,38 @@ static uint8_t *number(uint8_t *p, const char *name, uint32_t v)
 	return p;
 }
 
+int link_full(void)
+{
+	return !up && !room(lost ? 512 : 1);
+}
+
+void link_putc(int c)
+{
+	uint8_t text[24], *p = text;	/* "\n[... 4294967295]\n" and c */
+	unsigned i;
+
+	if (up ? logn == sizeof logbuf : link_full()) {
+		net_count[NC_LOG]++;
+		lost++;
+		return;
+	}
+	if (lost) {
+		p = number(p, "\n[... ", lost);
+		*p++ = ']';
+		*p++ = '\n';
+		lost = 0;
+	}
+	*p++ = c;
+	for (i = 0; i < (unsigned)(p - text); i++)
+		if (up)
+			logbuf[logn++] = text[i];	/* after a loss it is empty */
+		else
+			ring[head++ % RING] = text[i];
+	if (up && (c == '\n' || logn == sizeof logbuf))
+		log_due = 1;
+}
+
+/* ---- statistics */
 static void alive(void)
 {
 	static const char names[NC_N][10] = {
@@ -370,6 +374,7 @@ void link_rx(void)
 		last_byte = now;
 	if (n > LINK_RX_MAX)
 		n = LINK_RX_MAX;
+	net_work += n;
 	while (n) {
 		if (n >= 4) {
 			w = net_rd(NET_UDATA2);
@@ -436,9 +441,9 @@ int link_tx_busy(void)
 	return head != tail || state != OPEN;
 }
 
-void link_tx(int more)
+void link_tx(uint32_t irqs)
 {
-	uint32_t avail, n, line, en;
+	uint32_t avail, n, line;
 
 	if (log_due)
 		log_flush();
@@ -463,10 +468,13 @@ void link_tx(int more)
 			}
 		}
 		avail = (state == OPEN ? head : hold) - tail;
-		n = line & TXFREE_MASK;
-		if (n > avail)
-			n = avail;
+		line &= TXFREE_MASK;
+		n = line < avail ? line : avail;
 		avail -= n;
+		/* the last bytes at the old speed: stay with it, the main loop can be
+		   far away.  HELLO-OK is about 25 bytes, 2.2 ms at 115,200. */
+		if (state == SWITCH && !avail && line - n >= 2048 - 32)
+			irqs |= NIRQ_TX;
 		while (n) {
 			const uint8_t *p = ring + tail % RING;
 			if (n >= 4 && !(tail & 3)) {
@@ -482,9 +490,9 @@ void link_tx(int more)
 			}
 		}
 	}
-	en = NIRQ_EVENT | NIRQ_RX | (avail || more ? NIRQ_TX : 0);
-	if (en != irqen)
-		net_wr(NET_IRQEN, irqen = en);
+	irqs |= NIRQ_RX | (avail ? NIRQ_TX : 0);
+	if (irqs != irqen)
+		net_wr(NET_IRQEN, irqen = irqs);
 }
 
 void link_init(const uint8_t m[6])

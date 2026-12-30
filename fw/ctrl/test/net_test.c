@@ -1,4 +1,4 @@
-/* net_test: the network card's firmware (net/lance.c, net/link.c) on a model
+/* net_test: the network card's firmware (net/lance.c, link.c, net.c) on a model
  * of the card: CSR0 and the event bits as plan/complete/net-contract.md
  * sections 1, 2 and 6 say, the 32 KB RAM, the two FIFOs; the Amiga's driver
  * and the PC are this file.  The CRC of the PC's side is a second, bitwise one. */
@@ -35,9 +35,12 @@ static void amiga_csr0(uint32_t v)
 
 static uint32_t card_id, macreg, accesses, waited;	/* waited: whole timer steps */
 static int irq_on, legacy;	/* legacy: characters to the debug UART */
+static int level, masked;	/* the interrupt's mode; interrupts off */
+static uint16_t ticks;
+static int crawl;	/* the line sends and the time goes on while the firmware waits */
+static int reown;	/* the Amiga sets OWN again in each descriptor that comes back */
 static void tick(void)
 {
-	accesses++;
 	if (stop_at && !--stop_at) {
 		amiga_csr0(4);
 		if (stop_more)
@@ -45,22 +48,41 @@ static void tick(void)
 	}
 }
 
+/* an access by the firmware */
+static void fw(void)
+{
+	/* 50 times what the whole test takes: a hang */
+	if (++accesses > 500000000) {
+		printf("FAIL net_test: the firmware does not come back\n");
+		exit(1);
+	}
+	CHECK(!irq_on || masked);	/* never with the interrupts on */
+	tick();
+}
+
+static uint32_t csr(void)	/* as the Amiga reads it */
+{
+	uint32_t v = csr0;
+	if (v & 0x7800) v |= 0x8000;
+	if (v & 0x5F00) v |= 0x80;
+	return v;
+}
+
 uint32_t net_rd(unsigned off)
 {
 	uint32_t v;
-	tick();
+	fw();
 	switch (off) {
 	case NET_ID: return card_id;
 	case NET_EVENT: return event;
-	case NET_CSR0:
-		v = csr0;
-		if (v & 0x7800) v |= 0x8000;
-		if (v & 0x5F00) v |= 0x80;
-		return v;
+	case NET_CSR0: return csr();
 	case NET_CSR1: return csr1;
 	case NET_CSR2: return csr2;
 	case NET_RXLVL: return rxn;
-	case NET_TXFREE: return (2048 - txlvl) | (txlvl ? 0x8000 : 0);
+	case NET_TXFREE:
+		if (crawl && accesses % 4 == 0 && txlvl)
+			txlvl--;
+		return (2048 - txlvl) | (txlvl ? 0x8000 : 0);
 	case NET_UERR: return 0x0302;
 	case NET_UDATA:
 		CHECK(rxn >= 1);
@@ -87,7 +109,7 @@ static void sent(uint32_t c)
 
 void net_wr(unsigned off, uint32_t v)
 {
-	tick();
+	fw();
 	switch (off) {
 	case NET_EVENT: event &= ~(event & 0x14 ? v & 0x14 : v); break;
 	case NET_CSR0:
@@ -116,7 +138,7 @@ void net_wr(unsigned off, uint32_t v)
 
 uint32_t net_ram_rd(unsigned n)
 {
-	tick();
+	fw();
 	CHECK(n < 16384);
 	return ram[2 * n] << 8 | ram[2 * n + 1];
 }
@@ -128,9 +150,11 @@ void net_ram_wr(unsigned n, uint32_t v)
 	if ((event & 4) && 2 * n >= desc_lo && 2 * n < desc_hi)
 		desc_after_stop++;
 	CHECK(n < 16384);
+	if (reown && n >= 0x80 && n < 0x380 && n % 4 == 1)
+		v |= 0x8000;
 	ram[2 * n] = v >> 8;
 	ram[2 * n + 1] = v;
-	tick();
+	fw();
 }
 
 /* ---- the PC */
@@ -178,26 +202,54 @@ static int decode(unsigned *pos, uint8_t *c)
 	return w == crc_bits(c, n - 4) ? (int)n - 4 : -1;
 }
 
-/* ---- as net.c */
-static uint16_t ticks;
-static int more;
-static void service(void)
+/* ---- what net.c needs from the rest of the firmware */
+unsigned short hosttest_timer(void)
 {
-	link_time(ticks);
-	lance_events();
-	link_rx();
-	link_tx(more = lance_transmit());
+	static int n;
+	if (crawl && ++n % 1000 == 0) ticks++;
+	return ticks;
+}
+void hosttest_uart(int c) { (void)c; legacy++; }
+void WaitTimer(unsigned long n) { waited += n; }
+uint32_t hosttest_irq_save(void) { uint32_t s = masked ? 0 : 8; masked = 1; return s; }
+void hosttest_irq_restore(uint32_t s) { if (s & 8) masked = 0; }
+void rv_putc(int c);
+
+/* ---- the CPU: net.c's handler, called while the card asks for it */
+static void (*handler)(void);
+static int pending(void)
+{
+	return irqen & ((event ? NIRQ_EVENT : 0) | (rxn ? NIRQ_RX : 0) | (txlvl < 1024 ? NIRQ_TX : 0));
+}
+void IrqSetHandler(unsigned bit, void (*h)(void)) { CHECK(bit == 5); handler = h; }
+void IrqSetMode(unsigned bit, int l) { CHECK(bit == 5); level = l; }
+void IrqEnable(unsigned bit) { CHECK(bit == 5 && handler && level); irq_on = 1; }
+static void irq(void)
+{
+	CHECK(level);
+	masked = 1;
+	handler();
+	masked = 0;
 	if (!slow) txlvl = 0;
 }
-/* until nothing raises the interrupt any more; a level that stays up is a hang */
+/* interrupts alone: the main loop is away */
+static void irqs(void)
+{
+	int i;
+	for (i = 0; i < 200 && pending(); i++) irq();
+	CHECK(i < 200 || slow);
+}
+/* with a main loop until there is nothing left to do; no budget: t_budget() has it */
 static void settle(void)
 {
 	int i;
 	for (i = 0; i < 200; i++) {
-		service();
-		if (!event && !rxn && !((irqen & NIRQ_TX) && txlvl < 1024)) break;
+		net_work = 0;
+		net_poll();
+		if (!slow) txlvl = 0;
+		if (!slow && !event && !rxn && !pending()) break;	/* slow: until it is full */
 	}
-	CHECK(i < 200);
+	CHECK(i < 200 || slow);
 }
 
 static void line_in(const uint8_t *p, unsigned n)
@@ -260,7 +312,7 @@ static void t_text(void)
 	settle();
 	CHECK(outn == 40 && out[0] == '\n' && out[39] == '\n');
 	outn = 0;
-	link_putc('h'); link_putc('i'); link_putc('\n');
+	net_putc('h'); net_putc('i'); net_putc('\n');
 	settle();
 	CHECK(outn == 3 && !memcmp(out, "hi\n", 3));
 	/* a stuck line never blocks; what is lost is said */
@@ -272,8 +324,51 @@ static void t_text(void)
 	settle();
 	CHECK(outn == 8192);
 	link_putc('b'); settle();
-	CHECK(outn == 8200 && !memcmp(out + 8192, "\n[...]\nb", 8));
+	CHECK(outn == 8204 && !memcmp(out + 8192, "\n[... 808]\nb", 12));
 	CHECK(net_count[NC_LOG] - was == 9000 - 8192);
+	/* more than there is room for: with the interrupts on it waits for the
+	   line, and the crash message does with them off */
+	for (int crash = 0; crash < 2; crash++) {
+		outn = 0;
+		crawl = 1;
+		masked = crash;
+		for (int i = 0; i < 20000; i++) if (crash) rv_putc('a' + i % 23); else CHECK(net_putc('a' + i % 23));
+		if (crash) rv_putc('\n');
+		CHECK(!crash || outn == 20001);
+		masked = 0;
+		crawl = 0;
+		settle();
+		CHECK(outn == 20000u + crash && net_count[NC_LOG] - was == 9000 - 8192);
+		for (int i = 0; i < 20000; i++) if (out[i] != 'a' + i % 23) { CHECK(!"text"); break; }
+	}
+	outn = 0;
+}
+
+/* connected: never waits, and says how much is lost */
+static void t_log(void)
+{
+	uint8_t c[2100], text[4096];
+	unsigned pos = 0, n = 0;
+	int k;
+	uint32_t was = net_count[NC_LOG];
+	settle();
+	slow = 1; txlvl = 2048; outn = 0;
+	for (int i = 0; i < 20000; i++) net_putc('a');
+	CHECK(net_count[NC_LOG] > was && outn == 0);
+	uint32_t gone = net_count[NC_LOG] - was;
+	slow = 0; txlvl = 0;
+	settle();
+	net_putc('b'); net_putc('\n');
+	settle();
+	unsigned as = 0;
+	while ((k = decode(&pos, c)) > 0) {
+		if (c[0] != 3) continue;
+		for (int i = 1; i < k; i++) if (c[i] == 'a') as++; else if (n < sizeof text - 1) text[n++] = c[i];
+	}
+	text[n] = 0;
+	char want[40];
+	sprintf(want, "\n[... %u]\nb\n", gone);
+	CHECK(k == 0 && as == 20000 - gone && !strcmp((char *)text, want));
 	outn = 0;
 }
 
@@ -282,18 +377,30 @@ static void t_hello(void)
 	uint8_t h[5] = { 1, 0, 0x1E, 0x84, 0x80 }, c[2100];	/* 2,000,000 */
 	unsigned pos = 0;
 	CHECK(ucfg == (1 | 33 << 1) && mark == 256);
-	/* a byte still on the line holds the switch up */
+	/* a byte still on the line holds the switch up; the main loop is away
+	   until the answer is out */
+	uint8_t hc[6] = { 0, 1, 0, 0x1E, 0x84, 0x80 };
 	slow = 1;
-	pc_send(0x00, h, 5);
+	rxn = encode(rxf, hc, 6);
+	irq();
+	CHECK(pending() == NIRQ_TX);
 	CHECK(ucfg == (1 | 33 << 1));
 	link_putc('x'); link_putc('\n');	/* waits for the new speed */
 	unsigned n = outn;
+	/* another one now is not looked at: the first answer is still on its way */
+	uint8_t other[5] = { 1, 0, 0x0F, 0x42, 0x40 };
+	pc_send(0, other, 5);
 	settle();
 	CHECK(outn == n);
 	CHECK(decode(&pos, c) == 13 && c[0] == 0x01 && c[1] == 1 && !memcmp(c + 2, h + 1, 4) && !memcmp(c + 6, mac, 6));
 	CHECK(pos == outn);
+	/* the main loop is away: the send interrupt brings the new speed, not a poll */
+	txlvl = 5;
+	CHECK(pending() == NIRQ_TX);
+	irq();
+	CHECK(ucfg == (1 | 33 << 1));
 	slow = 0; txlvl = 0;
-	settle();
+	irqs();
 	CHECK(ucfg == (1 | 578 << 1));
 	/* not a byte before the PC is heard at the new speed: no log, no
 	   ALIVE, no frame of the Amiga's; those do not wait either */
@@ -312,6 +419,12 @@ static void t_hello(void)
 	pc_send(0, lo, 5); settle();
 	CHECK(ucfg == (1 | 33 << 1));
 	pc_send(2, 0, 0);
+	uint8_t hi[5] = { 1, 0, 0x2D, 0xC6, 0xC0 };	/* 3,000,000 */
+	settle();
+	outn = pos = 0;
+	pc_send(0, hi, 5); settle();
+	CHECK(ucfg == (1 | 578 << 1) && decode(&pos, c) == 13 && !memcmp(c + 2, h + 1, 4));
+	pc_send(2, 0, 0);
 	uint32_t b = net_count[NC_BAD];
 	outn = 0;
 	pc_send(0, bad, 5);
@@ -325,7 +438,6 @@ static void t_hello(void)
 /* the way back to text: 40 line feeds, more than 50 ms, the log */
 static void back_to_text(void)
 {
-	outn = 0;
 	link_putc('t'); link_putc('\n');
 	settle(); settle();
 	CHECK(ucfg == (1 | 33 << 1));
@@ -354,9 +466,8 @@ static void t_alive(void)
 	line_in(junk, sizeof junk);
 	CHECK(ucfg == (1 | 578 << 1));
 	ticks += 18;
-	slow = 1; txlvl = 100;	/* the end of the last frame leaves first */
-	link_time(ticks);
-	link_tx(0);
+	slow = 1; txlvl = 100; outn = 0;	/* the end of the last frame leaves first */
+	net_poll();
 	CHECK(ucfg == (1 | 578 << 1));
 	slow = 0; txlvl = 0;
 	back_to_text();
@@ -366,7 +477,18 @@ static void t_alive(void)
 	CHECK(ucfg == (1 | 578 << 1));
 	ticks += 517; settle();
 	CHECK(ucfg == (1 | 578 << 1));
-	ticks += 1; link_time(ticks);
+	outn = 0;
+	ticks += 1; net_poll();
+	back_to_text();
+	/* the same while the timer goes round */
+	ticks = 65400;
+	pc_send(0, h, 5); settle();
+	pc_send(2, 0, 0); settle();
+	outn = 0;
+	ticks += 517; settle();
+	CHECK(ticks < 1000 && ucfg == (1 | 578 << 1));
+	outn = 0;
+	ticks += 1; net_poll();
 	back_to_text();
 	pc_send(0, h, 5); settle();
 	pc_send(2, 0, 0);
@@ -378,24 +500,29 @@ static void t_init(void)
 {
 	drv_init(0, 2, 2);
 	amiga_csr0(1); settle();
-	CHECK(net_rd(NET_CSR0) == 0x0181);
+	CHECK(csr() == 0x0181);
 	amiga_csr0(0x42); settle();
-	CHECK(net_rd(NET_CSR0) == 0x01F3);
+	CHECK(csr() == 0x01F3);
 	amiga_csr0(0x140); settle();
-	CHECK(net_rd(NET_CSR0) == 0x0073);
+	CHECK(csr() == 0x0073);
 	/* INIT without STOP does nothing */
 	w16(0, 3); amiga_csr0(0x41); settle();
-	CHECK(net_rd(NET_CSR0) == 0x0073);
+	CHECK(csr() == 0x0073);
 	drv_init(3, 2, 2);
 	amiga_csr0(3); settle();
-	CHECK(net_rd(NET_CSR0) == 0x0183);
+	CHECK(csr() == 0x0183);
 	/* STRT with nothing initialised after a card reset: no ring is touched */
+	drv_init(0, 0, 0);
+	amiga_csr0(3); settle();
 	csr0 = 4; event = 0x10; settle();
+	setdesc(RXD, 0x1000, 0x8000, 1600);
+	setdesc(TXD, 0x1000, 0x8300, 100);
 	amiga_csr0(2); settle();
 	mkframe(60, mac, 1);
 	uint32_t f = net_count[NC_FILTER];
 	pc_send(0x10, fr, 60);
-	CHECK(net_count[NC_FILTER] == f + 1);
+	CHECK((csr0 & CSR0_RXON) && net_count[NC_FILTER] == f + 1);
+	CHECK(r16(RXD + 2) == 0x8000 && r16(TXD + 2) == 0x8300);
 }
 
 /* a frame of len bytes into buffers of size bytes at addr */
@@ -415,7 +542,7 @@ static void rx_one(unsigned len, unsigned size, unsigned addr, unsigned seed)
 	memcpy(want, fr, len);
 	uint32_t crc = crc_bits(want, total - 4);
 	for (i = 0; i < 4; i++) want[total - 4 + i] = crc >> 8 * i;
-	CHECK(net_rd(NET_CSR0) == 0x05F3);
+	CHECK(csr() == 0x05F3);
 	CHECK(!memcmp(ram + addr, want, total));
 	CHECK(ram[addr - 1] == 0xEE && ram[addr + total] == 0xEE);
 	for (i = 0; i < need; i++)
@@ -433,6 +560,13 @@ static void t_receive(void)
 			rx_one(lens[i], 128, 0x1000 + odd, i);
 			rx_one(lens[i], 101, 0x1000 + odd, i);
 		}
+	/* a length of 0 is 65536, as in the chip */
+	drv_init(0, 0, 0);
+	setdesc(RXD, 0x1000, 0x8000, 0);
+	amiga_csr0(0x43); settle();
+	mkframe(60, mac, 3);
+	pc_send(0x10, fr, 60);
+	CHECK(r16(RXD + 2) == 0x0300 && r16(RXD + 6) == 64);
 	/* the buffer goes over the end of the RAM */
 	drv_init(0, 0, 0);
 	setdesc(RXD, 0x7FF0, 0x8000, 1600);
@@ -478,11 +612,11 @@ static void t_ring_dry(void)
 	amiga_csr0(0x43); settle(); amiga_csr0(0x140);
 	mkframe(300, mac, 1);
 	pc_send(0x10, fr, 300);
-	CHECK(net_rd(NET_CSR0) == 0x90F3);	/* ERR MISS INTR */
+	CHECK(csr() == 0x90F3);	/* ERR MISS INTR */
 	amiga_csr0(0x1040);
 	setdesc(RXD, 0x1000, 0x8000, 100);
 	pc_send(0x10, fr, 300);
-	CHECK(net_rd(NET_CSR0) == 0x04F3);
+	CHECK(csr() == 0x04F3);
 	CHECK(r16(RXD + 2) == 0x4600 && r16(RXD + 10) == 0);
 	/* the next goes into the next descriptor */
 	setdesc(RXD + 8, 0x2000, 0x8000, 1600);
@@ -514,10 +648,10 @@ static void t_transmit(void)
 	memcpy(ram + 0x1001, fr, 333);
 	setdesc(TXD, 0x1001, 0x8300 | 0x5C00 | 0x33, 333);
 	settle();	/* no TDMD */
-	CHECK(eth_out(&pos, fr, 333) && r16(TXD + 2) == 0x0333 && net_rd(NET_CSR0) == 0x03F3);
+	CHECK(eth_out(&pos, fr, 333) && r16(TXD + 2) == 0x0333 && csr() == 0x03F3);
 	setdesc(TXD + 8, 0x1001, 0x8300, 42);
 	amiga_csr0(0x248); settle();
-	CHECK(eth_out(&pos, fr, 42) && net_rd(NET_CSR0) == 0x03F3);
+	CHECK(eth_out(&pos, fr, 42) && csr() == 0x03F3);
 	setdesc(TXD + 24, 0x1001 + 33, 0x8000, 100);
 	setdesc(TXD, 0x1001 + 133, 0x8100, 200);
 	setdesc(TXD + 16, 0x1001, 0x8200, 33);
@@ -529,7 +663,7 @@ static void t_transmit(void)
 	memcpy(ram + 0x1000, fr, 1514);
 	for (i = 0; i < 4; i++) setdesc(TXD + 8 * i, 0x1000, 0x8300, 1514);
 	slow = 1;	/* three fit in the FIFO and the memory, the fourth waits */
-	amiga_csr0(0x48); settle(); service(); service(); service();
+	amiga_csr0(0x48); settle();
 	CHECK(!(r16(TXD + 26) & 0x8000) && (r16(TXD + 2) & 0x8000));
 	slow = 0; txlvl = 0; settle();
 	for (i = 0; i < 4; i++) CHECK(eth_out(&pos, fr, 1514) && !(r16(TXD + 8 * i + 2) & 0x8000));
@@ -537,7 +671,7 @@ static void t_transmit(void)
 	amiga_csr0(0x7F48);
 	setdesc(TXD + 8, 0x1000, 0x8300, 1515);
 	settle();
-	CHECK(net_rd(NET_CSR0) == 0xC2F3 && r16(TXD + 10) == 0x0300);
+	CHECK(csr() == 0xC2F3 && r16(TXD + 10) == 0x0300);
 	/* pieces without a start go back unused */
 	setdesc(TXD + 16, 0x1000, 0x8000, 100);
 	setdesc(TXD + 24, 0x1000, 0x8300, 100);
@@ -549,7 +683,32 @@ static void t_transmit(void)
 	setdesc(TXD + 8, 0x1000, 0x0011, 100);
 	settle();
 	CHECK(r16(TXD + 2) == 0x0200 && r16(TXD + 10) == 0x4011 && r16(TXD + 14) == 0xC000);
-	CHECK(net_rd(NET_CSR0) == 0x02E3 && pos == outn);
+	CHECK(csr() == 0x02E3 && pos == outn);
+	/* two buffers that are too long together */
+	drv_init(0, 0, 2);
+	setdesc(TXD, 0x1000, 0x8200, 1514);
+	setdesc(TXD + 8, 0x1000, 0x8100, 1514);
+	amiga_csr0(0x143); settle();
+	CHECK((csr0 & CSR0_BABL) && r16(TXD + 2) == 0x0200 && r16(TXD + 10) == 0x0100 && pos == outn);
+	/* a full ring and one TDMD: the interrupts alone send all of it */
+	drv_init(0, 0, 2);
+	amiga_csr0(0x143); settle();
+	for (i = 0; i < 4; i++) setdesc(TXD + 8 * i, 0x1000, 0x8300, 100);
+	amiga_csr0(0x48); irqs();
+	for (i = 0; i < 4; i++) CHECK(eth_out(&pos, fr, 100));
+	/* frames of all lengths until the memory is full: none runs into another */
+	for (unsigned seed = 1; seed < 60; seed++) {
+		unsigned len[64], k, m = 0;
+		drv_init(0, 0, 5);
+		amiga_csr0(0x143); settle();
+		srand(seed);
+		for (k = 0; k < 32; k++) setdesc(TXD + 8 * k, 0x1000, 0x8300, len[k] = 60 + rand() % (seed % 2 ? 1455 : 400));
+		slow = 1; txlvl = 0; outn = pos = 0;
+		amiga_csr0(0x48); settle();
+		slow = 0; txlvl = 0; settle();
+		for (k = 0; k < 32; k++) m += eth_out(&pos, fr, len[k]);
+		CHECK(m == 32 && pos == outn);
+	}
 	/* DTCR: the driver's FCS goes, but not with ADD_FCS */
 	drv_init(8, 0, 1);
 	setdesc(TXD, 0x1000, 0x8300, 1518);
@@ -570,7 +729,7 @@ static void t_loop(void)
 	memcpy(ram + 0x1000, mac, 6); memcpy(ram + 0x1006, mac, 6);
 	outn = 0;
 	amiga_csr0(0x43); settle();
-	CHECK(net_rd(NET_CSR0) == 0x07F3 && outn == 0);
+	CHECK(csr() == 0x07F3 && outn == 0);
 	CHECK(r16(RXD + 2) == 0x0300 && r16(RXD + 6) == 36 && !memcmp(ram + 0x2000, ram + 0x1000, 32));
 	was = crc_bits(ram + 0x1000, 32);
 	CHECK(ram[0x2020] == (was & 0xFF) && ram[0x2023] == was >> 24);
@@ -580,7 +739,7 @@ static void t_loop(void)
 	setdesc(RXD, 0x2000, 0x8000, 1600);
 	setdesc(TXD, 0x1000, 0x8300, 32);
 	amiga_csr0(0x43); settle();
-	CHECK(net_rd(NET_CSR0) == 0x03F3 && r16(RXD + 2) == 0x8000);
+	CHECK(csr() == 0x03F3 && r16(RXD + 2) == 0x8000);
 }
 
 /* a STOP at every possible access of the firmware during a receive and a transmit */
@@ -601,7 +760,7 @@ static void t_stop(void)
 		desc_lo = RXD; desc_hi = 0x300;
 		memcpy(rxf, d, n); rxn = n;
 		stop_at = k;
-		service(); service(); service();
+		irq(); irq(); irq();
 		if (!stop_at)
 			CHECK(csr0 == 4);
 		stop_at = 0;
@@ -634,7 +793,7 @@ static void t_stop_init(void)
 			settle(); settle();
 			while (stop_at) tick();
 			settle();
-			CHECK(net_rd(NET_CSR0) == (two ? 0x0181 : 4));
+			CHECK(csr() == (two ? 0x0181 : 4));
 			if (!two) continue;
 			amiga_csr0(2);
 			pc_send(0x10, fr, 80);
@@ -663,6 +822,82 @@ static void t_standstill(void)
 	}
 	line_in(d, n);
 	CHECK(csr0 & CSR0_RINT);
+	outn = 0;
+}
+
+/* An Amiga that writes CSR0 as fast as it can, and one that sets OWN again
+   behind the firmware's back. */
+static unsigned flood_v;
+static unsigned flood_run(void)
+{
+	unsigned n;
+	for (n = 0; n < 5000; n++) {
+		amiga_csr0(flood_v);
+		if (flood_v == 4) amiga_csr0(1);
+		if (!pending()) break;
+		irq();
+	}
+	return n;
+}
+static void t_budget(void)
+{
+	static const int v[] = { 0x48, 4 };
+	unsigned n, sent;
+	for (int k = 0; k < 2; k++) {
+		drv_init(0, 0, 0);
+		amiga_csr0(0x143); settle();
+		flood_v = v[k];
+		ticks++; net_work = 0; net_poll();
+		n = flood_run();
+		CHECK(n > 20 && n < 200);	/* then the main loop has the CPU */
+		net_poll();	/* in the same step of TIMER: nothing changes */
+		CHECK(event && !pending());
+		mkframe(60, mac, 1);
+		slow = 1; txlvl = 2048;	/* the line is still served */
+		pc_send(0x33, fr, 60);
+		CHECK(rxn == 0 && event && !pending());
+		slow = 0; txlvl = 0;
+		ticks++; net_poll();
+		n = flood_run();
+		CHECK(n > 20 && n < 200);
+		/* the main loop is away: an interrupt of the line goes on after a whole step */
+		ticks++;
+		rxf[rxn++] = 0x7E; irqs();
+		CHECK(event && !pending());
+		ticks++;
+		rxf[rxn++] = 0x7E; irqs();
+		CHECK(!event && irqen & NIRQ_EVENT);
+	}
+	/* a STOP during the STOP, and behind it an INIT: back to the main loop, and nothing lost */
+	drv_init(0, 0, 0);
+	amiga_csr0(4);
+	stop_more = second_init; stop_at = 3;
+	masked = 1; lance_events(); masked = 0;
+	CHECK(event == (EV_STOP | EV_INIT));
+	settle();
+	CHECK(csr() == 0x0181);
+	stop_more = 0;
+
+	/* round the ring: each descriptor once a call */
+	for (int k = 0; k < 3; k++) {
+		drv_init(0, 5, 5);
+		amiga_csr0(0x143); settle();
+		for (int i = 0; i < 32; i++) {
+			setdesc(TXD + 8 * i, 0x1000, k == 2 ? 0 : 0x8000 | (k == 1 && !i) << 9, 1);
+			setdesc(RXD + 8 * i, 0x1000 + i, k == 2 ? 0x8000 : 0, 1);
+		}
+		reown = 1; accesses = 0;
+		desc_lo = desc_hi = 0;
+		masked = 1;
+		mkframe(1000, mac, 1);
+		if (k < 2) sent = lance_transmit(); else lance_receive(fr, 1000);
+		masked = 0;
+		reown = 0;
+		CHECK(accesses < 400);
+		if (k < 2) CHECK(sent == 1);
+		if (k == 1) CHECK(!(csr0 & CSR0_TXON) && (csr0 & CSR0_TINT));
+		if (k == 2) CHECK(csr0 & CSR0_RINT);
+	}
 	outn = 0;
 }
 
@@ -734,17 +969,6 @@ static void t_damage(void)
 	outn = 0;
 }
 
-/* ---- what net.c needs from the rest of the firmware */
-unsigned short hosttest_timer(void) { return ticks; }
-void hosttest_uart(int c) { (void)c; legacy++; }
-void WaitTimer(unsigned long n) { waited += n; }
-uint32_t hosttest_irq_save(void) { return 0; }
-void hosttest_irq_restore(uint32_t s) { (void)s; }
-void IrqSetHandler(unsigned bit, void (*h)(void)) { CHECK(bit == 5 && h); }
-void IrqSetMode(unsigned bit, int level) { CHECK(bit == 5 && level); }
-void IrqEnable(unsigned bit) { CHECK(bit == 5); irq_on = 1; }
-void rv_putc(int c);
-
 /* Contract 6.9 and 6.12: without the card one read of the ID and nothing
    else, ever; with it the power-up's card reset is taken like any other. */
 static void t_boot(void)
@@ -765,7 +989,7 @@ static void t_boot(void)
 	event = EV_RESET;
 	net_init();
 	CHECK(irq_on && macreg == 0x4F4101 && (ucfg & 1) && mark == 256 && (irqen & 1));
-	lance_events();
+	net_poll();
 	CHECK(!event && csr0 == 4);
 }
 
@@ -774,6 +998,7 @@ int main(void)
 	t_boot();	/* lance_init() and link_init() are in net_init() */
 	t_text();
 	t_hello();
+	t_log();
 	t_alive();
 	t_init();
 	t_receive();
@@ -783,6 +1008,7 @@ int main(void)
 	t_loop();
 	t_stop();
 	t_stop_init();
+	t_budget();
 	t_standstill();
 	t_again();
 	t_damage();

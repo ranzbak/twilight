@@ -20,6 +20,8 @@
  *     lance_events();
  *     lance_receive(frame, len);      for a frame that came in
  *     while (lance_transmit()) ;      (the firmware: one per pass)
+ * lance_events() can leave events behind (a STOP that came while it worked):
+ * EVENT is not 0 then and it wants another call.
  */
 #ifndef NET_HW_H
 #define NET_HW_H
@@ -193,5 +195,13 @@ enum {
 	NC_N
 };
 extern uint32_t net_count[NC_N];
+
+/* What the work has cost, for net.c's time budget: the CPU has no clock finer
+   than TIMER's 5.8 ms (mcycle reads 0).  One unit is about 64 clocks, a byte
+   received or sent; the rest measured with sim/net_fw. */
+#define WORK_PASS     28	/* a call of the handler */
+#define WORK_FRAME    60	/* an Ethernet frame, besides its bytes */
+#define WORK_DESC     8		/* a descriptor */
+extern uint32_t net_work;
 
 #endif

@@ -43,6 +43,7 @@ static uint8_t txbuf[ETH_MAX + 6] __attribute__((aligned(4)));	/* 4 for an FCS *
 
 uint32_t net_crctab[256];
 uint32_t net_count[NC_N];
+uint32_t net_work;
 
 uint32_t net_crc(uint32_t crc, const uint8_t *p, unsigned len)
 {
@@ -174,8 +175,9 @@ static int wanted(const uint8_t *f, int loop)
 static void deliver(uint8_t *f, unsigned len, int loop, uint32_t fcs)
 {
 	uint32_t a, md1, next1 = 0, flags = MD1_STP;
-	unsigned pos = 0, n;
+	unsigned pos = 0, n, left = rx.mask;
 
+	net_work += WORK_FRAME;
 	if (!ready || !(net_rd(NET_CSR0) & CSR0_RXON) || !wanted(f, loop)) {
 		net_count[NC_FILTER]++;
 		return;
@@ -206,11 +208,14 @@ static void deliver(uint8_t *f, unsigned len, int loop, uint32_t fcs)
 			return;
 		pos += n;
 		advance(&rx);
+		net_work += WORK_DESC;
 		if (pos == len) {
 			flags |= MD1_ENP;
 		} else {
-			/* a ring of one: the next is this one, not given back yet */
-			next1 = rx.mask ? rd16(desc(&rx) + 2) : 0;
+			/* each descriptor once: in a ring of one the next is this
+			   one, and the Amiga may set OWN again behind our back */
+			next1 = left ? rd16(desc(&rx) + 2) : 0;
+			left--;
 			if (!(next1 & MD1_OWN))
 				flags |= MD1_ERR | RMD1_BUFF;
 		}
@@ -243,7 +248,7 @@ void lance_receive(uint8_t *frame, unsigned len)
 int lance_transmit(void)
 {
 	uint32_t a, md1, first, irq = CSR0_TINT;
-	unsigned len = 0, n;
+	unsigned len = 0, n, left = tx.mask + 1u;	/* each descriptor once a call */
 
 	if (!ready || !(net_rd(NET_CSR0) & CSR0_TXON))
 		return 0;
@@ -259,6 +264,9 @@ int lance_transmit(void)
 			return 0;
 		wr16(a + 2, md1 & ~MD1_OWN);
 		advance(&tx);
+		net_work += WORK_DESC;
+		if (!--left)
+			return 1;
 	}
 	if (!(mode & MODE_LOOP) && !net_eth_room())
 		return 0;
@@ -273,24 +281,27 @@ int lance_transmit(void)
 			return 0;
 		wr16(a + 2, md1 & ~(MD1_OWN | TMD1_STATUS));
 		advance(&tx);
+		net_work += WORK_DESC;
 		if (md1 & MD1_ENP)
 			break;
 		a = desc(&tx);
 		md1 = rd16(a + 2);
-		if (!(md1 & MD1_OWN)) {
-			/* the frame has no end: as UAE, on the descriptor
-			   that is missing, and the transmitter goes off */
+		if (!(md1 & MD1_OWN) || !--left) {
+			/* the frame has no end, not even once round the ring: as
+			   UAE, on the descriptor that is missing, and the
+			   transmitter goes off */
 			uint32_t md3 = rd16(a + 6);
 			if (stopped())
 				return 0;
 			wr16(a + 6, md3 | TMD3_BUFF | TMD3_UFLO);
-			wr16(a + 2, md1 | MD1_ERR);
+			wr16(a + 2, (md1 & ~MD1_OWN) | MD1_ERR);
 			net_wr(NET_CSR0C, CSR0_TXON);
 			net_wr(NET_CSR0, CSR0_TINT);
 			net_count[NC_TXERR]++;
 			return 1;
 		}
 	}
+	net_work += WORK_FRAME + (len <= ETH_MAX + 4 ? len : 0);
 	if ((mode & MODE_DTCR) && !(first & TMD1_ADDFCS))
 		len = len > 4 ? len - 4 : 0;	/* the driver's own FCS */
 	if (len > ETH_MAX) {
@@ -339,17 +350,19 @@ static void init_block(void)
    off) and the rings are not touched while they are off. */
 void lance_events(void)
 {
-	uint32_t ev, csr0, set = 0;
+	uint32_t ev = net_rd(NET_EVENT), csr0, set = 0;
 
-	/* STOP and the card reset are cleared alone and until none is left: one
-	   that comes after the read must not go with the clear, and an INIT
-	   before it is void */
-	while ((ev = net_rd(NET_EVENT)) & (EV_STOP | EV_RESET)) {
+	/* STOP and the card reset are cleared alone: one that comes after the
+	   read must not go with the clear, and an INIT before it is void.  Is
+	   there another one, the rest waits for the next call: an Amiga that
+	   writes STOP all the time must not keep this CPU here. */
+	if (ev & (EV_STOP | EV_RESET)) {
 		net_wr(NET_EVENT, ev & (EV_STOP | EV_RESET));
 		if (ev & EV_RESET)
 			ready = mode = 0;
+		ev = net_rd(NET_EVENT);
 	}
-	if (!ev)
+	if (!ev || (ev & (EV_STOP | EV_RESET)))
 		return;
 	net_wr(NET_EVENT, ev);
 	csr0 = net_rd(NET_CSR0);

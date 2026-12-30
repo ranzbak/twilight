@@ -14,7 +14,9 @@
 #                 (i) the committed boot ROM image looks for this file name,
 #                 (k) osd_logo.h is tools/mklogo.py's output of logo.h,
 #                 (l) font8x16.h and rtl/.../osd_font.mem are tools/mkfontmem.py's
-#                 output of font/ and osd_icons.h
+#                 output of font/ and osd_icons.h,
+#                 (m) the drive sounds file fits behind the image; prints the
+#                 free space
 #   make stack    the 20 largest stack frames (-fstack-usage, $(B)/*.su)
 #   make clean
 #
@@ -139,7 +141,7 @@ size: $(B)/$(PROJECT).elf $(B)/$(FW_FILE)
 	@echo "$(FW_FILE): `wc -c < $(B)/$(FW_FILE)` bytes"
 
 # ---- check: each part is its own target; all run (-k), any red fails ----
-CHECKS := check_a check_b check_c check_d check_e check_f check_g check_h check_i check_j check_k check_l
+CHECKS := check_a check_b check_c check_d check_e check_f check_g check_h check_i check_j check_k check_l check_m
 
 check: $(B)/$(PROJECT).elf
 	@$(MAKE) --no-print-directory -k $(CHECKS)
@@ -281,6 +283,16 @@ check_k:
 check_l:
 	@if python3 -I tools/mkfontmem.py --check; then echo "check (l) pass: font8x16.h and osd_font.mem = mkfontmem.py's output"; \
 	else echo "check (l) FAIL: font8x16.h / osd_font.mem are not made from font/ and osd_icons.h (python3 fw/ctrl/tools/mkfontmem.py, commit both)"; exit 1; fi
+
+# (m) drivesounds_init() loads DRIVESND.BIN right in front of AUDIO_BUFFER
+#     (0x70000), and leaves it out when it reaches into .bss
+DRIVESND ?= $(TOP)/sw/mkdrivesounds/drivesnd.bin
+check_m: $(B)/$(PROJECT).elf
+	@end=`$(RV_NM) $< | awk '$$3 == "_end" { print "0x" $$1 }'`; snd=`wc -c < $(DRIVESND)`; \
+	if [ -z "$$end" ] || [ -z "$$snd" ]; then echo "check (m) FAIL: no _end or no $(DRIVESND)"; exit 1; fi; \
+	free=$$((0x70000 - snd - end)); \
+	if [ $$free -ge 0 ]; then echo "check (m) pass: $$free bytes free between _end $$end and the drive sounds ($$snd bytes)"; \
+	else echo "check (m) FAIL: _end $$end reaches $$((-free)) bytes into the drive sounds ($$snd bytes): no drive sounds"; exit 1; fi
 
 # the 20 largest stack frames of the firmware (-fstack-usage: bytes, kind)
 stack: $(OBJS)

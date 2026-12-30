@@ -1281,7 +1281,9 @@ lines, and the event ring `sdc_trace` (`sdc.h`).
 A Commodore A2065: the register file, 32 KB of RAM and a serial port with
 FIFOs are logic, the Am7990 behind them and the link to the PC are this
 firmware. The interface is `plan/complete/net-contract.md`. A core without
-the card reads 0 from its ID register and runs as before.
+the card answers any value at the ID register's address (the SD card engine
+is there), so the firmware reads it once, before the first SD access, and
+without `$A265` leaves the card alone and runs as before.
 
 | File | What it is |
 |---|---|
@@ -1293,10 +1295,16 @@ the card reads 0 from its ID register and runs as before.
 * Everything runs with the interrupts off, in the handler or in
   `net_poll()`, so no part interrupts another. The Amiga's STOP is looked for
   before each descriptor write.
-* `putchar()` never waits when the card is there: 8 KB of memory in front of
-  the send FIFO, then `[...]` in the text. With a PC connected the text goes
-  out as LOG frames. Only `rv_putc()` (the crash message of `arch/trap.c`)
-  waits for the line.
+* The handler has a budget, about 2 ms of work in a step of TIMER (5.8 ms).
+  When it is used up the card's events lose their interrupt until
+  `net_poll()` comes in the next step, so an Amiga that writes CSR0 without
+  end cannot stop the main loop. The work is estimated (`net_work`,
+  `WORK_*` in `net_hw.h`): the CPU has no finer clock.
+* `putchar()` has 8 KB of memory in front of the send FIFO. When that is full
+  it waits on a plain terminal, as with the debug UART. With a PC connected
+  (the text goes out as LOG frames) and with the interrupts off it drops the
+  text and says how much: `[... 123]`. `rv_putc()` (the crash message of
+  `arch/trap.c`) always waits for the line.
 * `net_init()` makes the start 64 ms longer: the PC gets time to change its
   speed before the log.
 * Tests: `make -C fw/ctrl/test run-net_test` (a model of the card, damaged

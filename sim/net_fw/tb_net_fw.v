@@ -3,7 +3,7 @@
 // sections 1, 2 and 6) with an Amiga that keeps the descriptor rings full and a PC that sends a file at the line's speed.
 // Counts instructions and clocks inside the interrupt handler and the time an event waits.  Not a test of the RTL card.
 // +LINE=<hex bytes> +NBOOT=<bytes to send before the change of speed> +SLAT= +SJIT= +TXN=<frames the Amiga sends>
-// +TXLEN= +HW=<extra clk_28 cycles of a card access> +MS=<length> +FILL=<byte in all transmitted data>
+// +TXLEN= +HW=<extra clk_28 cycles of a card access> +MS=<length> +FILL=<byte in all transmitted data> +FLOOD=<see run.py>
 `timescale 1ns/1ps
 module tb_net_fw;
   reg clk = 0;
@@ -89,6 +89,10 @@ module tb_net_fw;
   // timing of the handler: a write to 0xFFFFFF90 (1 = in, 0 = out), 0xFFFFFF94: numbers for the report, F8: end
   integer in0 = 0, ins0 = 0, ins = 0, h_n = 0, h_cyc = 0, h_ins = 0, h_max = 0, hw0 = 0, hwc = 0, h_hw = 0, sdw0 = 0, h_sdw = 0,
           sdr0 = 0, h_sdr = 0, h_maxins = 0;
+  integer lp_n = 0, lp_s = 0, lp_e = 0, lp_min = 1 << 30, lp_gap = 0;     // the main loop: passes, begin and end of one, its work, the longest gap
+  // TIMER: 5.805 ms a count as on the board while measuring, before that 40 times as fast
+  reg [15:0] ticks = 0;  integer tc = 0;
+  always @(posedge clk) begin tc <= tc + 1; if (tc >= (meas ? 658240 : 16384) - 1) begin tc <= 0; ticks <= ticks + 1; end end
   integer t_event = 0, w_event = 0, t_rx = 0, w_rx = 0, t_td = 0, w_td = 0, tx_done = 0, rx_done = 0;
 
   always @(posedge clk) begin
@@ -133,7 +137,7 @@ module tb_net_fw;
           8'h30: hw_q <= net_irq && mask[5] ? 16'h20 : 16'h0;
           8'h34: begin hw_q <= mask; if (wr) mask <= q[15:0]; end
           8'h3C: begin hw_q <= mode; if (wr) mode <= q[15:0]; end
-          8'hD0: hw_q <= cyc[29:14];     // 144 us a count, 40 times the real speed
+          8'hD0: hw_q <= ticks;
           8'hF0: $write("%c", q[7:0]);
           8'h90: begin hw_q <= meas; if (wr) begin
             in_h <= q[0] && meas;
@@ -145,6 +149,14 @@ module tb_net_fw;
               if (ins - ins0 > h_maxins) h_maxins <= ins - ins0;
             end
           end end
+          8'h94: if (wr && meas) begin
+            if (q[0]) lp_s <= cyc;
+            else begin
+              if (lp_s != 0) begin lp_n <= lp_n + 1; if (cyc - lp_s < lp_min) lp_min <= cyc - lp_s; end
+              if (lp_e != 0 && cyc - lp_e > lp_gap) lp_gap <= cyc - lp_e;
+              lp_e <= cyc;
+            end
+          end
           default: ;
         endcase
       end
@@ -158,7 +170,21 @@ module tb_net_fw;
       csr0 = (csr0 & ~16'h40 & ~(am_v & 16'h7F00)) | (am_v & 16'h40);
       ev = ev | {1'b0, am_v[3], 1'b0, am_v[1:0]};
     end
+    if (fl_stb && fl_v[2]) begin
+      if (!csr0[2]) csr0 = 4;
+      ev = (ev & 5'h10) | 5'h04;
+    end else if (fl_stb) ev = ev | {1'b0, fl_v[3], 1'b0, fl_v[1:0]};
     if (tx_pop) txr <= txr + 1;
+  end
+
+  // ---- an Amiga gone wild
+  integer flood = 0, fi = 0;  reg fl_stb = 0;  reg [15:0] fl_v = 0;
+  initial if ($value$plusargs("FLOOD=%d", flood)) ;
+  always @(negedge clk) if (meas && flood != 0) begin
+    fi = (fi + 1) % (113 * 3);
+    fl_stb <= flood < 4 && fi % 113 == 0;
+    fl_v <= flood == 1 ? 16'h48 : flood == 2 || fi < 113 ? 16'h04 : fi < 226 ? 16'h41 : 16'h42;
+    if (flood >= 4 && !ram[257 + 4 * (fi % 8)][15]) ram[257 + 4 * (fi % 8)] = flood == 5 && fi % 8 == 0 ? 16'h8200 : 16'h8000;
   end
 
   // ---- the line: 10 bits of 8192 * 4 / step clocks each
@@ -185,7 +211,7 @@ module tb_net_fw;
       idle = idle + (rx_bits == 10);
       if (rx_bits == 10) begin
         rx_bits = 0;
-        if (cyc > 300000 && (ln < nboot || switched && meas && ln < nline)) begin
+        if (cyc > 900000 && (ln < nboot || switched && meas && ln < nline)) begin
           rx_byte <= line[ln]; rx_stb <= 1; ln = ln + 1; idle = 0;
           if (ln < nline && line[ln-1] == 8'h7E && line[ln] == 8'h7E) t_rx = cyc;    // the end of a frame
         end
@@ -250,7 +276,7 @@ module tb_net_fw;
       end
       while (1) begin                     // transmit: as fast as descriptors come free
         @(negedge clk);
-        if (tx_done < txn && !ram[257 + 4*ti][15]) begin
+        if (flood < 4 && tx_done < txn && !ram[257 + 4*ti][15]) begin
           ram[257 + 4*ti] = 16'h8300;
           ti = (ti + 1) % 8; tx_done = tx_done + 1;
           if (!ev[3]) t_event = cyc;
@@ -264,6 +290,8 @@ module tb_net_fw;
              h_n, h_cyc, h_ins, h_hw, h_sdw, h_sdr);
     $display("longest call: %0d clocks = %0d us, %0d instructions", h_max, h_max / 113, h_maxins);
     $display("share of the time: %0d.%0d %%", h_cyc / (ms * 1134), h_cyc * 10 / (ms * 1134) % 10);
+    $display("main loop: %0d passes, %0d.%0d %% of the time, longest gap %0d us", lp_n, lp_n * (lp_min / 100) / (ms * 1134 / 100),
+             lp_n * (lp_min / 100) / (ms * 1134 / 1000) % 10, (lp_gap - lp_min) / 113);
     $display("TDMD taken after at most %0d clocks = %0d us; RINT after the last byte at most %0d us", w_event, w_event / 113, w_rx / 113);
     $display("received %0d frames of %0d line bytes, FIFO lost %0d; transmitted %0d; csr0 %04x", rx_done, ln - nboot, lost, tx_done, csr0r);
     $finish;
