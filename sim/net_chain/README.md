@@ -62,6 +62,8 @@ Each leg ends with `NET CHAIN PASS <leg>` or `NET CHAIN FAIL <leg>`. In `build/m
 | `reinit` | a driver's STOP, INIT, IDON, STRT 100 times, at any moment of the firmware |
 | `disk`, `diskrx`, `disktx`, `diskboth`, `disk64` | the hard disk, alone and with traffic. The driver's copies go by the back door, so what is slower is the OSD CPU |
 | `diskreal` | `diskboth` with the 68k copying the frames over its bus as well |
+| `serrx`, `sertx`, `serboth` | the serial port of `amiga_sw/OaSerial` (its real `proto.c`, a program that reads and writes without a pause) to the Amiga, from it, both |
+| `sernet`, `serdisk` | `serboth` beside 1,514-byte frames both ways; beside the hard disk |
 | `ping` | the parts of an echo's round trip |
 | `areset`, `gone`, `restart`, `reboot` | the Amiga's reset in traffic; the PC goes and comes back; FPGA and firmware start again within a frame, and with the line idle |
 

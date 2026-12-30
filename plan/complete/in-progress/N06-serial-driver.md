@@ -126,7 +126,9 @@ The 68k is a bus model without a program, so the time of AmigaOS and of the term
 | from the Amiga only | | 188 KB/s | 59 % |
 | both | 188 KB/s | 188 KB/s | 49 % |
 | both, while the Amiga reads the hard disk (802 KB/s; alone 1,088) | 197 KB/s | 131 KB/s | |
-@NET@
+| both, beside 1,514-byte network frames without a pause both ways (450 ms) | 85 KB/s | 94 KB/s | 47 % |
+
+Beside the network each side gets half of the line.  When the network's queue on the PC is full already, the first bytes to the Amiga take about 0.15 s.
 
 The limit is the line: 200,000 bytes/s less the headers, 193.5 KB/s by calculation (`test/speed.py`).  Only from the Amiga beside the disk it is the RISC-V: a frame from the Amiga waits for the
 main loop, which stands still for up to 41 ms while blocks are read (N05's open point; not changed here).

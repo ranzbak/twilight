@@ -30,10 +30,12 @@ import "DPI-C" function void am_rx_w(input int w);
 import "DPI-C" function int  am_rx_end(input int len);
 import "DPI-C" function int  am_rx_stat(input int i);
 import "DPI-C" function void am_rx_zero();
+import "DPI-C" function void ser_open();
+import "DPI-C" function int  ser_val(input int i);
 import "DPI-C" function void leg_exit(input int bad);
 import "DPI-C" context function string split();
 import "DPI-C" function int  leg_ms();
-localparam int S_LIMIT = 1, S_LEN = 2, S_FILL = 3, S_KIND = 4, S_UP = 5, S_SENT = 6, S_OK = 7, S_BAD = 8, S_LOST = 9, S_LATMAX = 10, S_LATSUM = 11, S_LAST = 12;
+localparam int S_LIMIT = 1, S_LEN = 2, S_FILL = 3, S_KIND = 4, S_UP = 5, S_SENT = 6, S_OK = 7, S_BAD = 8, S_LOST = 9, S_LATMAX = 10, S_LATSUM = 11, S_LAST = 12, S_SLIMIT = 13, S_SOUT = 14, S_SOK = 15, S_SBAD = 16;
 
 bit clk_114 = 0, clk_28 = 0, locked = 0;
 bit [1:0] div = 0;
@@ -284,6 +286,10 @@ endtask
 // a2065.device 2.16's use of the card (sim/net_uae/scripts/driver.txt): 4 transmit and 16 receive descriptors, buffers of 1,536 bytes
 int  rp = 0, tp = 0, tc = 0, tx_want = 0, tx_seq = 0, tx_len = 1514, tx_done = 0, rx_n = 0, rx_bad = 0, n_miss = 0, tx_err = 0, n_idon = 0;
 int  echo_len = 0;
+bit  ser = 0, ser_more = 0, ser_turn = 0;                  // oaserial.device is open; its program writes; it goes next
+bit  [3:0] ser_slot = 0;                                   // transmit descriptors with its frames
+int  ser_n = 0;
+real ser_t = 0;                                            // when to ask it again
 bit  drv = 0, copy = 1;                                    // copy = 0: buffers by the back door, without the 68k's bus
 real t_int, t_tdmd;
 task automatic csrw(input logic [15:0] v); wrw(nb + 24'h4000, v); endtask
@@ -321,7 +327,7 @@ task automatic rx_frame();                                 // one receive descri
 	if (!drv) return;
 	if (r < 0) begin rx_bad++; fail($sformatf("frame %0d received wrong, length %0d", rx_n, n)); end
 	if (r == 1) echo_len = 1;
-	rx_n++;
+	if (r == 2) begin ser_n++; ser_t = 0; end else rx_n++;
 	ramw(26 + 8 * (4 + rp), 16'h8000); rp = (rp + 1) % 16;
 	rx_frame();
 endtask
@@ -337,12 +343,16 @@ task automatic isr();
 		ramr(26 + 8 * (tc % 4), st);
 		if (st[15]) break;
 		if (st[14]) begin tx_err++; fail($sformatf("transmit descriptor %h", st)); end
-		tc++; tx_done++;
+		if (!ser_slot[tc % 4]) tx_done++;
+		tc++;
 	end
 	wrw(24'hDFF09C, 16'h0008);
 endtask
 task automatic tx_frame(input int kind);
-	int n = am_tx(tx_seq, tx_len, pc_val(S_FILL), kind), b = 16'hB8 + 1536 * (tp % 4);
+	int n = am_tx(tx_seq, kind == 3 ? int'(ser_more) : tx_len, pc_val(S_FILL), kind), b = 16'hB8 + 1536 * (tp % 4);
+	ser_turn = kind != 3;
+	if (n == 0) begin ser_t = $realtime + 50e3; return; end
+	ser_slot[tp % 4] = kind == 3;
 	for (int i = 0; i < n; i += 2)
 		if (copy) ramw(b + i, 16'(am_tx_w(i / 2)));
 		else begin {`CARD.ram_h.mem[(b + i) >> 1], `CARD.ram_l.mem[(b + i) >> 1]} = 16'(am_tx_w(i / 2)); end
@@ -356,6 +366,7 @@ generate if (NET != 0) initial forever begin
 	@(posedge clk_28);
 	if (drv && vt.tg68_IPL == 3'b101 && vt.minimig.int2_net) begin if (t_int < t_rint) t_int = $realtime; isr(); end
 	else if (drv && n_idon != 0 && tp - tc < 4 && echo_len != 0) begin echo_len = 0; tx_frame(2); end
+	else if (drv && ser && n_idon != 0 && tp - tc < 4 && $realtime >= ser_t && (ser_turn || tx_want == 0)) tx_frame(3);
 	else if (drv && n_idon != 0 && tp - tc < 4 && tx_want > 0) tx_frame(1);
 end endgenerate
 
@@ -414,13 +425,13 @@ task automatic no_screen(); wrw(24'hDFF096, 16'h0100); endtask
 
 // ------------------------------------------------------------------ a measurement
 real a_ms;
-int  a_disk, a_rx, a_tx, a_ok, a_out;
+int  a_disk, a_rx, a_tx, a_ok, a_out, a_sin, a_sok, a_sn;
 task automatic begin_m();
 	repeat (2) @(posedge clk_114);
 	{m_irq, m_oth, m_poll, m_loops, m_gap, m_trapmax, m_n} = '0;
 	{lr_n, lr_s, lr_x, lw_n, lw_s, lw_x, td_max, fill_max} = '0; lh = '{default: 0}; rint_max = 0; disk_wait = 0;
 	pc_set(S_LATMAX, 0); am_rx_zero(); prof = '{default: 0};
-	m_t0 = cyc; a_ms = ms(); a_disk = disk_n; a_rx = rx_n; a_tx = tx_done; a_ok = pc_val(S_OK); a_out = frames_out;
+	m_t0 = cyc; a_ms = ms(); a_disk = disk_n; a_rx = rx_n; a_tx = tx_done; a_ok = pc_val(S_OK); a_out = frames_out; a_sin = ser_val(1); a_sok = pc_val(S_SOK); a_sn = ser_n;
 endtask
 real left, dspeed;
 task automatic end_m();
@@ -431,6 +442,7 @@ task automatic end_m();
 	left = 100.0 - 100.0 * real'(m_irq + m_poll) / t; dspeed = (disk_n - a_disk) * 0.512 / dt * 1000;
 	$display("  %s: %0.1f ms; to the Amiga %0.1f KB/s (%0d frames), from it %0.1f KB/s (%0d)", leg, dt,
 		(rx_n - a_rx) * pc_val(S_LEN) / dt, rx_n - a_rx, (frames_out - a_out) * tx_len / dt, frames_out - a_out);
+	if (ser) $display("    serial port: to the Amiga %0.1f KB/s (%0d frames with the acknowledgements), from it %0.1f KB/s", (ser_val(1) - a_sin) / dt, ser_n - a_sn, (pc_val(S_SOK) - a_sok) / dt);
 	$display("    OSD CPU: network interrupt %0.1f %%, net_poll %0.1f %%, other interrupts %0.1f %%, left %0.1f %%; %0d interrupts, longest %0.2f ms; main loop %0d passes, longest %0.2f ms",
 		100.0 * m_irq / t, 100.0 * m_poll / t, 100.0 * m_oth / t, left, m_n, m_trapmax / 113437.5, m_loops, m_gap / 113437.5);
 	$display("    main loop %0.2f passes a ms", m_loops / dt);
@@ -474,6 +486,21 @@ task automatic verdict();
 	$display("NET CHAIN %s %s", errors == 0 ? "PASS" : "FAIL", leg);
 	pc_kill();
 	leg_exit(errors != 0);
+endtask
+
+// the serial port over the card (amiga_sw/OaSerial), to and from the Amiga, with whatever else the leg has going
+task automatic serial(input bit to, input bit from, input int net);
+	connect(); ser_open(); ser = 1;
+	for (int i = 0; i < 300 && ser_val(3) == 0; i++) #1_000_000;
+	ck("openaars-net does not answer the serial driver", ser_val(3) == 1);
+	if (to) pc_set(S_SLIMIT, 1 << 30);
+	ser_more = from;
+	traffic(net, net, 0, 20, dur);
+	pc_set(S_SLIMIT, 0); ser_more = 0;
+	for (int i = 0; i < 1000 && (ser_val(1) != pc_val(S_SOUT) || ser_val(0) != pc_val(S_SOK)); i++) #1_000_000;
+	ck($sformatf("serial to the Amiga: %0d written, %0d there, %0d wrong", pc_val(S_SOUT), ser_val(1), ser_val(2)), ser_val(1) == pc_val(S_SOUT) && ser_val(2) == 0 && (ser_val(1) > 0) == to);
+	ck($sformatf("serial from the Amiga: %0d written, %0d there, %0d wrong pieces", ser_val(0), pc_val(S_SOK), pc_val(S_SBAD)), ser_val(0) == pc_val(S_SOK) && pc_val(S_SBAD) == 0 && (ser_val(0) > 0) == from);
+	ser = 0; #20_000_000; no_loss(); if (net != 0) settle();
 endtask
 
 // ------------------------------------------------------------------ the legs
@@ -583,6 +610,11 @@ task automatic run();
 	"diskboth": begin connect(); copy = 0; disk_on = 1; traffic(1514, 1514, 0, 10, dur); disk_on = 0; #20_000_000; no_loss(); settle(); end
 	"disk64":  begin connect(); copy = 0; disk_on = 1; traffic(60, 60, 0, 10, dur); disk_on = 0; #20_000_000; no_loss(); settle(); end
 	"diskreal": begin connect(); disk_on = 1; traffic(1514, 1514, 0, 10, dur); disk_on = 0; #20_000_000; no_loss(); settle(); end   // the 68k copies the frames too
+	"serrx":   serial(1, 0, 0);
+	"sertx":   serial(0, 1, 0);
+	"serboth": serial(1, 1, 0);
+	"sernet":  serial(1, 1, 1514);                                                             // frames of TCP/IP's size both ways beside it
+	"serdisk": begin disk_on = 1; serial(1, 1, 0); disk_on = 0; #20_000_000; end               // the 68k copies the frames and reads the disk
 	"ping":    begin connect(); ping(60); ping(1514); no_loss(); end
 	"areset":  begin                                                                            // the Amiga's reset in the middle of traffic
 		connect(); pc_set(S_LEN, 1514); pc_set(S_LIMIT, 1 << 30); tx_want = 1 << 30; #40_000_000;
