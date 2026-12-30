@@ -875,7 +875,7 @@ set_property INCREMENTAL_CHECKPOINT {} $synthrun
 set syn_dir [expr {[info exists ::env(SYNTH_DIRECTIVE)] ? $::env(SYNTH_DIRECTIVE) : "Default"}]
 set opt_dir [expr {[info exists ::env(OPT_DIRECTIVE)] ? $::env(OPT_DIRECTIVE) : "Default"}]
 set_property STEPS.SYNTH_DESIGN.ARGS.DIRECTIVE $syn_dir $synthrun
-# MAX_BRAM: the block RAM limit synthesis works to, in RAMB36 (-1: the device's).  Its
+# MAX_BRAM: the block RAM limit synthesis works to, in RAMB18 (-1: the device's 270).  Its
 # estimate is made before two ROM reads share a RAMB18 (292 of 270 where the finished
 # design has 245), and what is over goes into LUTs: crt_post's decode tables, 64 LUTs each.
 set max_bram [expr {[info exists ::env(MAX_BRAM)] ? $::env(MAX_BRAM) : -1}]
