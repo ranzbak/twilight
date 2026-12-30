@@ -89,6 +89,8 @@ module minimig_virtual_top #(
     // 1: the Honig 3D span unit (rtl/honig, plan/honig/README.md), registers at $DFF250-$DFF28F, on the island's rtg_*
     // port together with rtg_blit2.  Needs ap080 and RTG_DDR3.
     parameter HONIG = 0,
+    // 1: the scan-out is EAGA's one pixel path (rtl/eaga, plan/complete/eaga.md), needs RTG_DDR3.  0: rtl/rtg's, as before.
+    parameter EAGA = 0,
     parameter cpu_clk_divide = 30,
     parameter integer sdram_clk_lead_x10 = 1215, // amiga_clk_xilinx.v
     // 1: an aligned longword to chip RAM is one chipset cycle, as on the AGA
@@ -640,10 +642,14 @@ wire [25:4] rtg_baseaddr;
 wire [25:0] rtg_addr;
 wire [15:0] rtg_dat;
 
-assign rtg_clut_idx = rtg_clut_in_sel_d ? rtg_dat[7:0] : rtg_dat[15:8];
-assign rtg_r=rtg_32 ? rtg_rgb32[23:16] : rtg_16bit ? {rtg_dat[15:11],rtg_dat[15:13]} : {rtg_dat[14:10],rtg_dat[14:12]};
-assign rtg_g=rtg_32 ? rtg_rgb32[15:8] : rtg_16bit ? {rtg_dat[10:5],rtg_dat[10:9]} : {rtg_dat[9:5],rtg_dat[9:7]};
-assign rtg_b=rtg_32 ? rtg_rgb32[7:0] : {rtg_dat[4:0],rtg_dat[4:2]};
+// EAGA: the pixel path's colour (8 bit: the palette index in its red), and black in place of a picture it cannot show
+wire [23:0] eaga_rgb;
+wire        eaga_black;
+
+assign rtg_clut_idx = EAGA != 0 ? eaga_rgb[23:16] : rtg_clut_in_sel_d ? rtg_dat[7:0] : rtg_dat[15:8];
+assign rtg_r=EAGA != 0 ? eaga_rgb[23:16] : rtg_32 ? rtg_rgb32[23:16] : rtg_16bit ? {rtg_dat[15:11],rtg_dat[15:13]} : {rtg_dat[14:10],rtg_dat[14:12]};
+assign rtg_g=EAGA != 0 ? eaga_rgb[15:8] : rtg_32 ? rtg_rgb32[15:8] : rtg_16bit ? {rtg_dat[10:5],rtg_dat[10:9]} : {rtg_dat[9:5],rtg_dat[9:7]};
+assign rtg_b=EAGA != 0 ? eaga_rgb[7:0] : rtg_32 ? rtg_rgb32[7:0] : {rtg_dat[4:0],rtg_dat[4:2]};
 
 wire rtg_ramreq;
 wire [15:0] rtg_fromram;
@@ -668,7 +674,64 @@ assign rtg_addr_mangled[22:0]=rtg_stripe ? (rtg_addr[22:0] & ~(23'd1 << RTG_STRI
 
 // RTG_DDR3: the scan-out FIFO is low, the blitter holds off (rtg_fetch_ddr3)
 wire        rtg_vid_low;
-generate if (RTG_STRIDE) begin : rtg_fetch
+generate if (EAGA != 0 && !(RTG_DDR3 && havertg)) begin : g_eaga_error
+    EAGA_needs_RTG_DDR3_and_havertg stop_here ();
+end else if (EAGA != 0) begin : g_eaga
+wire [23:1] e_start, e_sbase;
+wire [15:1] e_stride;
+wire [11:0] e_words, e_split;
+eaga_regs myregs
+(
+    .clk(CLK_114),
+    .reset_n(tg68_rst_114),
+    .we(rtg_spr_we[2]),
+    .a(tg68_host_addr[7:1]),
+    .d(tg68_host_d),
+    .start(e_start),
+    .sbase(e_sbase),
+    .stride(e_stride),
+    .words(e_words),
+    .split(e_split),
+    .fmt32(rtg_fmt32)
+);
+// every pixel is a step here; the old path's 8-bit pixels were halves of a word, the first one half way
+wire e_adv = rtg_pixel | (rtg_clut & rtg_ena & !rtg_blank & rtg_pixelctr == {1'b0,rtg_pixelwidth[3:1]});
+eaga_pixel #(.SIZE_LOG2(z3ram3_size_log2), .EXTRA(ddr3_extra_boards)) mypixel
+(
+    .clk(CLK_114),
+    .reset_n(rtg_frame_n),
+    // The driver's picture is in the card, whatever the boards are; S05 connects them with Apollo's registers
+    .z3_base(32'd0),
+    .z3_ena(4'd0),
+    .card_ena(1'b1),
+    .base({8'h40, e_start, 1'b0}),
+    .fmt(rtg_clut ? 3'd1 : rtg_fmt32 ? 3'd5 : rtg_16bit ? 3'd2 : 3'd3),
+    .width(e_words),
+    .unit(2'd1),
+    .step_own(1'b1),
+    .step({e_stride, 1'b0}),
+    .split(e_split),
+    .sbase({e_sbase, 1'b0}),
+    .vreq(DDR3_VID_REQ_VALID),
+    .vaddr(DDR3_VID_REQ_ADDR),
+    .vaccept(DDR3_VID_REQ_ACCEPT),
+    .vvalid(DDR3_VID_RESP_VALID),
+    .vdata(DDR3_RTG_RESP_RDATA),
+    .low(rtg_vid_low),
+    .aux_req(1'b0),     // Natty's (A01)
+    .aux_addr(24'd0),
+    .aux_accept(),
+    .aux_valid(),
+    .adv(e_adv),
+    .line_end(rtg_line_end),
+    .rgb(eaga_rgb),
+    .black(eaga_black)
+);
+assign rtg_addr   = 26'd0;
+assign rtg_ramreq = 1'b0;
+assign rtg_dat    = 16'd0;
+assign rtg_rgb32  = 24'd0;
+end else if (RTG_STRIDE) begin : rtg_fetch
 wire [25:1] ln_addr;
 wire [11:0] ln_words;
 wire        ln_next, f_we;
@@ -765,7 +828,12 @@ VideoStream myvs
     .rdreq(rtg_pixel & havertg),
     .q(rtg_dat)
 );
-end endgenerate
+end
+if (EAGA == 0) begin : g_noeaga
+assign eaga_rgb   = 24'd0;
+assign eaga_black = 1'b0;
+end
+endgenerate
 
 // The RTG mouse sprite (R7), aligned with the picture's colour below.
 wire        spr_on;
@@ -954,7 +1022,7 @@ endgenerate
 
 // RTG on: its picture, black in its blanking and while SetDisplay has it
 // off (under DUAL Agnus blanks the chipset there, so it was black already)
-wire rtg_show = !rtg_blank_d2 && crtc_disp;
+wire rtg_show = !rtg_blank_d2 && crtc_disp && !eaga_black;
 always @ (posedge CLK_114) begin
     red_reg   <= #1 rtg_ena ? !rtg_show ? 8'd0 : spr_on ? spr_rgb[23:16] : rtg_clut ? rtg_clut_r : rtg_r : red;
     green_reg <= #1 rtg_ena ? !rtg_show ? 8'd0 : spr_on ? spr_rgb[15:8]  : rtg_clut ? rtg_clut_g : rtg_g : green;
