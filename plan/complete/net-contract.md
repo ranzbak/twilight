@@ -90,6 +90,7 @@ Logic (N01):
 11. IRQPEND is not masked by IRQEN.  RXMARK is 0 after reset; its interrupt needs at least one byte.  UDATA2 read with fewer than two bytes takes nothing.  A byte sent without room is lost, not counted.
 12. EVENT 4 comes once per Amiga reset, at its start, and at power-up.
 13. The card comes after the Toccata in the autoconfig chain: only with the 8 MB Zorro II setting and a 68020 or higher.
+14. The firmware uses 32-bit accesses to the card's registers and RAM only: the byte enables do not reach the card.
 
 Firmware (N02):
 1. Order of events: card reset, STOP, INIT, STRT, TDMD.  After a STOP nothing of an older transmit or receive may reach CSR0 or a descriptor, also not from `net_poll()` when the
