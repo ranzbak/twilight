@@ -84,6 +84,12 @@ Logic (N01):
 7. Every STOP written raises EVENT.STOP and takes back INIT, STRT and TDMD, also when CSR0.STOP is already 1.
 8. While EVENT.STOP or EVENT 4 is pending, a firmware clear of INIT, STRT or TDMD has no effect; only bits 2 and 4 can be cleared.  Otherwise a STOP and a new INIT between
    the firmware's read and its clear would lose that INIT.
+9. Before the card is there: a core without it answers any value at the card's ID register (the access lands on the SD engine and takes two bytes from its FIFO).  The firmware reads it
+   **once, before the first SD access**, compares with exactly `$A265`, and leaves all other card registers alone if it differs.
+10. UCFG bit 0 = 0: the receiver runs already (step 33), the send FIFO is held empty.  The firmware waits 100 us after the last character of the old serial port before it sets the bit.
+11. IRQPEND is not masked by IRQEN.  RXMARK is 0 after reset; its interrupt needs at least one byte.  UDATA2 read with fewer than two bytes takes nothing.  A byte sent without room is lost, not counted.
+12. EVENT 4 comes once per Amiga reset, at its start, and at power-up.
+13. The card comes after the Toccata in the autoconfig chain: only with the 8 MB Zorro II setting and a 68020 or higher.
 
 Firmware (N02):
 1. Order of events: card reset, STOP, INIT, STRT, TDMD.  After a STOP nothing of an older transmit or receive may reach CSR0 or a descriptor, also not from `net_poll()` when the
