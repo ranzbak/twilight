@@ -681,6 +681,7 @@ entity TG68K is
 		eg_hold         : out    std_logic;
 		eg_q            : in     std_logic_vector(15 downto 0) := (others => '0');
 		eg_spr_we       : out    std_logic_vector(1 downto 0);
+		eaga_scr        : in     std_logic                     := '0'; -- a mode of the screen unit is on (EAGA_COH)
 		-- Audio interface
 		audio_buf       : in     std_logic;
 		audio_ena       : out    std_logic;
@@ -1244,6 +1245,7 @@ ARCHITECTURE logic OF TG68K IS
 			ext_stb      : in  std_logic;
 			ext_busy     : in  std_logic;
 			ext_addr     : in  std_logic_vector(21 downto 6);
+			ext_scr      : in  std_logic;
 			mem_req      : out std_logic;
 			mem_write    : out std_logic;
 			mem_instr    : out std_logic;
@@ -2317,6 +2319,7 @@ BEGIN
 					ext_stb      => mg_ext_stb,
 					ext_busy     => mg_ext_busy,
 					ext_addr     => mg_ext_addr,
+					ext_scr      => eaga_scr,
 					mem_req      => m_req,
 					mem_write    => m_write,
 					mem_instr    => m_instr,
