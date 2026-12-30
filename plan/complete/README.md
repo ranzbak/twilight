@@ -29,7 +29,8 @@ Start: image m6a, 48,479 LUTs, 121 of 135 block RAMs, 93.3 % of the slices, WNS 
 | G02 | 8 MB chip RAM | G01 | 150-350 | 0 |
 | H01 | CPU writes at full speed beside the 3D engine (core task T086); second image | C01, B01, N01-N03 merged | 100-250 | 0-1 |
 | X01 | Other EAGA screen features, one at a time | S01, G01 for the Copper part | 1,150-2,300 | ? |
-| V01 | 128-bit AMMX beside the 64-bit AMMX (core task T087); **the last of all**; full width if it fits and meets timing, otherwise two passes of the 64-bit unit | all others | 3,000 or 800-1,200 | ? |
+| V01 | 128-bit AMMX beside the 64-bit AMMX (core task T087); after all other features; full width if it fits and meets timing, otherwise two passes of the 64-bit unit | all others | 3,000 or 800-1,200 | ? |
+| D01 | Faster IDE port; **the very last**, only if there is space and Paul calls everything else stable (it can damage disks) | all others, V01 | ? | 0 |
 | I01 | Images: one after C01+B01+N*, one after S01, one after A01, one after G02 | | | |
 
 ## Roles
