@@ -382,7 +382,7 @@ always @(posedge clk) if (lg_rst_n && !done) begin
     if (bpp32 && wc == cpw - 2) pre <= 1'b1;
     if (wc == cpw - 1) begin wc <= 0; rdreq <= 1'b1; end
   end else wc <= 0;
-  vs_rst_n <= !(y >= vact && y < vtot - 1);
+  vs_rst_n <= y != vact;            // the frame reset is the blank's first line, as rtg_crtc's (minimig_virtual_top.v rtg_frame_n)
   if (x == htot - 1) begin
     x <= 0;
     if (y == vtot - 1) begin

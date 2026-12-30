@@ -147,7 +147,7 @@ endtask
 // +mgonly +mgn=<requests>: random traffic, the blitter copying unchecked beside it;
 //   +mgcfg=1: the boards elsewhere and board 2 off; +mgreset: a reset every few thousand clocks
 // +span ..: speed (mg_span.v)
-integer sp_b = 0;
+integer sp_b = 0, sp_bd = 0;     // blits begun, done
 integer rs, sp_t0, sp_g0, sp_clk, sp_l0, sp_l;
 task mg_legs;
   begin
@@ -172,7 +172,8 @@ task mg_legs;
             sp_b = sp_b + 1;
             bl_reg(4'h0, 16'h0098); bl_reg(4'h1, 16'h0000); bl_reg(4'h2, 16'h0084); bl_reg(4'h3, 16'h0006);
             bl_reg(4'h4, 2560); bl_reg(4'h5, 2560); bl_reg(4'h6, 2560); bl_reg(4'h7, 16); bl_reg(4'hA, sp_b % 2);   // copies and fills
-            while (bl_busy !== 1'b0) @(posedge clk);
+            while (bl_busy !== 1'b0 && st_clk < sp_clk) @(posedge clk);
+            if (bl_busy === 1'b0) sp_bd = sp_bd + 1;
           end
         join
       else if ($test$plusargs("cpu"))     // the CPU writes and reads all the time
@@ -186,7 +187,10 @@ task mg_legs;
       $display("HONIG span: %0.1f M lines/s, %0.1f MB/s, %0.1f M pixels/s | display %0.1f MB/s, bus %0.1f %%, %0d turns, %0d batches, low %0.1f %%",
                sp_l * 113.4375 / st_clk, sp_l * 16 * 113.4375 / st_clk, (sp.done - sp_g0) * 8 * 113.4375 / st_clk,
                st_rd1 * 16 * 113.4375 / st_clk, 400.0 * (st_rd0 + st_rd1 + st_rd2 + st_wr) / st_clk, st_w2r, n_batch, 100.0 * st_low / st_clk);
-      if (sp_b != 0) $display("HONIG span: %0d fills and copies of 2560 x 16 beside it", sp_b);
+      if (sp_b != 0) $display("HONIG span: %0d fills and copies of 2560 x 16 beside it, %0.1f MB/s", sp_bd, sp_bd * 40960 * 113.4375 / st_clk);
+      // the display must not hold them for good, a black picture above all
+      if (sp_l * 16 * 113.4375 / st_clk < 10.0) begin mg_err = mg_err + 1; $display("FAIL the spans stand still"); end
+      if (sp_b != 0 && sp_bd * 40960 * 113.4375 / st_clk < 10.0) begin mg_err = mg_err + 1; $display("FAIL the blitter stands still"); end
       mg_end_run;
     end else begin
       keep = $test$plusargs("mgonly");   // the display goes on for the whole run

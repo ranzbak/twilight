@@ -5,7 +5,7 @@
 #   ./run.sh                    the quick set (about a minute at JOBS=4)
 #   ./run.sh full               a million random requests in 8 legs, and the blitter's own tests
 #   ./run.sh speed              the speed table (doc/honig.md)
-#   ./run.sh <leg> ..           legs by name, see below
+#   ./run.sh <leg> ..           legs by name, see below; the span legs fail under 10 MB/s of spans or of blits
 #   MUT=<name> ./run.sh <leg>   a planted error, MUST FAIL:
 #     swap    rand1    t gets z's answers and z gets t's
 #     pass    rand1    a read does not look for a queued write of its line
@@ -20,7 +20,7 @@
 # EAGA=1 ./run.sh ..          EAGA's pixel path (rtl/eaga) shows the picture instead of rtl/rtg's; it also has these legs:
 #     sxga24 wxga24 hd16 hd720x32   a whole picture (1280x1024, 1440x900, 1920x1080, all at a pixel a clock, and 1280x720)
 #                              with spans, the CPU and the blitter all the time: the FIFO must never be empty
-#     sxga32 wxga32            32 bit at a pixel a clock: must be black
+#     sxga32 wxga32            32 bit at a pixel a clock: must be black, and hold up neither the spans nor the blitter
 #     sxga32s wxga32s          the same, shown all the same: the FIFO RUNS DRY (why it is black)
 # JOBS (default 1).  SIM=vl (default: Verilator, 13 times faster) or iv (iverilog: sees X; the mutants' default,
 # they stop early)
@@ -75,8 +75,8 @@ declare -A L=(
   [show]="$WIDE +span +tl=2 +same +cpu"                    # all of it and the CPU against the widest display
   [sxga32s]="+bpp32 +htot=2126 +act=1280 +cpw=1 +vact=1024 +vtot=1066 $ALL +clocks=2260000"
   [wxga32s]="+bpp32 +htot=2426 +act=1440 +cpw=1 +vact=900 +vtot=934 $ALL +clocks=2260000"
-  [sxga32]="+dense +bpp32 +htot=2126 +act=1280 +cpw=1 +vact=100 +vtot=140 $ALL"
-  [wxga32]="+dense +bpp32 +htot=2426 +act=1440 +cpw=1 +vact=100 +vtot=140 $ALL"
+  [sxga32]="+dense +bpp32 +htot=2126 +act=1280 +cpw=1 +vact=100 +vtot=140 $ALL +clocks=600000"
+  [wxga32]="+dense +bpp32 +htot=2426 +act=1440 +cpw=1 +vact=100 +vtot=140 $ALL +clocks=700000"
   [sxga24]="+efmt=4 +htot=2126 +act=1280 +cpw=1 +vact=1024 +vtot=1066 $ALL +clocks=2260000"
   [wxga24]="+efmt=4 +htot=2426 +act=1440 +cpw=1 +vact=900 +vtot=934 $ALL +clocks=2260000"
   [hd16]="+htot=2014 +act=1920 +cpw=1 +vact=1080 +vtot=1125 $ALL +clocks=2260000"

@@ -32,7 +32,7 @@ declare -A M=(   # test file sed-expression
   [lines]="pixel eaga_fetch s/{8'd0, off != 4'd0, off - 4'd1}/13'd15/"             # a row's start forgotten when its lines are counted
   [epoch]="pixel eaga_fetch s/ \&\& tag\[5\] == epoch//"                           # answers from before the frame start shown
   [aux]="pixel eaga_fetch s/vvalid \&\& !tag\[6\] \&\& /vvalid \&\& /"             # the second reader's lines shown
-  [auxadr]="pixel eaga_fetch s/aux_req ? aux_addr : blk/blk/"
+  [auxadr]="pixel eaga_fetch s/aux_req ? aux_addr : {/{/"
   [room]="pixel eaga_fetch s/used\[6:3\] != 4'hF/1'b1/"                            # the FIFO overrun
   [mark]="pixel eaga_fetch s/wi\[1\] ? mark\[4\] : mark\[0\]/mark[0]/"
   [start]="pixel eaga_unpack s/rptr\[1:0\] <= q\[35:34\]/rptr[1:0] <= 2'd0/"
