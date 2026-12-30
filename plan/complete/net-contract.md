@@ -117,3 +117,8 @@ Tests (N04): where it says "not as UAE" the text here is the reference.
 9. A sender of STREAM that is out of credit sends a STREAM frame without data once a second, with the offset it has reached; the receiver counts the gap as in 2.  Both sides do this.
 10. The receiver repeats its CREDIT once a second while the link is up and features bit 0 is set.  Both sides.
 11. Features in HELLO-OK: one byte behind the MAC address; a longer field is one big endian number.  No byte there = 0.
+12. A frame that stands still for 0.3 s is given up, on both sides; the next `7E` starts a new one.
+13. HELLO-OK starts STREAM afresh: both sides throw away the STREAM bytes that still wait, sent or received, and all offsets and credits are 0.
+14. The PC takes three connections that fail or break within 5 s at a speed as "this speed does not work" and says HELLO with the next lower one: 2,000,000, 1,000,000, 460,800, 115,200.
+    It stays there until it is started again and says so once.  The card needs nothing for this.
+15. While frames flow, only `7E`-free bytes at the start of a line may be shown as text; a broken frame is counted, never shown.
