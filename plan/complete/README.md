@@ -1,6 +1,6 @@
 # Completing the core: plan
 
-Goal (Paul, 2026-12-30): network, SAGA and RTG as one design, Arne audio and 8 MB chip RAM on the XC7A100T, beside the AP68080 and Honig.
+Goal (Paul, 2026-12-30): network, EAGA (SAGA compatible screen and RTG as one design), Natty (audio compatible with Apollo's Arne) and 8 MB chip RAM on the XC7A100T, beside the AP68080 and Honig.
 Branch `core-complete` (from `honig`).  The folder a file is in is its status: `planned/`, `in-progress/`, `done/`, `ideas/`.
 Only the coordinator (the main session) moves files, merges, pushes, starts the VM and builds images.
 
@@ -16,12 +16,12 @@ Start: image m6a, 48,479 LUTs, 121 of 135 block RAMs, 93.3 % of the slices, WNS 
 | N04 | Tests against UAE and the Am7990 data sheet, by someone who wrote none of N01-N03 | contract | - | - |
 | N05 | The whole chain in simulation; the RISC-V time it takes with the disk running | N01-N04 | - | - |
 | N06 | Amiga driver like `serial.device` over the card (ZModem) | N05 | - | - |
-| S01 | Design of the combined SAGA + RTG screen (document, then its own tasks) | - | 100-850 | 0-1 |
-| A01 | Arne audio | S01 (memory port) | 500-1,000 | 1-2 |
+| S01 | EAGA: design of the combined SAGA compatible + RTG screen (document, then its own tasks) | - | 100-850 | 0-1 |
+| A01 | Natty: audio compatible with Apollo's Arne | S01 (memory port) | 500-1,000 | 1-2 |
 | G01 | Test suite for the unchanged Agnus | - | - | - |
 | G02 | 8 MB chip RAM | G01 | 150-350 | 0 |
 | H01 | CPU writes at full speed beside the 3D engine (core task T086); second image | C01, B01, N01-N03 merged | 100-250 | 0-1 |
-| X01 | Other SAGA screen features, one at a time | S01, G01 for the Copper part | 1,150-2,300 | ? |
+| X01 | Other EAGA screen features, one at a time | S01, G01 for the Copper part | 1,150-2,300 | ? |
 | I01 | Images: one after C01+B01+N*, one after S01, one after A01, one after G02 | | | |
 
 ## Roles
@@ -31,10 +31,19 @@ Start: image m6a, 48,479 LUTs, 121 of 135 block RAMs, 93.3 % of the slices, WNS 
 - **Coordinator**: the main session.  Answers questions about the contract, merges in this order: writer done, tester green, critic's faults settled.
 A change of the contract goes through the coordinator, who tells everyone it touches.
 
+## Names (Paul, 2026-12-29 and 30)
+A reimplementation gets a name of its own; Apollo's name stands only where we say what it is compatible with, and in the names of their files.
+
+| Ours | Compatible with | Folder, switch |
+|---|---|---|
+| Honig 3D engine | Maggie 3D | `rtl/honig`, `HONIG` |
+| Natty | Arne (audio) | `rtl/natty`, `NATTY` |
+| EAGA, Extended AGA | SAGA (screen) | `rtl/eaga`, `EAGA` |
+
 ## Rules
 - No Agnus RTL change before G01 has been proven on the unchanged unit.  C01 changes `sdram_ctrl` only, no chipset access may come later.
 - Vendor neutral RTL (inferred RAM and multipliers), every new part behind a switch, default off; a build without it is unchanged.
-- SAGA and Honig stay register compatible with Apollo`s; no registers or bits of our own in their address ranges.
+- EAGA, Natty and Honig stay register compatible with Apollo's units; no registers or bits of our own in their address ranges.
 - A name used before its declaration is an undriven wire in Vivado (Synth 8-3848, 8-311): declare first.
 - Load: a simulation or synthesis on this PC only through `~/.cache/simslot.sh <command>` (two slots, nice 19).  Legs of a minute while iterating;
   the full set once before hand-over.  Longer runs: ask the coordinator for the VM.  No local Vivado.
