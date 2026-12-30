@@ -117,15 +117,10 @@ module natty (
   reg  [4:0]  wd;                  // the engine's word
   reg         wb;
   wire [8:0]  ab = {ch, wd};
-  reg  [31:0] db, qb;
-  reg  [15:0] ram_h [0:511];
-  reg  [15:0] ram_l [0:511];
-  integer i;
-  initial for (i = 0; i < 512; i = i + 1) begin ram_h[i] = 16'd0; ram_l[i] = 16'd0; end
-  always @(posedge clk) if (wa[1]) ram_h[aa] <= da[31:16];
-  always @(posedge clk) if (wa[0]) ram_l[aa] <= da[15:0];
-  always @(posedge clk) begin if (wb) ram_h[ab] <= db[31:16]; qb[31:16] <= ram_h[ab]; end
-  always @(posedge clk) begin if (wb) ram_l[ab] <= db[15:0];  qb[15:0]  <= ram_l[ab]; end
+  reg  [31:0] db;
+  wire [31:0] qb;
+  natty_ram ram_h (.clk(clk), .a_we(wa[1]), .a_a(aa), .a_d(da[31:16]), .b_we(wb), .b_a(ab), .b_d(db[31:16]), .b_q(qb[31:16]));
+  natty_ram ram_l (.clk(clk), .a_we(wa[0]), .a_a(aa), .a_d(da[15:0]),  .b_we(wb), .b_a(ab), .b_d(db[15:0]),  .b_q(qb[15:0]));
 
   // ---- the state of the channel at hand
   reg  [16:0] next;                // when its next sample is due, in colour clocks
@@ -240,5 +235,22 @@ module natty (
     end
     if (!reset_n) begin left <= 20'd0; right <= 20'd0; al <= 28'd0; ar <= 28'd0; end
   end
+endmodule
+
+// natty_ram: half of the RAM, 512 x 16, two ports, one clock; a read gives the old word on a write, also when the other
+// port writes it (the engine can read a line's number in the clock in which it is replaced).  A module of its own:
+// inside natty Vivado 2023.2 refused one of the two halves (Synth 8-2914); here both become block RAM, READ_FIRST.
+module natty_ram (
+  input  wire        clk,
+  input  wire        a_we, b_we,
+  input  wire [8:0]  a_a, b_a,
+  input  wire [15:0] a_d, b_d,
+  output reg  [15:0] b_q
+);
+  (* ram_style = "block" *) reg [15:0] mem [0:511];
+  integer i;
+  initial for (i = 0; i < 512; i = i + 1) mem[i] = 16'd0;
+  always @(posedge clk) begin if (a_we) mem[a_a] <= a_d; end
+  always @(posedge clk) begin if (b_we) mem[b_a] <= b_d; b_q <= mem[b_a]; end
 endmodule
 `default_nettype wire
