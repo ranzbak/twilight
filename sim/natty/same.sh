@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# NATTY = 0 changes nothing, and Natty silent changes no sound.  yosys and ghdl, about a minute.
+#   ./same.sh [commit]     against that commit (default: the last one before Natty stood in these files)
+# 1  minimig.v and minimig_virtual_top.v with NATTY = 0: the netlist of each module by itself, its instances left as they are, is the
+#    one of the commit, up to the names of wires and the new ports
+# 2  honig_port (TG68K.vhd) with natty = 0, and natty_mix with zeros beside AudioMix.vhd: proven by induction
+cd "$(dirname "$0")"; mkdir -p build
+S=$HOME/.cache/simslot.sh; [ ! -x $S ] || [ -n "$INSLOT" ] || INSLOT=1 exec $S "$PWD/${0##*/}" "$@"
+BASE=${1:-6d885636}; R=../../rtl; rc=0
+# BASEDIR=<folder> with rtl/.. of that commit, where there is no git
+base() { if [ -n "$BASEDIR" ]; then cat "$BASEDIR/$1"; else git show "$BASE:$1"; fi; }
+say() { if [ "$1" = 0 ]; then echo "same:  $2"; else echo "FAIL:  $2 differs"; rc=1; fi; }
+net() { yosys -q -p "read_verilog -sv -D SOC_SIM -I $R/soc -I $R/minimig $1; hierarchy -top $2 $4; proc; opt_expr; opt_clean -purge; write_json $3" > $3.log 2>&1 || { tail -3 $3.log; return 1; }; }
+netsame() { # file, top, parameters, words
+  base rtl/$1/$2.v > build/base_$2.v
+  net build/base_$2.v $2 build/base_$2.json "$3" && net $R/$1/$2.v $2 build/now_$2.json "$3" && python3 -I netcmp.py build/base_$2.json build/now_$2.json; say $? "$2, NATTY = 0$4"
+}
+netsame soc minimig_virtual_top "-chparam ap080 1 -chparam HONIG 1 -chparam EAGA 1 -chparam RTG_DDR3 1 -chparam havertg 1 -chparam haveddr3 1 -chparam haveaudio 1" ", with HONIG and EAGA"
+netsame soc minimig_virtual_top
+netsame minimig minimig
+port() { sed -n '/^-- BEGIN honig_port/,/^-- END honig_port/p' > build/$1.vhd; ghdl --synth --std=08 --out=verilog build/$1.vhd -e honig_port 2> build/$1.ghdl | sed "s/\bhonig_port\b/$1/" > build/$1.v; }
+base rtl/soc/TG68K.vhd | port port_a; port port_b < $R/soc/TG68K.vhd
+# (the state's wires become ports, so that the induction may use that they are equal; -gnatty: nothing given, 0)
+cat > build/miter.v <<'V2'
+module miter_port (input clk, reset, req, we, input [1:0] size, input [31:0] addr, wdata, input wr_idle, reg_busy, input [15:0] reg_q, nt_q, input nt_busy);
+  wire [105:0] a, b; wire [81:0] sa, sb; wire nt, top; reg [2:0] on = 0; always @(posedge clk) on <= {on[1:0], 1'b1};
+  port_a x (.clk, .reset(reset && on[0]), .req, .we, .size, .addr, .wdata, .wr_idle, .reg_busy, .reg_q, .sel(a[0]), .done(a[1]), .rd_stb(a[2]), .rdata(a[34:3]), .reg_we(a[35]), .reg_long(a[36]), .reg_a(a[41:37]), .reg_d(a[73:42]),
+    .st(sa[1:0]), .p(sa[11:2]), .left(sa[14:12]), .wsh(sa[46:15]), .rsh(sa[78:47]), .wr(sa[79]), .done_r(sa[80]), .we_r(sa[81]));
+  port_b y (.clk, .reset(reset && on[0]), .req, .we, .size, .addr, .wdata, .wr_idle, .reg_busy, .reg_q, .sel(b[0]), .done(b[1]), .rd_stb(b[2]), .rdata(b[34:3]), .reg_we(b[35]), .reg_long(b[36]), .reg_a(b[41:37]), .reg_d(b[73:42]),
+    .nt_we(nt), .nt_a(), .nt_busy, .nt_q, .st(sb[1:0]), .p({top, sb[11:2]}), .left(sb[14:12]), .wsh(sb[46:15]), .rsh(sb[78:47]), .wr(sb[79]), .done_r(sb[80]), .we_r(sb[81]));
+  assign a[105:74] = 0, b[105:74] = 0;
+  always @(posedge clk) if (on[2]) assert (sa == sb && a[2:0] == b[2:0] && a[35] == b[35] && !nt && (!a[2] || a[34:3] == b[34:3]) && (!a[35] || a[73:36] == b[73:36]));
+endmodule
+module miter_mix (input clk, input signed [15:0] l1, l2, r1, r2);
+  wire signed [15:0] al, ar, bl, br; wire ta, tb; reg [1:0] on = 0; always @(posedge clk) on <= {on[0], 1'b1};
+  AudioMix  x (.clk, .reset_n(1'b1), .audio_in_l1(l1), .audio_in_l2(l2), .audio_in_r1(r1), .audio_in_r2(r2), .audio_l(al), .audio_r(ar), .toggle(ta));
+  natty_mix y (.clk, .l1, .l2, .r1, .r2, .l3(20'sd0), .r3(20'sd0), .audio_l(bl), .audio_r(br), .toggle(tb));
+  always @(posedge clk) begin if (on == 0) assume (ta == tb); else assert (ta == tb); if (&on) assert (al == bl && ar == br); end
+endmodule
+V2
+ghdl --synth --std=08 --out=verilog $R/audio/AudioMix.vhd -e AudioMix > build/AudioMix.v 2> build/mix.ghdl
+prove() { yosys -q -p "read_verilog -sv -formal $2; proc; expose $3; read_verilog -sv -formal build/miter.v; hierarchy -top miter_$1; proc; flatten; opt; async2sync; dffunmap; opt_clean
+  sat -prove-asserts -set-assumes -tempinduct -seq 1 -maxsteps 20 -verify" > build/sat_$1.log 2>&1; }
+ST="w:st w:p w:left w:wsh w:rsh w:wr w:done_r w:we_r"
+prove port "build/port_a.v build/port_b.v" "$ST"; say $? "honig_port, natty = 0"
+prove mix "build/AudioMix.v $R/natty/natty_mix.v" w:toggle; say $? "the mixer with Natty silent"
+# ... and a fault in each must show
+sed 's/paula_data_in     = custom_data_in;/paula_data_in     = paula_q;/' $R/minimig/minimig.v > build/bad.v; net build/bad.v minimig build/bad.json; python3 -I netcmp.py build/base_minimig.json build/bad.json > build/bad.log && { echo "MISSED minimig"; rc=1; }
+sed 's/== old\[15\] ?/== old[14] ?/' $R/natty/natty_mix.v > build/bad.v; prove mix "build/AudioMix.v build/bad.v" w:toggle && { echo "MISSED mixer"; rc=1; }
+sed 's/== 2.b00/== 2'"'"'b01/;s/16.h0264/16'"'"'h0266/' build/port_b.v > build/bad.v; cmp -s build/bad.v build/port_b.v && sed "0,/n[0-9]*_o = ~/s//&~/" build/port_b.v > build/bad.v; prove port "build/port_a.v build/bad.v" "$ST" && { echo "MISSED port"; rc=1; }
+exit $rc
