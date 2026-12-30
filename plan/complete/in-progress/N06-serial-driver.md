@@ -144,7 +144,7 @@ main loop, which stands still for up to 41 ms while blocks are read (N05's open 
 ### Tests that pass
 
 - `test/proto_test.py 400`: 400 random runs (up to 30 % of the frames lost, doubled, in another order, past 32 bits), 100 restarts in the middle, and single cases.
-- `openaars-net --selftest`; `make -C fw/ctrl/test run-net_test` (6,612,041 checks); `sim/net_chain` legs `boot`, `both`, `disk` as before the change in `link.c`.
+- `openaars-net --selftest`; `make -C fw/ctrl/test run-net_test` (6,612,041 checks); `sim/net_chain` legs `boot`, `both`, `disk` with the changed `link.c`.
 - FS-UAE with the real `a2065.device`: 42 checks of the commands; blocks; a slow reader on each side; AbortIO all the time; Amiga reset in the middle; `openaars-net` started again; the line lost for
   5 s; bytes lost on the line; TCP/IP (Roadshow) beside it, also offline and online.
 
