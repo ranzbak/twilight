@@ -1276,6 +1276,41 @@ switch it on; its OSD debug lines (`DEBUG1`..`DEBUG3`) are as before. The SD
 layer's own output is unchanged: `sd_debug` (per card command), the error
 lines, and the event ring `sdc_trace` (`sdc.h`).
 
+## Network card (`net/`)
+
+A Commodore A2065: the register file, 32 KB of RAM and a serial port with
+FIFOs are logic, the Am7990 behind them and the link to the PC are this
+firmware. The interface is `plan/complete/net-contract.md`. A core without
+the card answers any value at the ID register's address (the SD card engine
+is there), so the firmware reads it once, before the first SD access, and
+without `$A265` leaves the card alone and runs as before.
+
+| File | What it is |
+|---|---|
+| `net/net_hw.h` | the registers, and all that `lance.c` needs from outside; on a PC the accesses are functions of the test |
+| `net/lance.c` | the Am7990: init block, descriptor rings, address filter |
+| `net/link.c` | frames with CRC, change of speed, log, statistics |
+| `net/net.c` | the interrupt handler (`IRQ_NET`), `net_poll()`, `putchar`'s way to the line |
+
+* Everything runs with the interrupts off, in the handler or in
+  `net_poll()`, so no part interrupts another. The Amiga's STOP is looked for
+  before each descriptor write.
+* The handler has a budget, about 2 ms of work in a step of TIMER (5.8 ms).
+  When it is used up the card's events lose their interrupt until
+  `net_poll()` comes in the next step, so an Amiga that writes CSR0 without
+  end cannot stop the main loop. The work is estimated (`net_work`,
+  `WORK_*` in `net_hw.h`): the CPU has no finer clock.
+* `putchar()` has 8 KB of memory in front of the send FIFO. When that is full
+  it waits on a plain terminal, as with the debug UART. With a PC connected
+  (the text goes out as LOG frames) and with the interrupts off it drops the
+  text and says how much: `[... 123]`. `rv_putc()` (the crash message of
+  `arch/trap.c`) always waits for the line.
+* `net_init()` makes the start 64 ms longer: the PC gets time to change its
+  speed before the log.
+* Tests: `make -C fw/ctrl/test run-net_test` (a model of the card, damaged
+  frames, a STOP at every access), `sim/net_fw/run.py` (the same code on the
+  simulated CPU: clocks, instructions, waits).
+
 ## OSD reply wait (Phase 4 Task 11)
 
 `SPI_reply()` (`hardware.c`, the six `OSD_CMD_VERSION` bytes in
