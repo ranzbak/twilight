@@ -17,6 +17,7 @@
 //
 // +clut      CLUT (8 bit) instead of HiColor
 // +cpp=N     clk_114 per pixel (default 2)
+// +pw=N      the fetch divider itself; CLUT with +pw=2: 1.5 clk_114 per pixel
 // +w=N +h=N  active pixels / lines (default 320 x 40; CLUT at most 126 wide)
 `timescale 1ns/1ps
 module tb;
@@ -247,8 +248,9 @@ initial begin
     if ($value$plusargs("h=%d", H)) ;
     if (CLUT && W > 126) W = 126;
     PW = CLUT ? 2 * CPP - 1 : CPP - 1;
+    if ($value$plusargs("pw=%d", PW)) ;
     rtg_pixelwidth = PW;
-    HT = HB + W * CPP;
+    HT = HB + (CLUT ? W * (PW + 1) / 2 : W * CPP);
     VT = VB + H;
     for (j = 0; j < 128; j = j + 1)
         for (i = 0; i < 1024; i = i + 1) begin refseen[j][i] = 0; sprseen[j][i] = 0; end

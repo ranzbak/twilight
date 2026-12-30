@@ -33,7 +33,7 @@ module same_tb;
   wire [127:0] vdata [0:1];
   for (genvar i = 0; i < 2; i++) begin : p
     path #(.EAGA(i)) u (
-      .CLK_114(clk), .CLK_28(div[1]), .tg68_rst_114(rst_n), .tg68_host_addr(a), .tg68_host_d(d), .reg_we(we), .crtc_we(crtc_we),
+      .CLK_114(clk), .CLK_28(div[1]), .tg68_rst_114(rst_n), .tg68_host_addr(a), .tg68_host_d(d), .spr_we(2'b00), .reg_we(we), .crtc_we(crtc_we),
       .ena_mm(ena_mm), .rtg_clut(clut), .rtg_16bit(f16), .rtg_ext(ext), .rtg_pixelwidth(pw), .hbl(hbl), .vbl(vbl),
       .DDR3_VID_REQ_VALID(vreq[i]), .DDR3_VID_REQ_ADDR(vaddr[i]), .DDR3_VID_REQ_ACCEPT(vacc[i]), .DDR3_VID_RESP_VALID(vval[i]),
       .DDR3_RTG_RESP_RDATA(vdata[i]), .VGA_PIXEL(stb[i]), .rgb(rgb[i]), .blank(blank[i]));

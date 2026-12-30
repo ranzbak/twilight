@@ -135,7 +135,9 @@
 // S + 1 -- VideoStream.vhd's word is out ahead of the fetch strobe, VGA_PIXEL
 // is rtg_pixel_d (one clock after it), red_reg one more -- except a line's
 // first pixel, only in S + 1 (red_reg's blank gate, rtg_blank_d2); a CLUT
-// pixel (+rtg720c, 1 clk_114) only in S + 2 (akiko.vhd's CLUT register).
+// pixel (+rtg720c, 1 clk_114) only in S + 1 too (akiko.vhd's CLUT register,
+// a clock late, and the strobe with it; +oldstb, MUTANT: the strobe a clock
+// early, as it was until 2026-12-30).
 // Lines of +rtght pixels of 2 clk_114 (+rtg720c: of 1); hsync pixels
 // 0..63, the active pixels from 128 on; +rtgvt lines: vsync lines 0..4
 // (both edges at an hsync start, as Agnus's programmable sync), then
@@ -360,18 +362,21 @@ always @(posedge clk_114) begin
 		rt_v <= (rt_v == rt_vt - 1) ? 0 : rt_v + 1;
 	end else rt_c <= rt_c + 1;
 end
-integer rt_y, rt_q, rt_p;
+integer rt_y, rt_q, rt_p, rt_sq;
+reg     oldstb = 0;
+initial oldstb = $test$plusargs("oldstb");
 reg [23:0] rt_rgb;
 reg        rt_stb, rt_hs, rt_vs;
 always @* begin
 	rt_y   = rt_v - (RT_VS + rt_vbp);   // active line, 0 .. +rtgh - 1
 	rt_q   = rt_c - RT_HA0 * rt_cpp;    // clk_114 since the line's first strobe
 	// the pixel on RGB this clock (see the header), -1 none
-	if (rt_cpp == 1) rt_p = rt_q - 2;                                     // CLUT: S + 2
+	if (rt_cpp == 1) rt_p = rt_q - 2;                                     // CLUT
 	else             rt_p = (rt_q >= 1 && rt_q < rt_w * rt_cpp) ? rt_q / rt_cpp : -1;   // 16-bit: S .. S + cpp - 1
 	rt_hs  = (rt_c < RT_HS * rt_cpp);
 	rt_vs  = (rt_v < RT_VS);
-	rt_stb = (rt_y >= 0 && rt_y < rt_va && rt_q >= 0 && rt_q < rt_w * rt_cpp && rt_q % rt_cpp == 0);
+	rt_sq  = rt_q - (rt_cpp == 1 && !oldstb);
+	rt_stb = (rt_y >= 0 && rt_y < rt_va && rt_sq >= 0 && rt_sq < rt_w * rt_cpp && rt_sq % rt_cpp == 0);
 	rt_rgb = !(rt_y >= 0 && rt_y < rt_va && rt_p >= 0 && rt_p < rt_w) ? 24'h0 :
 	         rt_useimg ? rt_img[rt_y * rt_w + rt_p] : 24'h800000 | (rt_y[9:0] << 11) | rt_p[10:0];
 end
@@ -397,10 +402,9 @@ end
 //   +crtcsw=F    an RTG-to-RTG mode change: at field F to 640x480 HiColor
 //                (Paul's 1096 x 518 at 28.36 MHz), at F + 8 back ("rtgsw:")
 //   +crtcoff=F   ON cleared at field F: the chipset's picture again
-//   +wrdx=N      the writer check's pixel offset (default 0): 1 for the CLUT
-//                modes of one clk_114 a pixel, their colour comes a clock late
-//   +wrdup=1     ... of 1.5: the same lateness gives every even pixel twice and
-//                no odd one (the card's fault, B02's file in plan/complete)
+//   +wrdx=N      the writer check's pixel offset (default 0), and
+//   +wrdup=1     every even pixel twice, no odd one: wrong expectations, for
+//                crtc_run.sh's planted faults
 reg     crtc = 0;
 integer p96w = 1280, p96h = 720, p96ht = 1504, p96hss = 0, p96hsz = 22, p96vt = 754, p96vss = 16, p96vsz = 4;
 integer p96cw = 1, crtcon = 4, crtcsw = -1, crtcoff = -1, cr_wrdx = 0, cr_wrdup = 0, cr_w = 1280;
@@ -493,9 +497,11 @@ reg  [3:0] cr_pc = 4'd0;
 reg        cr_sel = 1'b0, cr_sel_d = 1'b0, cr_pd = 1'b0, cr_bd = 1'b1, cr_bd2 = 1'b1;
 wire       cr_pix  = cr_ena && !cr_blank && cr_pc == cr_pw;
 wire       cr_cpix = cr_sel & !cr_sel_d;
-wire       cr_stb  = cr_pd | (cr_cpix & cr_clut);
+reg        cr_cstb = 1'b0;
+wire       cr_stb  = cr_clut && !oldstb ? cr_cstb : cr_pd | (cr_cpix & cr_clut);
 always @(posedge clk_114) begin
 	cr_pd    <= cr_pix;
+	cr_cstb  <= cr_pd | cr_cpix;
 	cr_bd    <= cr_blank;
 	cr_bd2   <= cr_bd;
 	cr_sel_d <= cr_sel;
@@ -1031,8 +1037,7 @@ end
 // band b" (the frame that ended; b: band_of).  With the coded RTG pixel (+rtg720*
 // without +rtgimg) every ring write is checked: it goes to the word after the
 // last write's, and the line's write n / 2 (n = 0, 2, 4, ...) holds samples n and
-// n + 1, sample k = pixel (k - dx, y) -- dx 1 for the CLUT mode (rtg720c,
-// one pixel right, see rtg_check.py), pixel -1 black -- the high one 0 for a
+// n + 1, sample k = pixel (k - dx, y) -- +wrdx, pixel -1 black -- the high one 0 for a
 // lone last sample: every pixel stored once, in order.  "wr check: N
 // writes, B bad" at the end.
 integer wr_n = 0, wr_bad = 0, wr_x = 0, wr_dx, wr_st, wr_adr = 0;
@@ -1050,7 +1055,7 @@ always @(posedge clk_114) begin
 		wr_lo = {dut.myupsample.r_dina[7:0], dut.myupsample.r_dina[15:8], dut.myupsample.r_dina[23:16]};
 		wr_hi = {dut.myupsample.r_dina[31:24], dut.myupsample.r_dina[39:32], dut.myupsample.r_dina[47:40]};
 		wr_n = wr_n + 1;
-		wr_dx = crtc ? cr_wrdx : (rt_cpp == 1) ? 1 : 0;
+		wr_dx = cr_wrdx;
 		wr_st = cr_wrdup ? 0 : 1;
 		if (dut.myupsample.r_addra != (wr_adr + 1) % dut.myupsample.RING_WORDS ||
 		    (wr_x - wr_dx < 0 ? wr_lo != 24'd0 : (!wr_lo[23] || wr_lo[10:0] != 11'(wr_x - wr_dx))) ||

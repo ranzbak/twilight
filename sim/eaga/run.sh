@@ -7,10 +7,14 @@
 #   ./run.sh same          today's driver's pictures: the old path and this one
 #                          side by side, cut out of minimig_virtual_top.v
 #   ./run.sh pixel         every format and start against a model (pixel_tb.sv)
+#   ./run.sh strobe        the P96 modes with the mouse sprite, where the scaler samples them: every pixel,
+#                          the sprite on its pixel, black outside (strobe_tb.sv)
 #   ./run.sh decode        the address translation against TG68K.vhd's (ghdl)
-#   BASE=<commit> ./run.sh zero   EAGA = 0 is the scan-out of minimig_virtual_top.v in that commit (from
-#                          before EAGA), proven by yosys; the blocks in it are the same files
-#   MUT=<name> ./run.sh <same|pixel|decode>   a planted fault, MUST FAIL; the names are below
+#   BASE=<commit> [EAGA=1] ./run.sh zero   EAGA = 0 is the scan-out of minimig_virtual_top.v in that commit (from
+#                          before EAGA), proven by yosys; the blocks in it are the same files.  EAGA=1: that
+#                          path against its own in that commit.  The strobe VGA_PIXEL is left out in 256
+#                          colours: it comes a clock later since 2026-12-30 (STROBE=1 compares it too)
+#   MUT=<name> ./run.sh <same|pixel|strobe|decode>   a planted fault, MUST FAIL; the names are below
 #   ./run.sh mutants       all of them, each in the test named with it
 # The size: ./size.sh
 set -e
@@ -50,6 +54,10 @@ declare -A M=(   # test file sed-expression
   [show]="pixel eaga_pixel s/(hit != 4'd0 || in_card) \&\& //"                     # an address outside the DDR3 read all the same
   [dense]="pixel eaga_pixel s/ \&\& !(f32 \&\& dense)//"
   [alpha]="same eaga_pixel s/base\[0\] | f32_r/base[0]/"
+  # in the cut of minimig_virtual_top.v (t_strobe)
+  [early]="strobe - -"                                                             # the 256 colours' strobe as in 16 bit
+  [sprite]="strobe - -"                                                            # the sprite counts with the late strobe
+  [blank]="strobe - -"                                                             # the row's colour a clock into the blank
 )
 if [ "$1" = mutants ]; then
   rc=0
@@ -65,8 +73,7 @@ for f in $R/eaga/*.v; do cp $f $B/; SRC="$SRC $B/$(basename $f)"; done
 if [ -n "$MUT" ]; then
   [ -n "${M[$MUT]}" ] || { echo "unknown MUT=$MUT"; exit 2; }
   read -r _ f e <<< "${M[$MUT]}"
-  sed -i "$e" $B/$f.v
-  ! cmp -s $B/$f.v $R/eaga/$f.v || { echo "MUT=$MUT changes nothing"; exit 2; }
+  [ $f = - ] || { sed -i "$e" $B/$f.v; ! cmp -s $B/$f.v $R/eaga/$f.v || { echo "MUT=$MUT changes nothing"; exit 2; }; }
 fi
 vl() {   # top files..
   $SLOT verilator --binary --timing -j 2 -Wno-fatal -Wno-lint -Wno-style -Werror-IMPLICIT -Werror-PINMISSING -DSOC_SIM --top-module $1 --Mdir $B/$1 "${@:2}" > $B/$1.build.log 2>&1 \
@@ -79,25 +86,40 @@ cut_path() {   # the scan-out of minimig_virtual_top.v as module path, with what
   { echo '`timescale 1ns / 1ps
 module path #(parameter EAGA = 0, havertg = 1, RTG_DDR3 = 1, z3ram3_size_log2 = 27, ddr3_extra_boards = 3) (
   input CLK_114, CLK_28, tg68_rst_114, reg_we, crtc_we, ena_mm, rtg_clut, rtg_16bit, rtg_ext, hbl, vbl,
-  input [7:0] tg68_host_addr, input [15:0] tg68_host_d, input [3:0] rtg_pixelwidth,
+  input [1:0] spr_we, input [7:0] tg68_host_addr, input [15:0] tg68_host_d, input [3:0] rtg_pixelwidth,
   output DDR3_VID_REQ_VALID, output [31:0] DDR3_VID_REQ_ADDR, input DDR3_VID_REQ_ACCEPT, DDR3_VID_RESP_VALID, input [127:0] DDR3_RTG_RESP_RDATA,
   output VGA_PIXEL, output [23:0] rgb, output blank);
-wire _15khz = 1, cs = 0, vs = 0, hs = 0; reg cs_reg, vs_reg, hs_reg; wire spr_on = 0; wire [23:0] spr_rgb = 0; wire [7:0] red = 0, green = 0, blue = 0; reg [7:0] red_reg, green_reg, blue_reg;'
-    sed -n '/^\/\/ RTG support\.\.\./,/^\/\/ The RTG mouse sprite/p' $T |
+wire _15khz = 1, cs = 0, vs = 0, hs = 0; reg cs_reg, vs_reg, hs_reg; wire [7:0] red = 0, green = 0, blue = 0; reg [7:0] red_reg, green_reg, blue_reg;'
+    sed -n '/^\/\/ RTG support\.\.\./,/^\/\/ R11 write combining/p' $T |
       sed -E '/^wire (rtg_clut|rtg_16bit|rtg_ext);/d; /^wire \[3:0\] rtg_pixelwidth;/d'
     grep '^assign rtg_ena = ' $T
     sed -n '/^wire rtg_show = /,/^end/p' $T
-    echo 'assign rtg_ena_mm = ena_mm, hblank_out = hbl, vblank_out = vbl, rtg_vbend = 0, rtg_crtc_we = crtc_we, rtg_spr_we = {reg_we, 2'"'"'b00}, rtg_baseaddr = 0, rtg_fromram = 0, rtg_fill = 0;
+    echo 'assign rtg_ena_mm = ena_mm, hblank_out = hbl, vblank_out = vbl, rtg_vbend = 0, rtg_crtc_we = crtc_we, rtg_spr_we = {reg_we, spr_we}, rtg_baseaddr = 0, rtg_fromram = 0, rtg_fill = 0;
 reg [23:0] pal; always @(posedge CLK_114) pal <= {rtg_clut_idx, ~rtg_clut_idx, rtg_clut_idx[3:0], rtg_clut_idx[7:4]};   // akiko.vhd: a clock
 assign {rtg_clut_r, rtg_clut_g, rtg_clut_b} = pal;
 assign rgb = {red_reg, green_reg, blue_reg}; assign blank = rtg_blank_d3x; reg rtg_blank_d3x; always @(posedge CLK_114) rtg_blank_d3x <= !rtg_show;
 endmodule'; } > $B/path.v
 }
-t_same()   { cut_path; vl same_tb same_tb.sv vid_mem.sv $B/path.v $R/rtg/rtg_{crtc,linegen,fetch_ddr3,fifo}.v $SRC; }
+RTG="$R/rtg/rtg_crtc.v $R/rtg/rtg_linegen.v $R/rtg/rtg_fetch_ddr3.v $R/rtg/rtg_fifo.v $R/rtg/rtg_sprite.v"
+t_same()   { cut_path; vl same_tb same_tb.sv vid_mem.sv $B/path.v $RTG $SRC; }
+t_strobe() {
+  cut_path
+  case $MUT in
+    early)  sed -i 's/(rtg_clut ? rtg_clut_stb : rtg_pixel_d)/(rtg_pixel_d | (rtg_clut_pixel \& rtg_clut))/' $B/path.v ;;
+    sprite) sed -i 's/\.pix_adv(rtg_pixel_d | (rtg_clut_pixel & rtg_clut))/.pix_adv(VGA_PIXEL)/' $B/path.v ;;
+    blank)  sed -i 's/^wire rtg_show = !rtg_blank_d2/wire rtg_show = !(rtg_blank_d2 \& rtg_blank_d)/' $B/path.v ;;
+  esac
+  # depth, width, line, hsync, control word as ResolvePixelClock picks it (as sim/hdmi_upsample/crtc_run.sh)
+  awk '$1 == "mode" { for (i = 2; i <= NF; i++) { split($i, k, "="); m[k[1]] = k[2] }; c = m["depth"] == 8
+    print m["depth"], m["width"], m["htotal"], m["hsyncstart"], m["hsyncsize"], int((c ? 2 : 1) * 113440000 / m["pixelclock"] + 0.5) - 1 }' ../../amiga_sw/rtg/Picasso96Settings.txt | sort -u > build/modes.txt
+  vl strobe_tb strobe_tb.sv $B/path.v $RTG $SRC
+}
 t_zero() {
   git show ${BASE:?a commit}:rtl/soc/minimig_virtual_top.v > $B/top_base.v
   cut_path $B/top_base.v; mv $B/path.v $B/path_base.v; cut_path
-  local old="$R/rtg/rtg_crtc.v $R/rtg/rtg_linegen.v $R/rtg/rtg_fetch_ddr3.v $R/rtg/rtg_fifo.v"
+  sed -i "s/parameter EAGA = 0/parameter EAGA = ${EAGA:-0}/" $B/path_base.v $B/path.v
+  [ -n "$STROBE" ] || sed -i 's/^assign VGA_PIXEL=\(.*\);/assign VGA_PIXEL = !rtg_clut \&\& (\1);/' $B/path_base.v $B/path.v
+  local old="$RTG $([ "$EAGA" != 1 ] || echo $SRC)"
   $SLOT yosys -q -l $B/zero.log -p "read_verilog -sv -lib $old; read_verilog -sv $B/path_base.v; prep -flatten -top path; rename path gold; design -stash g
     read_verilog -sv -lib $old; read_verilog -sv $B/path.v; prep -flatten -top path; rename path gate; design -stash n
     design -copy-from g -as gold gold; design -copy-from n -as gate gate
@@ -110,4 +132,4 @@ t_decode() {
   ghdl --synth --std=08 --workdir=$B --out=verilog -gsize_log2=27 -gextra=3 $B/z3_ddr3_decode.vhd -e z3_ddr3_decode > $B/z3_ddr3_decode.v 2> $B/ghdl.log
   vl decode_tb decode_tb.sv $B/z3_ddr3_decode.v $SRC
 }
-for t in ${*:-same pixel decode}; do t_$t; done
+for t in ${*:-same pixel strobe decode}; do t_$t; done
