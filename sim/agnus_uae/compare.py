@@ -60,6 +60,7 @@ def engine(e, u, o):
 def cpu(slow, fast):
     """Do the other engines' slots depend on the CPU?"""
     u, _ = load(slow); w, _ = load(fast)
+    if not any(x[1] >= '010000' for f in u.values() for x in f['cop'].values()): return 'no Copper list of its own: it needs more of the library than loader.s has'
     loose = moving(u) | moving(w)
     last = clean_all(u[max(u)], loose)
     if any(clean_all(w[f], loose) == last for f in w): return 'ok' if steady(u, loose) else 'ok, frames differ'
@@ -96,6 +97,7 @@ if __name__ == '__main__':
     if a.cpu: print(cpu(a.uae, a.ours)); sys.exit()
     c = compare(a.uae, a.ours)
     if c is None: sys.exit('empty record')
+    if load(a.ours)[1] is None: sys.exit('our record is not finished: the simulation ended too early')
     still, (score, fo, r) = c
     if not still: print('UAE: no two frames alike')
     for e, verdict, text, det in r:

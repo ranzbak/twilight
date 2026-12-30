@@ -31,7 +31,7 @@ for a; do
 	uae)	[ -s "$o.uae" ] || ./uae.py "$m" "$o.rom" "$o.uae" ${PNG:+-p "$o.png"} || { echo "$n: no record"; continue; }
 		./uae.py "$m" "$o.rom" "$o.fast" -c "uae_cpu_model = $other" || { echo "$n: no record"; continue; }
 		python3 -I compare.py --cpu "$o.uae" "$o.fast" | sed "s/^/$n: /"; rm "$o.fast" ;;
-	sim)	${SIM:-} "$K" +rom="$o.rom" +ring="$o.ring" +chip=$chip +dma="$o.our" +w_total=600 > "$o.log" 2>&1 || true
+	sim)	${SIM:-} "$K" +rom="$o.rom" +ring="$o.ring" +chip=$chip +dma="$o.our" +w_total=1000 > "$o.log" 2>&1 || true
 		echo "$n"; python3 -I compare.py ${V:-} "$o.uae" "$o.our" || true ;;
 	*)	exit 2 ;;
 	esac
