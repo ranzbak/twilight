@@ -133,3 +133,5 @@ each: `cd sim/agnus_uae; ./list.sh ~/.cache/vamigats/src/Agnus > build/list.txt;
 | 1.12 blitter stops when fill is switched off during a blit (Absolute Inebriation) | no | **not covered**: no vAmigaTS program does it; UAE's source has the case |
 | 1.13, 1.14 VHPOSR, VPOSR | yes | sim/agnus_uae/vhposr.sv: 157,766 colour clocks as UAE's rule; without either fix it fails |
 | 2.2 other slot grid (#232) | no | not needed: one fixed distance of 5 colour clocks between our counter and UAE's fits every program compared |
+
+Coordinator, 2026-12-31: merged.  Part 1 was run a second time by the main session on the VM (critic lists 74 of 84 found, the survivors as forecast; seeds 201-206 without a difference).  Going on in the background: the FMODE folder and other programs not yet compared.  The repairs wait for Paul.
