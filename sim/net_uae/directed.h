@@ -186,9 +186,10 @@ static void race_between() {
 	for (int n = 0; n < race_rate && race_at < race_ops.size(); n++) { auto [a, v] = race_ops[race_at++]; wr(a, v); }
 }
 enum Shape { SAME, MOVED, RINGS };                       // the restart: the same layout; everything elsewhere; the new rings over the old ones, the other way round
+// "INIT" also with the whole restart between two accesses: while it reads the block the firmware writes nothing but CSR0, so that is fair.
 static void race(const char *what, Shape shape, std::function<void(Drv &)> before, std::function<void(Drv &)> during) {
 	long hurt = 0, worst = 0;
-	for (int rate = 1; rate <= 3; rate++) for (long at = 0;; at++) {
+	for (int rate : what[0] == 'I' ? vector<int>{ 1, 2, 3, 1000 } : vector<int>{ 1, 2, 3 }) for (long at = 0;; at++) {
 		Drv d; power_on(); before(d);
 		Drv n; bool moved = shape == MOVED; if (shape == RINGS) { n.rdra = 0x8018; n.tdra = 0x8098; } if (moved) { n.block = 0xc000; n.tdra = 0xa000; n.rdra = 0xb000; n.tlen = 2; n.rlen = 2; n.tbuf = 0xc100; n.rbuf = 0xd900; }
 		race_ops = n.restart(); race_at = 0; race_wait = at; race_rate = rate;
@@ -314,6 +315,22 @@ static vector<std::pair<string, std::function<void()>>> &tests() {
 		receive(a); receive(b); wr(RDP, 0x7f40); receive(c); want(csr0() == 0x90f3, "CSR0 %04X", csr0()); d.expect(0, a, "first"); d.expect(1, b, "second");
 		wr(d.rdd(0) + 2, 0x8000); receive(c); d.expect(0, c, "after the miss");
 	}},
+	{"init-stop-init", [] {                          // logic 8: STOP, a new block and INIT between the firmware's read of INIT and its clear
+		power_on(); Drv o, n; o.block = 0xc000; o.tdra = 0xc020; o.rdra = 0xc040; for (auto [a, v] : o.restart()) wr(a, v);
+		rest(); wr(RDP, STOP); rest(); for (auto [a, v] : o.restart()) wr(a, v);
+		static bool armed; static vector<std::pair<uint32_t, uint16_t>> ops; armed = false; ops = n.restart();
+		card::on_event_clear = [](uint16_t v) { if (!armed && v & EV_INIT) { armed = true; for (auto [a, x] : ops) wr(a, x); } };
+		rest(); card::on_event_clear = nullptr;
+		want(armed, "the firmware never cleared INIT"); want(csr0() == 0x01c1, "CSR0 %04X", csr0());
+		wr(RDP, 0x140); wr(RDP, 0x42); rest(); auto f = in_frame(80, 1); receive(f); n.expect(0, f, "the frame after it");
+	}},
+	{"own-without-stp", [] {                         // firmware 12; whether TINT comes for it is left open
+		power_on(); Drv d; d.start(); card::watch = false; auto f = out_frame(80, 2);
+		d.put(0, out_frame(80, 1), 0x8100); d.put(1, out_frame(80, 1), 0x8000); wr(RDP, 0x48); rest();
+		want(line.empty(), "something was sent"); want(rd(d.td(0) + 2) == 0x100 && rd(d.td(1) + 2) == 0, "TMD1 %04X and %04X", rd(d.td(0) + 2), rd(d.td(1) + 2));
+		want((csr0() & ~(TINT | INTR)) == 0x73, "CSR0 %04X", csr0());
+		d.put(2, f); wr(RDP, 0x48); rest(); want(line.size() == 1 && line[0] == f, "the next frame does not go");
+	}},
 	{"line-full", [] {                               // net_eth_room() = 0
 		power_on(); Drv d; d.start(); auto a = out_frame(100, 1); line_full = true; d.put(0, a); wr(RDP, 0x48); for (int i = 0; i < 5; i++) { lance_events(); lance_transmit(); }
 		want(rd(d.td(0) + 2) == 0x8300 && !(csr0() & TINT), "given back although the line was full"); line_full = false; rest(); want(line.size() == 1 && line[0] == a, "lost");
@@ -331,11 +348,10 @@ static vector<std::pair<string, std::function<void()>>> &tests() {
 			auto f = out_frame(80, 2); d.put(1, f); wr(RDP, 0x48); rest(); want(!line.empty() && line.back() == f, "%d bytes: the next frame does not go", n); }
 	}},
 	{"odd-shapes", [] {                              // the contract is silent: it must end; what happens is printed
-		for (int k = 0; k < 3; k++) { power_on(); Drv d; d.start(); card::watch = false;
+		for (int k = 0; k < 2; k++) { power_on(); Drv d; d.start(); card::watch = false;
 			if (k == 0) d.put(0, out_frame(100, 1), 0x8200);                     // no ENP, the next is not owned
-			if (k == 1) d.put(0, out_frame(100, 1), 0x8100);                     // no STP
-			if (k == 2) for (int i = 0; i < 4; i++) d.put(i, out_frame(100, 1), i ? 0x8000 : 0x8200);   // never an ENP
-			wr(RDP, 0x48); rest(); static const char *n[] = { "no ENP, next not owned", "OWN without STP", "a ring without ENP" };
+			if (k == 1) for (int i = 0; i < 4; i++) d.put(i, out_frame(100, 1), i ? 0x8000 : 0x8200);   // never an ENP
+			wr(RDP, 0x48); rest(); static const char *n[] = { "no ENP, next not owned", "a ring without ENP" };
 			printf("     note, %s: TMD1 %04X TMD3 %04X, next TMD1 %04X, CSR0 %04X, next TMD3 %04X, %zu frames sent\n", n[k], rd(d.td(0) + 2), rd(d.td(0) + 6), rd(d.td(1) + 2), csr0(), rd(d.td(1) + 6), line.size()); }
 	}},
 	{"race-init", [] { race("INIT", SAME, [](Drv &d) { d.block = 0xc000; d.tdra = 0xc020; d.rdra = 0xc040; for (auto [a, v] : d.restart()) wr(a, v); }, [](Drv &) { rest(); }); }},

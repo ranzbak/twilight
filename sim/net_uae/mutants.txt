@@ -39,6 +39,9 @@ no-stop-check race-receive
 no-stop-check race-transmit
 no-stop-guard race-init
 clear-together race-init
+clear-while-stop init-stop-init
+clear-while-stop race-init
+no-stp-waits own-without-stp
 own-before-length driver
 rint-early driver
 tint-early driver

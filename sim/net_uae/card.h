@@ -44,6 +44,7 @@ namespace card {                                         // the logic after the 
 	void idle_check();                               // at rest: every released descriptor has had its interrupt
 	extern unsigned long activity, accesses;         // fw writes that changed something; all fw accesses
 	extern bool watch;                               // the firmware may write only what it owns
+	extern void (*on_event_clear)(uint16_t v);       // the Amiga between the firmware's read of EVENT and its clear
 	extern void (*between)();                        // called before every access of the firmware: the Amiga's chance
 	extern std::string bug;                          // planted errors of the logic
 }

@@ -15,6 +15,7 @@ namespace card {
 string bug;
 unsigned long activity, accesses, misses, taken;
 void (*between)();
+void (*on_event_clear)(uint16_t);
 bool watch = true;
 static uint8_t mem[0x8000];
 static void access() {
@@ -105,9 +106,10 @@ uint16_t fw_reg_r(int off) {
 }
 void fw_reg_w(int off, uint16_t v) {
 	access();
+	if (off == 0x04 && on_event_clear) on_event_clear(v);
 	bool blocked = (ev & (EV_STOP | EV_RESET)) && bug != "no-stop-guard";
 	switch (off) {
-	case 0x04: ev &= ~v; break;
+	case 0x04: ev &= ~(blocked && bug != "clear-while-stop" ? v & (EV_STOP | EV_RESET) : v); break;    // logic 8
 	case 0x08: if (blocked) break;
 		v &= 0x7f33;
 		for (int t = 0; t < 2; t++) if (v & (t ? TINT : RINT)) {

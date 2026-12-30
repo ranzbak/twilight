@@ -56,4 +56,5 @@ No copy of the data sheet is at hand: that column is from memory. "Driver" is a2
 | STOP | also CSR3 = 0 | also CSR3 = 0 | writes CSR3 after it each time | CSR3 = 0 |
 | Address filter | the card's own MAC, translated | PADR | PADR | PADR |
 | Order of writes in a descriptor | status first, then the length | status last | status last: it looks at OWN between interrupts | status last (watched) |
-| OWN without STP; a chain that ends in a descriptor not owned | skips; marks the one not owned | skips and gives back; marks the last own one | cannot happen | open |
+| OWN without STP | walks on, leaves OWN | clears OWN, walks on | cannot happen | clears OWN, walks on |
+| A chain that ends in a descriptor not owned | marks that one | marks the last own one | cannot happen | open |

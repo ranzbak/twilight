@@ -6,7 +6,7 @@ const char *standin_bug = "";
 #define BUG(n) (!strcmp(standin_bug, n))
 
 static struct { unsigned base, len, at; } rx, tx;
-static unsigned mode, inited, gen_stop;
+static unsigned mode, inited, tdmd;
 static uint8_t own[6];
 static uint16_t ladrf[4];
 uint32_t net_count[NC_N];
@@ -73,7 +73,7 @@ void lance_events(void)
 		if (BUG("old-mode") && e & EV_STRT) { unsigned m = mode; mode = old; start(); mode = m; }
 	}
 	if (e & EV_STRT) start();
-	if (e & EV_TDMD) gen_stop = 1;
+	if (e & EV_TDMD) tdmd = 1;
 }
 
 static int wanted(const uint8_t *f)
@@ -133,13 +133,18 @@ int lance_transmit(void)
 	static uint8_t f[ETH_MAX + 6];
 	unsigned at = tx.at, st, st0, i, n = 0, size, buf, k = 0;
 	if (!(net_rd(NET_CSR0) & CSR0_TXON)) return 0;
-	if (BUG("tdmd-only") && !gen_stop) return 0;
+	if (BUG("tdmd-only") && !tdmd) return 0;
 	if (!net_eth_room() && !BUG("room-ignored")) return 0;
 	st0 = st = rd(desc(tx.base, at) + 2);
 	if (!(st & 0x8000)) {
-		gen_stop = 0;
+		tdmd = 0;
 		if (BUG("tx-walks")) for (i = 0; i < tx.len; i++) if (rd(desc(tx.base, i) + 2) & 0x8000) tx.at = i;
 		return 0;
+	}
+	if (!(st & 0x200) && !BUG("no-stp-waits")) {
+		if (!wr(desc(tx.base, at) + 2, st & 0x7FFF)) return 0;
+		tx.at = (at + 1) % tx.len;
+		return 1;
 	}
 	for (; k < tx.len; k++) {
 		unsigned d = desc(tx.base, (at + k) % tx.len);
