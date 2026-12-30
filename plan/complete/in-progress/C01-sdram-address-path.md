@@ -42,3 +42,10 @@ Levels (LUT and MUXF, `levels.sh`) from the chipset's inputs, and LUTs of the wh
 | chipset's inputs known to be late (abc9) | 3 -> 1 | 3 -> 1 | 573 -> 601 | 5 -> 3 | 1,573 -> 1,561 |
 
 So "3 or more" holds in the first row only; the Vivado image decides.  In the image's parameters no row costs more than 28 LUTs.
+
+## After the critic (2026-12-30): the RTL stands, the proof was repaired
+- `formal.sh` did not compare the write data and its enables (`sdata_out`, `sdata_oe_n`, the write buffer's registers), and a failed proof ended with status 0.  Both repaired;
+  `formal.sh all` proves the six parameter sets that can be built, `formal.sh mutants` plants four errors in the write data, all found.
+- The nine failures of `sdram_coherency` with the image's parameters are F5 (CPU reset during a write, WCOMB = 0), the same with the old controller.
+- Images n1a / n1b (with C01, B01, N01): WNS +0.027 / +0.085 ns; no path from the chipset into `sdram` is among the worst any more (m6a: the worst, 30 levels, +0.005).
+- `chip32` (7 legs, default parameters) passes, 80 minutes.
