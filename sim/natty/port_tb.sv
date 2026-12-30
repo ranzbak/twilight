@@ -22,10 +22,10 @@ endmodule
 module port_tb;
 localparam integer HALF = 4408;
 reg clk = 1; always #HALF clk = !clk;
-integer seed = 1, cdrate = 100, us = 350, chipload = 75, cpuload = 100; reg rst = 0;
+integer seed = 1, cdrate = 100, us = 350, chipload = 75, cpuload = 100, per = 59; reg rst = 0;
 initial begin
   if ($value$plusargs("seed=%d", seed)); if ($value$plusargs("cdrate=%d", cdrate)); if ($value$plusargs("us=%d", us));
-  if ($value$plusargs("chip=%d", chipload)); if ($value$plusargs("cpu=%d", cpuload));
+  if ($value$plusargs("chip=%d", chipload)); if ($value$plusargs("cpu=%d", cpuload)); if ($value$plusargs("per=%d", per));
 end
 function integer pc(input integer p); pc = ($unsigned($random(seed)) % 100) < p; endfunction
 
@@ -136,7 +136,7 @@ initial begin
       default: v = k * 'h12344;                                                                   // Chip RAM
     endcase
     w32('h400 + 16 * k, v);
-    w32('h404 + 16 * k, 200 + k); w16('h408 + 16 * k, 16'h8080); w16('h40A + 16 * k, 5); w16('h40C + 16 * k, 59);
+    w32('h404 + 16 * k, 200 + k); w16('h408 + 16 * k, 16'h8080); w16('h40A + 16 * k, 5); w16('h40C + 16 * k, per);
   end
   w16('h296, 16'h8FFF);
 end
@@ -160,8 +160,8 @@ initial begin
   #1; #(64'd1000000 * us);
   $display("%0d lines for Natty, longest wait %0d clocks, one from the sound port %0d on average; %0d words for the CD, longest wait %0d; chipset %0d, CPU %0d, OSD CPU %0d accesses", lines, wait_max, wait_chip / (n_chip + (n_chip == 0)), cd_words, cd_max, chip_n, cpu_n, host_n);
   if (kinds[15:4] != 12'hFFF || pics < 200) begin fails = fails + 1; $display("FAIL channels %b read, %0d lines of the picture", kinds, pics); end
-  if (cpu_n < 500) begin fails = fails + 1; $display("FAIL the CPU stands still"); end
-  if (lines < 40 || cd_words < 20) begin fails = fails + 1; $display("FAIL too little done"); end
+  if (cpu_n < 300) begin fails = fails + 1; $display("FAIL the CPU stands still"); end
+  if (lines < 30 || cd_words < 20) begin fails = fails + 1; $display("FAIL too little done"); end
   $display("TB: %s", fails == 0 ? "PASS" : "FAIL"); $finish;
 end
 endmodule

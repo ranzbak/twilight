@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Natty's memory: every kind of RAM, and CD audio beside it on the SDRAM's sound port (port_tb.sv), iverilog with the vendor's SDRAM.
-#   ./port.sh              a real CD with all the others as busy as can be; one 6 times as fast with half of that
+#   ./port.sh              12 channels at 44 kHz and a real CD with the others as busy as can be; at 60 kHz and a CD 6 times as fast with half of that
 #   ./port.sh mutants      planted faults in natty_mem.v, each must be found
 cd "$(dirname "$0")"; mkdir -p build
 S=$HOME/.cache/simslot.sh; [ ! -x $S ] || [ -n "$INSLOT" ] || INSLOT=1 exec $S "$PWD/${0##*/}" "$@"
@@ -13,7 +13,7 @@ rc=0
 run() { nice -n 19 vvp -n build/port_$1 "${@:3}" | grep -v "^VCD" > build/port_$2.log; }
 if [ "$1" = mutants ]; then
   mut1() { rc=0; sed "$2" $R/natty/natty_mem.v > build/m_$1.v; cmp -s build/m_$1.v $R/natty/natty_mem.v && { echo "$1 changes nothing"; exit 1; }
-    comp $1 build/m_$1.v; run $1 $1
+    comp $1 build/m_$1.v; run $1 $1 +chip=50 +cpu=50
     if grep -q "^FAIL" build/port_$1.log; then echo "found   $1: $(grep -m1 ^FAIL build/port_$1.log)"; else echo "MISSED  $1"; rc=1; fi; exit $rc; }
   n=0; mut() { mut1 "$@" & n=$((n + 1)); [ $n -lt 2 ] || wait -n || rc=1; }           # two at a time
   mut noturn  "s/aud_fill ? n == 3'd7 : /aud_fill ? 1'b0 : /"          # the port only changes hands when its owner is silent
@@ -33,6 +33,6 @@ if [ "$1" = mutants ]; then
   exit $rc
 fi
 comp real $R/natty/natty_mem.v
-run real 1 +cdrate=1286 & run real 2 +cdrate=200 +chip=50 +cpu=50 +seed=3; wait
+run real 1 +cdrate=1286 +per=80 & run real 2 +cdrate=200 +chip=50 +cpu=50 +seed=3; wait
 for l in 1 2; do echo "leg $l:"; grep -v finish build/port_$l.log; grep -q "TB: PASS" build/port_$l.log || rc=1; done
 exit $rc
