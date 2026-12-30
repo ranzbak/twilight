@@ -14,6 +14,7 @@ miss-advances random:ram
 no-stp random:ram
 chain-same random:write-not-owned
 tx-first-only random:tx
+tx-release-first random:release-without-irq
 tint-early random:irq-without-release
 tx-status-lost random:ram
 dtcr-ignored random:tx
@@ -46,3 +47,4 @@ own-before-length driver
 rint-early driver
 tint-early driver
 no-stop-check driver-restarts
+chain-error-lost random:ram

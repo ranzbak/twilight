@@ -175,7 +175,7 @@ Result Player::run(const vector<Op> &v, Mode m, uint32_t seed) {
 					if (mode == AT_ONCE) rest();
 				}
 			}
-			sync();
+			sync(); card::verify();
 		} catch (Excluded &e) { card::between = nullptr; res.excluded = e.name; }
 	} catch (Fault &f) { card::between = nullptr; res.check = f.check; res.text = f.text; }
 	res.at = i;
@@ -300,12 +300,14 @@ struct Gen {
 			int s = std::min(left, chance(r, 50) ? d.size : pick(r, 1, d.size)); part.push_back(s); left -= s; room += s;
 		}
 		uint32_t sd = seed++; int off = 0;
+		bool broken = chance(r, 3) && n < int(tx.size()) && !tx[(txp + n) % tx.size()].state && len >= 64;   // no ENP, and the next one is not the card's
 		for (int i = 0; i < n; i++) { o.push_back({"pkt", uint32_t(RAM | (tx[(txp + i) % tx.size()].buf & 0x7fff)), uint32_t(part[i]), sd, mac64(PEER), uint32_t(len), uint32_t(off)}); off += part[i]; }
 		for (int i = n - 1; i >= 0; i--) {
 			Desc &d = tx[(txp + i) % tx.size()];
 			w(d.at + 4, 0xf000 | (-part[i] & 0xfff)); w(d.at + 6, chance(r, 80) ? 0 : r() & 0x3ff);
-			give(d, (i == 0 ? 0x200 | add : 0) | (i == n - 1 ? 0x100 : 0));
+			give(d, (i == 0 ? 0x200 | add : 0) | (i == n - 1 && !broken ? 0x100 : 0));
 		}
+		if (broken) { if (chance(r, 50)) reg(0, TDMD | INEA); sync(); read(0); init(); return; }
 		txp += n;
 		if (chance(r, 60)) reg(0, TDMD | (chance(r, 80) ? INEA : 0));
 	}

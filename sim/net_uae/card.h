@@ -41,6 +41,7 @@ namespace card {                                         // the logic after the 
 	uint16_t fw_ram_r(int word); void fw_ram_w(int word, uint16_t v);
 	uint16_t fw_csr0();                              // CSR0 as it reads, without an access
 	extern unsigned long misses, taken;              // frames: MISS set; receive descriptors given back
+	void verify();                                   // with the RTL: its RAM is the model's
 	void idle_check();                               // at rest: every released descriptor has had its interrupt
 	extern unsigned long activity, accesses;         // fw writes that changed something; all fw accesses
 	extern bool watch;                               // the firmware may write only what it owns

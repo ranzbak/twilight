@@ -30,7 +30,12 @@ static bool transmit() {
 	if (!(s & TX_STP)) throw Excluded{"tx-own-without-stp"};
 	for (int i = 0;; i++) {
 		uae_u8 *d = txd(at + i);
-		if (i == am_tdr_tlen || !(gword(d + 2) & TX_OWN)) throw Excluded{"tx-chain-not-owned"};
+		if (i == am_tdr_tlen) throw Excluded{"tx-chain-round-the-ring"};
+		if (!(gword(d + 2) & TX_OWN)) {          // a chain that breaks off: as UAE
+			if (total < 60) throw Excluded{"tx-under-60"};
+			check_transmit();
+			return true;
+		}
 		if (bad_count(d)) throw Excluded{"byte-count-without-ones"};
 		total += 65536 - gword(d + 4);
 		if (gword(d + 2) & TX_ENP) break;
@@ -61,6 +66,7 @@ void uae::w16(uint32_t a, uint16_t v) {
 	if (stopped && (v & CSR0_STRT) && !(v & CSR0_INIT) && !am_initialized) throw Excluded{"strt-before-init"};
 	if (!stopped && !inited && (v & CSR0_INIT) && !(v & CSR0_STOP)) throw Excluded{"init-while-running"};
 	if (stopped && (v & CSR0_INIT)) {
+		if ((csr[1] & RAM_MASK) > RAM_SIZE - 24) throw Excluded{"init-block-over-the-end"};    // UAE reads behind its RAM
 		int mode = gword(boardram + (csr[1] & RAM_MASK));
 		if (mode & MODE_LOOP) throw Excluded{"loopback"};
 		if ((v & CSR0_STRT) && ((mode ^ am_mode) & (MODE_DTX | MODE_DRX))) throw Excluded{"init-and-strt-new-mode"};

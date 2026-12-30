@@ -257,6 +257,15 @@ static vector<std::pair<string, std::function<void()>>> &tests() {
 			want(line.size() == 1 && line[0].size() >= f.size() && !memcmp(line[0].data(), f.data(), n), "%d bytes: not on the line as given", n);
 		}
 	}},
+	{"tiny-transmit", [] {                           // under 14 bytes: dropped, with TINT
+		for (int n = 1; n < 14; n++) { power_on(); Drv d; d.start(); d.put(0, Frame(n, 1)); wr(RDP, 0x48); rest();
+			want(line.empty() && !(rd(d.td(0) + 2) & 0x8000) && (csr0() & (TINT | TXON)) == (TINT | TXON), "%d bytes: TMD1 %04X, CSR0 %04X, %zu frames", n, rd(d.td(0) + 2), csr0(), line.size());
+			auto f = out_frame(80, 1); d.put(1, f); wr(RDP, 0x48); rest(); want(line.size() == 1 && line[0] == f, "the next frame does not go"); }
+	}},
+	{"stale-status", [] {                            // status bits of the last use that the driver has left: written fresh
+		power_on(); Drv d; d.start(); auto f = in_frame(80, 1); wr(d.rdd(0) + 2, 0xff00); receive(f); d.expect(0, f, "RMD1 was FF00");
+		auto g = out_frame(80, 2); d.put(0, g, 0xdf00); wr(RDP, 0x48); rest(); want(line.size() == 1 && line[0] == g && rd(d.td(0) + 2) == 0x300, "TMD1 was DF00 and is %04X", rd(d.td(0) + 2));
+	}},
 	{"transmit-waits", [] {                          // firmware 6
 		power_on(); Drv d; d.start(); auto a = out_frame(100, 1), b = out_frame(101, 2);
 		d.put(1, b); wr(RDP, 0x48); rest(); want(line.empty(), "descriptor 1 was sent before 0");
@@ -341,10 +350,9 @@ static vector<std::pair<string, std::function<void()>>> &tests() {
 			want(rd(d.rdd(k - 1) + 2) == (k == 1 ? 0x300 : 0x100), "%d+4 bytes in buffers of %d: RMD1 of the last is %04X", n, s, rd(d.rdd(k - 1) + 2));
 			want(rd(d.rdd(k) + 2) == 0x8000, "%d+4 bytes in buffers of %d: one descriptor too many", n, s); }
 	}},
-	{"transmit-too-long", [] {                       // nothing agreed but this: no crash, the descriptor comes back, the next frame goes
+	{"transmit-too-long", [] {                       // not sent, BABL and TINT, the next frame goes
 		for (int n : { 1515, 1536, 2000, 4095 }) { power_on(); Drv d; d.start(); d.put(0, out_frame(1500, 1)); wr(d.td(0) + 4, -n); wr(RDP, 0x48); rest();
-			want(!(rd(d.td(0) + 2) & 0x8000) && csr0() & TINT, "%d bytes: TMD1 %04X, CSR0 %04X", n, rd(d.td(0) + 2), csr0());
-			if (!(csr0() & TXON)) continue;  // BABL or the transmitter off: the driver restarts
+			want(!(rd(d.td(0) + 2) & 0x8000) && (csr0() & (TINT | BABL | TXON)) == (TINT | BABL | TXON) && line.empty(), "%d bytes: TMD1 %04X, CSR0 %04X", n, rd(d.td(0) + 2), csr0());
 			auto f = out_frame(80, 2); d.put(1, f); wr(RDP, 0x48); rest(); want(!line.empty() && line.back() == f, "%d bytes: the next frame does not go", n); }
 	}},
 	{"odd-shapes", [] {                              // the contract is silent: it must end; what happens is printed
@@ -371,7 +379,7 @@ static int directed(const string &only, uint32_t) {
 	for (auto &[name, f] : tests()) {
 		if (!only.empty() && only != name) continue;
 		test_name = name; n++;
-		try { f(); printf("ok   %s\n", name.c_str()); }
+		try { f(); if (name != "autoconfig") card::verify(); printf("ok   %s\n", name.c_str()); }
 		catch (Fault &e) { card::between = nullptr; bad++; printf("FAIL %s: %s%s\n", name.c_str(), e.check == name ? "" : (e.check + ": ").c_str(), e.text.c_str()); }
 		catch (Excluded &e) { if (e.name == "no-uae") { printf("left %s: built without UAE\n", name.c_str()); continue; } bad++; printf("FAIL %s: excluded %s\n", name.c_str(), e.name.c_str()); }
 	}

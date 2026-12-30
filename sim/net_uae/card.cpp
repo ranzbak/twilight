@@ -1,5 +1,8 @@
 // The register file as net-contract.md has it, for firmware that runs on the PC; and a watch on what the firmware writes.
 #include "card.h"
+#ifdef RTL
+#include "rtl_card.h"
+#endif
 #include <cstdio>
 #include <cstring>
 using std::string;
@@ -30,23 +33,23 @@ static int released[2];                                  // since the last RINT,
 
 static uint16_t g(uint32_t a) { a &= 0x7ffe; return mem[a] << 8 | mem[a + 1]; }
 static uint16_t sources() { return c0 & (BABL | MISS | MERR | RINT | TINT | IDON | (bug == "intr-cerr" ? CERR : 0)); }
-bool irq() { return (c0 & INEA) && sources(); }
+static bool m_irq() { return (c0 & INEA) && sources(); }
 bool event_pending() { return ev; }
 uint8_t *ram() { return mem; }
 
-void reset() { c0 = STOP; c1 = c2 = c3 = rap = 0; ev = EV_RESET; ring.on = false; ring.rlen = 0; released[0] = released[1] = 0; }
-void power_on(uint32_t m) { memset(mem, 0, sizeof mem); reset(); ev = 0; mac = m; activity = accesses = misses = taken = 0; between = nullptr; watch = true; }
+static void m_reset() { c0 = STOP; c1 = c2 = c3 = rap = 0; ev = EV_RESET; ring.on = false; ring.rlen = 0; released[0] = released[1] = 0; }
+static void m_power_on(uint32_t m) { memset(mem, 0, sizeof mem); m_reset(); ev = 0; mac = m; activity = accesses = misses = taken = 0; between = nullptr; watch = true; }
 
 static uint16_t csr0() { return c0 | (c0 & (BABL | CERR | MISS | MERR) ? ERR : 0) | (sources() ? INTR : 0); }
 uint16_t fw_csr0() { return csr0(); }
-uint16_t r16(uint32_t a) {
+static uint16_t m_r16(uint32_t a) {
 	a &= 0xfffe;
 	if (a >= RAM) return g(a);
 	if (a == RAP) return rap;
 	if (a != RDP) return 0;
 	return rap == 0 ? csr0() : rap == 1 ? c1 : rap == 2 ? c2 : c3;
 }
-uint8_t r8(uint32_t a) {
+static uint8_t m_r8(uint32_t a) {
 	a &= 0xffff;
 	if (a >= RAM) return mem[a - RAM];
 	if (a >= 0x40) return 0;
@@ -58,9 +61,9 @@ uint8_t r8(uint32_t a) {
 	}
 	return 0xff;
 }
-void w8(uint32_t a, uint8_t v) { a &= 0xffff; if (a >= RAM) mem[a - RAM] = v; }
+static void m_w8(uint32_t a, uint8_t v) { a &= 0xffff; if (a >= RAM) mem[a - RAM] = v; }
 
-void w16(uint32_t a, uint16_t v) {
+static void m_w16(uint32_t a, uint16_t v) {
 	a &= 0xfffe;
 	if (a >= RAM) { mem[a - RAM] = v >> 8; mem[a - RAM + 1] = v; return; }
 	if (a == RAP) { rap = v & 3; return; }
@@ -92,7 +95,7 @@ void w16(uint32_t a, uint16_t v) {
 	if (v & TDMD) ev |= EV_TDMD;
 }
 
-uint16_t fw_reg_r(int off) {
+static uint16_t m_fw_reg_r(int off) {
 	access();
 	switch (off) {
 	case 0x00: return 0xa265;
@@ -104,7 +107,7 @@ uint16_t fw_reg_r(int off) {
 	}
 	return 0;
 }
-void fw_reg_w(int off, uint16_t v) {
+static void m_fw_reg_w(int off, uint16_t v) {
 	access();
 	if (off == 0x04 && on_event_clear) on_event_clear(v);
 	bool blocked = (ev & (EV_STOP | EV_RESET)) && bug != "no-stop-guard";
@@ -126,8 +129,8 @@ void fw_reg_w(int off, uint16_t v) {
 	case 0x20: mac = (mac & 0xffff) | (v & 0xff) << 16; break;
 	}
 }
-uint16_t fw_ram_r(int w) { access(); return g(w * 2); }
-void fw_ram_w(int w, uint16_t v) {
+static uint16_t m_fw_ram_r(int w) { access(); return g(w * 2); }
+static void m_fw_ram_w(int w, uint16_t v) {
 	access();
 	if (w < 0 || w >= 0x4000) throw Fault{"ram-address", "the firmware writes card RAM word " + std::to_string(w)};
 	uint32_t a = w * 2;
@@ -136,7 +139,10 @@ void fw_ram_w(int w, uint16_t v) {
 		for (int t = 0; t < 2; t++) for (int i = 0; i < (t ? ring.tlen : ring.rlen); i++) {
 			uint32_t d = ((t ? ring.tx : ring.rx) + i * 8) & 0x7fff;
 			uint16_t s = g(d + 2);
-			if (!(s & 0x8000)) continue;
+			if (!(s & 0x8000)) {                     // the one thing written into a descriptor of the host: the error of a broken transmit chain, as UAE
+				if (t && ((a == d + 2 && v == (s | 0x4000)) || (a == d + 6 && v == (g(d + 6) | 0xc000)))) may[0] = may[1] = true;
+				continue;
+			}
 			if (a >= d && a < d + 8) { may[0] = may[1] = true; if (a == d + 2 && !(v & 0x8000)) released[t]++, taken += !t; }
 			else if (!t) for (int k = 0; k < 2; k++) may[k] |= ((a + k - g(d)) & 0x7fff) < 0x10000u - g(d + 4);
 		}
@@ -150,4 +156,39 @@ void idle_check() {
 	for (int t = 0; t < 2; t++) if (released[t])
 		throw Fault{"release-without-irq", t ? "a transmit descriptor was given back and no TINT followed" : "a receive descriptor was given back and no RINT followed"};
 }
+
+// What the bench calls: the model, and beside it the RTL if there is one.
+#ifdef RTL
+static void same(const char *check, const char *what, uint32_t a, unsigned model, unsigned real) {
+	if (model == real) return;
+	char b[120]; snprintf(b, sizeof b, "%s $%04X: the model %04X, the RTL %04X", what, a, model, real); throw Fault{check, b};
+}
+static void same_irq() { same("rtl-irq", "interrupt, CSR0", csr0(), m_irq(), rtl::irq()); }
+void power_on(uint32_t m) { rtl::power_on(m, mem); m_power_on(m); }
+void reset() { rtl::reset(); m_reset(); same_irq(); }
+bool irq() { same_irq(); return m_irq(); }
+uint16_t r16(uint32_t a) { uint16_t v = m_r16(a); same("rtl-read", "word read", a, v, rtl::amiga(false, a, 0, true, true)); return v; }
+uint8_t r8(uint32_t a) { uint8_t v = m_r8(a); uint16_t q = rtl::amiga(false, a, 0, !(a & 1), a & 1); same("rtl-read", "byte read", a, v, a & 1 ? q & 255 : q >> 8); return v; }
+void w16(uint32_t a, uint16_t v) { m_w16(a, v); rtl::amiga(true, a, v, true, true); same_irq(); }
+void w8(uint32_t a, uint8_t v) { m_w8(a, v); rtl::amiga(true, a, v * 257, !(a & 1), a & 1); same_irq(); }
+// the model lets the Amiga in first (between), then both do the access
+uint16_t fw_reg_r(int off) { uint16_t v = m_fw_reg_r(off); same("rtl-host", "firmware reads register", off, v, rtl::host(false, 0x10000 | off, 0)); return v; }
+void fw_reg_w(int off, uint16_t v) { m_fw_reg_w(off, v); rtl::host(true, 0x10000 | off, v); same("rtl-host", "CSR0 after a write to register", off, csr0(), rtl::host(false, 0x10008, 0)); same_irq(); }
+uint16_t fw_ram_r(int w) { uint16_t v = m_fw_ram_r(w); same("rtl-host", "firmware reads RAM word", w, v, rtl::host(false, w * 4, 0)); return v; }
+void fw_ram_w(int w, uint16_t v) { m_fw_ram_w(w, v); rtl::host(true, w * 4, v); }
+void verify() { for (int w = 0; w < 0x4000; w++) same("rtl-ram", "RAM word", w, g(w * 2), rtl::host(false, w * 4, 0)); }
+#else
+void power_on(uint32_t m) { m_power_on(m); }
+void reset() { m_reset(); }
+bool irq() { return m_irq(); }
+uint16_t r16(uint32_t a) { return m_r16(a); }
+uint8_t r8(uint32_t a) { return m_r8(a); }
+void w16(uint32_t a, uint16_t v) { m_w16(a, v); }
+void w8(uint32_t a, uint8_t v) { m_w8(a, v); }
+uint16_t fw_reg_r(int off) { return m_fw_reg_r(off); }
+void fw_reg_w(int off, uint16_t v) { m_fw_reg_w(off, v); }
+uint16_t fw_ram_r(int w) { return m_fw_ram_r(w); }
+void fw_ram_w(int w, uint16_t v) { m_fw_ram_w(w, v); }
+void verify() {}
+#endif
 }

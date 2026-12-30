@@ -108,7 +108,7 @@ void lance_receive(uint8_t *f, unsigned len)
 			if (!(i & 63) && stopped()) return;
 			wb(buf + i, f[done++]);
 		}
-		st = (st & ~0x8000u) | (first && !BUG("no-stp") ? 0x200 : 0);
+		st = (st & 0xFF) | (first && !BUG("no-stp") ? 0x200 : 0);
 		first = 0;
 		if (done >= len) {
 			st |= 0x100;
@@ -131,7 +131,7 @@ void lance_receive(uint8_t *f, unsigned len)
 int lance_transmit(void)
 {
 	static uint8_t f[ETH_MAX + 6];
-	unsigned at = tx.at, st, st0, i, n = 0, size, buf, k = 0;
+	unsigned at = tx.at, st, st0, i, n = 0, size, buf, k = 0, broken = 0;
 	if (!(net_rd(NET_CSR0) & CSR0_TXON)) return 0;
 	if (BUG("tdmd-only") && !tdmd) return 0;
 	if (!net_eth_room() && !BUG("room-ignored")) return 0;
@@ -149,23 +149,30 @@ int lance_transmit(void)
 	for (; k < tx.len; k++) {
 		unsigned d = desc(tx.base, (at + k) % tx.len);
 		st = rd(d + 2);
-		if (!(st & 0x8000)) break;
+		if (!(st & 0x8000)) { broken = 1; break; }
 		size = 0x10000 - rd(d + 4);
 		buf = rd(d);
-		for (i = 0; i < size && i < 4096; i++) { if (n < sizeof f) f[n] = rb(buf + i); n++; }
+		if (!(BUG("tx-first-only") && k)) for (i = 0; i < size && i < 4096; i++) { if (n < sizeof f) f[n] = rb(buf + i); n++; }
 		if (st & 0x100) { k++; break; }
 	}
 	if (mode & 8 && !(st0 & 0x2000) && !BUG("dtcr-ignored")) n -= 4;
 	if (stopped()) return 0;
-	if (n > ETH_MAX || n < ETH_MIN) ;		/* not for the line */
+	if (broken) {				/* as UAE: in the descriptor that is not ours */
+		unsigned d = desc(tx.base, (at + k) % tx.len);
+		if (BUG("chain-error-lost")) ;
+		else if (!wr(d + 6, rd(d + 6) | 0xC000) || !wr(d + 2, rd(d + 2) | 0x4000)) return 0;
+		net_wr(NET_CSR0C, CSR0_TXON);
+	}
+	else if (n > ETH_MAX) net_wr(NET_CSR0, CSR0_BABL);
+	else if (n < ETH_MIN) ;
 	else if (mode & 4 && !BUG("loop-to-line")) lance_receive(f, n);
 	else if (n < 60 && BUG("short-refused")) net_wr(NET_CSR0C, CSR0_TXON);
 	else net_eth_send(f, n);
-	if (BUG("tx-first-only")) k = 1;
+	if (BUG("tx-release-first")) k = 1;
 	if (BUG("tint-early")) net_wr(NET_CSR0, CSR0_TINT);
 	while (k--) {
 		unsigned d = desc(tx.base, (at + k) % tx.len);
-		if (!wr(d + 2, BUG("tx-status-lost") ? 0 : rd(d + 2) & 0x7FFF)) return 0;
+		if (!wr(d + 2, BUG("tx-status-lost") ? 0 : rd(d + 2) & 0x23FF)) return 0;
 		tx.at = (tx.at + 1) % tx.len;
 	}
 	net_count[NC_TX]++;

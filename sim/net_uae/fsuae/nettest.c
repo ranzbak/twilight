@@ -138,7 +138,8 @@ static int run(void)
 	say("%ld pings: %ld right, %ld damaged, %ld lost, %ld ticks\n", count, good, bad, count - good - bad, (d1.ds_Minute - d0.ds_Minute) * 3000 + d1.ds_Tick - d0.ds_Tick);
 	{ struct Sana2DeviceStats s; tx->ios2_StatData = &s;
 	  if (!cmd(S2_GETGLOBALSTATS, "S2_GETGLOBALSTATS")) say("received %ld, sent %ld, bad %ld, overruns %ld\n", s.PacketsReceived, s.PacketsSent, s.BadData, s.Overruns); }
-	for (i = 0; i < READS; i++) { AbortIO((struct IORequest *)rd[i]); WaitIO((struct IORequest *)rd[i]); }
+	cmd(S2_OFFLINE, "S2_OFFLINE");           /* gives the open reads back; AbortIO() does not with this driver */
+	for (i = 0; i < READS; i++) WaitIO((struct IORequest *)rd[i]);
 	CloseDevice((struct IORequest *)tx);
 	say(bad || good < count - 4 ? "RESULT bad\n" : "RESULT ok\n");
 	return bad != 0;
