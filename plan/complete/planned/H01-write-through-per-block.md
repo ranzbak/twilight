@@ -38,3 +38,7 @@ EAGA's S04 and this are **one mechanism, in this order**: S04 first (a shown pic
 - A Copper write names nothing in the core. A buffer that only the Copper names is unmarked, and S04's "one CPU write is enough" no longer holds. So: when the Copper writes a naming register, EAGA asks for write-through for everything until the mode goes.
 - Clears and values that are no listed mode mark nothing and push nothing (old software, `eaga.md` section 6).
 - Tests to add: two and three buffers with the CPU drawing (no push after the first round), mode after address, modulo after address, negative modulo, flips by the Copper, a RiVA-like player with 16 buffers, engine and picture sharing a block when the engine's marks go.
+
+**Second user (2026-12-30): Natty.** Samples that a program writes to Fast RAM and plays without a flush (usual on a V4, whose data cache writes through) must reach the memory. Natty will have an output
+"I read this 64-byte block"; stores to those blocks then have to write through as well, and a block that is already changed in the cache has to be written out before Natty's first read of it.
+Music plays all the time, so this must not slow down any other store. See `doc/natty.md`, "Fast RAM and the copyback cache" (branch cc-a01).
