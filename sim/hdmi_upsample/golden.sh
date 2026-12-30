@@ -22,6 +22,11 @@
 # the input fields around it; "sig" is left to "fsig" in those legs (see
 # golden.py).
 #
+# dbl, dblcrt: frame 2 (pic 2, fsig 2) is the frame before the 31 kHz geometry
+# takes over; the writer laps the reader in it, so it shows a mix of lines
+# that depends on the ring's layout.  Recorded with RING_WORDS 12288
+# (2026-12-30); with 16384 these two records differ.
+#
 # Legs: 50 Hz (PAL), 60 Hz (NTSC, and PAL forced onto the 60 Hz path), CRT
 # off / scanlines dim / every effect (a7d: beam medium, bloom high, mask
 # grille, Edges Full + Aspect Fill (bits 3:2, the old filter bits),
