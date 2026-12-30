@@ -10,6 +10,7 @@ cd "$(dirname "$0")"
 A=../../rtl/openaars/adv7511
 mkdir -p build
 [ -f build/amiga_frame.hex ] || (cd build && python3 ../crt_mkframe.py > /dev/null)
+if [ -z "$EAGA" ]; then   # what eaga_run.sh does not need
 # the dither frame (study 2026-10-09) for the beam legs
 [ -f build/dither.hex ] || python3 crt_mkdither.py build > /dev/null
 # the scaler's test frames (scaler_run.sh: the study's native frame, PAL and NTSC)
@@ -27,9 +28,11 @@ for m in "" OSD_TXT_MUTANT_COMMIT OSD_TXT_MUTANT_LANE; do
 		-o build/tb_osd_text_spi${m:+_$m}.vvp tb_osd_text_spi.v \
 		../../rtl/minimig/userio_osd.v ../../rtl/minimig/userio_osd_spi.v ../../rtl/fifo/sync_fifo.v
 done
+fi
+# EAGA=1: rtl/eaga/eaga_raster.v in place of rtg_crtc.v, build/tb_crt_frame_eaga/Vtb
 verilator --binary --timing -j 3 -Wno-fatal -Wno-lint -Wno-style -Wno-MULTIDRIVEN \
-	--Mdir build/tb_crt_frame --top-module tb_crt_frame -o Vtb -I. \
-	tb_crt_frame.v ../../rtl/rtg/rtg_crtc.v $A/pal_to_ddr.sv $A/pal_to_hd_upsample.sv $A/crt_post.v $A/crt_beamh.v $A/bram_tdp.v \
+	${EAGA:++define+EAGA} --Mdir build/tb_crt_frame${EAGA:+_eaga} --top-module tb_crt_frame -o Vtb -I. \
+	tb_crt_frame.v $([ -n "$EAGA" ] && echo ../../rtl/eaga/eaga_raster.v || echo ../../rtl/rtg/rtg_crtc.v) $A/pal_to_ddr.sv $A/pal_to_hd_upsample.sv $A/crt_post.v $A/crt_beamh.v $A/bram_tdp.v \
 	$A/signal_generator.sv $A/adv_ddr.sv $A/frame_freq.sv $A/osd_text.v ref/pal_to_ddr_ref.sv ref/pal_to_hd_upsample_ref.v ref/frame_freq_ref.v \
-	> build/verilator.log 2>&1 || { tail -30 build/verilator.log; exit 1; }
+	> build/verilator${EAGA:+_eaga}.log 2>&1 || { tail -30 build/verilator${EAGA:+_eaga}.log; exit 1; }
 echo "built"

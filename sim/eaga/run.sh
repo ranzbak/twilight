@@ -7,6 +7,9 @@
 #   ./run.sh same          today's driver's pictures: the old path and this one
 #                          side by side, cut out of minimig_virtual_top.v
 #   ./run.sh pixel         every format and start against a model (pixel_tb.sv)
+#   ./run.sh raster        S03: the raster with the pixel path behind it, beside Agnus's beam counter (raster_tb.sv), and its
+#                          table (raster_table.py); LEGS="flip modes" for some of it, JOBS at a time.  Into the HDMI scaler:
+#                          ../hdmi_upsample/eaga_run.sh
 #   ./run.sh decode        the address translation against TG68K.vhd's (ghdl)
 #   BASE=<commit> ./run.sh zero   EAGA = 0 is the scan-out of minimig_virtual_top.v in that commit (from
 #                          before EAGA), proven by yosys; the blocks in it are the same files
@@ -36,6 +39,7 @@ declare -A M=(   # test file sed-expression
   [room]="pixel eaga_fetch s/used\[6:3\] != 4'hF/1'b1/"                            # the FIFO overrun
   [mark]="pixel eaga_fetch s/wi\[1\] ? mark\[4\] : mark\[0\]/mark[0]/"
   [start]="pixel eaga_unpack s/rptr\[1:0\] <= q\[35:34\]/rptr[1:0] <= 2'd0/"
+  [twice]="pixel eaga_rows s/ \&\& !(twice \&\& !again)//"                         # 640x200 not doubled
   [behind]="pixel eaga_unpack s/ \&\& (st == HEAD || st == SKIP);/ \&\& 1'b0;/"      # a row lost while the FIFO was dry
   [behind1]="pixel eaga_unpack s/behind + {.*;/missed || (behind != 3'd0 \&\& !thrown);/"   # only one of them remembered
   [stream]="same eaga_unpack s/line_end \&\& !stream/line_end/"
@@ -74,6 +78,10 @@ vl() {   # top files..
   $SLOT $B/$1/V$1 $ARGS | tee $B/$1.log
   grep -q "TB: PASS" $B/$1.log && ! grep -q "^FAIL\|ERROR" $B/$1.log
 }
+raster_path() {   # the same with the ties of S05's registers as ports, for raster_tb
+  cut_path
+  sed -i -E '/^assign eaga_(size|base|modulo|fmt) /d; /^wire .* eaga_(size|base|modulo|fmt);/d; s/^  input \[7:0\] tg68_host_addr/  input [4:0] eaga_size, input [31:0] eaga_base, input [15:0] eaga_modulo, input [2:0] eaga_fmt,\n&/' $B/path.v
+}
 cut_path() {   # the scan-out of minimig_virtual_top.v as module path, with what stands around it there as ports
   local T=${1:-$R/soc/minimig_virtual_top.v}
   { echo '`timescale 1ns / 1ps
@@ -104,10 +112,24 @@ t_zero() {
     equiv_make gold gate eq; hierarchy -top eq; opt -full; equiv_simple -undef; equiv_induct -undef; equiv_status -assert" \
     && echo "ZERO TB: PASS $(grep -h 'Found .* cells' $B/zero.log | tail -1)" || { tail -5 $B/zero.log; echo "ZERO TB: FAIL"; return 1; }
 }
+# the raster (raster_tb.sv): one program, its legs side by side (JOBS at a time, default 2)
+RASTER="sizes_1_4 sizes_5_8 sizes_9_12 sizes_13_16 sizes_17_18 sizes_19_21 flip modes"
+raster_leg() { local t f n; IFS=_ read -r t f n <<< "$1"; $SLOT $B/raster_tb/Vraster_tb +test=$t ${f:++from=$f +to=$n} > $B/raster_$1.log; }
+t_raster() {
+  python3 raster_table.py $B/eaga_raster.v | tail -1 | tee $B/table.log
+  raster_path
+  $SLOT verilator --binary --timing -j 2 -Wno-fatal -Wno-lint -Wno-style -Werror-IMPLICIT -Werror-PINMISSING -DSOC_SIM --top-module raster_tb --Mdir $B/raster_tb \
+    ../kick/kick.vlt raster_tb.sv vid_mem.sv $B/path.v $R/minimig/agnus_beamcounter.v $SRC > $B/raster_tb.build.log 2>&1 || { grep -A3 "%Error\|error:" $B/raster_tb.build.log | head -30; exit 2; }
+  export -f raster_leg; export SLOT B
+  local legs=${LEGS:-$RASTER} l rc=0
+  echo $legs | xargs -n 1 -P ${JOBS:-2} bash -c 'raster_leg $0'
+  for l in $legs; do grep -h "^FAIL\|^RASTER" $B/raster_$l.log; grep -q "TB: PASS" $B/raster_$l.log || { echo "$l: FAIL"; rc=1; }; done
+  grep -q PASS $B/table.log && [ $rc = 0 ] && echo "RASTER TB: PASS" || { echo "RASTER TB: FAIL"; return 1; }
+}
 t_pixel()  { vl pixel_tb pixel_tb.sv vid_mem.sv $SRC; }
 t_decode() {
   sed -n '/^-- BEGIN z3_ddr3_decode/,/^-- END z3_ddr3_decode/p' $R/soc/TG68K.vhd > $B/z3_ddr3_decode.vhd
   ghdl --synth --std=08 --workdir=$B --out=verilog -gsize_log2=27 -gextra=3 $B/z3_ddr3_decode.vhd -e z3_ddr3_decode > $B/z3_ddr3_decode.v 2> $B/ghdl.log
   vl decode_tb decode_tb.sv $B/z3_ddr3_decode.v $SRC
 }
-for t in ${*:-same pixel decode}; do t_$t; done
+for t in ${*:-same pixel raster decode}; do t_$t; done

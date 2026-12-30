@@ -295,7 +295,7 @@ eaga_regs ereg (.clk(clk), .reset_n(lg_rst_n), .we(lg_we), .a(lg_a), .d(lg_d), .
                 .stride(e_stride), .words(ln_words), .split(e_split), .fmt32(fmt32));
 eaga_pixel epix (.clk(clk), .reset_n(vs_rst_n && !noscan), .z3_base(32'd0), .z3_ena(4'd0), .card_ena(1'b1),
                 .base({8'h40, e_start, 1'b0}), .fmt(efmt != 0 ? efmt[2:0] : fmt32 ? 3'd5 : 3'd2), .dense(dense),
-                .width(ln_words), .unit(efmt == 4 ? 2'd2 : 2'd1), .step_own(1'b1), .step({e_stride, 1'b0}), .split(e_split), .sbase({e_sbase, 1'b0}),
+                .width(ln_words), .unit(efmt == 4 ? 2'd2 : 2'd1), .step_own(1'b1), .step({e_stride, 1'b0}), .split(e_split), .sbase({e_sbase, 1'b0}), .twice(1'b0),
                 .vreq(p1_valid), .vaddr(p1_addr), .vaccept(p1_accept), .vvalid(p1_ack), .vdata(rdata), .low(vid_low),
                 .aux_req(1'b0), .aux_addr(24'd0), .aux_accept(), .aux_valid(),
                 .adv(rdreq), .line_end(line_end), .rgb(e_rgb), .black(e_black));
