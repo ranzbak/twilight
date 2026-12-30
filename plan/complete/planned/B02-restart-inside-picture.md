@@ -20,5 +20,9 @@ The chipset at 15 kHz does not use any of this.
 
 Check: `scaler_run.sh rtgsw320` (640x480 to 1280x720 to 320x256) fails with the RTL before, passes now.
 
-Known limits, better than before but not right: a picture that leaves less than about 2 % of the field blank (512x1214 in 1220 lines, 816x1115 in 1121, 640x754 without any blank line)
-has 4 to 13 of 720 rows wrong (before: 265 to 352), because it begins before the restart.
+Known limit, better than before but not right: a picture whose first line comes before the restart has its first 4 to 13 of 720 rows wrong (before: 265 to 352 wrong, or black).
+That needs very little blanking, and few lines of it after the vsync: 834x322 in 336 lines with 3 lines after the vsync (TOP 3, move -8), 512x1214 in 1220, 816x1115 in 1121, 640x754 without any.
+The table of line places is numbered from the restart, so these rows are looked up a frame late; not repaired, it would cost LUTs.
+
+LUT cells (yosys, the scaler alone), before and after: 2591 -> 2560; -nowidelut 2579 -> 2462; -abc9 2098 -> 2071; -nodsp 5577 -> 5608.
+Random switches (12 seeds of the critic's bench): 101 settled pictures the same, of 11 that were wrong or black before 9 are right now and 2 (834x322, the same mode twice) have the 13 wrong rows above; none worse.
