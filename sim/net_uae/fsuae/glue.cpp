@@ -12,7 +12,7 @@ static bool on() { static bool v = env("A2065_CARD", "lance"); return v; }   // 
 bool glue_on = on();
 static std::mutex lock;                           // the emulator's thread and slirp's
 static std::vector<Frame> waiting;
-static FILE *trace_file() { static FILE *f = getenv("A2065_TRACE") ? fopen(getenv("A2065_TRACE"), "w") : nullptr; return f; }
+static FILE *trace_file() { static FILE *f = getenv("A2065_TRACE") && *getenv("A2065_TRACE") ? fopen(getenv("A2065_TRACE"), "w") : nullptr; return f; }
 void glue_trace(const char *k, uint32_t a, uint32_t v) {
 	FILE *f = trace_file(); if (!f) return;
 	std::lock_guard<std::mutex> l(lock);
@@ -30,8 +30,8 @@ uint32_t net_rd(unsigned off) { return card::fw_reg_r(off); }
 void net_wr(unsigned off, uint32_t v) { card::fw_reg_w(off, v); }
 uint32_t net_ram_rd(unsigned n) { return card::fw_ram_r(n & 0x3fff); }
 void net_ram_wr(unsigned n, uint32_t v) { card::fw_ram_w(n, v); }
-int net_eth_room(void) { return 1; }
-void net_eth_send(const uint8_t *f, unsigned len) { glue_send(f, len); }
+int net_eth_room(void) { return line_room(); }
+void net_eth_send(const uint8_t *f, unsigned len) { line_tx(f, len); }
 }
 template <class F> static void guard(F f) {       // what the watch in card.cpp finds is said, and the card goes on
 	try { f(); } catch (Fault &e) { for (FILE *o : { stderr, trace_file() }) if (o) fprintf(o, "# FAULT %s: %s\n", e.check.c_str(), e.text.c_str()); }
