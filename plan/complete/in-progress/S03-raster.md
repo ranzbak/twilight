@@ -63,14 +63,16 @@ Can a program see it? The old rasters were never in an image, so nothing changes
 Size (`sim/eaga/size.sh raster`, yosys): raster 165 LUTs against 72 of `rtg_crtc`, **+93 (gate +130)**; every LUT cell by itself +114; +32 flip-flops; no block RAM, no DSP.
 The selectors in `minimig_virtual_top.v` between the driver's and Apollo's values are 65 LUTs and 19 flip-flops more. With the inputs tied to 0 the synthesis should remove most of them (not measured). The design counts them in S05's figure; whoever adds up should check that.
 
-Planted faults (`sim/eaga/run.sh mutants <name>`), 14 of 14 found: address taken at the blank's start; never in step; only 312 lines followed; any length followed; still in step with a stopped beam; vsync before the latest pulse (720p, 1080p); two interrupts a picture; size taken in the middle of a picture; a wrong table row; first column black; modulo and format not held; 640x200 not doubled; the driver's raster put in step. In the scaler bench: never in step, first column: both found.
+After the merge of `core-complete` (`71ee0758`): `same`, `pixel`, `strobe`, `decode`, `driver`, `raster` pass; `zero` against `f16ff9fe`, and against `core-complete` with the strobe compared in 256 colours too (85 of 85). In the scaler 13 legs again, 8 bit on sizes 17, 18 and 20 among them: every pixel in its place; and the driver's six fastest 8-bit modes (`EAGA=1 crtc_run.sh m6 m7 m13 m14 m19 m20 p6 p7 sw` and its faults `dx2 dup0 stb1 stb15`). Run again of the planted faults: the three of `strobe`, `address`, `first`, `held`.
+
+Planted faults (`sim/eaga/run.sh mutants <name>`), 16 of 16 found: address taken at the blank's start; never in step; only 312 lines followed; any length followed; still in step with a stopped beam; vsync before the latest pulse (720p, 1080p); two interrupts a picture; size taken in the middle of a picture; a wrong table row; first column black; modulo and format not held; 640x200 not doubled; the driver's raster put in step; since the merge also Apollo's 8 bit with the strobe of 16 bit, and a new format under the last pixel. In the scaler bench: never in step, first column, the early strobe: all found.
 
 Known and left:
 
 - A program that ends while the raster runs by itself (NTSC and the like) loses the very last pixel of its last picture (in 8 bit at one clock a pixel the last two).
 - Back into step: one cut picture and up to 3 HDMI frames of another length, as the design says.
 
-Not checked: Vivado (fit, timing), the board, the whole machine with `EAGA = 1`. The driver's modes: 3 of 41 through the new raster into the scaler (the proof covers the raster itself). How much of a 1080p picture the scaler cuts or shrinks: its scale lies outside the scaler's range, as designed.
+Not checked: Vivado (fit, timing), the board, the whole machine with `EAGA = 1`. The driver's modes: 8 of 41 through the new raster into the scaler (the proof covers the raster itself). How much of a 1080p picture the scaler cuts or shrinks: its scale lies outside the scaler's range, as designed.
 
 ## For S05
 
