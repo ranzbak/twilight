@@ -17,6 +17,13 @@ Start: image m6a, 48,479 LUTs, 121 of 135 block RAMs, 93.3 % of the slices, WNS 
 | N05 | The whole chain in simulation; the RISC-V time it takes with the disk running | N01-N04 | - | - |
 | N06 | Amiga driver like `serial.device` over the card (ZModem) | N05 | - | - |
 | S01 | EAGA: design of the combined SAGA compatible + RTG screen (document, then its own tasks) | - | 100-850 | 0-1 |
+| S02 | EAGA: one pixel path (rows, fetch, FIFO with 32-bit words, 24 bit, YUV, any DDR3 address) | S01 | 110 | 0 |
+| S03 | EAGA: raster, 21 sizes, in step with the chipset | S02, B01 | 130 | 0 |
+| S04 | EAGA: the CPU's cache (AP68080) | S01; before H01 | 20 | 0 |
+| S05 | EAGA: registers, who is shown, the old pointer's door | S02, S03, S04 | 360 | 0 |
+| S06 | EAGA: programs on the board, old Amiga demos and games too | S05, image | - | - |
+| S07 | EAGA: Apollo's new 32x32 pointer | S05 | 80-150 | 0.5 |
+| S08 | EAGA: pictures in chip RAM; the last part, may be dropped | S05, C01, G02 | 80-160 | 0 |
 | A01 | Natty: audio compatible with Apollo's Arne | S01 (memory port) | 500-1,000 | 1-2 |
 | G01 | Test suite for the unchanged Agnus | - | - | - |
 | G02 | 8 MB chip RAM | G01 | 150-350 | 0 |
