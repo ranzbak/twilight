@@ -34,9 +34,9 @@ module decode_tb;
         a = {8'(t), 24'($urandom)};
         repeat (3) @(posedge clk);
         #1;
-        if (dut.show !== (sel || rtg) || (dut.show && dut.top !== ddr[27:24])) begin
+        if (dut.show !== (sel || rtg) || (dut.show && (dut.top | {4{dut.card}}) !== ddr[27:24])) begin
           errs++;
-          if (errs < 10) $display("FAIL %h, boards %h %b, card %b: show %b DDR3 %h, the CPU's %b %b %h", a, zb, ena, card, dut.show, dut.top, sel, rtg, ddr);
+          if (errs < 10) $display("FAIL %h, boards %h %b, card %b: show %b DDR3 %h, the CPU's %b %b %h", a, zb, ena, card, dut.show, (dut.top | {4{dut.card}}), sel, rtg, ddr);
         end
         shown += 32'(dut.show);
       end

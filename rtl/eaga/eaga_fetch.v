@@ -24,6 +24,8 @@ module eaga_fetch (
   input  wire         reset_n,     // low: frame start
   input  wire         stream,      // the rows follow each other: one endless row
   input  wire         fmt32,
+  input  wire         show,        // 0: no rows will come
+  input  wire         card,        // the picture is in the RTG card, the DDR3's last 16 MB, and stays there
   // rows
   input  wire [27:0]  ln_addr,
   input  wire [12:0]  ln_bytes,
@@ -46,7 +48,7 @@ module eaga_fetch (
   output wire [35:0]  wd,          // {mark, word}
   output reg  [6:0]   wline = 7'd0,// lines complete in the FIFO, modulo 128
   input  wire         line_free,   // the reader has left a line
-  output reg          low = 1'b0   // in a frame, a quarter or more empty: the blitter and Honig hold off
+  output reg          low = 1'b0   // in a picture, a quarter or more empty: the blitter and Honig hold off
 );
   // ---- requests
   reg  [27:4] blk;
@@ -67,7 +69,7 @@ module eaga_fetch (
 
   assign ln_next    = !loaded && reset_n;
   assign vreq       = want || aux_req;
-  assign vaddr      = {4'd0, aux_req ? aux_addr : blk, 4'b0000};
+  assign vaddr      = {4'd0, aux_req ? aux_addr : {blk[27:24] | {4{card}}, blk[23:4]}, 4'b0000};
   assign aux_accept = aux_req && vaccept;
 
   always @(posedge clk) begin
@@ -81,7 +83,7 @@ module eaga_fetch (
     end
     used <= reset_n ? used + {{6{line_free && !take}}, line_free != take} : 7'd0;
     room <= used[6:3] != 4'hF;     // two clocks late: 120 + 3 stays under 128
-    low  <= reset_n && used[6:5] != 2'b11;   // under 96 of 124
+    low  <= reset_n && show && used[6:5] != 2'b11;   // under 96 of 124
   end
 
   reg rst_d = 1'b1;

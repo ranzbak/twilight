@@ -3,7 +3,8 @@
 //
 //   base      any Amiga address; taken at the frame start (reset_n low), with
 //             the DDR3 board it lies in (TG68K.vhd z3_ddr3_decode).  One board a
-//             picture: what runs on past a board's end shows the DDR3 behind it.
+//             picture: what runs on past a board's end shows the DDR3 behind it,
+//             past the card's end the card's start (as rtl/rtg did).
 //             Not in the DDR3: nothing is read and black is 1.
 //   fmt       Apollo's: 1 8 bit, 2 R5G6B5, 3 1R5G5B5, 4 R8G8B8, 5 A8R8G8B8, 6 YUV;
 //             others black
@@ -78,12 +79,13 @@ module eaga_pixel #(
   // In 32 bit the picture is taken one byte on, at its red: then a pixel is
   // three bytes in every true colour format.
   wire        f32 = fmt == 3'd5;
-  reg         f32_r, show = 1'b0;
+  reg         f32_r, show = 1'b0, card;
   reg  [3:0]  top;
   always @(posedge clk) begin
     f32_r <= f32;
     if (!reset_n) begin
-      top  <= hit[0] ? hi[0] : hit[1] ? hi[1] : hit[2] ? hi[2] : hit[3] ? hi[3] : 4'hF;
+      top  <= hit[0] ? hi[0] : hit[1] ? hi[1] : hit[2] ? hi[2] : hi[3];     // (the card: eaga_fetch)
+      card <= hit == 4'd0;
       show <= (hit != 4'd0 || in_card) && fmt != 3'd0 && fmt != 3'd7 && !(f32 && dense);
     end
     black <= !show;
@@ -105,7 +107,7 @@ module eaga_pixel #(
     .ln_addr(ln_addr), .ln_bytes(ln_bytes), .ln_valid(ln_valid), .ln_next(ln_next)
   );
   eaga_fetch fetch (
-    .clk(clk), .reset_n(reset_n), .stream(stream), .fmt32(f32_r),
+    .clk(clk), .reset_n(reset_n), .stream(stream), .fmt32(f32_r), .show(show), .card(card),
     .ln_addr(ln_addr), .ln_bytes(ln_bytes), .ln_valid(ln_valid), .ln_next(ln_next),
     .vreq(vreq), .vaddr(vaddr), .vaccept(vaccept), .vvalid(vvalid), .vdata(vdata),
     .aux_req(aux_req), .aux_addr(aux_addr), .aux_accept(aux_accept), .aux_valid(aux_valid),

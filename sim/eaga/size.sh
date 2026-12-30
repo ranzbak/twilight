@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The size of EAGA's pixel path beside the scan-out it replaces, with yosys as
 # plan/complete/eaga.md section 8 counts: "Estimated number of LCs" + 4 for each
-# RAM32M.  The gate of S02: at most +110.  Both with their registers and the
+# RAM32M.  That packs two small LUTs into one where it may; "raw" is every LUT
+# cell by itself, the most it can take.  The gate of S02: at most +110 LCs.  Both with their registers and the
 # colour multiplexer of minimig_virtual_top.v.
 #   ./size.sh            the two and the difference; exit 1 over the gate
 #   ./size.sh -v         and EAGA's blocks one by one
@@ -39,13 +40,15 @@ endmodule
 V
 size() {   # top module: LCs + 4 x RAM32M, and what else there is
   yosys -q -p "read_verilog -sv ../../rtl/rtg/rtg_linegen.v ../../rtl/rtg/rtg_fetch_ddr3.v ../../rtl/rtg/rtg_fifo.v ../../rtl/eaga/*.v build/size.v; synth_xilinx -family xc7 -flatten -top $1; tee -o build/size_$1.txt stat -tech xilinx" > /dev/null
-  awk -v t="$1" '/number of LCs/ {n = $NF} $1 == "RAM32M" {r = $2} $1 ~ /^FD/ {f += $2} $1 == "RAMB18E1" {b = $2} $1 == "RAMB36E1" {b += 2 * $2} $1 == "DSP48E1" {d = $2} $1 == "CARRY4" {c = $2}
-    END {printf "%-12s %4d LUTs (%d + 4 x %d RAM32M), %d flip-flops, %d CARRY4, %d half block RAM, %d DSP\n", t, n + 4 * r, n, r, f, c, b, d}' build/size_$1.txt
+  awk -v t="$1" '/number of LCs/ {n = $NF} $1 ~ /^LUT[1-6]$/ {l += $2} $1 == "RAM32M" {r = $2} $1 ~ /^FD/ {f += $2} $1 == "RAMB18E1" {b = $2} $1 == "RAMB36E1" {b += 2 * $2} $1 == "DSP48E1" {d = $2} $1 == "CARRY4" {c = $2}
+    END {printf "%-12s %4d LUTs (%d + 4 x %d RAM32M), %4d raw, %4d flip-flops, %d CARRY4, %d half block RAM, %d DSP\n", t, n + 4 * r, n, r, l + 4 * r, f, c, b, d}' build/size_$1.txt
 }
 old=$(size old_path); new=$(size new_path); full=$(size full_path)
 echo "$old"; echo "$new"; echo "$full"
 [ "$1" != -v ] || for m in eaga_regs eaga_rows eaga_fetch eaga_unpack eaga_yuv; do size $m; done
 n() { awk '{print $2}' <<< "$1"; }
 d=$(( $(n "$full") - $(n "$old") ))
+raw() { sed 's/.*, *\([0-9]*\) raw, *\([0-9]*\) flip.*/\'$2/ <<< "$1"; }
+echo "raw LUT cells: +$(( $(raw "$full" 1) - $(raw "$old" 1) )), flip-flops: +$(( $(raw "$full" 2) - $(raw "$old" 2) ))"
 echo "S02: $d LUTs over the present path with everything in (gate +110), $(( $(n "$new") - $(n "$old") )) as the image has it today"
 [ $d -le 110 ]

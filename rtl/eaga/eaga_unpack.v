@@ -11,7 +11,8 @@
 //
 // line_end (once, after each shown row): what is left of the row is thrown away
 // and the next one is brought up.  A row shown too short, too long or with
-// words missing (the FIFO ran dry) does not disturb the next.
+// words missing (the FIFO ran dry) does not disturb the next; seven rows may
+// end while the FIFO is dry; after more the picture is shifted until the next frame.
 `default_nettype none
 module eaga_unpack (
   input  wire        clk,
@@ -40,7 +41,7 @@ module eaga_unpack (
   reg  [1:0]  at;                  // the pixel's first byte in cur
   reg  [3:0]  st = HEAD;
   reg         adv_r = 1'b0;
-  reg         behind;              // another line_end came while this row was not there yet
+  reg  [2:0]  behind;              // rows that ended before they were there: to be thrown away
 
   // ---- format
   reg         is15, is1x, isyuv;
@@ -59,6 +60,8 @@ module eaga_unpack (
   wire [2:0]  next    = {1'b0, at} + size;
   wire        shift   = step && next[2];
   wire        ren     = full && (st == HEAD || (!row_end && (st == SKIP || st == W1 || st == W2 || shift)));
+  wire        missed  = line_end && !stream && (st == HEAD || st == SKIP);
+  wire        thrown  = st == HEAD && full && behind != 3'd0;
   assign line_free = ren && rptr[1:0] == 2'd3;
 
   always @(posedge clk) begin
@@ -75,16 +78,14 @@ module eaga_unpack (
       st     <= HEAD;
       rptr   <= 9'd0;
       q3     <= 1'b0;
-      behind <= 1'b0;
+      behind <= 3'd0;
     end else begin
+      behind <= behind + {{2{thrown && !missed}}, thrown != missed};
       if (ren) rptr <= rptr + 9'd1;
       case (st)
         RUN:  ;
         SKIP: if (row_end) st <= HEAD;
-        HEAD: if (full) begin
-          st     <= behind ? SKIP : SET;
-          behind <= 1'b0;
-        end
+        HEAD: if (full) st <= thrown ? SKIP : SET;
         SET: begin                 // q is word 0: its mark says where the row starts
           rptr[1:0] <= q[35:34];
           at        <= q[33:32];
@@ -94,10 +95,7 @@ module eaga_unpack (
         W2:   if (ready) st <= isyuv ? PIPE5 : PIPE2;
         default: if (ready) st <= st + 4'd1;
       endcase
-      if (line_end && !stream) begin
-        if (st == HEAD || st == SKIP) behind <= 1'b1;
-        else st <= SKIP;
-      end
+      if (line_end && !stream && !missed) st <= SKIP;
     end
   end
 

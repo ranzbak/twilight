@@ -20,8 +20,15 @@ mkdir -p $B
 SLOT=${SLOT-$HOME/.cache/simslot.sh}; [ -x "$SLOT" ] || SLOT=
 declare -A M=(   # test file sed-expression
   [modulo]="pixel eaga_rows s/step_in\[15\] \&\& !step_own/1'b0/"                    # the modulo taken as unsigned
-  [stride]="same eaga_rows s/step_own ? 17'd0/1'b0 ? 17'd0/"                       # the driver's stride taken as a modulo
+  [stride]="same eaga_rows s/!more \&\& !step_own;/!more;/"                       # the driver's stride taken as a modulo
   [split]="same eaga_rows s/left == 12'd0/left == 12'd1/"
+  [stride15]="same eaga_rows s/step_in\[15\] \&\& !step_own/step_in[15]/"          # a stride from 32 KB on taken as negative
+  [split0]="same eaga_regs s/split <= 12'hfff/split <= 12'h000/"                   # a split at row 0 after a reset
+  [split8]="same eaga_rows s/left == 12'd0/left[7:0] == 8'd0/"
+  [rowlen]="same eaga_fetch s/\&n\[8:1\]/\&n[6:1]/"                                # a row ends after 1 KB
+  [card]="same eaga_fetch s/ | {4{card}}//"                                        # over the card's end into board 0
+  [low]="pixel eaga_fetch s/low  <= .*/low  <= 1'b0;/"
+  [lowblack]="pixel eaga_fetch s/reset_n \&\& show \&\& used/reset_n \&\& used/"   # a black picture holds up Honig and the blitter
   [lines]="pixel eaga_fetch s/{8'd0, off != 4'd0, off - 4'd1}/13'd15/"             # a row's start forgotten when its lines are counted
   [epoch]="pixel eaga_fetch s/ \&\& tag\[5\] == epoch//"                           # answers from before the frame start shown
   [aux]="pixel eaga_fetch s/vvalid \&\& !tag\[6\] \&\& /vvalid \&\& /"             # the second reader's lines shown
@@ -29,13 +36,15 @@ declare -A M=(   # test file sed-expression
   [room]="pixel eaga_fetch s/used\[6:3\] != 4'hF/1'b1/"                            # the FIFO overrun
   [mark]="pixel eaga_fetch s/wi\[1\] ? mark\[4\] : mark\[0\]/mark[0]/"
   [start]="pixel eaga_unpack s/rptr\[1:0\] <= q\[35:34\]/rptr[1:0] <= 2'd0/"
-  [behind]="pixel eaga_unpack s/if (st == HEAD || st == SKIP) behind/if (1'b0) behind/"   # a row lost while the FIFO was dry
+  [behind]="pixel eaga_unpack s/ \&\& (st == HEAD || st == SKIP);/ \&\& 1'b0;/"      # a row lost while the FIFO was dry
+  [behind1]="pixel eaga_unpack s/behind + {.*;/missed || (behind != 3'd0 \&\& !thrown);/"   # only one of them remembered
   [stream]="same eaga_unpack s/line_end \&\& !stream/line_end/"
   [size24]="pixel eaga_unpack s/fmt == 3'd4 ? 3'd3/fmt == 3'd4 ? 3'd4/"
   [green]="same eaga_unpack s/is15 ? g6\[4:3\]/1'b0 ? g6[4:3]/"
   [uv]="pixel eaga_unpack s/u  <= cur\[23:16\]/u  <= cur[7:0]/;s/vv <= cur\[7:0\]/vv <= cur[23:16]/"
   [bt709]="pixel eaga_yuv s/CRV = 11'sd409/CRV = 11'sd459/"
   [luma]="pixel eaga_yuv s/ - 16 \* CY//"                                          # Y 0 to 255 taken as full range
+  [round]="pixel eaga_yuv s/ + 19'sd128//"
   [clamp]="pixel eaga_yuv s/x\[17:16\] != 2'b00 ? 8'hFF : //"
   [board]="decode eaga_pixel s/OFF\[3:0\] |/(OFF[3:0] ^ {3'd0, g == 2}) |/"
   [show]="pixel eaga_pixel s/(hit != 4'd0 || in_card) \&\& //"                     # an address outside the DDR3 read all the same
