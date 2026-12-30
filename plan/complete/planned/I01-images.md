@@ -16,3 +16,21 @@ with a limit of 40 and 49.  Not yet tried on the whole design: 160 was a mistake
 ## Try: small control sets into the logic (space list, item 18)
 `CTRL_SET=8` (build_ap040.tcl, default auto): in m4a 578 control sets hold fewer than 8 flip-flops, 2,409 flip-flops in 991 slices.  A separate synthesis: same commit, same two placements, with and without;
 compare slices, control sets, LUTs and WNS.  8 is a first guess; it can add a logic level to a tight path.  Not run yet, so the option itself is untested too.
+
+## Board test of the first real image (i1x, commit e2fd2cb8, core e79716e)
+Order: 1 to 4 without the network program, so that a fault of the network card is not mistaken for something else.
+
+| | What | Right when |
+|-|-|-|
+| 1 | Cold start, then `Reboot` three times; old core's firmware must also start (card swapped first or last) | Workbench each time; the boot log names the network card with the new firmware |
+| 2 | HRTmon: Ctrl+Break (2.39 AMMX) | opens, leaves, Ctrl does not hang |
+| 3 | 256 colours: 1280x800, 1344x768 or 1152x864; then 1440x900 and 1280x1024; the mouse pointer | thin lines and small text without lost columns, both edges of the picture there, the pointer's tip where it clicks |
+| 4 | HiColor modes, AGA screens, a game, a demo, Garden or Ink, 3 mode changes | as before |
+| 5 | Files: copy 50 MB on the hard disk and compare, with and without network traffic | equal |
+| 6 | Network: steps below | ping without loss, a file up and down with the same checksum |
+
+Network, PC (once per start of the PC; `tools/net/README.md`): `oanet0` with 192.168.70.1, then `./openaars-net --port /dev/serial/by-id/usb-Silicon_Labs_CP2105_*_if00-port0`.
+Network, Amiga: Roadshow 1.15 installed, `a2065.device` 2.16 in `DEVS:Networks/`, and `DEVS:NetInterfaces/A2065` from Roadshow's `Storage/NetInterfaces/A2065` with `configure=dhcp` replaced by
+`address=192.168.70.2` and `netmask=255.255.255.0`; then `AddNetInterface DEVS:NetInterfaces/A2065`, `ping -c 10 192.168.70.1`, `ShowNetStatus INTERFACE=A2065`.
+Note the figures: file down, file up (about 190 KB/s is the line's limit), the same while a file is copied on the disk, "Longest read" and the checksum counter.
+Then: reset with the network running, Offline and Online, the PC program stopped and started.  `NetShutdown` does not come back with this driver, on UAE's own card either.
