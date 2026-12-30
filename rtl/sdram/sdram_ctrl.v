@@ -207,6 +207,7 @@ reg           clk7_enD;
 reg  [ 9-1:0] refreshcnt;
 reg           refresh_pending;
 reg  [ 4-1:0] sdram_state;
+reg           at_ph1;         // sdram_state == ph1, as a register of its own
 reg           snoop_act;
 // Brought out for a CPU with its own data cache; cpu_cache_new takes the low
 // 26 bits of the same address.
@@ -495,6 +496,7 @@ end
 
 //// sdram state ////
 always @ (posedge sysclk) begin
+    at_ph1 <= #1 (clk7_enD & ~clk7_en) || sdram_state == ph0;
     if(clk7_enD & ~clk7_en) begin
         sdram_state   <= #1 ph1;
     end else begin
@@ -701,6 +703,12 @@ end
 // 22 downto 10: row
 // 9 downto 1: column
 
+// The chipset's request comes late: Agnus's whole bus decision is in front of it, in the two clocks before the end of
+// ph1.  So ph1 chooses between all others as if there were none, and chip_slot at the end of this block overrides
+// that; what a loser must not do (chip_rq) is guarded in the branches.  Nothing reads the chipset's inputs before ph1.
+wire chip_rq   = !chip_dma || !chipRW;
+wire chip_slot = at_ph1 && init_done && chip_rq;
+
 genvar sdi;
 generate for (sdi = 0; sdi < 16; sdi = sdi + 1) begin : g_sdata
     assign sdata[sdi] = sdata_oe_n[sdi] ? 1'bz : sdata_out[sdi];
@@ -796,25 +804,14 @@ always @ (posedge sysclk) begin
                 //              if(|hostslot_cnt) begin
                 //                  hostslot_cnt        <= #1 hostslot_cnt - 8'd1;
                 //              end
-                // we give the chipset first priority
+                // the chipset has first priority: chip_slot, at the end of this block
                 // (this includes anything on the "motherboard" - chip RAM, slow RAM and Kickstart, turbo modes notwithstanding)
-                if(!chip_dma || !chipRW) begin
-                    slot1_type          <= #1 CHIP;
-                    sdaddr              <= #1 chipAddr[22:10];
-                    ba                  <= #1 2'b00; // always bank zero for chipset accesses, so we can interleave Fast RAM access
-                    sd_cmd              <= #1 CMD_ACTIVE;
-                    slot1_bank          <= #1 2'b00;
-                    slot1_dqm           <= #1 {chipU,chipL};
-                    slot1_dqm2          <= #1 {chipU2,chipL2};
-                    slot1_addr          <= #1 {2'b00, chipAddr, 1'b0};
-                    slot1_write         <= #1 !chipRW;
-                end
                 // next in line is refresh
                 // (a refresh cycle blocks both access slots)
-                else if(refresh_pending && slot2_type == IDLE) begin
+                if(refresh_pending && slot2_type == IDLE) begin
                     sd_cmd              <= #1 CMD_AUTO_REFRESH;
                     slot1_type          <= #1 REFRESH;
-                    refresh_pending     <= #1 1'b0;
+                    if(!chip_rq) refresh_pending <= #1 1'b0;
                 end
                 // the Amiga CPU gets next bite of the cherry, unless the OSD CPU has been cycle-starved
                 // request from write buffer
@@ -829,9 +826,11 @@ always @ (posedge sysclk) begin
                     sd_cmd              <= #1 CMD_ACTIVE;
                     slot1_addr          <= #1 {writebufferAddr[25:1], 1'b0};
                     slot1_write         <= #1 1'b1;
-                    writebufferWR_reg   <= #1 writebufferWR;
-                    writebufferWR2_reg  <= #1 writebufferWR2;
-                    writebuffer_hold    <= #1 1'b1; // let the write buffer know we're about to write
+                    if(!chip_rq) begin
+                        writebufferWR_reg  <= #1 writebufferWR;
+                        writebufferWR2_reg <= #1 writebufferWR2;
+                        writebuffer_hold   <= #1 1'b1; // let the write buffer know we're about to write
+                    end
                 end
                 // a combined line (R11), before the CPU's read: for the same bank the
                 // conditions are the read's, so a line is written before it is read
@@ -843,8 +842,8 @@ always @ (posedge sysclk) begin
                     sd_cmd              <= #1 CMD_ACTIVE;
                     slot1_addr          <= #1 {dr_adr, 4'b0000};
                     slot1_write         <= #1 1'b1;
-                    slot1_line          <= #1 1'b1;
-                    slot1_dr            <= #1 1'b1;
+                    slot1_line          <= #1 !chip_rq;
+                    if(!chip_rq) slot1_dr <= #1 1'b1;
                 end
                 // request from read cache
                 else if(cache_req && cpu_slot1ok && !cpu_reservertg) begin
@@ -890,8 +889,8 @@ always @ (posedge sysclk) begin
                     slot1_dqm           <= #1 2'b00;
                     sd_cmd              <= #1 CMD_ACTIVE;
                     slot1_addr          <= #1 {bl_rd_adr, 4'b0000};
-                    slot1_blt           <= #1 1'b1;
-                    bl_rd_ack           <= #1 1'b1;
+                    slot1_blt           <= #1 !chip_rq;
+                    bl_rd_ack           <= #1 !chip_rq;
                 end
             end
 
@@ -1085,6 +1084,19 @@ always @ (posedge sysclk) begin
         end
         if((dr_issue && !dr_multi) || sdram_state == ph12) slot1_dr <= #1 1'b0;
         if((dr_issue && !dr_multi) || sdram_state == ph3)  slot2_dr <= #1 1'b0;
+    end
+
+    // ph1, the chipset's slot: last, so that its address and request pass one choice
+    if(chip_slot) begin
+        slot1_type              <= #1 CHIP;
+        sdaddr                  <= #1 chipAddr[22:10];
+        ba                      <= #1 2'b00; // always bank zero for chipset accesses, so we can interleave Fast RAM access
+        sd_cmd                  <= #1 CMD_ACTIVE;
+        slot1_bank              <= #1 2'b00;
+        slot1_dqm               <= #1 {chipU,chipL};
+        slot1_dqm2              <= #1 {chipU2,chipL2};
+        slot1_addr              <= #1 {2'b00, chipAddr, 1'b0};
+        slot1_write             <= #1 !chipRW;
     end
 end
 
