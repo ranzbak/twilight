@@ -73,3 +73,14 @@ another CPU and can be compared; 178 count CPU clocks and are left out. **57 are
 | copbbusy1f, 5f, 9f, 13f (D3 too), irqtim1f | U5 |
 | diwv13 | none: the program never sets the bitplane pointers, so the addresses depend on the number of frames since the start; the slots are the same |
 | irqtim15l3 | open: a line drawn with width 3 in BLTSIZE; ours takes more slots. The test's own README says that no real program does this |
+
+### MiSTer's fixes for Agnus (findings/aga-chipset/mister-fixes.md), checked against UAE and the photos
+
+| Fix | In our tree | Result |
+|---|---|---|
+| 1.6 BLTBDAT (Contraz Domination) | yes | brings D4 |
+| 1.8 DDFSTRT = DDFSTOP (Roots 2.0) | yes | not what a real A1200 does, D5 |
+| 1.9 modulo written in the line | yes | bplmod1, 5 and 6: every slot and address as UAE |
+| 1.12 blitter stops when fill is switched off during a blit (Absolute Inebriation) | no | **not covered**: no vAmigaTS program does it; UAE's source has the case |
+| 1.13, 1.14 VHPOSR, VPOSR | yes | sim/agnus_uae/vhposr.sv: 157,766 colour clocks as UAE's rule; without either fix it fails |
+| 2.2 other slot grid (#232) | no | not needed: one fixed distance of 5 colour clocks between our counter and UAE's fits every program compared |
