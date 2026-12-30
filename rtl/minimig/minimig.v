@@ -1354,6 +1354,7 @@ minimig_autoconfig #(
   .fastram_config(memory_config[5:4]),
   .ddr3_only(memory_config[7]),
   .z3ram_rtg(z3ram_rtg),
+  .chip8m(chip8m),
   // The Zorro III boards (and the Toccata after them in the chain) are only
   // offered to a 32-bit CPU.  The OSD's stored CPU field said so for TG68K; an
   // AP68040 (CORE_CAPS[0]) always has 32 address bits, and its OSD cannot set
