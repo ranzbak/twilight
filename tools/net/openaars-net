@@ -2,7 +2,7 @@
 """The PC side of the OpenAARS network card.
 
 One USB serial line to the board becomes a network interface (TAP), a virtual serial port (pty) and a log.
-The line protocol is plan/complete/net-contract.md, section 3; how to use this program is in README.md.
+The line protocol is plan/complete/net-contract.md, sections 3 and 7; how to use this program is in README.md.
 
 Three threads: the reader only moves bytes from the serial port to a 1 MB pipe, the writer only moves
 frames from a socket to the serial port, the main thread does everything else.
@@ -191,6 +191,7 @@ class Bridge:
         self.stop = False
         self.line = None
         self.up = False
+        self.stream = False     # connected, and the card has the serial port
         self.said = None
         self.card_text = b''
         self.to_pty = b''
@@ -219,7 +220,7 @@ class Bridge:
 
     def serve(self):
         line = self.line
-        self.up = False
+        self.up = self.stream = False
         self.deframer = Deframer(FROM_CARD)
         self.texty = False
         self.noise = 0
@@ -230,7 +231,10 @@ class Bridge:
                 next_second = time.monotonic() + 1
                 if self.up:
                     line.send(encode(ALIVE))
-                    self.grant()
+                    if self.stream:
+                        self.grant()
+                        if not self.credit():       # a whole window lost on the line: only this tells the card
+                            line.send(self.stream_frame(b''))
                 else:
                     line.send(encode(HELLO, struct.pack('>BI', 1, line.top_baud)))
 
@@ -281,7 +285,6 @@ class Bridge:
         if not self.up:
             self.log(data)
             return
-        self.taken += len(data)         # may have been STREAM: do not let its credit leak away
         self.texty = (kind == JUNK or self.texty) and not data.strip(TEXT)
         if self.texty:
             if data.strip(b'~'):
@@ -305,9 +308,14 @@ class Bridge:
                     os.write(self.tap, data.ljust(60, b'\0'))
                 except OSError:         # full, or the interface is not up
                     self.eth_lost += 1
-        elif kind == STREAM and data[:1] == b'\0' and self.up:
-            self.to_pty += data[1:]
-        elif kind == CREDIT and len(data) == 5 and data[0] == 0 and self.up:
+        elif kind == STREAM and len(data) >= 5 and data[0] == 0 and self.stream:
+            gap = (int.from_bytes(data[1:5], 'big') - self.received) & 0xFFFFFFFF
+            if gap < 1 << 31:           # lost bytes count as received, or the window shrinks
+                self.received += gap + len(data) - 5
+                self.to_pty += data[5:]
+            else:
+                self.damaged += 1
+        elif kind == CREDIT and len(data) == 5 and data[0] == 0 and self.stream:
             self.credit_total = int.from_bytes(data[1:], 'big')
         elif kind == HELLO_OK and len(data) >= 5:
             self.hello_ok(data)
@@ -319,8 +327,6 @@ class Bridge:
         if version != 1 or not 1200 <= baud <= 12_000_000:
             self.say(f'the card answers with version {version}, {baud} baud: not understood')
             return
-        if self.up and baud == self.up_baud:
-            return                      # the answer to a HELLO sent twice
         if baud != self.line.baud:
             self.line.speed(baud)
             self.deframer = Deframer(FROM_CARD)
@@ -328,44 +334,51 @@ class Bridge:
             self.line.top_baud = self.line.baud
             self.down(f'the card wants {baud} baud, this port gives {self.line.baud}')
             return
-        self.up, self.up_baud = True, baud
-        self.credit_total = self.sent = self.taken = self.granted = 0
+        self.up = True
+        self.stream = bool(int.from_bytes(data[11:], 'big') & 1)
+        self.credit_total = self.sent = self.received = self.granted = 0
         self.line.send(encode(ALIVE))
-        self.grant()
-        self.say(f'connected, {baud} baud, MAC address {data[5:11].hex(":")}')
+        if self.stream:
+            self.grant()
+        self.say(f'connected, {baud} baud, MAC address {data[5:11].hex(":")}'
+                 + ('' if self.stream else ', no serial port on this card'))
 
     def down(self, why):
         self.say(f'{why}: back to {BOOT_BAUD} baud, waiting for the card')
-        self.up = False
+        self.up = self.stream = False
         self.noise = 0
         if self.line.baud != BOOT_BAUD:
             self.line.speed(BOOT_BAUD)
             self.deframer = Deframer(FROM_CARD)
 
-    # STREAM.  A CREDIT is a total since HELLO-OK: 32 bits, wrapping; repeating one is harmless.
+    # STREAM.  Offsets and CREDIT are totals since HELLO-OK: 32 bits, wrapping; repeating a CREDIT is harmless.
 
     def credit(self):
         left = (self.credit_total - self.sent) & 0xFFFFFFFF
         return left if left < 1 << 31 else 0
 
+    def allowed(self):
+        return self.received - len(self.to_pty) + WINDOW
+
+    def stream_frame(self, data):
+        return encode(STREAM, b'\0' + (self.sent & 0xFFFFFFFF).to_bytes(4, 'big') + data)
+
     def grant(self):
-        total = self.taken + WINDOW
+        total = self.allowed()
         if self.line.send(encode(CREDIT, b'\0' + (total & 0xFFFFFFFF).to_bytes(4, 'big'))):
             self.granted = total
 
     def from_pty(self):
         data = os.read(self.pty, min(self.credit(), STREAM_CHUNK))
-        if self.line.send(encode(STREAM, b'\0' + data)):
+        if self.line.send(self.stream_frame(data)):
             self.sent += len(data)
 
     def write_pty(self):
         with contextlib.suppress(BlockingIOError):
             n = os.write(self.pty, self.to_pty)
             self.to_pty = self.to_pty[n:]
-            if self.up:
-                self.taken += n
-                if self.taken + WINDOW - self.granted >= WINDOW // 2:
-                    self.grant()
+            if self.stream and self.allowed() - self.granted >= WINDOW // 2:
+                self.grant()
 
     def from_tap(self):
         try:

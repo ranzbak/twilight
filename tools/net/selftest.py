@@ -23,9 +23,9 @@ def at_2m(text):
 
 
 class Card:
-    """The card's side, after net-contract.md section 3."""
+    """The card's side, after net-contract.md sections 3 and 7."""
 
-    def __init__(self, net, port):
+    def __init__(self, net, port, features=1):
         self.net = net
         self.m, self.s = os.openpty()
         net.set_line(self.s, net.BOOT_BAUD)
@@ -34,14 +34,21 @@ class Card:
         os.symlink(os.ttyname(self.s), port)
         self.lock = threading.Lock()
         self.got = []               # frames from the PC but ALIVE, HELLO and CREDIT
-        self.credit = 0
-        self.stream_in = b''
+        self.features = features
+        self.stream_reset()
         self.overrun = False
+        self.lose_window = False    # lose a whole window of STREAM frames
+        self.lost = []              # their (offset, length)
+        self.stray = 0              # STREAM or CREDIT that the PC must not send
         self.gone = self.network = self.mute = self.paced = False
         self.quiet = False          # no ALIVE: it would fall into frames the test sends in pieces
         self.reset()
         self.thread = threading.Thread(target=self.run, daemon=True)
         self.thread.start()
+
+    def stream_reset(self):
+        self.credit = self.sent = self.received = self.allowed = 0
+        self.stream_in = b''
 
     def reset(self):
         self.baud = self.net.BOOT_BAUD
@@ -78,6 +85,9 @@ class Card:
             if self.up and not self.quiet and now >= next_alive:
                 next_alive = now + 1
                 self.frame(self.net.ALIVE, b'card statistics')
+                if self.features:
+                    self.allow()
+                    self.stream_frame(b'')
             if not select.select([self.m], [], [], 0.05)[0]:
                 due = time.monotonic()
                 continue
@@ -96,26 +106,48 @@ class Card:
         if kind == n.HELLO:
             version, baud = struct.unpack('>BI', x)
             if self.network and version == 1:
-                self.frame(n.HELLO_OK, struct.pack('>BI', 1, baud) + MAC + b'\0')
+                self.frame(n.HELLO_OK, struct.pack('>BI', 1, baud) + MAC + bytes([self.features]))
                 self.baud = baud
-                self.credit, self.stream_in = 0, b''
+                self.stream_reset()
             return
         if not self.up:             # the PC has followed: from here on the card may speak
             self.up = True
-            self.allow()
-        if kind == n.CREDIT:
+            if self.features:
+                self.allow()
+        if kind in (n.CREDIT, n.STREAM) and not self.features:
+            self.stray += 1
+        elif kind == n.CREDIT:
             self.credit = int.from_bytes(x[1:], 'big')
         elif kind == n.STREAM:
-            self.stream_in += x[1:]
-            self.overrun |= len(self.stream_in) > self.allowed
-            if len(self.stream_in) >= self.allowed:     # only when all is used up: the limit is tested each time
+            offset, data = int.from_bytes(x[1:5], 'big'), x[5:]
+            if self.lose_window and data and (self.lost or offset == self.allowed - CARD_WINDOW):
+                self.lost.append((offset, len(data)))
+                self.lose_window = offset + len(data) < self.allowed
+                return
+            assert offset >= self.received
+            self.received = offset + len(data)
+            self.stream_in += data
+            self.overrun |= self.received > self.allowed
+            if self.received >= self.allowed:       # only when all is used up: the limit is tested each time
                 self.allow()
         elif kind != n.ALIVE:
             self.got.append(x)
 
     def allow(self):
-        self.allowed = len(self.stream_in) + CARD_WINDOW
+        self.allowed = self.received + CARD_WINDOW
         self.frame(self.net.CREDIT, b'\0' + self.allowed.to_bytes(4, 'big'))
+
+    def stream_frame(self, data):
+        self.frame(self.net.STREAM, b'\0' + self.sent.to_bytes(4, 'big') + data)
+
+    def stream(self, data, lose=()):
+        for i in range(0, len(data), 1024):
+            part = data[i:i + 1024]
+            while self.credit - self.sent < len(part):
+                time.sleep(0.001)
+            if i // 1024 not in lose:
+                self.stream_frame(part)
+            self.sent += len(part)
 
     def unplug(self):
         self.gone = True
@@ -182,6 +214,12 @@ def main(net):
         pieces += d.flush()
         ok &= b''.join(x for k, x in pieces if k < 0) == text and sum(k >= 0 for k, _ in pieces) == frames
     check('text with 7E in it between frames, cut anywhere', ok)
+
+    b = net.Bridge('', 0, None, None, None, None)
+    b.stream, b.received, b.sent = True, 2 ** 32 - 4, 2 ** 32 - 4
+    b.frame(net.STREAM, bytes.fromhex('00 00000002') + b'abc')
+    b.frame(net.CREDIT, bytes.fromhex('00 00000064'))
+    check('stream offsets and credit past 32 bits', b.received == 2 ** 32 + 5 and b.credit() == 104)
 
     # The program itself, in its own threads.
     tmp = tempfile.TemporaryDirectory()
@@ -312,36 +350,54 @@ def main(net):
     # 7. The serial port, with nobody reading at first; the network must go on meanwhile.
     there, back = rnd.randbytes(300000), rnd.randbytes(100000)
     slave = os.open(pty_name, os.O_RDWR | os.O_NOCTTY)
-    sent = 0
-
-    def card_streams():
-        nonlocal sent
-        while sent < len(there):
-            n = min(card.credit - sent, 1024, len(there) - sent)
-            if n > 0:
-                card.frame(net.STREAM, b'\0' + there[sent:sent + n])
-                sent += n
-            else:
-                time.sleep(0.001)
-    threading.Thread(target=card_streams, daemon=True).start()
+    threading.Thread(target=card.stream, args=(there,), daemon=True).start()
     time.sleep(1)
-    held = sent
+    held = card.sent
     card.got.clear()
     wire.send(frames[0])
     check('serial port not read: the card stops, the network goes on',
           held < 200000 and wait(lambda: card.got == [frames[0]], 1), f'{held} bytes under way')
 
-    def write_back():
-        rest = back
-        while rest:
-            rest = rest[os.write(slave, rest):]
-    threading.Thread(target=write_back, daemon=True).start()
-    got = b''
-    while len(got) < len(there) and select.select([slave], [], [], 5)[0]:
-        got += os.read(slave, 65536)
+    def write(data):
+        while data:
+            data = data[os.write(slave, data):]
+
+    def read(size, seconds=5):
+        got = b''
+        while len(got) < size and select.select([slave], [], [], seconds)[0]:
+            got += os.read(slave, 65536)
+        return got
+    threading.Thread(target=write, args=(back,), daemon=True).start()
+    got = read(len(there))
     wait(lambda: len(card.stream_in) >= len(back))
     check('serial port both ways with credit', got == there and card.stream_in == back and not card.overrun,
           f'{len(there)} and {len(back)} bytes, never more than {CARD_WINDOW} waiting at the card')
+
+    # STREAM frames lost on the line: single ones, and as many in a row as the window holds.
+    lose = {3, 9, 100, *range(20, 20 + net.WINDOW // 1024)}
+    threading.Thread(target=card.stream, args=(there, lose), daemon=True).start()
+    kept = b''.join(there[i:i + 1024] for i in range(0, len(there), 1024) if i // 1024 not in lose)
+    got = read(len(kept))
+    before, start = len(card.stream_in), card.received
+    threading.Thread(target=write, args=(back[:5000],), daemon=True).start()
+    wait(lambda: card.received - start >= 5000)
+    card.lose_window = True
+    threading.Thread(target=write, args=(back[5000:],), daemon=True).start()
+    ok = wait(lambda: card.received - start >= len(back))
+    expected = back
+    for offset, size in reversed(card.lost):
+        expected = expected[:offset - start] + expected[offset - start + size:]
+    ok &= sum(size for _, size in card.lost) == CARD_WINDOW and got == kept and card.stream_in[before:] == expected and not card.overrun
+    check('serial port with lost frames', ok, f'{len(there) - len(got)} and {len(back) - len(expected)} bytes lost, '
+          'the rest right')
+    damaged, was = bridge.damaged, card.sent
+    card.sent = was - 5000                  # an old offset
+    card.stream_frame(b'old')
+    card.sent = was
+    ok = wait(lambda: bridge.damaged == damaged + 1, 1) and not read(1, 0.2)
+    ok &= wait(lambda: card.credit - card.sent == net.WINDOW and bridge.credit() == CARD_WINDOW, 3)
+    check('old offset dropped, both windows whole again', ok,
+          f'{card.credit - card.sent} and {bridge.credit()} bytes')
 
     # 8. The card goes silent.
     start = time.monotonic()
@@ -387,6 +443,18 @@ def main(net):
     wire.send(frames[2])
     card.frame(net.ETHER, frames[3])
     check('unplugged and plugged in again', ok and wait(lambda: from_card == [frames[3]] and card.got == [frames[2]], 2))
+
+    # 11. A card without the serial port: the network only.
+    card.unplug()
+    card = Card(net, port, features=0)
+    card.network = True
+    ok = wait(connected)
+    write(b'waits')
+    from_card.clear()
+    wire.send(frames[4])
+    card.frame(net.ETHER, frames[5])
+    time.sleep(1.5)
+    check('card without serial port', ok and from_card == [frames[5]] and card.got == [frames[4]] and not card.stray)
 
     print(f'{len(failed)} failed' if failed else 'all passed')
     bridge.stop = True
