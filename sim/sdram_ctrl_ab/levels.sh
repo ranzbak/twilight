@@ -2,6 +2,10 @@
 # Logic levels from the chipset inputs to every register of sdram_ctrl, and LUTs, with yosys (a first look; Vivado decides).
 #   ./levels.sh <git revision|file> [l2 wcomb]     e.g. ./levels.sh core-complete 0 0 ; ./levels.sh ../../rtl/sdram/sdram_ctrl.v
 # "0 0" is the image: no L2, no write combining, and RTG, blitter and chipAddr[23] tied off as in minimig_virtual_top.v.
+# Three ways to map, for yosys does not know that the chipset's inputs come last:
+#   (default)                        the chipset's inputs 12 ns late, with abc9: what a mapper that knows can do
+#   LATE=0                           yosys' own: all inputs equally early
+#   LATE=0 SCRIPT='strash;if,{D}'    the gates as the RTL has them, not reordered: the nearest to what Vivado made of m6a
 set -e
 cd "$(dirname "$0")"; mkdir -p build
 R=../../rtl/sdram; Y=${2:-1}; W=${3:-1}

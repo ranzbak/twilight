@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# sdram_ctrl side by side with an earlier version (REF, default: before C01), every output at every clock.  Half a minute a leg.
+# sdram_ctrl side by side with an earlier version (REF, a revision or a file; default: before C01), every output at every clock.  Half a minute a leg.
 #   ./run.sh [clocks]          the image's parameters, the defaults and the blitter, with and without protocol
 #   ./run.sh mutants [clocks]  planted errors in the new one; every one must be found
 set -e
 cd "$(dirname "$0")"; mkdir -p build
 R=../../rtl/sdram; REF=${REF:-48b2545b}
-git show "$REF:rtl/sdram/sdram_ctrl.v" | sed 's/^module sdram_ctrl /module sdram_ctrl_old /' > build/old.v
+{ [ -f "$REF" ] && cat "$REF" || git show "$REF:rtl/sdram/sdram_ctrl.v"; } | sed 's/^module sdram_ctrl /module sdram_ctrl_old /' > build/old.v
 grep -q '^module sdram_ctrl_old' build/old.v
 comp() {   # name, new controller, WCOMB BLIT WAYS
 	iverilog -g2012 -DSOC_SIM -DWCOMB=$3 -DBLIT=$4 -DWAYS=$5 -o build/$1 -s sdram_ctrl_ab_tb sdram_ctrl_ab_tb.v build/old.v $2 \
