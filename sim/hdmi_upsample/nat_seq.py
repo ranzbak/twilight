@@ -14,7 +14,8 @@ definition.
 
 Units: Q24 (2^24 = one sample / one line) unless named.  Inputs: W samples
 of the widest line, H lines with samples, TOP the first of them (lines from
-the measured frame's restart, line 0 the first whole one), T clk_114 per
+the measured frame's restart, line 0 the first whole one; the RTL counts them from
+the real vsync, which is top with LP 0), T clk_114 per
 input line, P0 clk_114 from the line end to the vsync's falling edge (the
 restart's place in its line), LP / LC the restart move (input lines,
 positive = earlier, VPOS's sign) of the measured frame's restart and of the
@@ -30,7 +31,6 @@ QHD = {0: 50702838051, 1: 42252365043}
 XP = {0: 198, 1: 196}            # pal_to_ddr.sv: the X origin per path
 VT_TOP = 15                      # HD row 0 is HD line 15
 LAGC = 5872026                   # 0.35 line: the latency, calibrated (scaler_run.sh rtg720)
-LMAX = 100                       # the restart move's range
 DMIN, DMAX = Q >> 2, 2 * Q       # d: 0.25 .. 2 (G fits Q16 in 20 bits; dx <= 2: the reader's window)
 
 
@@ -90,7 +90,7 @@ def rtg(W, H, top, T, p0, hz60=0, Lp=0, Lc=0, vpos=0, mrtg=True, c31=None):
     tdisp = top - Lp + Lc                     # the picture's first line, this frame's restart
     m3 = 719 * (q - d)
     lagb = 15 * q + min(0, m3) + LAGC - p - yng - 2 * Q
-    L = max(-LMAX, min(LMAX, lagb >> 24)) if mrtg else 0
+    L = lagb >> 24 if mrtg else 0
     return dict(q=q, p=p, d=d, gs=gs, ga=ga, vs=vs, va=va, ypic=ypic, y0=y0, top=tdisp, L=L,
                 valid=mrtg and L == Lc, band=band_of(W), lagb=lagb)
 

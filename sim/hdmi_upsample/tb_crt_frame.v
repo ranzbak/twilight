@@ -65,6 +65,8 @@
 //                and i_rtg_enable (Workbench -> RTG)
 //   +rtgsw=N     an RTG mode switch: at field N to 1280x720 (+rtg720's
 //                timing, the coded pixel), at N + 8 back to the +rtg* mode
+//   +rtgswv=N +rtgswv2=N   ... the first / the second starting in its line N
+//                (default 0, the vsync)
 //   +hoff=N +voff=N   the OSD Video Pos offsets of the new path (8 bit,
 //                signed, -128..127; default 0, the reference path keeps 0)
 //   +voff2=N +vofframe=F +voffline=L   change VPOS to voff2 during HD frame
@@ -325,7 +327,9 @@ initial if (!$value$plusargs("swrtg=%d", swrtg)) swrtg = -1;
 initial #1 if (swrtg >= 0) rtg = 0;
 // +rtgsw=N: an RTG mode switch at field N to the 1280x720 default (+rtg720's
 // timing, the coded pixel) and back to the +rtg* mode at field N + 8
-integer rtgsw = -1, sw_n = 0;
+integer rtgsw = -1, sw_n = 0, rtgswv = 0, rtgswv2 = 0;
+initial if (!$value$plusargs("rtgswv=%d", rtgswv)) rtgswv = 0;
+initial if (!$value$plusargs("rtgswv2=%d", rtgswv2)) rtgswv2 = 0;
 integer sw_s [0:10];   // the +rtg* mode's timing, kept for the way back
 initial if (!$value$plusargs("rtgsw=%d", rtgsw)) rtgsw = -1;
 initial #2 begin
@@ -342,7 +346,7 @@ always @(posedge clk_114) begin
 			RT_HS = sw_s[6]; RT_HA0 = sw_s[7]; RT_VS = sw_s[8]; RT_FP = sw_s[9]; rt_useimg = sw_s[10];
 		end
 		rt_c <= 0;
-		rt_v <= 0;
+		rt_v <= (sw_n == 0) ? rtgswv : rtgswv2;
 		$display("rtgsw: RTG mode %0d x %0d at field %0d, %0t", rt_w, rt_va, field_no, $time);
 		sw_n = sw_n + 1;
 	end else if (swrtg >= 0 && !rtgsrc && field_no == swrtg) begin
@@ -393,11 +397,13 @@ end
 //   +crtcsw=F    an RTG-to-RTG mode change: at field F to 640x480 HiColor
 //                (Paul's 1096 x 518 at 28.36 MHz), at F + 8 back ("rtgsw:")
 //   +crtcoff=F   ON cleared at field F: the chipset's picture again
-//   +wrdx=N      the writer check's pixel offset (default 0: every P96 mode
-//                has 2+ clk_114 a pixel, the CLUT stage's clock stays inside it)
+//   +wrdx=N      the writer check's pixel offset (default 0): 1 for the CLUT
+//                modes of one clk_114 a pixel, their colour comes a clock late
+//   +wrdup=1     ... of 1.5: the same lateness gives every even pixel twice and
+//                no odd one (the card's fault, B02's file in plan/complete)
 reg     crtc = 0;
 integer p96w = 1280, p96h = 720, p96ht = 1504, p96hss = 0, p96hsz = 22, p96vt = 754, p96vss = 16, p96vsz = 4;
-integer p96cw = 1, crtcon = 4, crtcsw = -1, crtcoff = -1, cr_wrdx = 0, cr_w = 1280;
+integer p96cw = 1, crtcon = 4, crtcsw = -1, crtcoff = -1, cr_wrdx = 0, cr_wrdup = 0, cr_w = 1280;
 initial begin
 	crtc = $test$plusargs("crtc");
 	if ($value$plusargs("p96w=%d", p96w)) ;
@@ -413,6 +419,7 @@ initial begin
 	if ($value$plusargs("crtcsw=%d", crtcsw)) ;
 	if ($value$plusargs("crtcoff=%d", crtcoff)) ;
 	if ($value$plusargs("wrdx=%d", cr_wrdx)) ;
+	if ($value$plusargs("wrdup=%d", cr_wrdup)) ;
 end
 reg         cr_we = 1'b0;
 reg  [4:1]  cr_a = 4'd0;
@@ -1028,7 +1035,7 @@ end
 // one pixel right, see rtg_check.py), pixel -1 black -- the high one 0 for a
 // lone last sample: every pixel stored once, in order.  "wr check: N
 // writes, B bad" at the end.
-integer wr_n = 0, wr_bad = 0, wr_x = 0, wr_dx, wr_adr = 0;
+integer wr_n = 0, wr_bad = 0, wr_x = 0, wr_dx, wr_st, wr_adr = 0;
 reg [23:0] wr_lo, wr_hi;
 reg        wr_rst_q = 1'b0, wr_le_q = 1'b0;
 always @(posedge clk_114) begin
@@ -1044,9 +1051,10 @@ always @(posedge clk_114) begin
 		wr_hi = {dut.myupsample.r_dina[31:24], dut.myupsample.r_dina[39:32], dut.myupsample.r_dina[47:40]};
 		wr_n = wr_n + 1;
 		wr_dx = crtc ? cr_wrdx : (rt_cpp == 1) ? 1 : 0;
+		wr_st = cr_wrdup ? 0 : 1;
 		if (dut.myupsample.r_addra != (wr_adr + 1) % dut.myupsample.RING_WORDS ||
 		    (wr_x - wr_dx < 0 ? wr_lo != 24'd0 : (!wr_lo[23] || wr_lo[10:0] != 11'(wr_x - wr_dx))) ||
-		    !(wr_hi == 24'd0 || (wr_hi[23] && wr_hi[10:0] == 11'(wr_x + 1 - wr_dx) && (wr_lo == 24'd0 || wr_hi == wr_lo + 24'd1)))) begin
+		    !(wr_hi == 24'd0 || (wr_hi[23] && wr_hi[10:0] == 11'(wr_x + wr_st - wr_dx) && (wr_lo == 24'd0 || wr_hi == wr_lo + 24'(wr_st))))) begin
 			wr_bad = wr_bad + 1;
 			if (wr_bad <= 5) $display("wr bad: addr %04x data %06x %06x, want sample %0d", dut.myupsample.r_addra, wr_hi, wr_lo, wr_x);
 		end

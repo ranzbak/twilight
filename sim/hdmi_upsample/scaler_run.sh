@@ -111,6 +111,10 @@
 #              new length's first negedge, the one jump to the new move,
 #              Paul's Q6), black frames until the geometry holds, then steady
 #              (scl_check.py switch); HD frame 26 = the model's 640x480
+#   rtgsw320   1280x720 -> 320x256 (B02): the switch from line 435 of the one to line 100
+#              of the other left the screen black for good, the restart never
+#              coming out of the picture (its place was measured from itself);
+#              at most 4 HD frames of another length (measured: also a 5-line one)
 #   sw720 sw720b   Workbench (PAL) -> RTG 1280x720, Paul's exact mode (V5
 #              board 2026-12-18: 16-bit 1504 x 754 at 56.72 MHz, hsync 22,
 #              active from 224, vsync 4 lines 16 after the picture; sw720b
@@ -220,13 +224,14 @@ ARGS[ringw2048]="+rtg720 +rtgw=2048 +rtgh=1000 +rtght=2130 +rtgvt=1064 +rtgcpp=1
 ARGS[ringw2100]="+rtg720 +rtgw=2100 +rtgh=1000 +rtght=2200 +rtgvt=1030 +rtgcpp=1 +rtghs=20 +rtgha0=50 +rtgvs=5 +rtgfp=3 +first=8 +frames=2"
 ARGS[rtgpos]="+rtg720 $R640 +rtgimg=build/nat_rtg640x480.hex +hoffrtg=8 +voffrtg=4 +first=8 +frames=1 +out=$B/rtgpos"
 ARGS[rtgsw]="+rtg720 $R640 +rtgimg=build/nat_rtg640x480.hex +rtgsw=8 +first=26 +frames=1 +out=$B/rtgsw"
+ARGS[rtgsw320]="+rtg720 +rtgw=320 +rtgh=256 +rtght=1000 +rtgvt=284 +rtgcpp=8 +rtghs=64 +rtgha0=164 +rtgvs=5 +rtgfp=3 +rtgimg=build/nat_rtg320x256.hex +rtgsw=8 +rtgswv=440 +rtgswv2=100 +first=26 +frames=1 +out=$B/rtgsw320"
 ARGS[sw720]="+swrtg=6 +rtghs=22 +rtgha0=224 +rtgvs=4 +rtgfp=16 +first=12 +frames=2 +out=$B/sw720"
 ARGS[sw720b]="+swrtg=6 +rtghs=22 +rtgha0=224 +rtgvs=5 +rtgfp=15 +first=12 +frames=2 +out=$B/sw720b"
 ALL="rat50 rat60 ratarea50 ratlace50 ratlace60 ratf60 ratvp50 ratvm50 ratvp60 ratvm60"
 ALL="$ALL nat50s nat50a nat60s nat60a nat50f nat60f edge50 edge50w edge50f edge60f fillold50 fillold60"
 ALL="$ALL nat31 nat31a nat31vp rtg720 rtg1024 rtg720c rtgvsin"
 ALL="$ALL rtg640 rtg640a rtg640v rtg720x480 rtg800 rtg800a rtg768 rtg768a rtg320 rtgclamp rtgtall ringw512 ringw816 ringw832 ringw1024 ringw1024b ringw1664 ringw2048 ringw2100 rtgbp13 rtgbp17 rtgbp25"
-ALL="$ALL rtgpos rtgsw sw720 sw720b seqcons tables unitlin natmodel"
+ALL="$ALL rtgpos rtgsw rtgsw320 sw720 sw720b seqcons tables unitlin natmodel"
 legs=("$@"); [ ${#legs[@]} -eq 0 ] && legs=($ALL)
 # rtgpos compares against rtg640's frame
 [[ " ${legs[*]} " == *" rtgpos "* && " ${legs[*]} " != *" rtg640 "* ]] && legs+=(rtg640)
@@ -252,12 +257,13 @@ for l in "${legs[@]}"; do
 		m=$(grep '^wr frame:' $B/$l.log | tail -1); [[ $m == "wr frame: W $w "* ]] && pass "$l: $m" || bad "$l: $m"
 		grep -q '^vsync FAIL' $B/$l.log && bad "$l: $(grep -c '^vsync FAIL' $B/$l.log) vsync faults"
 		;;
-	rtgsw|sw720*)
-		mx=2; [ $l = rtgsw ] && mx=3
+	rtgsw*|sw720*)
+		mx=2; [[ $l = rtgsw* ]] && mx=3; [ $l = rtgsw320 ] && mx=4
 		m=$(python3 scl_check.py switch $B/$l.log $mx) && pass "$l: $(echo "$m" | tr '\n' ' ')" || bad "$l: $(echo "$m" | tr '\n' ' ')"
-		if [ $l = rtgsw ]; then
-			m=$(python3 nat_model.py compare rtg640x480 sharp cols $B/${l}_26.hex) && pass "$l: frame 26 $m" || bad "$l: frame 26 $m"
-			m=$(python3 scl_check.py ring $B/$l.log 21 2 31) && pass "$l: ring $m" || bad "$l: ring $m"
+		if [[ $l = rtgsw* ]]; then
+			md=rtg640x480; hi=31; [ $l = rtgsw320 ] && { md=rtg320x256; hi=63; }
+			m=$(python3 nat_model.py compare $md sharp cols $B/${l}_26.hex) && pass "$l: frame 26 $m" || bad "$l: frame 26 $m"
+			m=$(python3 scl_check.py ring $B/$l.log 21 2 $hi) && pass "$l: ring $m" || bad "$l: ring $m"
 		else
 			m=$(python3 rtg_check.py 1280 0 1 $B/$l 12 13) && pass "$l: $m" || bad "$l: $m"
 			m=$(python3 scl_check.py ring $B/$l.log 10 2 15) && pass "$l: ring $m" || bad "$l: ring $m"
