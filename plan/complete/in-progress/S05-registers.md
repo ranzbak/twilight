@@ -25,4 +25,19 @@ Then the wiring, after merging `cc-s03` again: whole TG68K, `sim/kick` twice.
 
 - The pointer's image memories `m0` to `m3` in `rtg_sprite.v` are now forced into LUT RAM (coordinator, 2026-12-30: Vivado had put them into 4 half block RAMs; about +73 LUTs in Vivado, not part of this gate). S07 does not reuse them: its image has 8 bits a pixel, 8192 bits, and gets the half block RAM of its own that `eaga.md` counts for it.
 
+- The wiring (2026-12-31): `cc-s03` merged, S04's port and bench taken over; the tap in `minimig.v`, `eaga_prog` and the selectors in `minimig_virtual_top.v`, commits of their own.
+- **No picture begins with half of a write.** `eaga_prog` says `moving` for four clocks after a write of address, modulo or mode and after the driver took the screen; `eaga_open` in the top lengthens S03's `eaga_take` by it, at most 16 clocks, then that one picture is black. The take ends a whole line (2,048 clocks or more) before the first shown one.
+- A program's own format counts in the driver's raster too (`eaga_own`): fetch, palette, strobe; the driver's split does not while the address is the program's.
+
+## Tests
+
+| Command | Shows |
+|---|---|
+| `sim/eaga/regs.sh all` | port, tap, registers, Akiko, pointer: every row of section 2, RiVA, both writers at once, at random against a model |
+| `sim/eaga/regs.sh mutants` | 41 planted faults |
+| `sim/eaga/run.sh show` | from the registers to the pixels, as wired: over a P96 screen, Apollo's sizes, both ways back, by CPU and Copper; writes in each clock around the end of the take; writes without a pause |
+| `BASE=<commit> sim/eaga/whole.sh` | without EAGA `TG68K.vhd`, `minimig.v` and `minimig_virtual_top.v` are what they were, whole, the modules below turned inside out; `faults`: one at an input of such a module each |
+| `sim/kick/run.sh AP080=1 DDR3=1 HONIG=1 COH=1 EAGA=0\|1 +bus=1` | Kickstart, clock for clock the same with EAGA and without |
+| `sim/kick/honig.sh eaga` | S04's cache with the real registers |
+
 ## Result

@@ -169,10 +169,10 @@ module show_tb;
       drv(8'h7A, 0); prg(9'h1F4, 16'h0101); look("... 8 bit, P96's display off", F, 1, 360, 1);
       prg(9'h1E6, 0); step = 320;
       for (int k = -5; k < 2; k += 3) begin
-        prg(9'h1F4, 16'h0101); settle(1); aim(0);
+        adr(F); prg(9'h1F4, 16'h0101); settle(1); aim(0);       // (its end has forgotten the address)
         aim(k); prg(9'h1F4, 16'h0000); either("the program ends", k, F, 1, 4095, F, 0, 4095, 1);
       end
-      late = 0; for (int f = 4; f < 6; f++) begin
+      adr(F); late = 0; for (int f = 4; f < 6; f++) begin
         prg(9'h1F4, f == 4 ? 16'h1204 : 16'h0A05); settle(f == 4 ? 18 : 10); wait (u.rtg_frame_n);
         fork flood(8); look("the largest pictures, the take 12 clocks longer", F, f, f == 4 ? 3840 : 5120, f == 4 ? 18 : 10); join
       end
