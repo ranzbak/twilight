@@ -21,22 +21,24 @@
 +	ethernet_trigger (td, sysdata);
 +}
 +
-@@ -558,0 +573,5 @@
+@@ -558,0 +573,7 @@
 +	if (glue_on) {
 +		glue_poll ();
-+		rethink_a2065 ();
++		// only when it changes: other threads set their bits of uae_int_requested without a lock
++		if (glue_irq () != ((uae_int_requested & 4) != 0))
++			rethink_a2065 ();
 +		return;
 +	}
-@@ -571,0 +591,5 @@
+@@ -571,0 +593,5 @@
 +	if (glue_on) {
 +		if (glue_irq ())
 +			uae_int_requested |= 4;
 +		return;
 +	}
-@@ -632,0 +657,2 @@
+@@ -632,0 +659,2 @@
 +static uae_u16 chip_wget2 (uaecptr addr);
 +static void chip_wput2 (uaecptr addr, uae_u16 v);
-@@ -634,0 +661,24 @@
+@@ -634,0 +663,24 @@
 +	uae_u16 v = glue_on ? glue_r (addr) : chip_wget2 (addr);
 +	glue_trace ("r", addr, v);
 +	return v;
@@ -61,8 +63,8 @@
 +
 +static uae_u16 chip_wget2 (uaecptr addr)
 +{
-@@ -650 +700 @@
+@@ -650 +702 @@
 -static void chip_wput (uaecptr addr, uae_u16 v)
 +static void chip_wput2 (uaecptr addr, uae_u16 v)
-@@ -763,0 +814 @@
+@@ -763,0 +816 @@
 +		glue_trace ("b", addr, v);

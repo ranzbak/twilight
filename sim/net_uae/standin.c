@@ -58,6 +58,13 @@ static void start(void)
 void lance_events(void)
 {
 	unsigned e = net_rd(NET_EVENT) & 31, old = mode;
+	/* STOP and reset are cleared alone and EVENT is read again: a clear of STOP and INIT together would also take a second STOP,
+	   which the Amiga wrote after the read, and the INIT which that STOP has cancelled would be done */
+	while (e & (EV_RESET | EV_STOP) && !BUG("clear-together")) {
+		net_wr(NET_EVENT, e & (EV_RESET | EV_STOP));
+		if (e & EV_RESET) lance_init();
+		e = net_rd(NET_EVENT) & 31;
+	}
 	net_wr(NET_EVENT, e);
 	if (e & EV_RESET) lance_init();
 	if (e & EV_STRT && BUG("strt-first")) start();

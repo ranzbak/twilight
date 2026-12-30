@@ -185,11 +185,12 @@ static void race_between() {
 	if (race_wait-- > 0) return;
 	for (int n = 0; n < race_rate && race_at < race_ops.size(); n++) { auto [a, v] = race_ops[race_at++]; wr(a, v); }
 }
-static void race(const char *what, bool moved, std::function<void(Drv &)> before, std::function<void(Drv &)> during) {
+enum Shape { SAME, MOVED, RINGS };                       // the restart: the same layout; everything elsewhere; the new rings over the old ones, the other way round
+static void race(const char *what, Shape shape, std::function<void(Drv &)> before, std::function<void(Drv &)> during) {
 	long hurt = 0, worst = 0;
 	for (int rate = 1; rate <= 3; rate++) for (long at = 0;; at++) {
 		Drv d; power_on(); before(d);
-		Drv n = d; n.size = 1536; if (moved) { n.block = 0xc000; n.tdra = 0xa000; n.rdra = 0xb000; n.tlen = 2; n.rlen = 2; n.tbuf = 0xc100; n.rbuf = 0xd900; }
+		Drv n; bool moved = shape == MOVED; if (shape == RINGS) { n.rdra = 0x8018; n.tdra = 0x8098; } if (moved) { n.block = 0xc000; n.tdra = 0xa000; n.rdra = 0xb000; n.tlen = 2; n.rlen = 2; n.tbuf = 0xc100; n.rbuf = 0xd900; }
 		race_ops = n.restart(); race_at = 0; race_wait = at; race_rate = rate;
 		if (moved) for (int i = 0x98b8; i < 0xa000; i += 2) race_ops.insert(race_ops.end() - 2, {uint32_t(i), 0x5a5a});
 		card::between = race_between;
@@ -337,12 +338,12 @@ static vector<std::pair<string, std::function<void()>>> &tests() {
 			wr(RDP, 0x48); rest(); static const char *n[] = { "no ENP, next not owned", "OWN without STP", "a ring without ENP" };
 			printf("     note, %s: TMD1 %04X TMD3 %04X, next TMD1 %04X, CSR0 %04X, next TMD3 %04X, %zu frames sent\n", n[k], rd(d.td(0) + 2), rd(d.td(0) + 6), rd(d.td(1) + 2), csr0(), rd(d.td(1) + 6), line.size()); }
 	}},
-	{"race-init", [] { race("INIT", false, [](Drv &d) { for (auto [a, v] : d.restart()) wr(a, v); }, [](Drv &) { rest(); }); }},
-	{"race-strt", [] { race("STRT", false, [](Drv &d) { for (auto [a, v] : d.restart()) wr(a, v); rest(); wr(RAP, 0); wr(RDP, 0x140); wr(RDP, 0x42); }, [](Drv &) { rest(); }); }},
-	{"race-transmit", [] { race("transmit", false, [](Drv &d) { d.start(); d.put(0, out_frame(64, 1)); d.put(1, out_frame(70, 2)); wr(RDP, 0x48); }, [](Drv &) { rest(); }); }},
-	{"race-receive", [] { race("receive", false, [](Drv &d) { d.start(); receive(in_frame(70, 1)); }, [](Drv &) { receive(in_frame(64, 2)); }); }},
-	{"race-receive-chained", [] { race("chained receive", false, [](Drv &d) { d.size = 100; d.start(); }, [](Drv &) { receive(in_frame(400, 2)); }); }},
-	{"race-new-layout", [] { race("receive, and the driver uses the old buffer for something else", true, [](Drv &d) { d.start(); }, [](Drv &) { receive(in_frame(1000, 2)); }); }},
+	{"race-init", [] { race("INIT", SAME, [](Drv &d) { d.block = 0xc000; d.tdra = 0xc020; d.rdra = 0xc040; for (auto [a, v] : d.restart()) wr(a, v); }, [](Drv &) { rest(); }); }},
+	{"race-strt", [] { race("STRT", SAME, [](Drv &d) { d.block = 0xc000; d.tdra = 0xc020; d.rdra = 0xc040; for (auto [a, v] : d.restart()) wr(a, v); rest(); wr(RAP, 0); wr(RDP, 0x140); wr(RDP, 0x42); }, [](Drv &) { rest(); }); }},
+	{"race-transmit", [] { for (Shape s : { SAME, RINGS }) race("transmit", s, [](Drv &d) { d.start(); d.put(0, out_frame(64, 1)); d.put(1, out_frame(70, 2)); wr(RDP, 0x48); }, [](Drv &) { rest(); }); }},
+	{"race-receive", [] { for (Shape s : { SAME, RINGS }) race("receive", s, [](Drv &d) { d.start(); receive(in_frame(70, 1)); }, [](Drv &) { receive(in_frame(64, 2)); }); }},
+	{"race-receive-chained", [] { race("chained receive", RINGS, [](Drv &d) { d.size = 100; d.start(); }, [](Drv &) { receive(in_frame(400, 2)); }); }},
+	{"race-new-layout", [] { race("receive, and the driver uses the old buffer for something else", MOVED, [](Drv &d) { d.start(); }, [](Drv &) { receive(in_frame(1000, 2)); }); }},
 	{"driver", [] { live_sum = {}; for (uint32_t s = 0; s < 150; s++) try { live_run(s, false); } catch (Fault &f) { f.text += " (run " + std::to_string(s) + ")"; throw; } live_note(); }},
 	{"driver-restarts", [] { live_sum = {}; for (uint32_t s = 0; s < 150; s++) try { live_run(s, true); } catch (Fault &f) { f.text += " (run " + std::to_string(s) + ")"; throw; } live_note(); }},
 	};

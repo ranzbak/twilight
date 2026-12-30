@@ -37,6 +37,7 @@ template <class F> static void guard(F f) {       // what the watch in card.cpp 
 	try { f(); } catch (Fault &e) { for (FILE *o : { stderr, trace_file() }) if (o) fprintf(o, "# FAULT %s: %s\n", e.check.c_str(), e.text.c_str()); }
 }
 static void pass() {
+	card::accesses = 0;                       // its limit is for the bench
 	guard([] { lance_events(); });
 	for (;;) {
 		Frame f;

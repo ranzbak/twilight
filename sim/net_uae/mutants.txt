@@ -13,7 +13,7 @@ own-before-length random:write-not-owned
 miss-advances random:ram
 no-stp random:ram
 chain-same random:write-not-owned
-tx-first-only random:ram
+tx-first-only random:tx
 tint-early random:irq-without-release
 tx-status-lost random:ram
 dtcr-ignored random:tx
@@ -38,6 +38,7 @@ no-stop-guard race-receive
 no-stop-check race-receive
 no-stop-check race-transmit
 no-stop-guard race-init
+clear-together race-init
 own-before-length driver
 rint-early driver
 tint-early driver

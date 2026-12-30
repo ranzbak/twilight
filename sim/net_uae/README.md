@@ -33,7 +33,7 @@ The firmware runs `at-once` (after every access), `late` (only when the script w
 
     cp -r ~/work/fsuae-openaars ~/work/fsuae-net         # once
     cd fsuae && ./nettest.sh                             # the Amiga program; needs VSCode's "Amiga C/C++" extension and sana2.h (SANA2=<directory>)
-    LANCE=../../../fw/ctrl/net/lance.c ./build.sh
+    LANCE=../../../fw/ctrl/net/lance.c ./make.sh
     DRIVER=<a2065.device> ./run.sh                       # UAE's card, then ours; no window appears
 
 ## UAE, the data sheet and the driver

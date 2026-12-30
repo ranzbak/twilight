@@ -15,6 +15,7 @@ struct DosLibrary *DOSBase;
 /* the device calls these with a0 = to, a1 = from, d0 = length */
 __asm__("	.globl _copy\n_copy:\n	movem.l %d0/%a0-%a1,-(%sp)\n	bra.s 2f\n1:	move.b (%a1)+,(%a0)+\n2:	subq.l #1,%d0\n	bcc.s 1b\n	movem.l (%sp)+,%d0/%a0-%a1\n	moveq #1,%d0\n	rts\n");
 extern void copy(void) __asm__("_copy");
+#define say(...) do { Printf(__VA_ARGS__); Flush(Output()); } while (0)
 static struct TagItem tags[] = { { S2_CopyToBuff, (ULONG)copy }, { S2_CopyFromBuff, (ULONG)copy }, { TAG_DONE, 0 } };
 
 #define READS 8
@@ -43,7 +44,7 @@ static int cmd(int c, const char *name)
 {
 	tx->ios2_Req.io_Command = c; tx->ios2_Req.io_Error = 0;
 	DoIO((struct IORequest *)tx);
-	if (tx->ios2_Req.io_Error) Printf("%s: error %ld, wire error %ld\n", (ULONG)name, (LONG)tx->ios2_Req.io_Error, tx->ios2_WireError);
+	if (tx->ios2_Req.io_Error) say("%s: error %ld, wire error %ld\n", (ULONG)name, (LONG)tx->ios2_Req.io_Error, tx->ios2_WireError);
 	return tx->ios2_Req.io_Error;
 }
 static void post(struct IOSana2Req *r, int type, UBYTE *buf)
@@ -69,18 +70,25 @@ static void ping(int i)
 	s = sum(out + 20, n + 8); out[22] = s >> 8; out[23] = s;
 	send(0x800, gw, n + 28);
 }
+/* asks for 10.0.2.2.  Also after every restart of the card: the emulator's network starts again with it, and learns our address from this */
+static void who_is(void)
+{
+	static const UBYTE all[] = { 255, 255, 255, 255, 255, 255 }, h[] = { 0, 1, 8, 0, 6, 4, 0, 1 }, from[] = { 10, 0, 2, 15 }, whom[] = { 10, 0, 2, 2 };
+	copymem(out, h, 8); copymem(out + 8, me, 6); copymem(out + 14, from, 4); memset(out + 18, 0, 6); copymem(out + 24, whom, 4);
+	send(0x806, all, 28);
+}
 static int good, bad;
 static void look(int count)
 {
 	struct IOSana2Req *r;
 	while ((r = (struct IOSana2Req *)GetMsg(rport))) {
 		UBYTE *p = r->ios2_Data; int k, i = p[26] << 8 | p[27], n, wrong = 0;
-		if (r->ios2_Req.io_Error) { Printf("CMD_READ: error %ld, %ld\n", (LONG)r->ios2_Req.io_Error, r->ios2_WireError); }
+		if (r->ios2_Req.io_Error) { say("CMD_READ: error %ld, %ld\n", (LONG)r->ios2_Req.io_Error, r->ios2_WireError); }
 		else if (p[9] == 1 && p[20] == 0 && i < count) {
 			n = size_of(i);
 			if ((p[2] << 8 | p[3]) != n + 28 || r->ios2_DataLength < (ULONG)n + 28 || sum(p + 20, n + 8)) wrong = 1;
 			for (k = 0; k < n; k++) if (p[28 + k] != (UBYTE)(k * 7 + i + (k >> 8))) wrong = 1;
-			if (wrong) { bad++; Printf("reply %ld is damaged, %ld bytes\n", i, r->ios2_DataLength); } else good++;
+			if (wrong) { bad++; say("reply %ld is damaged, %ld bytes\n", i, r->ios2_DataLength); } else good++;
 		}
 		post(r, 0x800, p);
 	}
@@ -95,46 +103,44 @@ static int run(void)
 	port = CreateMsgPort(); rport = CreateMsgPort();
 	tx = req(port); if (!tx) return 1;
 	tx->ios2_BufferManagement = tags;
-	if (OpenDevice(name, 0, (struct IORequest *)tx, 0)) { Printf("OpenDevice %s: error %ld\n", (ULONG)name, (LONG)tx->ios2_Req.io_Error); return 1; }
+	if (OpenDevice(name, 0, (struct IORequest *)tx, 0)) { say("OpenDevice %s: error %ld\n", (ULONG)name, (LONG)tx->ios2_Req.io_Error); return 1; }
 	if (cmd(S2_GETSTATIONADDRESS, "S2_GETSTATIONADDRESS")) return 1;
 	copymem(me, tx->ios2_DstAddr, 6);
-	Printf("open, address %02lx:%02lx:%02lx:%02lx:%02lx:%02lx\n", me[0], me[1], me[2], me[3], me[4], me[5]);
+	say("open, address %02lx:%02lx:%02lx:%02lx:%02lx:%02lx\n", me[0], me[1], me[2], me[3], me[4], me[5]);
 	copymem(tx->ios2_SrcAddr, me, 6);
 	if (cmd(S2_CONFIGINTERFACE, "S2_CONFIGINTERFACE")) return 1;
 	arp = req(rport); post(arp, 0x806, arpbuf);
 	for (t = 0; t < 5; t++) {
-		static const UBYTE all[] = { 255, 255, 255, 255, 255, 255 }, h[] = { 0, 1, 8, 0, 6, 4, 0, 1 }, from[] = { 10, 0, 2, 15 }, whom[] = { 10, 0, 2, 2 };
-		copymem(out, h, 8); copymem(out + 8, me, 6); copymem(out + 14, from, 4); memset(out + 18, 0, 6); copymem(out + 24, whom, 4);
-		send(0x806, all, 28);
+		who_is();
 		for (i = 0; i < 50 && !CheckIO((struct IORequest *)arp); i++) Delay(1);
 		if (CheckIO((struct IORequest *)arp)) break;
 	}
-	if (t == 5) { Printf("no ARP reply\n"); return 1; }
+	if (t == 5) { say("no ARP reply\n"); return 1; }
 	WaitIO((struct IORequest *)arp); copymem(gw, arpbuf + 8, 6);
-	Printf("10.0.2.2 is at %02lx:%02lx:%02lx:%02lx:%02lx:%02lx\n", gw[0], gw[1], gw[2], gw[3], gw[4], gw[5]);
+	say("10.0.2.2 is at %02lx:%02lx:%02lx:%02lx:%02lx:%02lx\n", gw[0], gw[1], gw[2], gw[3], gw[4], gw[5]);
 	for (i = 0; i < READS; i++) { rd[i] = req(rport); post(rd[i], 0x800, in[i]); }
 	DateStamp(&d0);
 	int off = 0;
 	for (i = 0; i < count; i++) {
 		if (i == count / 2) {
 			static const UBYTE mc[] = { 1, 0, 0x5e, 0, 0, 1 };
-			copymem(tx->ios2_SrcAddr, mc, 6); if (!cmd(S2_ADDMULTICASTADDRESS, "S2_ADDMULTICASTADDRESS")) Printf("multicast address added\n");
+			copymem(tx->ios2_SrcAddr, mc, 6); if (!cmd(S2_ADDMULTICASTADDRESS, "S2_ADDMULTICASTADDRESS")) { say("multicast address added\n"); who_is(); Delay(10); }
 		}
 		if (i == count * 3 / 4) {                /* the open reads come back with an error: ask again */
 			Delay(10); look(count); 
-			if (!cmd(S2_OFFLINE, "S2_OFFLINE")) { off = 1; Delay(5); cmd(S2_ONLINE, "S2_ONLINE"); Delay(10); Printf("off and on again\n"); off = i - good - bad; }
+			if (!cmd(S2_OFFLINE, "S2_OFFLINE")) { off = 1; Delay(5); cmd(S2_ONLINE, "S2_ONLINE"); Delay(10); say("off and on again\n"); who_is(); Delay(10); off = i - good - bad; }
 		}
 		ping(i); look(count);
 		for (t = 0; t < 25 && good + bad < i - 3 - off; t++) { Delay(1); look(count); }
 	}
 	for (t = 0; t < 100 && good + bad < count; t++) { Delay(1); look(count); }
 	DateStamp(&d1);
-	Printf("%ld pings: %ld right, %ld damaged, %ld lost, %ld ticks\n", count, good, bad, count - good - bad, (d1.ds_Minute - d0.ds_Minute) * 3000 + d1.ds_Tick - d0.ds_Tick);
+	say("%ld pings: %ld right, %ld damaged, %ld lost, %ld ticks\n", count, good, bad, count - good - bad, (d1.ds_Minute - d0.ds_Minute) * 3000 + d1.ds_Tick - d0.ds_Tick);
 	{ struct Sana2DeviceStats s; tx->ios2_StatData = &s;
-	  if (!cmd(S2_GETGLOBALSTATS, "S2_GETGLOBALSTATS")) Printf("received %ld, sent %ld, bad %ld, overruns %ld\n", s.PacketsReceived, s.PacketsSent, s.BadData, s.Overruns); }
+	  if (!cmd(S2_GETGLOBALSTATS, "S2_GETGLOBALSTATS")) say("received %ld, sent %ld, bad %ld, overruns %ld\n", s.PacketsReceived, s.PacketsSent, s.BadData, s.Overruns); }
 	for (i = 0; i < READS; i++) { AbortIO((struct IORequest *)rd[i]); WaitIO((struct IORequest *)rd[i]); }
 	CloseDevice((struct IORequest *)tx);
-	Printf(bad || good < count - 4 ? "RESULT bad\n" : "RESULT ok\n");
+	say(bad || good < count - 4 ? "RESULT bad\n" : "RESULT ok\n");
 	return bad != 0;
 }
 __attribute__((used, section(".text.unlikely"))) int _start(void)
