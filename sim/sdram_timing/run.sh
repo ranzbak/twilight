@@ -3,6 +3,7 @@
 set -e
 cd "$(dirname "$0")"
 CORNER=${1:-slow}; GRADE=${2:-sg7}
+mkdir -p build
 R=../../rtl/sdram
 DEF="-DSOC_SIM -D$GRADE"; [ "$CORNER" = fast ] && DEF="$DEF -DFAST"
 iverilog -g2012 -gspecify $DEF -o build/tb_${CORNER}_${GRADE} -s sdram_timing_tb \
