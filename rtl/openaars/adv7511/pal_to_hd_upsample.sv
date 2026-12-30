@@ -36,9 +36,7 @@ module pal_to_hd_upsample #(
   // strobe's clock and the next (VideoStream.vhd's word is out ahead of the
   // fetch strobe; VGA_PIXEL = rtg_pixel_d, minimig_virtual_top.v; red_reg),
   // a line's first pixel only in the next.  The CLUT modes' pixel arrives
-  // one clock later (akiko.vhd's CLUT register), 2 after its strobe: at the
-  // tap of 1 the CLUT modes land one HD pixel right (the first column black,
-  // the line's last pixel lost; scaler_run.sh rtg720c pins it)
+  // one clock later (akiko.vhd's CLUT register), and so does their strobe
   parameter int unsigned RTG_STB_LAT = 1,
   // the ring's words (two samples each): 12288 (18 RAMB36) or 16384 (24, the
   // genlock bands as before 2026-12-30).  See "The ring"

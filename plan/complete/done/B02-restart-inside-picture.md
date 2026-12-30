@@ -57,3 +57,16 @@ In the same run all seven modes are then right, with EAGA = 0 and 1.  The 16-bit
 Not looked at: the mouse sprite in these five modes; other boards that take `VGA_PIXEL` for their dither.  With it `tb_crt_frame.v`'s copy, `rtg720c` and the expectations below change too.
 
 Until then `crtc_run.sh` expects what the card gives (`+wrdx=1`, `+wrdup=1`), and two planted faults (`dx2`, `dup0`) must fail.  The 1:1 check of the 1280-wide modes is for 1280x720 only: 800 and 1024 lines are scaled down and never could pass it.
+
+### Done on branch `cc-clut` (2026-12-30), to be merged when Paul agrees
+
+The strobe as proposed.  Changed on the screen: 1280x800, 1344x768 and 1152x864 get all their pixels, 1440x900 and 1280x1024 move one pixel left; the last column is no longer lost.
+- Every other output is the same: `BASE=e02a85a4 STROBE=1 sim/eaga/run.sh zero` finds one difference of 84, `VGA_PIXEL`; with that left out in 256 colours only, nothing differs, for EAGA = 0 and 1.
+  So 15, 16, 24 and 32 bit, the colours, blanks and DDR3 requests are proven unchanged.
+- `sim/eaga/run.sh strobe` (new): the 40 different rasters of the P96 modes in 8, 16 and 32 bit, EAGA = 0 and 1, read where the scaler samples: each pixel once and in order, none lost at the row's ends, black on every clock outside, the mouse sprite on exactly its pixels (left edge, right edge, over the top).
+  Planted faults found: `early` (the old strobe), `sprite` (the sprite counts with the late strobe), `blank` (a colour one clock into the blank).
+- The sprite does not take `VGA_PIXEL`: it keeps counting with the undelayed strobe and is laid over the picture before the scaler samples it, so it was on the right pixel before too.  `sim/rtg_sprite` has the 1.5-clock case now (`cl15`).
+- Through the scaler: `crtc_run.sh pN` compares the HDMI picture of every 256-colour mode with the model, `m13` (1280x720) 1:1; the offset is 0 everywhere.  `dx2`, `dup0`, and `stb1`, `stb15` (the old strobe) must fail.
+- Cost: one flip-flop, about one LUT (yosys, the scan-out's own logic: 101 -> 100 with EAGA = 0, 72 -> 73 with EAGA = 1).
+
+HD column 0 is black in every mode, as before (`signal_generator.sv`).  `minimig_mist_top.v` has its own copy of the old strobe, not changed.

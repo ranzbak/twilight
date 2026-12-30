@@ -29,7 +29,7 @@
 // Alignment: the colour register takes the picture from "stage 0" (the
 // FIFO word VideoStream.vhd holds, rtg_r/g/b) in the HiColor modes and from
 // akiko's CLUT register, one clock later, in the CLUT modes.  Stage 0 moves
-// to the next pixel exactly at the clocks VGA_PIXEL marks (HiColor: q changes
+// to the next pixel exactly at the clocks pix_adv marks (HiColor: q changes
 // the clock after rtg_pixel_d; CLUT: rtg_clut_in_sel_d toggles there too), so
 // a counter of those strobes is stage 0's pixel, and the sprite's index is
 // delayed one clock more in the CLUT modes.  Whatever the scaler's tap, the
@@ -55,7 +55,7 @@ module rtg_sprite #(
     input      [13:0] pos_d,
     input             app,      // a picture in one of Apollo's sizes
     // the RTG pixel stream
-    input             pix_adv,  // VGA_PIXEL's RTG term: stage 0 advances after this clock
+    input             pix_adv,  // stage 0 advances after this clock (VGA_PIXEL, in the CLUT modes a clock before it)
     input             blank,    // rtg_blank
     input             vblank,   // rtg_vblank
     input             clut,     // rtg_clut

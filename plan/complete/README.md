@@ -25,9 +25,11 @@ Start: image m6a, 48,479 LUTs, 121 of 135 block RAMs, 93.3 % of the slices, WNS 
 | S07 | EAGA: Apollo's new 32x32 pointer | S05 | 80-150 | 0.5 |
 | S08 | EAGA: pictures in chip RAM; the last part, may be dropped | S05, C01, G02 | 80-160 | 0 |
 | A01 | Natty: audio compatible with Apollo's Arne | S01 (memory port) | 500-1,000 | 1-2 |
+| A02 | Interrupt vector 20 for Natty's channels 4-15 (AP68080) | A01, S04 | 5 | 0 |
 | G01 | Test suite for the unchanged Agnus | - | - | - |
 | G02 | 8 MB chip RAM | G01 | 150-350 | 0 |
 | H01 | CPU writes at full speed beside the 3D engine (core task T086); second image | C01, B01, N01-N03 merged | 100-250 | 0-1 |
+| H02 | A whole cache line in one request (core task T045): memory in 52 -> about 145 MB/s (calculated); measure first | S04, H01 | ? | 0 |
 | X01 | Other EAGA screen features, one at a time | S01, G01 for the Copper part | 1,150-2,300 | ? |
 | V01 | 128-bit AMMX beside the 64-bit AMMX (core task T087); after all other features; full width if it fits and meets timing, otherwise two passes of the 64-bit unit | all others | 3,000 or 800-1,200 | ? |
 | D01 | Faster IDE port; **the very last**, only if there is space and Paul calls everything else stable (it can damage disks) | all others, V01 | ? | 0 |
