@@ -33,7 +33,7 @@ module pixel_tb;
     .aux_req(aux_req), .aux_addr(aux_addr), .aux_accept(aux_acc), .aux_valid(aux_val), .adv(adv), .line_end(line_end), .rgb(rgb), .black(black));
   vid_mem m (.clk(clk), .fill(fill), .fillw(fillw), .rate(rate), .vreq(vreq), .vaddr(vaddr), .vaccept(vacc), .vvalid(vval), .vdata(vdata));
 
-  int errs = 0, pixels = 0, leg = 0, n_aux = 0, n_read = 0, n_neg = 0, n_black = 0, n_dryl = 0, nf [0:7];
+  int errs = 0, pixels = 0, leg = 0, n_aux = 0, n_read = 0, n_neg = 0, n_black = 0, n_dryl = 0, n_late = 0, nf [0:7];
   function automatic void bad(input string s);
     errs++;
     if (errs <= 20) $display("FAIL leg %0d %s at %0t", leg, s, $time);
@@ -112,7 +112,7 @@ module pixel_tb;
   end
 
   function automatic int rnd(input int lo, input int hi); return lo + $urandom % (hi - lo + 1); endfunction
-  int  legs, brd, kind, md, r0, d0, hb;
+  int  legs, brd, kind, md, r0, d0, hb, late;
   // the DDR3 map, as findings/rtg-review/rtg-ddr3.md 1a gives it
   localparam longint DB [0:4] = '{0, 64'h8000000, 64'hC000000, 64'hE000000, 64'hF000000};
   task one(input int k);
@@ -172,7 +172,10 @@ module pixel_tb;
       while (!(hy == 7 && hx == 0)) @(posedge clk);
       rate = 0; chk = 0;
       while (dut.unpack.n_dry == d0 && hy < 28) @(posedge clk);
-      repeat (rnd(1, htot)) @(posedge clk);
+      late = 0;
+      if ($urandom % 2) while (late < 2) begin @(posedge clk); late += 32'(line_end); end
+      else repeat (rnd(1, htot)) begin @(posedge clk); late += 32'(line_end); end
+      n_late += 32'(late == 2);                               // a second row's end while the first is waited for
       rate = 16; from = adv_y + 5; chk = 1;
       n_dryl += 32'(dut.unpack.n_dry != d0);
       repeat (2 * (vact + 6) * htot) begin @(posedge clk); if (hy == 1) from = 0; end
@@ -206,9 +209,10 @@ module pixel_tb;
       leg++;
     end
     if (errs == 0 && n_dryl < legs / 20) bad("too few dry legs");
+    if (errs == 0 && n_late < 5) bad("too few legs dry over two row ends");
     if (n_aux < 100) bad("the second reader was not served");
-    $display("PIXEL: %0d pictures (8 bit %0d, 16 %0d, 15 %0d, 24 %0d, 32 %0d, YUV %0d, %0d not to be shown, %0d with rows over each other or going up, %0d run dry on purpose), %0d pixels, %0d lines for the second reader, %0d errors",
-             leg, nf[1], nf[2], nf[3], nf[4], nf[5], nf[6], n_black, n_neg, n_dryl, pixels, n_aux, errs);
+    $display("PIXEL: %0d pictures (8 bit %0d, 16 %0d, 15 %0d, 24 %0d, 32 %0d, YUV %0d, %0d not to be shown, %0d with rows over each other or going up, %0d run dry on purpose, %0d of them over two row ends), %0d pixels, %0d lines for the second reader, %0d errors",
+             leg, nf[1], nf[2], nf[3], nf[4], nf[5], nf[6], n_black, n_neg, n_dryl, n_late, pixels, n_aux, errs);
     $display("PIXEL TB: %s", errs == 0 && pixels > 1000 * legs ? "PASS" : "FAIL");
     $finish;
   end

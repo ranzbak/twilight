@@ -116,7 +116,7 @@ rc=0
 for l in $LEGS; do
   f=${T}_$l.log
   echo "== $l${MUT:+ (MUT=$MUT)}"
-  grep -h "^RTG_DDR3\|^FAIL\|ERROR" $f | grep -v "fill dst +b00000" | head -60
+  grep -h "^RTG_DDR3\|^FAIL\|ERROR" $f | grep -v "fill dst +b00000" | head -90
   grep -q "^RTG_DDR3 TB: PASS" $f || rc=1
   ! grep -q "ERROR" $f || rc=1
 done
