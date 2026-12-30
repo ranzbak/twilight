@@ -47,7 +47,7 @@ for leg in sys.argv[2:]:
         if not ok: bad.append('HD frames of %s lines' % L)
         f = {(int(w), int(h)) for w, _, h in wr[-4:]}
         if f != {SIZE[n]}: bad.append('the scaler measures %s' % sorted(f))
-        ok, r = ring(log, last - 4)
+        ok, r = ring(log, last - 2)   # "ring N" closes HD frame N - 1
         if not ok: bad.append('ring: ' + r)
         P = [pic[k] for k in range(max(pic) - 3, max(pic) + 1)]
         if len(set(P)) != 1: bad.append('the picture changes: %d of the last 4 HD frames differ' % len(set(P)))

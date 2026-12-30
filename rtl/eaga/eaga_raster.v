@@ -98,8 +98,8 @@ module eaga_raster (
     case (cur)
       5'd1:    t = row( 320,  200, 16, 10208,  222);
       5'd2:    t = row( 320,  240, 16,  8784,  258);
-      5'd3:    t = row( 320,  256, 16,  8240,  275);
-      5'd4:    t = row( 640,  400,  8,  5344,  424);
+      5'd3:    t = row( 320,  256, 16,  8064,  281);
+      5'd4:    t = row( 640,  400,  8,  5408,  419);
       5'd5:    t = row( 640,  480,  6,  4496,  504);
       5'd6:    t = row( 640,  512,  6,  4128,  549);
       5'd7:    t = row( 960,  540,  4,  4032,  562);
@@ -110,7 +110,7 @@ module eaga_raster (
       5'd13:   t = row(1024,  768,  2,  2832,  800);
       5'd14:   t = row( 720,  576,  5,  3776,  600);
       5'd15:   t = row( 848,  480,  5,  4496,  504);
-      5'd16:   t = row( 640,  400,  8,  5344,  424);   // 640x200, each row twice
+      5'd16:   t = row( 640,  400,  8,  5408,  419);   // 640x200, each row twice
       5'd17:   t = row(1920, 1080,  1,  2048, 1106);
       5'd18:   t = row(1280, 1024,  1,  2128, 1065);
       5'd19:   t = row(1280,  800,  2,  2720,  833);
@@ -118,7 +118,7 @@ module eaga_raster (
       5'd21:   t = row( 720,  405,  7,  5344,  424);
       default: t = row(1280,  720,  2,  3008,  753);   // 10
     endcase
-  wire        apollo = cur != 5'd0;
+  reg         apollo = 1'b0;         // cur != 0; a register because that takes 60 LUTs less
   wire [13:0] ht  = apollo ? {t[55:46], 4'hF} : htotal;
   wire [13:0] ha  = apollo ? {t[45:36], 4'hF} : hact;
   wire [11:0] vt  = apollo ? t[35:24] : vtotal;
@@ -183,8 +183,13 @@ module eaga_raster (
       else if (v == vs1) vs <= 1'b0;
     end else if (h == hs1)
       hs <= 1'b0;
-    if (!reset_n)     cur <= 5'd0;
-    else if (picture) cur <= size;
+    if (!reset_n) begin
+      cur    <= 5'd0;
+      apollo <= 1'b0;
+    end else if (picture) begin
+      cur    <= size;
+      apollo <= size != 5'd0;
+    end
     if (!reset_n || !ie)          irq <= 1'b0;
     else if (picture)             irq <= 1'b1;
     else if (wr && a_r == 4'hF)   irq <= 1'b0;

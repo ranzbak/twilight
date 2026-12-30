@@ -451,7 +451,7 @@ wire [4:0]  ea_req = field_no >= ea_on2 ? 5'(ea_size2) : field_no >= ea_on ? 5'(
 wire [3:0]  ea_pw;
 wire [11:0] ea_w, ea_line;
 wire        ea_twice, ea_fn;
-eaga_raster cr (.clk(clk_114), .reset_n(!reset), .we(cr_we), .a(cr_a), .d(cr_d), .q(cr_q),
+eaga_raster cr (.clk(clk_114), .reset_n(1'b1), .we(cr_we), .a(cr_a), .d(cr_d), .q(cr_q),
              .size(ea_req), .vbl(ea_vbl), .cur(ea_cur), .pw(ea_pw), .width(ea_w), .twice(ea_twice), .line(ea_line),
              .on(cr_on), .disp(cr_disp), .hs(cr_hs), .vs(cr_vs), .hblank(cr_hb), .vblank(cr_vb),
              .frame_n(ea_fn), .irq(cr_irq));
