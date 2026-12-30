@@ -1,6 +1,6 @@
 # H02 A whole cache line in one request
 
-Into the plan by Paul, 2026-12-30: "Let's add the long bursts to the plan also to make the AMMX instructions more efficient."  The core's side is T045 in AP68080.  Not started.
+Into the plan by Paul, 2026-12-30: "Let's add the long bursts to the plan also to make the AMMX instructions more efficient."  The core's side is T045 in AP68080.  Step 1 (measuring) runs.
 
 **When:** after S04 and H01 (all three change the CPU's data cache or its bus unit); before V01, whose wide path from the cache is worth little while the cache is filled slowly.
 
@@ -23,6 +23,8 @@ Neighbouring dirty lines are not written together, and will not be: only the vic
 ## Steps
 1. Measure, no RTL: the miss time again, alone and with an RTG screen, on the board (a small program, also through SDRAM); then the core's simulator with a line answered in 50 clocks instead of 139, and a dirty block taken in one request instead of four (each alone and both), on Masagin, Garden, Ink,
    Gravity, Beta, the MP3 decoder and RiVA's picture part, and loops of AMMX over 512 KB.  Report the gain of each to Paul.  T045 asks for 5 % on at least one before anything is built.
+   **Measured beside it, and only measured:** the CPU's writes to the graphics card gathered into requests of 16 bytes (they are noncachable, so the rules above leave them out).  A TrueColor picture of
+   640x360 is 25 ms of card writes at 12.4 clocks a long word (board figure), about 8 ms at 15 clocks per 16 bytes (calculated, the 15 is an assumption).  Whether it is built is Paul's decision.
 2. The port between core and controller (contract first: `doc/MEMORY.md` section 5 of the core), then DDR3, then SDRAM.
 3. The benches of both controllers unchanged; the display's worst wait in `sim/rtg_ddr3`; an image; the same programs on the board.
 
