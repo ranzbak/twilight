@@ -287,6 +287,10 @@ if {$honig} {
 # NET_A2065=1 in the environment: the A2065 network card (minimig_virtual_top NET_A2065)
 set net_a2065 [expr {[info exists ::env(NET_A2065)] && $::env(NET_A2065) eq "1"}]
 if {$net_a2065} { foreach f [lsort [glob $R/rtl/net/*.v]] { add_src $f } }
+# EAGA=1 in the environment: EAGA's pixel path in place of rtl/rtg's scan-out
+# (minimig_virtual_top EAGA, plan/complete/eaga.md).
+set eaga [expr {[info exists ::env(EAGA)] && $::env(EAGA) eq "1"}]
+if {$eaga} { foreach f [lsort [glob $R/rtl/eaga/*.v]] { add_src $f } }
 # HONIG_COH=1 as well: the unit's writes go to the core's data cache; needs a
 # lib/AP68080 with the parameter EXT_WRITER.  A define, as an older core does
 # not have the ports; cleared at the end like the generics.
@@ -783,7 +787,7 @@ set ddr3_l2  [expr {[info exists ::env(DDR3_L2)] && $::env(DDR3_L2) eq "0" ? 0 :
 set sdram_l2 [expr {[info exists ::env(SDRAM_L2)] && $::env(SDRAM_L2) eq "0" ? 0 : 1}]
 # SDRAM_WCOMB=0: no write combining there either
 set sdram_wc [expr {[info exists ::env(SDRAM_WCOMB)] && $::env(SDRAM_WCOMB) eq "0" ? 0 : 1}]
-set_property generic "HAVEDDR3=1 DDR3_BIST_VIO=0 DDR3_L2=$ddr3_l2 SDRAM_L2=$sdram_l2 SDRAM_WCOMB=$sdram_wc DDR3_FASTRAM_ILA=$fila CPU040_DEBUG_ILA=$ila AP040_POST_STORES=$post CPU_CLK_DIVIDE=$cpudiv CHIP32=$chip32 SDRAM_CLK_LEAD_X10=[expr {-$sdph}]$pipe_gen$rv_gen[expr {$honig ? { HONIG=1} : {}}][expr {$net_a2065 ? { NET_A2065=1} : {}}]" \
+set_property generic "HAVEDDR3=1 DDR3_BIST_VIO=0 DDR3_L2=$ddr3_l2 SDRAM_L2=$sdram_l2 SDRAM_WCOMB=$sdram_wc DDR3_FASTRAM_ILA=$fila CPU040_DEBUG_ILA=$ila AP040_POST_STORES=$post CPU_CLK_DIVIDE=$cpudiv CHIP32=$chip32 SDRAM_CLK_LEAD_X10=[expr {-$sdph}]$pipe_gen$rv_gen[expr {$honig ? { HONIG=1} : {}}][expr {$net_a2065 ? { NET_A2065=1} : {}}][expr {$eaga ? { EAGA=1} : {}}]" \
     [get_filesets sources_1]
 
 # The host CPU's sources in, retired ones out, for this run only (restored below).
@@ -881,7 +885,7 @@ set_property STEPS.SYNTH_DESIGN.ARGS.DIRECTIVE $syn_dir $synthrun
 set max_bram [expr {[info exists ::env(MAX_BRAM)] ? $::env(MAX_BRAM) : -1}]
 set_property STEPS.SYNTH_DESIGN.ARGS.MAX_BRAM $max_bram $synthrun
 set_property STEPS.OPT_DESIGN.ARGS.DIRECTIVE $opt_dir $impl
-puts "build_ap040.tcl: synth_design $syn_dir, MAX_BRAM=$max_bram, opt_design $opt_dir, DDR3_L2=$ddr3_l2, SDRAM_L2=$sdram_l2, SDRAM_WCOMB=$sdram_wc, HONIG=$honig, HONIG_COH=$honig_coh, FPU_BANK=$fpu_bank, NET_A2065=$net_a2065"
+puts "build_ap040.tcl: synth_design $syn_dir, MAX_BRAM=$max_bram, opt_design $opt_dir, DDR3_L2=$ddr3_l2, SDRAM_L2=$sdram_l2, SDRAM_WCOMB=$sdram_wc, HONIG=$honig, EAGA=$eaga, HONIG_COH=$honig_coh, FPU_BANK=$fpu_bank, NET_A2065=$net_a2065"
 set gen_now  "[get_property generic [get_filesets sources_1]] SYNTH_DIRECTIVE=$syn_dir MAX_BRAM=$max_bram AREA_BLOCKS=$area_blocks $core_defs"
 set gen_file $R/project_1/.last_generics
 set gen_was  ""

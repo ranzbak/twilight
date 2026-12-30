@@ -5,7 +5,7 @@
 // are there; the reads run up to `ahead` groups in front, the finished lines of
 // one more group may wait at the ports (a line buffer).  Plusargs:
 //   +tl= +dl= +zoff=0 (no depth) +blend (the target is read too)
-//   +ahead=   +same (texture, depth, target: other rows of the same bank)
+//   +far (depth and target from 5 MB on)   +ahead=   +same (texture, depth, target: other rows of the same bank)
 `timescale 1ps / 1ps
 module mg_span (
   input             clk, run,
@@ -26,6 +26,7 @@ task setup;
     if (!$value$plusargs("ahead=%d", ahead)) ahead = 8;
     if (!$value$plusargs("pix=%d", pix)) pix = 8;    // clocks a group
     bl = $test$plusargs("blend") ? dl : 0;
+    if ($test$plusargs("far")) begin zb = 32'h40501000; db = 32'h40602000; end   // a picture of over 4 MB lies before them
     if ($test$plusargs("same")) begin zb = 32'h40400000; db = 32'h40600000; end
   end
 endtask

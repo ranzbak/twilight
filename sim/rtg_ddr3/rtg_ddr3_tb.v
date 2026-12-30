@@ -35,6 +35,9 @@
 // Underruns (a word read from an empty FIFO) and the FIFO's lowest level are
 // counted over the measured frame.
 //
+// -DEAGA: the scan-out is rtl/eaga's eaga_regs + eaga_pixel; the same legs,
+// the colour of every pixel checked.
+//
 // Plusargs: +htot= +act= +cpw= +vact= +vtot= (clocks per line, active
 // clocks, clocks per word or pixel, lines; default 1280x720 at 56.72 MHz,
 // 1504x754) +bpp32 +noscan +nostress +stride= (bytes, default act/cpw*2,
@@ -276,6 +279,27 @@ wire [10:0]  f_level;
 wire [23:0]  rgb32;
 wire         vid_low;
 reg          noscan = 1'b0;
+`ifdef EAGA
+// EAGA's pixel path instead (rtl/eaga): a strobe a pixel, and the colour is
+// looked at, not the word.  f_level: what its FIFO holds, in 16-bit words too.
+wire         e_we, e_black;
+wire [23:0]  e_rgb;
+wire [23:1]  e_start, e_sbase;
+wire [15:1]  e_stride;
+wire [11:0]  e_split;
+integer      efmt = 0;               // +efmt=: the format as a program sets it (4: 24 bit), not by the driver's registers
+reg          dense;                  // +dense: say that it is a pixel a clock
+wire [6:0]   e_lines = epix.fetch.wline - epix.unpack.rptr[8:2];
+assign f_level = {1'b0, e_lines, 3'b000};
+eaga_regs ereg (.clk(clk), .reset_n(lg_rst_n), .we(lg_we), .a(lg_a), .d(lg_d), .start(e_start), .sbase(e_sbase),
+                .stride(e_stride), .words(ln_words), .split(e_split), .fmt32(fmt32));
+eaga_pixel epix (.clk(clk), .reset_n(vs_rst_n && !noscan), .z3_base(32'd0), .z3_ena(4'd0), .card_ena(1'b1),
+                .base({8'h40, e_start, 1'b0}), .fmt(efmt != 0 ? efmt[2:0] : fmt32 ? 3'd5 : 3'd2), .dense(dense),
+                .width(ln_words), .unit(efmt == 4 ? 2'd2 : 2'd1), .step_own(1'b1), .step({e_stride, 1'b0}), .split(e_split), .sbase({e_sbase, 1'b0}),
+                .vreq(p1_valid), .vaddr(p1_addr), .vaccept(p1_accept), .vvalid(p1_ack), .vdata(rdata), .low(vid_low),
+                .aux_req(1'b0), .aux_addr(24'd0), .aux_accept(), .aux_valid(),
+                .adv(rdreq), .line_end(line_end), .rgb(e_rgb), .black(e_black));
+`else
 rtg_linegen lg (.clk(clk), .reg_rst_n(lg_rst_n), .reset_n(vs_rst_n), .we(lg_we), .a(lg_a), .d(lg_d),
                 .fmt32(fmt32), .ln_addr(ln_addr), .ln_words(ln_words), .ln_next(ln_next));
 rtg_fetch_ddr3 #(.BASE(4'hF)) fetch (.clk(clk), .reset_n(vs_rst_n), .enable(!noscan),
@@ -284,6 +308,7 @@ rtg_fetch_ddr3 #(.BASE(4'hF)) fetch (.clk(clk), .reset_n(vs_rst_n), .enable(!nos
                 .we(f_we), .wd(f_wd), .level(f_level), .low(vid_low));
 rtg_fifo fifo (.clk(clk), .reset_n(vs_rst_n), .we(f_we), .wd(f_wd), .level(f_level), .words(ln_words),
                .line_end(line_end), .rdreq(rdreq), .pre(pre), .fmt32(fmt32), .q(vs_q), .rgb32(rgb32));
+`endif
 task lg_write(input [7:0] o, input [15:0] v);
   begin
     @(posedge clk); lg_a <= o[7:1]; lg_d <= v; lg_we <= 1'b1;
@@ -357,7 +382,7 @@ always @(posedge clk) if (lg_rst_n && !done) begin
     if (bpp32 && wc == cpw - 2) pre <= 1'b1;
     if (wc == cpw - 1) begin wc <= 0; rdreq <= 1'b1; end
   end else wc <= 0;
-  vs_rst_n <= !(y >= vact && y < vtot - 1);
+  vs_rst_n <= y != vact;            // the frame reset is the blank's first line, as rtg_crtc's (minimig_virtual_top.v rtg_frame_n)
   if (x == htot - 1) begin
     x <= 0;
     if (y == vtot - 1) begin
@@ -373,6 +398,34 @@ integer ry = 0, k = 0;
 reg        rd_d = 1'b0, chk_d = 1'b0;
 reg [23:0] exp_o;
 wire       rd_any = rdreq || (bpp32 && pre);
+`ifdef EAGA
+reg [15:0] w0, w1;
+reg [23:0] w24;
+integer    dry0 = 0;
+function [7:0] pb(input integer o); reg [15:0] w; begin w = pat(o & ~1); pb = o & 1 ? w[7:0] : w[15:8]; end endfunction
+wire [23:0] e_exp = dense && bpp32 ? 24'd0 : efmt == 4 ? w24 : bpp32 ? {w0[7:0], w1} : rgb16(w0);
+function [23:0] rgb16(input [15:0] w); rgb16 = {w[15:11], w[15:13], w[10:5], w[10:9], w[4:0], w[4:2]}; endfunction
+always @(posedge clk) begin
+  chk_d <= rdreq && measuring && vs_rst_n;
+  w0 <= pat(ry * stride + 2 * k); w1 <= pat(ry * stride + 2 * k + 2);
+  w24 <= {pb(ry * stride + 3 * k), pb(ry * stride + 3 * k + 1), pb(ry * stride + 3 * k + 2)};
+  if (!measuring) dry0 = epix.unpack.n_dry;
+  n_under = epix.unpack.n_dry - dry0;
+  if (!vs_rst_n) begin ry = 0; k = 0; end
+  else begin
+    if (chk_d && (e_black ? 24'd0 : e_rgb) !== e_exp) begin
+      n_bad = n_bad + 1;
+      if (n_bad <= 10) $display("FAIL pixel: line %0d, before word %0d = %06h, expect %06h", ry, k, e_rgb, e_exp);
+    end
+    if (rdreq) begin
+      if (measuring && f_level < minlvl) minlvl = f_level;
+      if (measuring) n_words = n_words + (bpp32 ? 2 : 1);
+      k = k + (bpp32 ? 2 : 1);
+    end
+    if (line_end) begin ry = ry + 1; k = 0; end
+  end
+end
+`else
 always @(posedge clk) begin
   rd_d <= rd_any;
   if (!vs_rst_n) begin ry = 0; k = 0; chk_d <= 1'b0; end
@@ -392,6 +445,7 @@ always @(posedge clk) begin
     if (line_end) begin ry = ry + 1; k = 0; end
   end
 end
+`endif
 
 // posted writes still in the controller's write queue are not in the model's
 // memory yet (a read through the controller would see them: RAW): wait for
@@ -948,8 +1002,15 @@ initial begin
   bpp32  = $test$plusargs("bpp32");
   noscan = $test$plusargs("noscan");
   lineport = $test$plusargs("lineport");
+`ifdef EAGA
+  if (!$value$plusargs("efmt=%d", efmt)) efmt = 0;
+  dense  = $test$plusargs("dense");
+`endif
   words  = act / cpw * (bpp32 ? 2 : 1);
   if (!$value$plusargs("stride=%d", stride)) stride = words * 2;
+`ifdef EAGA
+  if (efmt == 4 && !$test$plusargs("stride=")) stride = words * 3;
+`endif
   $display("RTG_DDR3 raster %0d/%0d clocks x %0d/%0d lines, %0d clocks a word%0s, %0d words a line, stride %0d, DLAT %0d%0s",
            act, htot, vact, vtot, cpw, bpp32 ? " (32 bit: two a pixel)" : "", words, stride, `DLAT, noscan ? ", NO scan-out" : "");
   repeat (10) @(posedge clk);

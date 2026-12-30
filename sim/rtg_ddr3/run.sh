@@ -15,6 +15,9 @@
 #   MUT=prot ./run.sh hooks      pattern: the per-row lead left out of the rotation: MUST FAIL
 #   MUT=p2chalf ./run.sh hooks   planar to chunky: the plane long's halves swapped: MUST FAIL
 #   MUT=lzero ./run.sh hooks     line: a zero work variable steps major only: MUST FAIL
+#   EAGA=1 ./run.sh          EAGA's pixel path (rtl/eaga) as the scan-out, every pixel's colour checked;
+#                            it also has the leg sxga32
+#   SIM=vl ./run.sh          Verilator, many times faster (default iv: iverilog, which sees X)
 #   OLD=1 ./run.sh           the old engine (rtg_blit + rtg_blit_ddr3) instead of rtg_blit2
 #   JOBS=2 ./run.sh          two vvp at a time (machine cap: 2 sims)
 #   SIMWRAP="flock <lock>"   prefix for each vvp
@@ -26,6 +29,8 @@
 #   720p16  the same, 16 bit
 #   wide    1920 words of 16 bit at one word a clock in a 2200-clock line
 #           (the load of a 1920-wide line at 113 MHz, 227 MB/s, 13 % blank)
+#   sxga32  (EAGA) 1280x1024 32 bit at a pixel a clock, 2126x1066: right here, without
+#           Honig; with it the FIFO runs dry and so EAGA shows black (sim/honig/mem)
 #   noscan  no scan-out
 #   line    720p32 with every CPU read through ddr3_fastram's line port (ddr_burst)
 #   hooks   the hardware hooks alone (template, pattern, planar to chunky,
@@ -65,16 +70,25 @@ case "$MUT" in
   *) echo "unknown MUT=$MUT"; exit 1 ;;
 esac
 if [ -n "$OLD" ]; then BL="$R/rtg/rtg_blit.v $BD"; DEFS="$DEFS -DOLDBLIT"; else BL=$B2; fi
-T=build/tb${OLD:+_old}${MUT:+_$MUT}${RUNTAG:+_$RUNTAG}
+if [ -n "$EAGA" ]; then SO=$(ls $R/eaga/*.v); DEFS="$DEFS -DEAGA"; else SO="$R/rtg/rtg_linegen.v $R/rtg/rtg_fetch_ddr3.v $R/rtg/rtg_fifo.v"; fi
+compile() {   # output, defines and files..
+  local o=$1; shift
+  if [ "$SIM" = vl ]; then
+    $SIMWRAP nice -n 19 verilator --binary --timing -j 2 -Wno-fatal -Wno-lint -Wno-MULTIDRIVEN -Werror-IMPLICIT --top-module rtg_ddr3_tb --Mdir ${o}_vl "$@" > $o.build.log 2>&1 \
+      && cp --remove-destination ${o}_vl/Vrtg_ddr3_tb $o || { grep -A3 "%Error" $o.build.log | head -20; return 1; }
+  else iverilog -g2012 -o $o -s rtg_ddr3_tb "$@"; fi
+}
+T=build/tb${OLD:+_old}${EAGA:+_eaga}$([ "$SIM" != vl ] || echo _v)${MUT:+_$MUT}${RUNTAG:+_$RUNTAG}
 DEFS="$DEFS $XDEFS"
-iverilog -g2012 -DSOC_SIM -DXILINX_SIMULATOR -DDDR3_SCHED_ASSERT $DEFS -o $T -s rtg_ddr3_tb rtg_ddr3_tb.v \
+compile $T -DSOC_SIM -DXILINX_SIMULATOR -DDDR3_SCHED_ASSERT $DEFS rtg_ddr3_tb.v \
   $R/ddr3/ddr3_sched.v $FA $R/sdram/cpu_cache_new.v $R/sdram/dpram_inf_256x32.v \
   $R/sdram/dpram_inf_be_1024x32.v $R/sdram/dpram_inf_generic.v \
-  $R/rtg/rtg_linegen.v $R/rtg/rtg_fetch_ddr3.v $R/rtg/rtg_fifo.v $BL
+  $SO $BL
 declare -A L=(
   [720p32]="+bpp32"
   [720p16]=""
   [wide]="+htot=2200 +act=1920 +cpw=1 +vact=720 +vtot=754"
+  [sxga32]="+bpp32 +htot=2126 +act=1280 +cpw=1 +vact=1024 +vtot=1066"
   [noscan]="+noscan"
   [line]="+bpp32 +lineport"
   [boards]="+boards +noscan"
@@ -90,19 +104,19 @@ if [[ " $LEGS " == *" boards "* ]]; then
   fi
   ghdl -a --std=08 --workdir=build build/z3_ddr3_decode.vhd
   ghdl --synth --std=08 --workdir=build -gsize_log2=27 -gextra=3 --out=verilog z3_ddr3_decode > build/z3_ddr3_decode.v
-  iverilog -g2012 -DSOC_SIM -DXILINX_SIMULATOR -DDDR3_SCHED_ASSERT -DBOARDS $DEFS -o ${T}_boards -s rtg_ddr3_tb rtg_ddr3_tb.v \
+  compile ${T}_boards -DSOC_SIM -DXILINX_SIMULATOR -DDDR3_SCHED_ASSERT -DBOARDS $DEFS rtg_ddr3_tb.v \
     build/z3_ddr3_decode.v $R/ddr3/ddr3_sched.v $FA $R/sdram/cpu_cache_new.v $R/sdram/dpram_inf_256x32.v \
     $R/sdram/dpram_inf_be_1024x32.v $R/sdram/dpram_inf_generic.v \
-    $R/rtg/rtg_linegen.v $R/rtg/rtg_fetch_ddr3.v $R/rtg/rtg_fifo.v $BL
+    $SO $BL
 fi
 export T
 for l in $LEGS; do echo "$l" ${L[$l]}; done | xargs -P ${JOBS:-1} -L 1 bash -c \
-  'l=$0; b=$T; [ "$l" = boards ] && b=${T}_boards; nice -n 19 '"$SIMWRAP"' vvp -n $b "$@" > ${T}_$l.log 2>&1 || true'
+  'l=$0; b=$T; [ "$l" = boards ] && b=${T}_boards; nice -n 19  '"$SIMWRAP $([ "$SIM" = vl ] || echo vvp -n)"' ./$b "$@" > ${T}_$l.log 2>&1 || true'
 rc=0
 for l in $LEGS; do
   f=${T}_$l.log
   echo "== $l${MUT:+ (MUT=$MUT)}"
-  grep -h "^RTG_DDR3\|^FAIL\|ERROR" $f | grep -v "fill dst +b00000" | head -60
+  grep -h "^RTG_DDR3\|^FAIL\|ERROR" $f | grep -v "fill dst +b00000" | head -90
   grep -q "^RTG_DDR3 TB: PASS" $f || rc=1
   ! grep -q "ERROR" $f || rc=1
 done

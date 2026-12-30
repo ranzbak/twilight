@@ -5,7 +5,7 @@
 #   ./run.sh                    the quick set (about a minute at JOBS=4)
 #   ./run.sh full               a million random requests in 8 legs, and the blitter's own tests
 #   ./run.sh speed              the speed table (doc/honig.md)
-#   ./run.sh <leg> ..           legs by name, see below
+#   ./run.sh <leg> ..           legs by name, see below; the span legs fail under 10 MB/s of spans or of blits
 #   MUT=<name> ./run.sh <leg>   a planted error, MUST FAIL:
 #     swap    rand1    t gets z's answers and z gets t's
 #     pass    rand1    a read does not look for a queued write of its line
@@ -17,6 +17,11 @@
 #     flush   reset1   after a reset nothing waits for the old answers
 #     row     rand1    t's answer comes twice, two clocks in a row
 #   ./run.sh mutants            all of these
+# EAGA=1 ./run.sh ..          EAGA's pixel path (rtl/eaga) shows the picture instead of rtl/rtg's; it also has these legs:
+#     sxga24 wxga24 hd16 hd720x32   a whole picture (1280x1024, 1440x900, 1920x1080, all at a pixel a clock, and 1280x720)
+#                              with spans, the CPU and the blitter all the time: the FIFO must never be empty
+#     sxga32 wxga32            32 bit at a pixel a clock: must be black, and hold up neither the spans nor the blitter
+#     sxga32s wxga32s          the same, shown all the same: the FIFO RUNS DRY (why it is black)
 # JOBS (default 1).  SIM=vl (default: Verilator, 13 times faster) or iv (iverilog: sees X; the mutants' default,
 # they stop early)
 cd "$(dirname "$0")"
@@ -46,7 +51,9 @@ build() {    # mutant or nothing
   local m=$M; [ -z "$1" ] || m=$(mutant $1) || exit 1
   local src="$G/rtg_ddr3_tb.v mg_client.v mg_span.v $m $R/ddr3/ddr3_sched.v $R/ddr3/ddr3_fastram.v
     $R/sdram/cpu_cache_new.v $R/sdram/dpram_inf_256x32.v $R/sdram/dpram_inf_be_1024x32.v $R/sdram/dpram_inf_generic.v
-    $R/rtg/rtg_linegen.v $R/rtg/rtg_fetch_ddr3.v $R/rtg/rtg_fifo.v $R/rtg/rtg_blit2.v"
+    $R/rtg/rtg_blit2.v"
+  if [ -n "$EAGA" ]; then src="$src $(echo $R/eaga/*.v)"; XDEFS="$XDEFS -DEAGA"
+  else src="$src $R/rtg/rtg_linegen.v $R/rtg/rtg_fetch_ddr3.v $R/rtg/rtg_fifo.v"; fi
   local def="-DHONIG -DSOC_SIM -DXILINX_SIMULATOR -DDDR3_SCHED_ASSERT $XDEFS -I."
   if [ $SIM = iv ]; then
     iverilog -g2012 $def -o build/tb${1:+_$1} -s rtg_ddr3_tb $src
@@ -60,11 +67,20 @@ D32="+bpp32 $D16"
 D360="+htot=6016 +act=5120 +cpw=8 +vact=40 +vtot=44"       # 640x360x16 shown at 1280x720
 WIDE="+htot=2200 +act=1920 +cpw=1 +vact=40 +vtot=44"       # sim/rtg_ddr3's: a word a clock, 13 % blank
 NO="+noscan $D16"
+ALL="+span +tl=2 +cpu +blits +far"
 declare -A L=(
   [rand1]="$D16 +mgonly +mgn=20000 +mgseed=1"
   [rand2]="$D32 +mgonly +mgn=20000 +mgseed=2 +mgcfg=1"
   [reset1]="$D16 +mgonly +mgn=20000 +mgseed=3 +mgreset"
   [show]="$WIDE +span +tl=2 +same +cpu"                    # all of it and the CPU against the widest display
+  [sxga32s]="+bpp32 +htot=2126 +act=1280 +cpw=1 +vact=1024 +vtot=1066 $ALL +clocks=2260000"
+  [wxga32s]="+bpp32 +htot=2426 +act=1440 +cpw=1 +vact=900 +vtot=934 $ALL +clocks=2260000"
+  [sxga32]="+dense +bpp32 +htot=2126 +act=1280 +cpw=1 +vact=100 +vtot=140 $ALL +clocks=600000"
+  [wxga32]="+dense +bpp32 +htot=2426 +act=1440 +cpw=1 +vact=100 +vtot=140 $ALL +clocks=700000"
+  [sxga24]="+efmt=4 +htot=2126 +act=1280 +cpw=1 +vact=1024 +vtot=1066 $ALL +clocks=2260000"
+  [wxga24]="+efmt=4 +htot=2426 +act=1440 +cpw=1 +vact=900 +vtot=934 $ALL +clocks=2260000"
+  [hd16]="+htot=2014 +act=1920 +cpw=1 +vact=1080 +vtot=1125 $ALL +clocks=2260000"
+  [hd720x32]="+bpp32 +vact=720 +vtot=754 $ALL +clocks=2260000"
   [blit]="$NO +nostress +mgn=0"                            # the blitter's and the CPU's tests under random traffic
   [blitidle]="+bpp32 +nostress +mgidle"                    # the same with the clients idle, against sim/rtg_ddr3's own
 )

@@ -109,6 +109,8 @@ module minimig_openaars_top #(
   parameter HONIG = 0,
   // 1: the A2065 network card over the debug serial port (minimig_virtual_top NET_A2065)
   parameter NET_A2065 = 0,
+  // 1: EAGA's pixel path (minimig_virtual_top EAGA); needs RTG_DDR3
+  parameter EAGA = 0,
   // AP68040 island clock divider: 30 = clk_114/3 (stage D3),
   // 40 = clk_114/4 (pre-D3 rate, D3 architecture otherwise intact),
   // 20 = clk_114/2 = 56.72 MHz (the faster core, AP040_FASTER = 1),
@@ -698,6 +700,7 @@ minimig_virtual_top
   .SDRAM_WCOMB(SDRAM_WCOMB),
   .HONIG(HONIG),
   .NET_A2065(NET_A2065),
+  .EAGA(EAGA),
   .cpu_clk_divide(CPU_CLK_DIVIDE),
   .sdram_clk_lead_x10(SDRAM_CLK_LEAD_X10),
   .chip32(CHIP32),

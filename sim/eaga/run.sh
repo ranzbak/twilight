@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# EAGA's pixel path (rtl/eaga, plan/complete/eaga.md S02) by itself; with the
+# real DDR3 controller and other traffic: EAGA=1 ../rtg_ddr3/run.sh and
+# EAGA=1 ../honig/mem/run.sh.  Verilator.
+#
+#   ./run.sh               all of it (about a minute)
+#   ./run.sh same          today's driver's pictures: the old path and this one
+#                          side by side, cut out of minimig_virtual_top.v
+#   ./run.sh pixel         every format and start against a model (pixel_tb.sv)
+#   ./run.sh decode        the address translation against TG68K.vhd's (ghdl)
+#   BASE=<commit> ./run.sh zero   EAGA = 0 is the scan-out of minimig_virtual_top.v in that commit (from
+#                          before EAGA), proven by yosys; the blocks in it are the same files
+#   MUT=<name> ./run.sh <same|pixel|decode>   a planted fault, MUST FAIL; the names are below
+#   ./run.sh mutants       all of them, each in the test named with it
+# The size: ./size.sh
+set -e
+cd "$(dirname "$0")"
+R=../../rtl; B=build${MUT:+/$MUT}
+mkdir -p $B
+SLOT=${SLOT-$HOME/.cache/simslot.sh}; [ -x "$SLOT" ] || SLOT=
+declare -A M=(   # test file sed-expression
+  [modulo]="pixel eaga_rows s/step_in\[15\] \&\& !step_own/1'b0/"                    # the modulo taken as unsigned
+  [stride]="same eaga_rows s/!more \&\& !step_own;/!more;/"                       # the driver's stride taken as a modulo
+  [split]="same eaga_rows s/left == 12'd0/left == 12'd1/"
+  [stride15]="same eaga_rows s/step_in\[15\] \&\& !step_own/step_in[15]/"          # a stride from 32 KB on taken as negative
+  [split0]="same eaga_regs s/split <= 12'hfff/split <= 12'h000/"                   # a split at row 0 after a reset
+  [split8]="same eaga_rows s/left == 12'd0/left[7:0] == 8'd0/"
+  [rowlen]="same eaga_fetch s/\&n\[8:1\]/\&n[6:1]/"                                # a row ends after 1 KB
+  [card]="same eaga_fetch s/ | {4{card}}//"                                        # over the card's end into board 0
+  [low]="pixel eaga_fetch s/low  <= .*/low  <= 1'b0;/"
+  [lowblack]="pixel eaga_fetch s/reset_n \&\& show \&\& used/reset_n \&\& used/"   # a black picture holds up Honig and the blitter
+  [lines]="pixel eaga_fetch s/{8'd0, off != 4'd0, off - 4'd1}/13'd15/"             # a row's start forgotten when its lines are counted
+  [epoch]="pixel eaga_fetch s/ \&\& tag\[5\] == epoch//"                           # answers from before the frame start shown
+  [aux]="pixel eaga_fetch s/vvalid \&\& !tag\[6\] \&\& /vvalid \&\& /"             # the second reader's lines shown
+  [auxadr]="pixel eaga_fetch s/aux_req ? aux_addr : {/{/"
+  [room]="pixel eaga_fetch s/used\[6:3\] != 4'hF/1'b1/"                            # the FIFO overrun
+  [mark]="pixel eaga_fetch s/wi\[1\] ? mark\[4\] : mark\[0\]/mark[0]/"
+  [start]="pixel eaga_unpack s/rptr\[1:0\] <= q\[35:34\]/rptr[1:0] <= 2'd0/"
+  [behind]="pixel eaga_unpack s/ \&\& (st == HEAD || st == SKIP);/ \&\& 1'b0;/"      # a row lost while the FIFO was dry
+  [behind1]="pixel eaga_unpack s/behind + {.*;/missed || (behind != 3'd0 \&\& !thrown);/"   # only one of them remembered
+  [stream]="same eaga_unpack s/line_end \&\& !stream/line_end/"
+  [size24]="pixel eaga_unpack s/fmt == 3'd4 ? 3'd3/fmt == 3'd4 ? 3'd4/"
+  [green]="same eaga_unpack s/is15 ? g6\[4:3\]/1'b0 ? g6[4:3]/"
+  [uv]="pixel eaga_unpack s/u  <= cur\[23:16\]/u  <= cur[7:0]/;s/vv <= cur\[7:0\]/vv <= cur[23:16]/"
+  [bt709]="pixel eaga_yuv s/CRV = 11'sd409/CRV = 11'sd459/"
+  [luma]="pixel eaga_yuv s/ - 16 \* CY//"                                          # Y 0 to 255 taken as full range
+  [round]="pixel eaga_yuv s/ + 19'sd128//"
+  [clamp]="pixel eaga_yuv s/x\[17:16\] != 2'b00 ? 8'hFF : //"
+  [board]="decode eaga_pixel s/OFF\[3:0\] |/(OFF[3:0] ^ {3'd0, g == 2}) |/"
+  [show]="pixel eaga_pixel s/(hit != 4'd0 || in_card) \&\& //"                     # an address outside the DDR3 read all the same
+  [dense]="pixel eaga_pixel s/ \&\& !(f32 \&\& dense)//"
+  [alpha]="same eaga_pixel s/base\[0\] | f32_r/base[0]/"
+)
+if [ "$1" = mutants ]; then
+  rc=0
+  for m in "${!M[@]}"; do read -r t _ <<< "${M[$m]}"
+    if MUT=$m "$0" $t > build/mut_$m.log 2>&1; then echo "MISSED  $m ($t)"; rc=1
+    elif grep -q "TB: FAIL" build/mut_$m.log; then echo "found   $m ($t): $(grep -m1 '^FAIL' build/mut_$m.log)"
+    else echo "BROKEN  $m ($t)"; tail -3 build/mut_$m.log; rc=1; fi
+  done
+  exit $rc
+fi
+SRC=""
+for f in $R/eaga/*.v; do cp $f $B/; SRC="$SRC $B/$(basename $f)"; done
+if [ -n "$MUT" ]; then
+  [ -n "${M[$MUT]}" ] || { echo "unknown MUT=$MUT"; exit 2; }
+  read -r _ f e <<< "${M[$MUT]}"
+  sed -i "$e" $B/$f.v
+  ! cmp -s $B/$f.v $R/eaga/$f.v || { echo "MUT=$MUT changes nothing"; exit 2; }
+fi
+vl() {   # top files..
+  $SLOT verilator --binary --timing -j 2 -Wno-fatal -Wno-lint -Wno-style -Werror-IMPLICIT -Werror-PINMISSING -DSOC_SIM --top-module $1 --Mdir $B/$1 "${@:2}" > $B/$1.build.log 2>&1 \
+    || { grep -A3 "%Error\|error:" $B/$1.build.log | head -30; exit 2; }
+  $SLOT $B/$1/V$1 $ARGS | tee $B/$1.log
+  grep -q "TB: PASS" $B/$1.log && ! grep -q "^FAIL\|ERROR" $B/$1.log
+}
+cut_path() {   # the scan-out of minimig_virtual_top.v as module path, with what stands around it there as ports
+  local T=${1:-$R/soc/minimig_virtual_top.v}
+  { echo '`timescale 1ns / 1ps
+module path #(parameter EAGA = 0, havertg = 1, RTG_DDR3 = 1, z3ram3_size_log2 = 27, ddr3_extra_boards = 3) (
+  input CLK_114, CLK_28, tg68_rst_114, reg_we, crtc_we, ena_mm, rtg_clut, rtg_16bit, rtg_ext, hbl, vbl,
+  input [7:0] tg68_host_addr, input [15:0] tg68_host_d, input [3:0] rtg_pixelwidth,
+  output DDR3_VID_REQ_VALID, output [31:0] DDR3_VID_REQ_ADDR, input DDR3_VID_REQ_ACCEPT, DDR3_VID_RESP_VALID, input [127:0] DDR3_RTG_RESP_RDATA,
+  output VGA_PIXEL, output [23:0] rgb, output blank);
+wire _15khz = 1, cs = 0, vs = 0, hs = 0; reg cs_reg, vs_reg, hs_reg; wire spr_on = 0; wire [23:0] spr_rgb = 0; wire [7:0] red = 0, green = 0, blue = 0; reg [7:0] red_reg, green_reg, blue_reg;'
+    sed -n '/^\/\/ RTG support\.\.\./,/^\/\/ The RTG mouse sprite/p' $T |
+      sed -E '/^wire (rtg_clut|rtg_16bit|rtg_ext);/d; /^wire \[3:0\] rtg_pixelwidth;/d'
+    grep '^assign rtg_ena = ' $T
+    sed -n '/^wire rtg_show = /,/^end/p' $T
+    echo 'assign rtg_ena_mm = ena_mm, hblank_out = hbl, vblank_out = vbl, rtg_vbend = 0, rtg_crtc_we = crtc_we, rtg_spr_we = {reg_we, 2'"'"'b00}, rtg_baseaddr = 0, rtg_fromram = 0, rtg_fill = 0;
+reg [23:0] pal; always @(posedge CLK_114) pal <= {rtg_clut_idx, ~rtg_clut_idx, rtg_clut_idx[3:0], rtg_clut_idx[7:4]};   // akiko.vhd: a clock
+assign {rtg_clut_r, rtg_clut_g, rtg_clut_b} = pal;
+assign rgb = {red_reg, green_reg, blue_reg}; assign blank = rtg_blank_d3x; reg rtg_blank_d3x; always @(posedge CLK_114) rtg_blank_d3x <= !rtg_show;
+endmodule'; } > $B/path.v
+}
+t_same()   { cut_path; vl same_tb same_tb.sv vid_mem.sv $B/path.v $R/rtg/rtg_{crtc,linegen,fetch_ddr3,fifo}.v $SRC; }
+t_zero() {
+  git show ${BASE:?a commit}:rtl/soc/minimig_virtual_top.v > $B/top_base.v
+  cut_path $B/top_base.v; mv $B/path.v $B/path_base.v; cut_path
+  local old="$R/rtg/rtg_crtc.v $R/rtg/rtg_linegen.v $R/rtg/rtg_fetch_ddr3.v $R/rtg/rtg_fifo.v"
+  $SLOT yosys -q -l $B/zero.log -p "read_verilog -sv -lib $old; read_verilog -sv $B/path_base.v; prep -flatten -top path; rename path gold; design -stash g
+    read_verilog -sv -lib $old; read_verilog -sv $B/path.v; prep -flatten -top path; rename path gate; design -stash n
+    design -copy-from g -as gold gold; design -copy-from n -as gate gate
+    equiv_make gold gate eq; hierarchy -top eq; opt -full; equiv_simple -undef; equiv_induct -undef; equiv_status -assert" \
+    && echo "ZERO TB: PASS $(grep -h 'Found .* cells' $B/zero.log | tail -1)" || { tail -5 $B/zero.log; echo "ZERO TB: FAIL"; return 1; }
+}
+t_pixel()  { vl pixel_tb pixel_tb.sv vid_mem.sv $SRC; }
+t_decode() {
+  sed -n '/^-- BEGIN z3_ddr3_decode/,/^-- END z3_ddr3_decode/p' $R/soc/TG68K.vhd > $B/z3_ddr3_decode.vhd
+  ghdl --synth --std=08 --workdir=$B --out=verilog -gsize_log2=27 -gextra=3 $B/z3_ddr3_decode.vhd -e z3_ddr3_decode > $B/z3_ddr3_decode.v 2> $B/ghdl.log
+  vl decode_tb decode_tb.sv $B/z3_ddr3_decode.v $SRC
+}
+for t in ${*:-same pixel decode}; do t_$t; done
