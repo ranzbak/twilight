@@ -86,7 +86,7 @@
 #define NET_REG_BASE  0xFFEF0000u
 static inline uint32_t net_rd(unsigned off)
 {
-	return *(volatile uint32_t *)(NET_REG_BASE + off) & 0xFFFF;
+	return *(volatile uint32_t *)(NET_REG_BASE + off);	/* the bridge reads bits 31:16 as 0 */
 }
 static inline void net_wr(unsigned off, uint32_t v)
 {
@@ -94,7 +94,7 @@ static inline void net_wr(unsigned off, uint32_t v)
 }
 static inline uint32_t net_ram_rd(unsigned n)
 {
-	return *(volatile uint32_t *)(NET_RAM_BASE + 4 * n) & 0xFFFF;
+	return *(volatile uint32_t *)(NET_RAM_BASE + 4 * n);
 }
 static inline void net_ram_wr(unsigned n, uint32_t v)
 {
@@ -123,11 +123,65 @@ int lance_transmit(void);
    lance.c pads it and appends the FCS in place: the buffer has room for
    max(len, 60) + 4 bytes. */
 void lance_receive(uint8_t *frame, unsigned len);
+/* The same with the FCS known already (used from 60 bytes on); frame word aligned. */
+void lance_receive_fcs(uint8_t *frame, unsigned len, uint32_t fcs);
 
 /* CRC-32 (IEEE 802.3, reflected): start with 0xFFFFFFFF, the FCS is the
    complement, low byte first.  The table is lance_init()'s. */
 extern uint32_t net_crctab[256];
 uint32_t net_crc(uint32_t crc, const uint8_t *p, unsigned len);
+
+/* Every load and store costs the RISC-V a trip to the SDRAM, so the loops
+   move words.  p is a multiple of 4. */
+static inline uint32_t net_ld32(const void *p)
+{
+	uint32_t v;
+	__builtin_memcpy(&v, __builtin_assume_aligned(p, 4), 4);
+	return v;
+}
+static inline void net_st32(void *p, uint32_t v)
+{
+	__builtin_memcpy(__builtin_assume_aligned(p, 4), &v, 4);
+}
+#define NET_ALIGNED(p) (((uintptr_t)(p) & 3) == 0)
+
+/* The core shifts one bit a clock and multiplies in one instruction, so the
+   loops shift by 8 and more with a multiplication.  n: a constant, 1..31. */
+static inline uint32_t net_shl(uint32_t v, unsigned n)
+{
+#ifdef __riscv
+	uint32_t r;
+	__asm__("mul %0, %1, %2" : "=r"(r) : "r"(v), "r"(1u << n));
+	return r;
+#else
+	return v << n;
+#endif
+}
+static inline uint32_t net_shr(uint32_t v, unsigned n)
+{
+#ifdef __riscv
+	uint32_t r;
+	__asm__("mulhu %0, %1, %2" : "=r"(r) : "r"(v), "r"(1u << (32 - n)));
+	return r;
+#else
+	return v >> n;
+#endif
+}
+/* one byte of the CRC; c may have more than 8 bits */
+static inline uint32_t net_crc1(uint32_t crc, uint32_t c)
+{
+	return net_crctab[(crc ^ c) & 0xFF] ^ net_shr(crc, 8);
+}
+/* four, the first in bits 7:0 */
+static inline uint32_t net_crc4(uint32_t crc, uint32_t w)
+{
+	return net_crc1(net_crc1(net_crc1(net_crc1(crc ^ w, 0), 0), 0), 0);
+}
+/* two big endian halves as one word of memory */
+static inline uint32_t net_le32(uint32_t a, uint32_t b)
+{
+	return net_shr(a, 8) | net_shl((a & 0xFF) | (b & 0xFF00), 8) | net_shl(b, 24);
+}
 
 /* ---- counters (the ALIVE text shows them) */
 enum {

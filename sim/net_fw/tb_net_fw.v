@@ -3,7 +3,7 @@
 // sections 1, 2 and 6) with an Amiga that keeps the descriptor rings full and a PC that sends a file at the line's speed.
 // Counts instructions and clocks inside the interrupt handler and the time an event waits.  Not a test of the RTL card.
 // +LINE=<hex bytes> +NBOOT=<bytes to send before the change of speed> +SLAT= +SJIT= +TXN=<frames the Amiga sends>
-// +TXLEN= +HW=<extra clk_28 cycles of a card access> +MS=<length>
+// +TXLEN= +HW=<extra clk_28 cycles of a card access> +MS=<length> +FILL=<byte in all transmitted data>
 `timescale 1ns/1ps
 module tb_net_fw;
   reg clk = 0;
@@ -80,6 +80,7 @@ module tb_net_fw;
   wire [11:0] txl = txw - txr;
   wire [2:0] pend = {txl < 1024, rxl >= {1'b0, mark} || (idle > 2 && rxl != 0), ev != 0};
   reg [15:0] mask = 0, mode = 0;
+  reg in_h = 0;
   wire net_irq = |(pend & irqen);
   always @(posedge clk) if (cyc[1:0] == 0) irq <= net_irq && mask[5];
   wire [15:0] csr0r = csr0 | (|csr0[14:11] ? 16'h8000 : 0) | (|{csr0[14], csr0[12:8]} ? 16'h80 : 0);
@@ -135,6 +136,7 @@ module tb_net_fw;
           8'hD0: hw_q <= cyc[29:14];     // 144 us a count, 40 times the real speed
           8'hF0: $write("%c", q[7:0]);
           8'h90: begin hw_q <= meas; if (wr) begin
+            in_h <= q[0] && meas;
             if (q[0]) begin in0 <= cyc; ins0 <= ins; hw0 <= hwc; sdw0 <= sdram.n_wr; sdr0 <= sdram.n_rd; end
             else if (meas) begin
               h_n <= h_n + 1; h_cyc <= h_cyc + cyc - in0; h_ins <= h_ins + ins - ins0; h_hw <= h_hw + hwc - hw0;
@@ -217,7 +219,8 @@ module tb_net_fw;
     if ($value$plusargs("TXLEN=%d", txlen)) ;
     if ($value$plusargs("MS=%d", ms)) ;
     if ($value$plusargs("RXOUT=%s", f)) rxf_o = $fopen(f, "w");
-    for (i = 0; i < 16384; i = i + 1) ram[i] = i * 40503;
+    if (!$value$plusargs("FILL=%d", k)) k = 0;
+    for (i = 0; i < 16384; i = i + 1) ram[i] = k != 0 ? k * 257 : i * 40503;
     ram[0] = 0; ram[1] = 16'h8000; ram[2] = 16'h4F10; ram[3] = 16'h0141;
     for (i = 4; i < 8; i = i + 1) ram[i] = 0;
     ram[8] = 16'h0100; ram[9] = 16'h6000; ram[10] = 16'h0200; ram[11] = 16'h6000;
@@ -267,8 +270,19 @@ module tb_net_fw;
   end
 endmodule
 
-// counts the instructions that leave the pipeline
-module ins_probe (input wire clk, input wire f);
-  always @(posedge clk) if (f) tb_net_fw.ins <= tb_net_fw.ins + 1;
+// counts the instructions that leave the pipeline, and where the handler's clocks go
+module ins_probe (input wire clk, input wire f, input wire [31:0] pc);
+  reg [31:0] n [0:16383], t [0:16383];
+  reg [13:0] last = 0;
+  integer i, o;
+  initial for (i = 0; i < 16384; i = i + 1) begin n[i] = 0; t[i] = 0; end
+  always @(posedge clk) begin
+    if (f) begin tb_net_fw.ins <= tb_net_fw.ins + 1; last <= pc[14:1]; end
+    if (tb_net_fw.in_h) begin t[last] <= t[last] + 1; if (f) n[pc[14:1]] <= n[pc[14:1]] + 1; end
+  end
+  final begin
+    o = $fopen("prof.txt", "w");
+    for (i = 0; i < 16384; i = i + 1) if (t[i] != 0) $fwrite(o, "%x %0d %0d\n", i * 2, n[i], t[i]);
+  end
 endmodule
-bind VexOsd ins_probe probe (.clk(clk), .f(writeBack_arbitration_isFiring));
+bind VexOsd ins_probe probe (.clk(clk), .f(writeBack_arbitration_isFiring), .pc(writeBack_PC));

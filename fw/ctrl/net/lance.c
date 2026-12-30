@@ -48,7 +48,7 @@ uint32_t net_crc(uint32_t crc, const uint8_t *p, unsigned len)
 {
 	const uint8_t *end = p + len;
 	while (p != end)
-		crc = net_crctab[(crc ^ *p++) & 0xFF] ^ (crc >> 8);
+		crc = net_crc1(crc, *p++);
 	return crc;
 }
 
@@ -82,7 +82,6 @@ static int to_card(uint32_t a, const uint8_t *p, unsigned n)
 {
 	while (n) {
 		unsigned i, k;
-		const uint8_t *end;
 
 		if (stopped())
 			return 0;
@@ -99,8 +98,20 @@ static int to_card(uint32_t a, const uint8_t *p, unsigned n)
 				k = n & ~1u;
 			if (k > 128)
 				k = 128;	/* then look for a STOP again */
-			for (end = p + k; p != end; p += 2)
-				net_ram_wr(i++, (uint32_t)p[0] << 8 | p[1]);
+			if (k >= 4 && NET_ALIGNED(p)) {
+				const uint8_t *end = p + (k &= ~3u);
+				do {
+					uint32_t w = net_ld32(p), m = net_shr(w, 8);
+					net_ram_wr(i, net_shl(w, 8) | (m & 0xFF));
+					net_ram_wr(i + 1, (m & 0xFF00) | net_shr(w, 24));
+					i += 2;
+				} while ((p += 4) != end);
+			} else {
+				const uint8_t *end = p + k;
+				do
+					net_ram_wr(i++, net_shl(p[0], 8) | p[1]);
+				while ((p += 2) != end);
+			}
 		}
 		a += k;
 		n -= k;
@@ -110,19 +121,29 @@ static int to_card(uint32_t a, const uint8_t *p, unsigned n)
 
 static void from_card(uint8_t *p, uint32_t a, unsigned n)
 {
-	uint8_t *end;
-
-	if (n && (a & 1)) {
-		*p++ = rd16(a++);
-		n--;
+	while (n) {
+		uint32_t w;
+		a &= RAM_MASK;
+		if (n >= 4 && !(a & 1) && NET_ALIGNED(p) && a <= RAM_MASK - 3) {
+			unsigned i = a >> 1, k = RAM_MASK + 1 - a;
+			uint8_t *end;
+			if (k > n)
+				k = n;
+			end = p + (k &= ~3u);
+			do {
+				w = net_ram_rd(i);
+				net_st32(p, net_le32(w, net_ram_rd(i + 1)));
+				i += 2;
+			} while ((p += 4) != end);
+			a += k;
+			n -= k;
+		} else {
+			w = net_ram_rd(a >> 1);
+			*p++ = a & 1 ? w : w >> 8;
+			a++;
+			n--;
+		}
 	}
-	for (end = p + (n & ~1u); p != end; p += 2, a += 2) {
-		uint32_t w = rd16(a);
-		p[0] = w >> 8;
-		p[1] = w;
-	}
-	if (n & 1)
-		*p = rd16(a) >> 8;
 }
 
 static int same_addr(const uint8_t *a, const uint8_t *b)
@@ -149,9 +170,10 @@ static int wanted(const uint8_t *f, int loop)
 	return (ladrf[h >> 3] >> (h & 7)) & 1;
 }
 
-static void deliver(uint8_t *f, unsigned len, int loop)
+/* fcs: of the frame as it is, 0: to be calculated */
+static void deliver(uint8_t *f, unsigned len, int loop, uint32_t fcs)
 {
-	uint32_t a, md1, next1 = 0, flags = MD1_STP, crc;
+	uint32_t a, md1, next1 = 0, flags = MD1_STP;
 	unsigned pos = 0, n;
 
 	if (!ready || !(net_rd(NET_CSR0) & CSR0_RXON) || !wanted(f, loop)) {
@@ -165,11 +187,16 @@ static void deliver(uint8_t *f, unsigned len, int loop)
 		net_wr(NET_CSR0, CSR0_MISS);
 		return;
 	}
-	while (!loop && len < 60)
-		f[len++] = 0;
-	crc = ~net_crc(0xFFFFFFFF, f, len);
-	for (n = 0; n < 4; n++, crc >>= 8)
-		f[len++] = crc;
+	if (!loop && len < 60) {
+		fcs = 0;
+		do
+			f[len++] = 0;
+		while (len < 60);
+	}
+	if (!fcs)
+		fcs = ~net_crc(0xFFFFFFFF, f, len);
+	for (n = 0; n < 4; n++, fcs >>= 8)
+		f[len++] = fcs;
 
 	for (;;) {
 		n = 0x10000 - rd16(a + 4);
@@ -202,10 +229,15 @@ static void deliver(uint8_t *f, unsigned len, int loop)
 	net_wr(NET_CSR0, CSR0_RINT);
 }
 
-void lance_receive(uint8_t *frame, unsigned len)
+void lance_receive_fcs(uint8_t *frame, unsigned len, uint32_t fcs)
 {
 	if (len >= ETH_MIN && len <= ETH_MAX)
-		deliver(frame, len, 0);
+		deliver(frame, len, 0, fcs);
+}
+
+void lance_receive(uint8_t *frame, unsigned len)
+{
+	lance_receive_fcs(frame, len, 0);
 }
 
 int lance_transmit(void)
@@ -265,7 +297,7 @@ int lance_transmit(void)
 		net_count[NC_TXERR]++;
 	} else {
 		if (mode & MODE_LOOP)
-			deliver(txbuf, len, 1);
+			deliver(txbuf, len, 1, 0);
 		else
 			net_eth_send(txbuf, len);
 		net_count[NC_TX]++;

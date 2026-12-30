@@ -20,10 +20,11 @@
 #define STEP(baud)  (((baud) * 4 + 6923) / 13847)
 
 /* Bytes for the line, already framed.  A frame of n content bytes takes at
-   most 2 n + 2; two full Ethernet frames fit whatever is in them. */
+   most 2 n + 2, and 3 more because escape() writes whole words; two full
+   Ethernet frames fit whatever is in them. */
 #define RING        8192u	/* a power of 2 */
-#define WORST(n)    (2 * (1 + (n) + 4) + 2)
-static uint8_t ring[RING];
+#define WORST(n)    (2 * (1 + (n) + 4) + 2 + 3)
+static uint8_t ring[RING] __attribute__((aligned(4)));
 static uint32_t head, tail;	/* free running */
 static uint32_t irqen;
 
@@ -53,6 +54,7 @@ static uint8_t text_lost;
 #define RXMAX       1600
 static uint8_t rxbuf[4 + RXMAX + 64] __attribute__((aligned(4)));
 static unsigned rxlen;
+static uint32_t rxpart, rxm = 1u << 24;	/* the last bytes, not in rxbuf yet */
 static uint32_t rxcrc = 0xFFFFFFFF;
 static uint8_t rxesc;
 
@@ -61,20 +63,62 @@ static int room(unsigned n)
 	return RING - (head - tail) >= n;
 }
 
+/* Can one of these four bytes be 7D or 7E?  (Also yes for 7F, FD, FE, FF.) */
+static inline int special(uint32_t w)
+{
+	return (((w & 0x7F7F7F7F) + 0x03030303) & 0x80808080) != 0;
+}
+
+/* The bytes of a word that is not complete yet are in part, the next one goes
+   to its bits m: m = 1, 1 << 8, 1 << 16, 1 << 24. */
 static uint32_t escape(uint32_t crc, const uint8_t *p, unsigned n)
 {
-	const uint8_t *end = p + n;
-	uint32_t h = head;
+	uint32_t h = head, m = 1u << 8 * (h & 3), w, c;
+	uint32_t part = net_ld32(&ring[h % RING & ~3u]) & (m - 1);
+	unsigned k;
 
-	while (p != end) {
-		unsigned c = *p++;
-		crc = net_crctab[(crc ^ c) & 0xFF] ^ (crc >> 8);
-		if (c - 0x7D < 2) {
-			ring[h++ % RING] = 0x7D;
-			c ^= 0x20;
+#define PUT(x) do { \
+		part |= (x) * m; \
+		m = net_shl(m, 8); \
+		h++; \
+		if (!m) { \
+			net_st32(&ring[(h - 4) % RING], part); \
+			part = 0; \
+			m = 1; \
+		} \
+	} while (0)
+	while (n) {
+		if (n >= 4 && NET_ALIGNED(p)) {
+			w = net_ld32(p);
+			p += 4;
+			n -= 4;
+			if (!special(w)) {
+				crc = net_crc4(crc, w);
+				net_st32(&ring[h % RING & ~3u], part | w * m);
+				part = (uint64_t)w * m >> 32;
+				h += 4;
+				continue;
+			}
+			k = 4;
+		} else {
+			w = *p++;
+			n--;
+			k = 1;
 		}
-		ring[h++ % RING] = c;
+		do {
+			c = w & 0xFF;
+			w = net_shr(w, 8);
+			crc = net_crc1(crc, c);
+			if (c - 0x7D < 2) {
+				PUT(0x7Du);
+				c ^= 0x20;
+			}
+			PUT(c);
+		} while (--k);
 	}
+#undef PUT
+	if (m != 1)
+		net_st32(&ring[h % RING & ~3u], part);
 	head = h;
 	return crc;
 }
@@ -249,6 +293,25 @@ void link_time(uint16_t ticks)
 }
 
 /* ---- receive */
+
+/* The frame's own FCS from the line's CRC.  Both run over the same bytes from
+   different starts (the line's has the type in front), and as a CRC is linear
+   the difference depends on the length alone; kept for the next frame, which
+   mostly has the same length. */
+static uint32_t eth_fcs(uint32_t line_crc, unsigned n)
+{
+	static uint32_t diff;
+	static unsigned len;
+
+	if (!len || n < len) {
+		diff = net_crctab[0xFF ^ T_ETHER] ^ 0x00FFFFFF ^ 0xFFFFFFFF;
+		len = 0;
+	}
+	for (; len < n; len++)
+		diff = net_crc1(diff, 0);
+	return line_crc ^ diff;
+}
+
 static void frame_in(void)
 {
 	uint8_t *data = rxbuf + 4;
@@ -266,7 +329,8 @@ static void frame_in(void)
 		if (n < ETH_MIN || n > ETH_MAX)
 			goto bad;
 		if (up)
-			lance_receive(data, n);
+			lance_receive_fcs(data, n, eth_fcs((uint32_t)data[n + 3] << 24 |
+				(uint32_t)data[n + 2] << 16 | data[n + 1] << 8 | data[n], n));
 		break;
 	case T_ALIVE:
 	case T_STREAM:	/* shortcut: taken and dropped, until N06 gives it a far end */
@@ -285,54 +349,69 @@ bad:
 
 void link_rx(void)
 {
-	unsigned n = net_rd(NET_RXLVL), len = rxlen, esc = rxesc;
-	uint32_t crc = rxcrc, v = 0, c;
-	int second;
+	unsigned n = net_rd(NET_RXLVL), len = rxlen, esc = rxesc, k;
+	uint32_t crc = rxcrc, part = rxpart, m = rxm, w, c;	/* part, m: as in escape() */
 
 	if (n > LINK_RX_MAX)
 		n = LINK_RX_MAX;
 	while (n) {
-		if (n == 1) {
-			c = net_rd(NET_UDATA) & 0xFF;
-			second = 0;
-			n = 0;
+		if (n >= 4) {
+			w = net_rd(NET_UDATA2);
+			w = net_le32(w, net_rd(NET_UDATA2));
+			n -= 4;
+			if (!special(w) && !esc) {
+				crc = net_crc4(crc, w);
+				if (len <= RXMAX)
+					net_st32(&rxbuf[(3 + len) & ~3u], part | w * m);
+				part = (uint64_t)w * m >> 32;
+				len += 4;
+				continue;
+			}
+			k = 4;
 		} else {
-			v = net_rd(NET_UDATA2);
-			c = v >> 8;
-			second = 1;
-			n -= 2;
+			w = net_rd(NET_UDATA) & 0xFF;
+			n--;
+			k = 1;
 		}
-	again:
-		if (c - 0x7D < 2) {
+		do {
+			c = w & 0xFF;
+			w = net_shr(w, 8);
 			if (c == 0x7D) {
 				esc = 0x20;
-			} else {
+			} else if (c == 0x7E) {
 				if (len) {	/* not between two frames */
 					rxlen = len;
 					rxcrc = crc;
+					if (len <= RXMAX)
+						net_st32(&rxbuf[(3 + len) & ~3u], part);
 					frame_in();
 				}
 				len = 0;
 				crc = 0xFFFFFFFF;
 				esc = 0;
+				part = 0;
+				m = 1u << 24;
+			} else {
+				c ^= esc;
+				esc = 0;
+				crc = net_crc1(crc, c);
+				part |= c * m;
+				m = net_shl(m, 8);
+				len++;
+				if (!m) {
+					if (len <= RXMAX)
+						net_st32(&rxbuf[len - 1], part);
+					part = 0;
+					m = 1;
+				}
 			}
-		} else {
-			c ^= esc;
-			esc = 0;
-			crc = net_crctab[(crc ^ c) & 0xFF] ^ (crc >> 8);
-			if (len < RXMAX)
-				rxbuf[3 + len] = c;
-			len++;
-		}
-		if (second) {
-			second = 0;
-			c = v & 0xFF;
-			goto again;
-		}
+		} while (--k);
 	}
 	rxlen = len;
 	rxcrc = crc;
 	rxesc = esc;
+	rxpart = part;
+	rxm = m;
 }
 
 /* ---- send */
@@ -372,23 +451,19 @@ void link_tx(int more)
 		if (n > avail)
 			n = avail;
 		avail -= n;
-		while (n >= 2) {
-			/* pairs up to the end of the ring */
-			const uint8_t *p = ring + tail % RING, *end;
-			uint32_t k = RING - tail % RING;
-			if (k > n)
-				k = n;
-			k &= ~1u;
-			if (!k)
-				break;	/* the last byte of the ring by itself */
-			for (end = p + k; p != end; p += 2)
-				net_wr(NET_UDATA2, (uint32_t)p[0] << 8 | p[1]);
-			tail += k;
-			n -= k;
-		}
-		if (n) {
-			net_wr(NET_UDATA, ring[tail++ % RING]);
-			avail += n - 1;
+		while (n) {
+			const uint8_t *p = ring + tail % RING;
+			if (n >= 4 && !(tail & 3)) {
+				uint32_t w = net_ld32(p), m = net_shr(w, 8);
+				net_wr(NET_UDATA2, (net_shl(w, 8) & 0xFF00) | (m & 0xFF));
+				net_wr(NET_UDATA2, (m & 0xFF00) | net_shr(w, 24));
+				tail += 4;
+				n -= 4;
+			} else {
+				net_wr(NET_UDATA, *p);
+				tail++;
+				n--;
+			}
 		}
 	}
 	en = NIRQ_EVENT | NIRQ_RX | (avail || more ? NIRQ_TX : 0);
