@@ -163,6 +163,8 @@ module minimig #(
   parameter Z3RAM3_EXTRA = 0,
   // the A2065 network card (rtl/net/a2065.v; plan/complete/net-contract.md), the net_* ports
   parameter NET_A2065 = 1'b0,
+  // 1: the OSD can switch on 8 MB of chip RAM (plan/complete/chip8m.md)
+  parameter [0:0] CHIP8M = 1'b0,
   // Which CPU core the SoC around this instance is built with, for the OSD to
   // read back: bit 0 AP68040 fitted, bit 1 selectable, bit 2 FPU, bit 3 MMU.
   parameter [7:0] CORE_CAPS = 8'h00,
@@ -285,6 +287,7 @@ module minimig #(
   output [23:0] z3ram3x_base, // ... and the extra DDR3 boards (Z3RAM3_EXTRA)
   output  [2:0] z3ram3x_cfg,  // ... which are configured
   output  reg   z3ram_rtg,   // the first ZIII board (SDRAM) is RTG video memory, not fast RAM
+  output  reg   chip8m,      // $200000-$7FFFFF is chip RAM, no Zorro II RAM; changes only under reset
   output  turbochipram,
   output  ichip_ok,           // chip RAM is 2 MB, no ROM overlay: a CPU may cache code from it
   output  turbokick,
@@ -767,6 +770,7 @@ paula PAULA1
 
 wire  [8-1:0] userio_memory_config; //memory configuration
 wire          userio_z3ram_rtg;     //the SDRAM ZIII board as RTG video memory
+wire          userio_chip8m;        //8 MB of chip RAM, if it is an AGA machine with 2 MB
 wire  [3:0] userio_floppy_config; //floppy drives configuration (drive number and speed)
 wire  [4:0] userio_chipset_config; //chipset features selection
 wire  [4:0] userio_ide_config0; //HDD & HDC config: bit #0 enables Gayle, bit #1 enables Master drive, bit #2 enables Slave drive, bits #3/#4 ATAPI
@@ -780,6 +784,7 @@ assign fastchip   = cpu_config_reg[4];
 always @(posedge clk) begin
   memory_config <= userio_memory_config;
   z3ram_rtg <= userio_z3ram_rtg | RTG_DDR3;
+  chip8m <= CHIP8M && userio_chip8m && userio_chipset_config[4] && (&userio_memory_config[1:0]);
   floppy_config <= userio_floppy_config;
   chipset_config <= userio_chipset_config;
   ide_config0 <= userio_ide_config0;
@@ -794,7 +799,7 @@ end
 localparam [7:0] CAPS_IDE2 = 8'h80;
 
 //instantiate user IO
-userio #(.CORE_CAPS(CORE_CAPS | CAPS_IDE2)) USERIO1
+userio #(.CORE_CAPS(CORE_CAPS | CAPS_IDE2), .CHIP8M(CHIP8M)) USERIO1
 (
   .clk(clk),
   .clk7_en(clk7_en),
@@ -836,6 +841,7 @@ userio #(.CORE_CAPS(CORE_CAPS | CAPS_IDE2)) USERIO1
   .osd_txt(osd_txt),
   .memory_config(userio_memory_config),
   .z3ram_rtg(userio_z3ram_rtg),
+  .chip8m(userio_chip8m),
   .chipset_config(userio_chipset_config),
   .floppy_config(userio_floppy_config),
   .scanline(scanline),

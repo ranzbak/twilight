@@ -8,10 +8,12 @@ module userio_osd #(
 	// byte 4; see findings/ap68040/plan-v2-with-ddr3.md, "OSD and firmware".
 	// The OSD's picture is the 720p text layer (rtl/openaars/adv7511/osd_text.v)
 	// on osd_txt; VERSION bytes 10-13 say so (0xB5, 2, 64, 32) and byte 14
-	// is the status {7'd0, rtg_ena}.  The bitmap OSD that was here (osdbuf,
+	// is the status {6'd0, CHIP8M, rtg_ena}.  The bitmap OSD that was here (osdbuf,
 	// its beam counters and video output, the 0x0C write) went in OSD
 	// redesign Phase 6; the last commit with it is osd-int bc677a44.
-	parameter [7:0] CORE_CAPS = 8'h00
+	parameter [7:0] CORE_CAPS = 8'h00,
+	// 1: the core can have 8 MB of chip RAM (chip8m below); status bit 1 says so
+	parameter [0:0] CHIP8M = 1'b0
 )
 (
 	input 	clk,		    	// 28MHz clock
@@ -45,6 +47,8 @@ module userio_osd #(
 	// bit 0.  Applied under reset with the memory map; a firmware that sends
 	// one byte leaves it 0 (fast RAM).
 	output	reg z3ram_rtg = 1'b0,
+	// 8 MB of chip RAM: the same byte's bit 1.  A one-byte command is an older firmware's: off.
+	output	reg chip8m = 1'b0,
 	output	reg [4:0] chipset_config = 0,
 	output	reg [3:0] floppy_config = 0,
 	output	reg [1:0] scanline = 0,
@@ -82,6 +86,7 @@ wire	[7:0] wrdat;			//SPI data byte received
 
 reg   [8-1:0] t_memory_config = 8'b0_0_00_01_01;
 reg         t_z3ram_rtg = 1'b0;
+reg         t_chip8m = 1'b0;
 reg   [4:0] t_ide_config0 = 0;
 reg   [4:0] t_ide_config1 = 0;
 reg   [4:0] t_cpu_config = 0;
@@ -104,6 +109,7 @@ always @(posedge clk)
       memory_config[5:0] <= t_memory_config[5:0];
       memory_config[7]   <= t_memory_config[7];
       z3ram_rtg          <= t_z3ram_rtg;
+      chip8m             <= t_chip8m;
     end
 // Temporarily update memory configuration immediately.
 //	 memory_config[5:0] <= t_memory_config[5:0];
@@ -343,7 +349,8 @@ always @ (posedge clk) begin
       if (spi_chip_cfg_sel)     begin if (dat_cnt == 0) t_chipset_config <= #1 wrdat[4:0]; end
       if (spi_cpu_cfg_sel)      begin if (dat_cnt == 0) t_cpu_config <= #1 wrdat[4:0]; end
       if (spi_memory_cfg_sel)   begin if (dat_cnt == 0) t_memory_config <= #1 wrdat[7:0];
-                                      if (dat_cnt == 1) t_z3ram_rtg <= #1 wrdat[0]; end
+                                      if (dat_cnt == 1) t_z3ram_rtg <= #1 wrdat[0];
+                                      if (dat_cnt <= 1) t_chip8m <= #1 CHIP8M & dat_cnt[0] & wrdat[1]; end
       if (spi_video_cfg_sel)    begin if (dat_cnt == 0) {dither, hdmi_geo, scanline} <= #1 {wrdat[7:6], wrdat[3:0]};
                                       if (dat_cnt == 1) crt_fx <= #1 wrdat[7:0]; end
       if (spi_floppy_cfg_sel)   begin if (dat_cnt == 0) floppy_config <= #1 wrdat[3:0]; end
@@ -697,8 +704,8 @@ always @ (*) begin
     4'd12   : rtl_ver = 8'd64;
     4'd13   : rtl_ver = 8'd32;
     // byte 14, the status: bit 0 the RTG screen is on (agnus' rtg_ena; clk
-    // domain, no synchroniser needed)
-    4'd14   : rtl_ver = {7'd0, rtg_ena};
+    // domain, no synchroniser needed), bit 1 the core can have 8 MB of chip RAM
+    4'd14   : rtl_ver = {6'd0, CHIP8M, rtg_ena};
     default : rtl_ver = MINION_VER;
   endcase
 end

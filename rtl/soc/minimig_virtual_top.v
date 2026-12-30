@@ -94,6 +94,8 @@ module minimig_virtual_top #(
     parameter NET_A2065 = 0,
     // 1: the scan-out is EAGA's one pixel path (rtl/eaga, plan/complete/eaga.md), needs RTG_DDR3.  0: rtl/rtg's, as before.
     parameter EAGA = 0,
+    // 1: the OSD can switch on 8 MB of chip RAM (plan/complete/chip8m.md); 0: 2 MB, as before
+    parameter CHIP8M = 0,
     parameter cpu_clk_divide = 30,
     parameter integer sdram_clk_lead_x10 = 1215, // amiga_clk_xilinx.v
     // 1: an aligned longword to chip RAM is one chipset cycle, as on the AGA
@@ -330,6 +332,7 @@ wire [ 47-1:0] cpu_boards;     // the fast RAM boards as the CPU sees them (belo
 // The first ZIII board (SDRAM) is offered as RTG video memory (OSD System,
 // "SDRAM Z3 board"); minimig_autoconfig.v, TG68K.vhd.
 wire           z3ram_rtg;
+wire           chip8m;         // $200000-$7FFFFF is chip RAM (minimig.v)
 // Chipset DMA write snoop out of sdram_ctrl, into a CPU that has its own data
 // cache.  Unused by the TG68K.
 wire           snoop_stb;
@@ -1862,6 +1865,7 @@ minimig #(
     .RTG_DDR3(RTG_DDR3 ? 1'b1 : 1'b0),
     .Z3RAM3_EXTRA(haveddr3 ? ddr3_extra_boards : 0),
     .NET_A2065(NET_A2065 != 0 ? 1'b1 : 1'b0),
+    .CHIP8M(CHIP8M != 0 ? 1'b1 : 1'b0),
     // the SD card engine's Gayle side; clk_114 / clk_28 = 4 (amiga_clk)
     .SD_ENGINE(SD_ENGINE != 0 ? 1'b1 : 1'b0),
     .SD_CLK_RATIO(4)
@@ -1967,6 +1971,7 @@ minimig #(
     .z3ram3x_base (z3ram3x_base     ), // -> TG68K: the extra DDR3 boards
     .z3ram3x_cfg  (z3ram3x_cfg      ),
     .z3ram_rtg    (z3ram_rtg        ), // -> TG68K: board 1 is RTG memory
+    .chip8m       (chip8m           ),
     .turbochipram (turbochipram     ), // turbo chipRAM
     .ichip_ok     (ichip_ok         ), // chip code may be cached (TG68K ap040_fast_ichip)
     .turbokick    (turbokick        ), // turbo kickstart
