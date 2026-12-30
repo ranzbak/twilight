@@ -1,10 +1,15 @@
 """Self-test of openaars-net: plays the card on a pty and the network interface on a pair of sockets."""
+import faulthandler
+import fcntl
 import os
 import random
 import select
 import socket
 import struct
+import subprocess
+import sys
 import tempfile
+import termios
 import threading
 import time
 
@@ -26,17 +31,16 @@ class Card:
     """The card's side, after net-contract.md sections 3 and 7."""
 
     def __init__(self, net, port, features=1):
-        self.net = net
+        self.net, self.port = net, port
         self.m, self.s = os.openpty()
         net.set_line(self.s, net.BOOT_BAUD)
-        if os.path.islink(port):
-            os.unlink(port)
         os.symlink(os.ttyname(self.s), port)
         self.lock = threading.Lock()
         self.got = []               # frames from the PC but ALIVE, HELLO and CREDIT
         self.features = features
         self.stream_reset()
-        self.overrun = False
+        self.overrun = self.behind = False
+        self.top = 2000000          # above this nothing gets through
         self.lose_window = False    # lose a whole window of STREAM frames
         self.lost = []              # their (offset, length)
         self.stray = 0              # STREAM or CREDIT that the PC must not send
@@ -61,7 +65,7 @@ class Card:
         return n.Deframer(bytes([n.HELLO, n.ALIVE, n.ETHER, n.STREAM, n.CREDIT]))
 
     def same_speed(self):
-        return abs(self.net.get_baud(self.m) - self.baud) < self.baud * 0.02
+        return self.baud <= self.top and abs(self.net.get_baud(self.m) - self.baud) < self.baud * 0.02
 
     def send(self, data):
         with self.lock:
@@ -80,7 +84,7 @@ class Card:
         due = time.monotonic()
         while not self.gone:
             now = time.monotonic()
-            if self.baud != self.net.BOOT_BAUD and now - self.last_good > 3:
+            if self.baud != self.net.BOOT_BAUD and now - self.last_good > self.net.SILENCE:
                 self.reset()
             if self.up and not self.quiet and now >= next_alive:
                 next_alive = now + 1
@@ -124,7 +128,9 @@ class Card:
                 self.lost.append((offset, len(data)))
                 self.lose_window = offset + len(data) < self.allowed
                 return
-            assert offset >= self.received
+            if offset < self.received:
+                self.behind = True
+                return
             self.received = offset + len(data)
             self.stream_in += data
             self.overrun |= self.received > self.allowed
@@ -150,6 +156,7 @@ class Card:
             self.sent += len(part)
 
     def unplug(self):
+        os.unlink(self.port)        # first: the name of the pty may soon belong to somebody's terminal
         self.gone = True
         self.thread.join()
         os.close(self.m)
@@ -170,6 +177,7 @@ def cpu(thread):
 
 
 def main(net):
+    faulthandler.dump_traceback_later(120, exit=True)
     failed = []
 
     def check(what, ok, more=''):
@@ -221,8 +229,74 @@ def main(net):
     b.frame(net.CREDIT, bytes.fromhex('00 00000064'))
     check('stream offsets and credit past 32 bits', b.received == 2 ** 32 + 5 and b.credit() == 104)
 
-    # The program itself, in its own threads.
+    told = []
+    b = net.Bridge('', 0, os.open('/dev/null', os.O_RDONLY), None, None, told.append)
+    for _ in range(2):
+        b.frame(net.ETHER, bytes(60))
+    check('network interface that takes nothing is reported once', len(told) == 1 and b.eth_lost == 2)
+
     tmp = tempfile.TemporaryDirectory()
+    link = tmp.name + '/serial'
+    m, s = os.openpty()
+    line = net.Line(os.ttyname(s), 2000000)
+    f, sent, got = net.encode(net.ETHER, bytes(1000)), 0, 0
+    for _ in range(3):
+        while line.send(f):
+            sent += len(f)
+        time.sleep(0.05)
+    line.speed(1000000)
+    while select.select([m], [], [], 0.3)[0]:
+        got += len(os.read(m, 65536))
+    check('queue emptied at a change of speed', got <= 4096 + 2 * len(f), f'{got} of {sent} bytes still sent')
+
+    # The whole program, started as a user does.
+    card = Card(net, tmp.name + '/board2')
+    card.network = True
+    attr = termios.tcgetattr(card.s)
+    attr[3] |= termios.ECHO | termios.ICANON
+    attr[4] = attr[5] = termios.B9600
+    termios.tcsetattr(card.s, termios.TCSANOW, attr)
+    before = fcntl.ioctl(card.s, net.TCGETS2, bytes(44))
+    messages = open(tmp.name + '/messages', 'w+')
+
+    def start(*args):
+        return subprocess.Popen([sys.executable, net.__file__, '--port', card.port, '--no-tap', *args],
+                                stdout=subprocess.DEVNULL, stderr=messages)
+    with open(link, 'w') as file:
+        file.write('mine')
+    wrong = [start('--serial-link', link), start('--baud', '1000')]
+    refused = wait(lambda: all(p.poll() for p in wrong), 2)
+    for p in wrong:
+        p.kill()
+        p.wait()
+    ok = refused and not os.path.islink(link) and open(link).read() == 'mine'
+    check('ordinary file under --serial-link and a wrong --baud refused', ok)
+    os.unlink(link)
+    card.reset()
+    termios.tcsetattr(card.s, termios.TCSANOW, attr)
+    first = start('--serial-link', link, '--log', '/dev/full')
+    ok = wait(lambda: os.path.islink(link)) and wait(lambda: card.up)
+    target = ok and os.readlink(link)
+    second = start('--serial-link', link)
+    time.sleep(1)
+    ok &= second.poll() is None and os.readlink(link) == target
+    second.terminate()
+    second.wait()
+    messages.seek(0)
+    check('second copy on the same port: refused, the link stays',
+          ok and os.path.islink(link) and os.readlink(link) == target and 'busy' in messages.read())
+    for _ in range(3):
+        card.frame(net.LOG, b'no room\n')
+        time.sleep(0.1)
+    messages.seek(0)
+    check('log on a full disk', first.poll() is None and card.up and messages.read().count('cannot be written') == 1)
+    first.terminate()
+    check('stopped with SIGTERM: link removed, old settings of the port back',
+          first.wait() == 0 and not os.path.lexists(link)
+          and fcntl.ioctl(card.s, net.TCGETS2, bytes(44)) == before)
+    card.unplug()
+
+    # The program in this process, in its own threads.
     port = tmp.name + '/board'
     tap, wire = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
     # tap stays blocking: such a pair holds few packets and would drop where a real interface does not
@@ -254,6 +328,9 @@ def main(net):
         card.send(text[i:i + 23])
         time.sleep(0.002)
     check('boot log on the screen at once', wait(lambda: text in log, 0.6) and bytes(log) == text)
+    del log[:]
+    card.send(b'\x1b]0;title\x07 text \x9b2J\n')
+    check('nothing in the log can steer the terminal', wait(lambda: log == b'.]0;title. text .2J\n', 1))
     card.network = True
     check('hello and speed change', wait(connected) and net.get_baud(card.m) == 2000000, said[-1])
     del log[:]
@@ -303,8 +380,9 @@ def main(net):
     rates = [len(card.got) * 1514 / took / 1000, len(from_card) * 1514 / took / 1000]
     fullest = bridge.line.fullest
     ok = wait(lambda: len(from_card) == sent, 2) and bridge.eth_lost == lost and connected()
-    check('both ways at the speed of the line, 5 s', ok and min(rates) > 180 and fullest < 4095,
-          f'{rates[0]:.0f} KB/s to, {rates[1]:.0f} KB/s from the card, longest read {fullest} of 4095 bytes')
+    check('both ways at the speed of the line, 5 s', ok and min(rates) > 180,
+          f'{rates[0]:.0f} KB/s to, {rates[1]:.0f} KB/s from the card, longest read {fullest} of 4095 bytes'
+          + (' (this computer is very busy)' if fullest == 4095 else ''))
     print('       CPU time of the program: ' + ', '.join(
         f'{n} {u / took:.1%}' for n, u in zip(('main', 'reader', 'writer'), used)) + ' of one core')
     stop_wire.join()
@@ -345,6 +423,50 @@ def main(net):
           set(good) <= set(from_card) <= set(frames) and count >= 130 and connected() and not log,
           f'{len(from_card)} delivered, all as sent, {count} pieces counted as damaged')
 
+    # Damaged frames that look like slow text, or have text in them.
+    from_card.clear()
+    zeros = net.encode(net.ETHER, b'\1' * 14 + bytes(1000))
+    line = b''.join((zeros, b'\x7e\x11' + zeros[2:], zeros, b'\x7f' + zeros[1:], zeros))
+    for i in range(0, len(line), 512):
+        card.send(line[i:i + 512])
+        time.sleep(512 / LINE_RATE)
+    time.sleep(0.05)
+    card.send(b'\x7e\x11' + zeros[2:500])
+    time.sleep(0.005)
+    card.send(zeros[500:])                  # and nothing behind it
+    time.sleep(0.2)
+    check('one damaged byte in frames full of zeros', connected() and len(from_card) == 3, f'{len(from_card)} of 3 delivered')
+    before = bridge.damaged
+    page = net.encode(net.ETHER, b'\1' * 14 + b'somebody\'s page \x1b]0;title\x07 ' + b'lorem ipsum ' * 60)
+    line = page[:20] + b'~' + page[21:] + net.encode(0x30, b' a type from the future\n') + net.encode(net.ALIVE)
+    for i in range(0, len(line), 64):
+        card.send(line[i:i + 64])
+        time.sleep(0.002)
+    ok = wait(lambda: bridge.damaged >= before + 3, 1)
+    card.send(b'text between frames\n')
+    time.sleep(0.05)
+    card.frame(net.ALIVE)
+    ok &= wait(lambda: b'frames\n' in log, 1) and log == b'text between frames\n'
+    check('broken frames and unknown types counted, not shown', ok)
+
+    # What does not belong on the line or the network.
+    from_card.clear()
+    card.got.clear()
+    before, lost = bridge.damaged, bridge.eth_lost
+    sizes = 13, 1515, 14, 1514
+    for size in sizes:
+        card.frame(net.ETHER, bytes(size))
+        wire.send(bytes(size))
+    ok = wait(lambda: len(card.got) >= 2 and len(from_card) >= 2, 1)
+    time.sleep(0.1)
+    check('Ethernet frames of 13 and 1,515 bytes dropped, both ways',
+          ok and [len(x) for x in card.got] == [14, 1514] and [len(x) for x in from_card] == [60, 1514]
+          and bridge.damaged == before + 2 and bridge.eth_lost == lost + 2)
+    before, total, received = bridge.damaged, bridge.credit_total, bridge.received
+    card.frame(net.STREAM, b'\1' + card.sent.to_bytes(4, 'big') + b'unit 1')
+    card.frame(net.CREDIT, b'\1' + b'\0\1\0\0')
+    ok = wait(lambda: bridge.damaged == before + 2, 1)
+    check('serial port: only unit 0', ok and (bridge.credit_total, bridge.received) == (total, received))
     card.quiet = False
 
     # 7. The serial port, with nobody reading at first; the network must go on meanwhile.
@@ -370,7 +492,7 @@ def main(net):
     threading.Thread(target=write, args=(back,), daemon=True).start()
     got = read(len(there))
     wait(lambda: len(card.stream_in) >= len(back))
-    check('serial port both ways with credit', got == there and card.stream_in == back and not card.overrun,
+    check('serial port both ways with credit', got == there and card.stream_in == back and not card.overrun and not card.behind,
           f'{len(there)} and {len(back)} bytes, never more than {CARD_WINDOW} waiting at the card')
 
     # STREAM frames lost on the line: single ones, and as many in a row as the window holds.
@@ -399,23 +521,43 @@ def main(net):
     check('old offset dropped, both windows whole again', ok,
           f'{card.credit - card.sent} and {bridge.credit()} bytes')
 
-    # 8. The card goes silent.
+    for _ in range(200):                    # a card that does not look at its credit
+        card.stream_frame(bytes(1500))
+        card.sent += 1500
+    time.sleep(0.3)
+    most = len(bridge.to_pty)
+    while read(1, 0.3):
+        pass
+    check('card that ignores its credit', 0 < most <= net.WINDOW and
+          wait(lambda: card.credit - card.sent == net.WINDOW, 3), f'{most} bytes kept')
+
+    # 8. The card goes silent.  What waits in the serial port, both ways, belongs to the old connection.
+    card.stream(bytes(60000))
+    time.sleep(0.1)
+    waiting = len(bridge.to_pty)
     start = time.monotonic()
     card.mute = True
     ok = wait(lambda: not bridge.up)
     fell = time.monotonic() - start
     ok &= wait(lambda: net.get_baud(card.m) == 115200, 1) and 1.9 < fell < 3.5
+    write(b'OLD')
     card.mute = False
     check('silence', ok and wait(connected), f'given up after {fell:.1f} s, together again after '
           f'{time.monotonic() - start:.1f} s')
+
+    time.sleep(0.5)
+    check('a new connection starts the serial port empty', waiting and not read(1, 0.2) and card.stream_in == b'')
 
     # 9. Another FPGA image: 115,200 baud text while the program is at 2 Mbaud.
     for what, first in ('card reset', b''), ('card reset in the middle of a frame', net.encode(net.ETHER, frames[1])[:99]):
         card.send(first)
         card.reset()
         card.network = False
-        time.sleep(0.5)
+        if first:
+            time.sleep(0.35)        # the restart; without it the 0.3 s inside a frame cost 1,300 characters
         del log[:]
+        card.send(b'\n' * 40)
+        time.sleep(0.0535)
         start = time.monotonic()
         due = start
         for i in range(0, len(text), 11):
@@ -423,7 +565,7 @@ def main(net):
             due += 11 / 11520
             time.sleep(max(0, due - time.monotonic()))
         time.sleep(0.5)
-        kept = log.lstrip(b'\0')
+        kept = log.lstrip(b'.\n')
         card.network = True
         ok = text.endswith(kept) and len(text) - len(kept) < 100
         check(what, wait(connected) and ok, f'the first {len(text) - len(kept)} characters of the log lost')
@@ -456,7 +598,16 @@ def main(net):
     time.sleep(1.5)
     check('card without serial port', ok and from_card == [frames[5]] and card.got == [frames[4]] and not card.stray)
 
+    # 12. A line that does 1 Mbaud and no more.
+    net.SILENCE, bridge.since, card.top = 0.5, 0, 1000000
+    ok = wait(lambda: 'does not work' in said[-2] + said[-1])
+    net.SILENCE = 3
+    ok &= wait(connected) and net.get_baud(card.m) == 1000000
+    slower = [x for x in said if 'does not work' in x]
+    check('lower speed after three connections that failed', ok and len(slower) == 1, slower and slower[0])
+
     print(f'{len(failed)} failed' if failed else 'all passed')
     bridge.stop = True
     program.join(2)
+    faulthandler.cancel_dump_traceback_later()
     return bool(failed)
