@@ -83,7 +83,7 @@
 //                first write-side restart in HD frame 4 or later to the
 //                next, "LINE WORD DATA" (LINE: of the picture, from the
 //                sequencer's first line r_stop after the restart's line 0,
-//                WORD in the stride, DATA the 48-bit word, two samples
+//                WORD in the line, DATA the 48-bit word, two samples
 //                {b,g,r}); scaler_run.sh nat31 makes the model's source of it
 //   +out=PREFIX  dump the new path's frames as PREFIX_<n>.hex (RRGGBB per
 //                line, raster order) and its line phases as PREFIX_phase.txt:
@@ -591,7 +591,10 @@ initial begin
 end
 
 // the line buffers start black (a real BRAM powers up 0 too)
-initial for (i = 0; i < 16384; i = i + 1) dut.myupsample.upsample_blk_ram.mem[i] = 0;
+initial begin
+	for (i = 0; i < 8192; i = i + 1) dut.myupsample.upsample_blk_ram.mem[i] = 0;
+	for (i = 0; i < dut.myupsample.RING_WORDS - 8192; i = i + 1) dut.myupsample.upsample_blk_ram_hi.mem[i] = 0;
+end
 initial for (i = 0; i < 16384; i = i + 1) begin
 	ref0.my50hzupsample.upsample_blk_ram.mem[i] = 0;
 	ref0.my60hzupsample.upsample_blk_ram.mem[i] = 0;
@@ -792,8 +795,8 @@ always @(posedge clk_148) begin
 		if (dump) begin
 			if (fdp == 0) begin $sformat(fname, "%0s_phase.txt", out); fdp = $fopen(fname, "w"); end
 			$fwrite(fdp, "%0d %0d %0d %0d %0d %0d %0d %0d %0d\n", fno_n, hdl, 0, 0,
-			        dut.w_m_vphase, 1, $signed(dut.myupsample.r_yl) >>> 4, rg_vc[dut.myupsample.r_bcur[13:8]],
-			        rg_vc[dut.myupsample.r_bnxt[13:8]]);
+			        dut.w_m_vphase, 1, $signed(dut.myupsample.r_yl) >>> 4, rg_vc[rg_want(0) & 1023],
+			        rg_vc[rg_want(1) & 1023]);
 		end
 		// the RTG source: the path this HD frame shows it on (mid-frame)
 		if (rtgsrc_e && hdl == 360)
@@ -878,115 +881,154 @@ always @(posedge clk_114) if (sdf != 0) begin
 		$fwrite(sdf, "%0d %0d %06x\n", vcnt, hcnt[12:2], dut.my_beamh.f_rgb);
 end
 
-// ---- the line ring (findings/hdmi/native-scaler-plan.md 2.1) ----
+// ---- the line ring (pal_to_hd_upsample.sv "The ring") ----
 // Bench-side bookkeeping of what the upsampler's write side puts where:
-// every time it starts a new input line (its line-end toggle), the line's
-// stride (keyed by its address / 256) gets the line's number (lines started
-// since power-up) and its source line.  Per HD line the read side's two
-// lines (o_cur: r_bcur, o_nxt: r_bnxt) are looked up, and while the HD line
-// is active (DE) every clk_148 checks
-//   rd-wr        neither stride is the one the write side is writing
-//                (r_addra's, while it writes): the reader never reads a
-//                line the writer is writing
-//   overwritten  neither stride got a new line since the HD line started
+// every ring word carries the number of the line it was written for (lines
+// started since power-up) and its place in that line, every line the address
+// of its word 0 and its source line.  Every read of a word that holds a
+// sample the picture shows is looked up,
+// in the HD lines DE shows:
+//   rd-wr        it still holds something older: the writer has not written
+//                the wanted word yet
+//   overwritten  it holds a later line: the writer has gone round the ring
 // and per HD line
-//   wrongline    the cur stride holds the line the stepping asks for: the
-//                restart's first line + floor(y) (+ RTG's first line)
+//   wrongline    r_bcur / r_bnxt are not the starts of the lines the stepping
+//                asks for: the restart's first line + floor(y) (+ RTG's first
+//                line), and the next
 // All three over the active HD lines whose cur line the picture shows (a >=
 // 0; RTG a < H).  Printed per HD frame: "ring N: L lines, lag A..B, rd-wr R,
-// overwritten O, wrongline W, ratio 1 (top 0), time lag C..D", lag = the
-// line being written minus the cur line at the line's first read, time lag
-// the same in lines of time (the write side's position inside its line
-// counted) at the first read (C, >= 2: the next line is complete) and at
-// the last (D, < D_ring: cur not yet overwritten).
-integer rg_line [0:63];            // number of the line in each stride
-integer rg_vc [0:63];              // and its source line (vcnt)
+// overwritten O, wrongline W, ratio 1 (top 0), time lag C..D, words U of S",
+// lag = the line being written minus the cur line at the line's first read,
+// time lag the same in lines of time (the write side's position inside its
+// line counted) at the first read (C, >= 2: the next line is complete) and at
+// the last (D), U the most words the ring had to hold for a read: from the
+// word read to the one written last (< S, the ring's size).
+// the reader's address of word k of a line that starts at word b (the table
+// holds b + 1), around the end of the ring: every b there, every k
+integer rw_b, rw_k, rw_n;
+initial begin
+	rw_n = dut.myupsample.RING_WORDS;
+	for (rw_b = rw_n - 1100; rw_b < rw_n; rw_b = rw_b + 1)
+		for (rw_k = 0; rw_k < 1024; rw_k = rw_k + 1)
+			if (dut.myupsample.wrap(dut.myupsample.wrap(14'(rw_b + 1)) + 14'(rw_k - 1)) != 14'((rw_b + rw_k) % rw_n))
+				$fatal(1, "ring wrap: line at %0d, word %0d", rw_b, rw_k);
+end
+integer wd_f = 0, wd_st = 0;       // +wrdump's file and state (below)
+integer rg_tagl [0:16383];         // number of the line each word was written for
+integer rg_tagw [0:16383];         // and the word's place in it
+integer rg_base [0:1023];          // where line n (mod 1024) starts
+integer rg_vc [0:1023];            // and its source line (vcnt)
 integer rg_gl = 0;                 // lines started so far
+integer rg_ww = 0;                 // words written of the current one
 integer rg_first = 0;              // the first line after the last write-side restart
 reg     rg_tq = 1'b0;
 realtime rg_tt = 0, rg_tl = 64000;   // the last toggle's time, the line time (ns)
 reg     rg_wpend = 1'b0;
-initial for (i = 0; i < 64; i = i + 1) begin rg_line[i] = -1000; rg_vc[i] = -1; end
+initial for (i = 0; i < 16384; i = i + 1) begin rg_tagl[i] = -1000; rg_tagw[i] = -1; end
+initial for (i = 0; i < 1024; i = i + 1) begin rg_base[i] = -1; rg_vc[i] = -1; end
 always @(posedge clk_114) begin
 	if (dut.myupsample.w_vp_wr_reset) rg_wpend = 1'b1;
-	// the toggle flipped at the last edge: r_wbase names the new line's stride
+	// before the toggle: a lone last sample is written in the clock it flips
+	if (dut.myupsample.r_wea) begin
+		rg_tagl[dut.myupsample.r_addra] = rg_gl - 1;
+		rg_tagw[dut.myupsample.r_addra] = rg_ww;
+		if (rg_ww == 0) rg_base[(rg_gl - 1) & 1023] = dut.myupsample.r_addra;
+		if (wd_f != 0 && wd_st == 1)   // +wrdump
+			$fwrite(wd_f, "%0d %0d %012h\n", rg_gl - 1 - rg_first - $signed(dut.myupsample.r_stop), rg_ww, dut.myupsample.r_dina);
+		rg_ww = rg_ww + 1;
+	end
 	if (dut.myupsample.r_nb_tgl != rg_tq) begin
 		if ($realtime - rg_tt > 10000 && $realtime - rg_tt < 100000) rg_tl = $realtime - rg_tt;
 		rg_tt = $realtime;
-		rg_line[dut.myupsample.r_wbase[13:8]] = rg_gl;
-		rg_vc[dut.myupsample.r_wbase[13:8]] = vcnt;
+		rg_vc[rg_gl & 1023] = vcnt;
 		if (rg_wpend) begin rg_first = rg_gl; rg_wpend = 1'b0; end
 		rg_gl = rg_gl + 1;
+		rg_ww = 0;
 	end
 	rg_tq <= dut.myupsample.r_nb_tgl;
 end
-wire [13:0] rg_wmask = ~((14'd256 << dut.myupsample.r_ws) - 14'd1);   // the write address's stride bits
-reg  [5:0] rg_cs = 0, rg_ns = 0;
-integer    rg_cl = 0, rg_nl = 0, rg_a = 0, rg_lc = 0;
-reg        rg_act = 1'b0, rg_cnt = 1'b0;
-real       rg_f, rg_fmin = 99, rg_fmax = -99, rg_flast = 0;   // the lag in time, at the line's first and last read
-integer    rg_rw = 0, rg_rwt = 0, rg_ow = 0, rg_wl = 0, rg_lmin = 99, rg_lmax = -99, rg_lines = 0, rg_lag;
+// the number of this HD line's line a + k
+function integer rg_want(input integer k);
+	rg_want = rg_first + $signed(dut.myupsample.r_yl[35:24]) + k +
+	          (dut.myupsample.r_seq_o ? dut.myupsample.r_top_o : 0);
+endfunction
+integer    rg_cl = 0;
+reg        rg_act = 1'b0, rg_cnt = 1'b0, rg_lsq = 1'b0, rg_rd = 1'b0;
+real       rg_f, rg_fmin = 99, rg_fmax = -99;   // the lag in time, at the line's first and last read
+integer    rg_rw = 0, rg_ow = 0, rg_wl = 0, rg_lmin = 99, rg_lmax = -99, rg_lines = 0, rg_lag;
+integer    rg_w, rg_l, rg_u, rg_umax = 0, rg_n;
+integer    rg_rwl = 0, rg_owl = 0, rg_wll = 0, rg_ul = 0;   // this HD line's, counted if DE shows it
+reg [8*200-1:0] rg_msg;
+reg        rg_de = 1'b0;
 always @(posedge clk_148) begin
+	rg_n = dut.myupsample.RING_WORDS;
+	if (rg_lsq && rg_cnt && hdl < 750 &&
+	    (dut.myupsample.r_bcur != (rg_base[rg_cl & 1023] + 1) % rg_n ||
+	     (dut.myupsample.r_rown && dut.myupsample.r_bnxt != (rg_base[(rg_cl + 1) & 1023] + 1) % rg_n))) begin
+		rg_wll = 1;
+		if (rg_wl == 0) $sformat(rg_msg, "ring wrongline: frame %0d line %0d starts %0d %0d, line %0d (first %0d) at %0d, the next at %0d", fno_n, hdl,
+		                         dut.myupsample.r_bcur, dut.myupsample.r_bnxt, rg_cl, rg_first, rg_base[rg_cl & 1023], rg_base[(rg_cl + 1) & 1023]);
+	end
+	rg_lsq = dut.myupsample.r_line_start;   // r_bcur / r_bnxt have both moved the clock after
 	if (dut.myupsample.r_line_start) begin
-		// r_bcur / r_bnxt moved at the last edge
-		rg_cs = dut.myupsample.r_bcur[13:8];
-		rg_ns = dut.myupsample.r_bnxt[13:8];
-		rg_cl = rg_line[rg_cs]; rg_nl = rg_line[rg_ns];
-		rg_a  = $signed(dut.myupsample.r_yl[35:24]);
-		rg_lc = rg_a + (dut.myupsample.r_seq_o ? dut.myupsample.r_top_o : 0);
+		if (rg_de) begin
+			if (rg_rwl + rg_owl + rg_wll != 0 && rg_rw + rg_ow + rg_wl == 0) $display("%0s", rg_msg);
+			rg_rw = rg_rw + rg_rwl; rg_ow = rg_ow + rg_owl; rg_wl = rg_wl + rg_wll;
+			if (rg_ul > rg_umax) rg_umax = rg_ul;
+		end
+		rg_rwl = 0; rg_owl = 0; rg_wll = 0; rg_ul = 0; rg_de = 1'b0;
+		rg_cl = rg_want(0);
 		rg_act = 1'b0;
+		rg_rd  = 1'b0;
 		rg_cnt = dut.myupsample.r_rowc;
-		if (rg_cnt && hdl < 750 && rg_cl != rg_first + rg_lc) begin
-			rg_wl = rg_wl + 1;
-			if (rg_wl <= 5) $display("ring wrongline: frame %0d line %0d a %0d holds line %0d (first %0d)", fno_n, hdl, rg_a, rg_cl, rg_first);
+	end
+	// the read of this clock (port B): the word after r_wl, of line a in the
+	// update clock, of a + 1 in the other; from the line's first update on
+	if (rg_rd && hdl < 750 && (dut.myupsample.w_hdfall ? dut.myupsample.r_rowc : dut.myupsample.r_rown)) begin
+		rg_w = $signed(dut.myupsample.r_wl) + 1;
+		rg_l = rg_cl + (dut.myupsample.w_hdfall ? 0 : 1);
+		if (2 * rg_w + 1 >= $signed(dut.myupsample.r_e0) && 2 * rg_w < $signed(dut.myupsample.r_e1)) begin
+			if (rg_tagl[dut.myupsample.w_addrb] != rg_l || rg_tagw[dut.myupsample.w_addrb] != rg_w) begin
+				if (rg_tagl[dut.myupsample.w_addrb] > rg_l) rg_owl = rg_owl + 1; else rg_rwl = rg_rwl + 1;
+				if (rg_owl + rg_rwl == 1 && rg_wll == 0) $sformat(rg_msg, "ring wrong word: frame %0d line %0d reads %0d: line %0d word %0d, want line %0d word %0d", fno_n, hdl,
+				                                 dut.myupsample.w_addrb, rg_tagl[dut.myupsample.w_addrb], rg_tagw[dut.myupsample.w_addrb], rg_l, rg_w);
+			end
+			rg_u = (dut.myupsample.r_addra - dut.myupsample.w_addrb + rg_n) % rg_n + 1;
+			if (rg_u > rg_ul) rg_ul = rg_u;
 		end
 	end
-	if (n_dee) begin
+	if (dut.myupsample.w_upd) rg_rd = 1'b1;
+	if (n_dee) rg_de = 1'b1;
+	if (n_dee && rg_cnt) begin
+		rg_f = (rg_gl - 1) + ($realtime - rg_tt) / rg_tl - rg_cl;
 		if (!rg_act) begin
 			rg_act = 1'b1;
-			if (rg_cnt) begin
-				rg_lines = rg_lines + 1;
-				rg_lag = (rg_gl - 1) - rg_cl;
-				if (rg_lag < rg_lmin) rg_lmin = rg_lag;
-				if (rg_lag > rg_lmax) rg_lmax = rg_lag;
-				rg_f = (rg_gl - 1) + ($realtime - rg_tt) / rg_tl - rg_cl;
-				if (rg_f < rg_fmin) rg_fmin = rg_f;
-				if ($test$plusargs("ringdbg") && rg_lag > 4) $display("ringdbg frame %0d line %0d lag %0d cl %0d first %0d gl %0d vcnt %0d", fno_n, hdl, rg_lag, rg_cl, rg_first, rg_gl, vcnt);
-			end
+			rg_lines = rg_lines + 1;
+			rg_lag = (rg_gl - 1) - rg_cl;
+			if (rg_lag < rg_lmin) rg_lmin = rg_lag;
+			if (rg_lag > rg_lmax) rg_lmax = rg_lag;
+			if (rg_f < rg_fmin) rg_fmin = rg_f;
+			if ($test$plusargs("ringdbg") && rg_lag > 4) $display("ringdbg frame %0d line %0d lag %0d cl %0d first %0d gl %0d vcnt %0d", fno_n, hdl, rg_lag, rg_cl, rg_first, rg_gl, vcnt);
 		end
-		if (dut.myupsample.r_wea && ((dut.myupsample.r_addra & rg_wmask) == {rg_cs, 8'd0} ||
-		                             (dut.myupsample.r_addra & rg_wmask) == {rg_ns, 8'd0})) begin
-			if (rg_cnt) begin
-				rg_rw = rg_rw + 1;
-				if (rg_rw <= 5) $display("ring rd-wr: frame %0d line %0d strides %0d/%0d written", fno_n, hdl, rg_cs, rg_ns);
-			end else rg_rwt = rg_rwt + 1;
-		end
-		if (rg_cnt) begin
-			rg_f = (rg_gl - 1) + ($realtime - rg_tt) / rg_tl - rg_cl;
-			if (rg_f > rg_fmax) rg_fmax = rg_f;
-		end
-		if (rg_cnt && (rg_line[rg_cs] != rg_cl || (dut.myupsample.r_rown && rg_line[rg_ns] != rg_nl))) begin
-			rg_ow = rg_ow + 1;
-			if (rg_ow <= 5) $display("ring overwritten: frame %0d line %0d", fno_n, hdl);
-		end
+		if (rg_f > rg_fmax) rg_fmax = rg_f;
 	end
 	if (n_frame) begin
-		$display("ring %0d: %0d lines, lag %0d..%0d, rd-wr %0d, overwritten %0d, wrongline %0d, ratio %0d (top %0d), time lag %0.3f..%0.3f",
-		         fno_n, rg_lines, rg_lmin, rg_lmax, rg_rw, rg_ow, rg_wl, 1, rg_rwt, rg_fmin, rg_fmax);
-		rg_lines = 0; rg_lmin = 99; rg_lmax = -99; rg_rw = 0; rg_rwt = 0; rg_ow = 0; rg_wl = 0; rg_fmin = 99; rg_fmax = -99;
+		$display("ring %0d: %0d lines, lag %0d..%0d, rd-wr %0d, overwritten %0d, wrongline %0d, ratio %0d (top %0d), time lag %0.3f..%0.3f, words %0d of %0d",
+		         fno_n, rg_lines, rg_lmin, rg_lmax, rg_rw, rg_ow, rg_wl, 1, 0, rg_fmin, rg_fmax, rg_umax, rg_n);
+		rg_lines = 0; rg_lmin = 99; rg_lmax = -99; rg_rw = 0; rg_ow = 0; rg_wl = 0; rg_fmin = 99; rg_fmax = -99; rg_umax = 0;
 	end
 end
 
 // ---- the writer (native-scaler-plan.md S1) ----
 // Per write-side restart its frame measurements: "wr frame: W w top t H h
-// stride s" (the frame that ended).  With the coded RTG pixel (+rtg720*
-// without +rtgimg) every ring write is checked: word n / 2 of the line's
-// stride (n = 0, 2, 4, ...: the line's writes in order) holds samples n and
+// band b" (the frame that ended; b: band_of).  With the coded RTG pixel (+rtg720*
+// without +rtgimg) every ring write is checked: it goes to the word after the
+// last write's, and the line's write n / 2 (n = 0, 2, 4, ...) holds samples n and
 // n + 1, sample k = pixel (k - dx, y) -- dx 1 for the CLUT mode (rtg720c,
 // one pixel right, see rtg_check.py), pixel -1 black -- the high one 0 for a
 // lone last sample: every pixel stored once, in order.  "wr check: N
 // writes, B bad" at the end.
-integer wr_n = 0, wr_bad = 0, wr_x = 0, wr_dx;
+integer wr_n = 0, wr_bad = 0, wr_x = 0, wr_dx, wr_adr = 0;
 reg [23:0] wr_lo, wr_hi;
 reg        wr_rst_q = 1'b0, wr_le_q = 1'b0;
 always @(posedge clk_114) begin
@@ -994,15 +1036,15 @@ always @(posedge clk_114) begin
 	wr_rst_q <= dut.myupsample.w_vp_wr_reset;
 	wr_le_q  <= dut.myupsample.w_line_end;
 	if (wr_rst_q)
-		$display("wr frame: W %0d top %0d H %0d stride %0d", dut.myupsample.r_wm, dut.myupsample.r_topm,
-		         dut.myupsample.r_hm, 256 << dut.myupsample.r_ws);
+		$display("wr frame: W %0d top %0d H %0d band %0d", dut.myupsample.r_wm, dut.myupsample.r_topm,
+		         dut.myupsample.r_hm, dut.myupsample.r_ws);
 	if (rtgsrc_e && !rt_useimg && dut.myupsample.r_rtg_on && dut.myupsample.r_wea) begin
 		// the ring holds {b, g, r}, the coded pixel is {r, g, b}
 		wr_lo = {dut.myupsample.r_dina[7:0], dut.myupsample.r_dina[15:8], dut.myupsample.r_dina[23:16]};
 		wr_hi = {dut.myupsample.r_dina[31:24], dut.myupsample.r_dina[39:32], dut.myupsample.r_dina[47:40]};
 		wr_n = wr_n + 1;
 		wr_dx = crtc ? cr_wrdx : (rt_cpp == 1) ? 1 : 0;
-		if (dut.myupsample.r_addra[7:0] != 8'(wr_x / 2) ||
+		if (dut.myupsample.r_addra != (wr_adr + 1) % dut.myupsample.RING_WORDS ||
 		    (wr_x - wr_dx < 0 ? wr_lo != 24'd0 : (!wr_lo[23] || wr_lo[10:0] != 11'(wr_x - wr_dx))) ||
 		    !(wr_hi == 24'd0 || (wr_hi[23] && wr_hi[10:0] == 11'(wr_x + 1 - wr_dx) && (wr_lo == 24'd0 || wr_hi == wr_lo + 24'd1)))) begin
 			wr_bad = wr_bad + 1;
@@ -1010,18 +1052,15 @@ always @(posedge clk_114) begin
 		end
 		wr_x = wr_x + 2;
 	end
+	if (dut.myupsample.r_wea) wr_adr = dut.myupsample.r_addra;
 	if (wr_le_q) wr_x = 0;   // after the line's last (lone) sample
 end
 final if ((rtgsrc || crtc) && !rt_useimg) $display("wr check: %0d writes, %0d bad", wr_n, wr_bad);
 // +wrdump (see the header)
-integer wd_f = 0, wd_st = 0;
 reg [8*300-1:0] wd_fn;
 initial if ($value$plusargs("wrdump=%s", wd_fn)) wd_f = $fopen(wd_fn, "w");
 always @(posedge clk_114) if (wd_f != 0) begin
 	if (wr_rst_q && (wd_st == 1 || fno_n >= 4)) wd_st = wd_st + 1;
-	if (wd_st == 1 && dut.myupsample.r_wea)
-		$fwrite(wd_f, "%0d %0d %012h\n", rg_line[(dut.myupsample.r_addra & rg_wmask) >> 8] - rg_first - $signed(dut.myupsample.r_stop),
-		        dut.myupsample.r_addra & ~rg_wmask, dut.myupsample.r_dina);
 	if (wd_st == 2) begin $fclose(wd_f); wd_f = 0; end
 end
 

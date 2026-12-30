@@ -39,7 +39,10 @@ module pal_to_hd_upsample #(
   // one clock later (akiko.vhd's CLUT register), 2 after its strobe: at the
   // tap of 1 the CLUT modes land one HD pixel right (the first column black,
   // the line's last pixel lost; scaler_run.sh rtg720c pins it)
-  parameter int unsigned RTG_STB_LAT = 1
+  parameter int unsigned RTG_STB_LAT = 1,
+  // the ring's words (two samples each): 12288 (18 RAMB36) or 16384 (24, the
+  // genlock bands as before 2026-12-30).  See "The ring"
+  parameter int unsigned RING_WORDS = 12288
 )(
   // clocks
   input  logic        clk_in,        // the input picture (clk_114)
@@ -127,41 +130,93 @@ localparam logic [19:0] GY50S = 20'd327680, GY50A = 20'd163840;   // 5, 2.5
 localparam logic [19:0] GY60S = 20'd393216, GY60A = 20'd196608;   // 6, 3
 
 // ---------------------------------------------------------------------------
-// The ring (bram_tdp, 16k words of two 24-bit samples: 24 RAMB36, as the old
-// 32k x 24).  A line takes a stride of 256 << r_ws words, the smallest that
-// holds the last frame's W (1684 chipset samples at 15 kHz: 1024, D = 16
-// lines); line k after the restart is at (4 + k) strides, mod the ring.
-// Writer and reader switch the stride at the restart.
+// The ring: RING_WORDS words of two 24-bit samples.  The lines lie one after
+// another without gaps, each exactly as long as it is (PAL and NTSC at 15
+// kHz: 842 words, 14.6 lines in 12288 words where the reader needs 14.4; RTG
+// blank lines take none), and wrap at the end of the ring.  Where a line
+// starts is in a table of 64, by its number after the restart (r_lno).
+// 12288 words are two memories, 8192 and 4096 deep, both a power of two so
+// that every tool maps them without spare block RAM.
 // ---------------------------------------------------------------------------
+generate
+if (RING_WORDS != 12288 && RING_WORDS != 16384) begin : g_chk_ring_words
+  PARAM_ERROR_ring_words_must_be_12288_or_16384 u_param_error ();
+end
+endgenerate
 logic        r_wea = 1'b0;
 // (2026-10-09) The write address drives all ring BRAMs; in stage_combo1 that
 // was one register with 8.1 ns of pure routing to a far BRAM (clk_114
 // -0.147 ns).  max_fanout lets Vivado copy it next to each BRAM group
 // (Quartus ignores the attribute).
-(* max_fanout = 4 *) logic [13:0] r_addra = 14'd0;
+(* max_fanout = 4 *) logic [13:0] r_addra = 14'd0;   // the word written last
 logic [47:0] r_dina = 48'd0;
 logic [13:0] w_addrb;
-logic [47:0] w_doutb;
-logic [47:0] w_douta_unused;
+logic [47:0] w_doutb, w_doutb_lo, w_doutb_hi;
+logic [47:0] w_douta_lo_unused, w_douta_hi_unused;
+logic        r_ring_hi = 1'b0; // port B's last read was in the upper memory
+always_ff @(posedge clk_out) r_ring_hi <= w_addrb[13];
+assign w_doutb = r_ring_hi ? w_doutb_hi : w_doutb_lo;
 bram_tdp #(
   .DATA(48),
-  .ADDR(14)
+  .ADDR(13)
 ) upsample_blk_ram (
   .a_clk(clk_in),
-  .a_wr(r_wea),
-  .a_addr(r_addra),
+  .a_wr(r_wea && !r_addra[13]),
+  .a_addr(r_addra[12:0]),
   .a_din(r_dina),
-  .a_dout(w_douta_unused),
+  .a_dout(w_douta_lo_unused),
   .b_clk(clk_out),
   .b_wr(1'b0),
-  .b_addr(w_addrb),
+  .b_addr(w_addrb[12:0]),
   .b_din(48'd0),
-  .b_dout(w_doutb)
+  .b_dout(w_doutb_lo)
+);
+localparam int unsigned HI_AW = (RING_WORDS == 16384) ? 13 : 12;
+bram_tdp #(
+  .DATA(48),
+  .ADDR(HI_AW)
+) upsample_blk_ram_hi (
+  .a_clk(clk_in),
+  .a_wr(r_wea && r_addra[13]),
+  .a_addr(r_addra[HI_AW-1:0]),
+  .a_din(r_dina),
+  .a_dout(w_douta_hi_unused),
+  .b_clk(clk_out),
+  .b_wr(1'b0),
+  .b_addr(w_addrb[HI_AW-1:0]),
+  .b_din(48'd0),
+  .b_dout(w_doutb_hi)
 );
 
-// the stride code of a line of w samples: ceil(w / 2) words in 256 << code
-function automatic logic [1:0] stride_of(logic [11:0] w);
-  stride_of = (w > 12'd1024) ? 2'd2 : (w > 12'd512) ? 2'd1 : 2'd0;
+// a ring address plus -1 .. 1024 back into the ring: past its end (12288 ..
+// 13311, a[11] 0) to its start, -1 (16383, a[11] 1) to its last word
+function automatic logic [13:0] wrap(logic [13:0] a);
+  wrap = {(RING_WORDS == 12288 && a[13:12] == 2'd3) ? {a[11], 1'b0} : a[13:12], a[11:0]};
+endfunction
+
+// The genlock band of a frame whose widest line has w samples (see "The
+// sequencer"): how many lines the reader may gain or lose on the writer in a
+// frame, so that the lines between them (the band + 4 at most) fit the ring.  A
+// mode that needs more is shown with fewer rows, never torn.
+// 16384 words: the three bands of the old ring (its strides of 256 / 512 /
+// 1024 words); 12288 differs above 384, 832 and 1664 samples.
+function automatic logic [2:0] band_of(logic [11:0] w);
+  if (RING_WORDS == 16384)
+    band_of = (w > 12'd1024) ? 3'd4 : (w > 12'd512) ? 3'd2 : 3'd0;
+  else
+    band_of = (w > 12'd1664) ? 3'd5 : (w > 12'd1024) ? 3'd4 : (w > 12'd832) ? 3'd3 :
+              (w > 12'd512)  ? 3'd2 : (w > 12'd384)  ? 3'd1 : 3'd0;
+endfunction
+// ... in input lines per HD line, Q24: 58, 44, 26, 20, 10, 7 lines / 720
+function automatic logic signed [27:0] band_q(logic [2:0] c);
+  case (c)
+    3'd0:    band_q = 28'sd1351497;
+    3'd1:    band_q = 28'sd1025274;
+    3'd2:    band_q = 28'sd605843;
+    3'd3:    band_q = 28'sd466033;
+    3'd4:    band_q = 28'sd233016;
+    default: band_q = 28'sd163111;
+  endcase
 endfunction
 
 // ---------------------------------------------------------------------------
@@ -224,38 +279,48 @@ logic r_vp_dbl = 1'b0; // the chipset at 31 kHz (> 400 lines a field; ibid.)
 logic w_line_end;      // an input line ends: every hsync, vsync lines too
 assign w_line_end = r_pal_hneg_in;
 
-// The writer.  Sample n of a line goes to word n / 2 of its stride, even n
-// in [23:0], odd in [47:24]; a pair is written at its odd sample, a lone
-// last sample at the line's end.  Words past the stride are not written
-// (the picture is then cropped).  Measured per frame (all latched at the
-// restart, no switch inside a frame): W = r_n's largest line end (cleared
-// at every hsync, so it never saturates: old fault A2), and RTG's first
-// line with samples (r_top, counted from the restart's line 0) and how many
-// (r_hn): the reader blacks the rest, and its rows start there (old fault
-// A3: no back porch assumed).
+// The writer.  Sample n of a line goes to its word n / 2, even n in [23:0],
+// odd in [47:24]; a pair is written at its odd sample, a lone last sample at
+// the line's end.  A line longer than 2048 samples is cut there: r_n stops,
+// so W is 2048 and the picture its first 2048 columns.  Measured per frame
+// (all latched at the restart, no switch inside a frame): W = r_n's largest
+// line end (cleared at every hsync, so no sum over lines: old fault A2), and
+// RTG's first line with samples (r_top, counted from the restart's line 0) and
+// how many (r_hn): the reader blacks the rest, and its rows start there (old
+// fault A3: no back porch assumed).
 logic        r_rtg_on = 1'b0;            // this frame is RTG
 logic        r_c31_on = 1'b0;            // ... the chipset at 31 kHz (S4: its geometry from the sequencer)
 logic        r_seq_on = 1'b0;            // ... either: the sequencer's geometry
-logic [1:0]  r_ws     = 2'd2;            // this frame's stride code
+logic [2:0]  r_ws     = 3'd0;            // this frame's genlock band (band_of)
 logic [11:0] r_n      = 12'd0;           // samples so far in this line
 logic [23:0] r_even   = 24'd0;           // the pending even sample
-logic [13:0] r_wbase  = 14'd0;           // this line's stride
-logic [13:0] r_wnext  = 14'd0;           // the next line's
 logic [11:0] r_lno    = 12'hFFF;         // this line, from the restart's line 0 (-1: the line it fell in)
 logic [11:0] r_lmax   = 12'd0, r_wm  = 12'd0;   // widest line so far / the last frame's W
 logic [11:0] r_top    = 12'd0, r_topm = 12'd0;  // first line with samples / the last frame's
 logic [11:0] r_hn     = 12'd0, r_hm  = 12'd0;   // lines with samples / the last frame's
 logic        r_seen   = 1'b0;
 logic        r_nb_tgl = 1'b0;            // toggles at each line end, to clk_out (r_tph)
-logic        w_smp, w_fits;
+logic        w_smp;
+logic        w_skip;                      // a line that is never shown, below the picture
+logic [13:0] w_wnext;                     // the next word to write
 assign w_smp  = r_rtg_on ? r_stb_d[RTG_STB_LAT-1] : (r_lact && r_ph == CHIP_PH);
-assign w_fits = (r_n[11:1] >> (8 + r_ws)) == 11'd0;
+// The chipset at 15 kHz: the last row shows lines up to 292 after the restart
+// (YB - 1 + p + 734 dy, PAL).  Lines 296 .. are the next field's blanking and
+// are not stored: at the bottom of the picture they would overwrite, in PAL
+// interlace, words the last rows still read (12288 words)
+assign w_skip = !r_seq_on && !r_lno[11] && r_lno >= 12'd296;
+assign w_wnext = wrap(r_addra + 14'd1);
+// where the lines start: entry r_lno holds the line's word 1 (the reader
+// wants i0 / 2 + 1, its first read), taken while r_addra is on word 0
+(* ram_style = "block" *) logic [13:0] r_ltab [0:63];
+always_ff @(posedge clk_in)
+  if (r_n[11:1] == 11'd1) r_ltab[r_lno[5:0]] <= w_wnext;
 always_ff @(posedge clk_in) begin
   r_wea <= 1'b0;
   if (w_line_end) begin
-    if (r_n[0] && w_fits) begin
+    if (r_n[0] && !w_skip) begin
       r_wea   <= 1'b1;
-      r_addra <= r_wbase | 14'(r_n[11:1]);
+      r_addra <= w_wnext;
       r_dina  <= {24'd0, r_even};
     end
     if (r_n > r_lmax) r_lmax <= r_n;
@@ -265,18 +330,16 @@ always_ff @(posedge clk_in) begin
       r_hn   <= r_hn + 12'd1;
     end
     r_n      <= 12'd0;
-    r_wbase  <= r_wnext;
-    r_wnext  <= r_wnext + (14'd256 << r_ws);
     r_lno    <= r_lno + 12'd1;
     r_nb_tgl <= ~r_nb_tgl;
   end else if (w_smp) begin
-    if (r_n[0] && w_fits) begin
+    if (r_n[0] && !w_skip) begin
       r_wea   <= 1'b1;
-      r_addra <= r_wbase | 14'(r_n[11:1]);
+      r_addra <= w_wnext;
       r_dina  <= {i_pal_b, i_pal_g, i_pal_r, r_even};
     end
     r_even <= {i_pal_b, i_pal_g, i_pal_r};
-    if (r_n != 12'hFFF) r_n <= r_n + 12'd1;
+    if (!r_n[11]) r_n <= r_n + 12'd1;
   end
   if (w_vp_wr_reset) begin
     // the restart's line (-1, never shown) starts its count again: at a
@@ -286,8 +349,7 @@ always_ff @(posedge clk_in) begin
     r_rtg_on <= i_rtg;
     r_c31_on <= r_vp_dbl;
     r_seq_on <= i_rtg || r_vp_dbl;
-    r_ws     <= stride_of(r_lmax);
-    r_wnext  <= 14'd4 << (8 + stride_of(r_lmax));
+    r_ws     <= band_of(r_lmax);
     r_lno    <= 12'hFFF;
     r_wm     <= r_lmax;
     r_topm   <= r_top;
@@ -501,9 +563,9 @@ end
 //   d  = max(W / 1280, H / 720) (square pixels, the picture fills the
 //        height or the width; the chipset at 31 kHz: d = q, the whole field
 //        on the HD frame without drift, square samples -- productivity
-//        640x480 914x686, DblPAL 640x512 768x614), kept in the genlock band q -+ (D - 6) / 720
+//        640x480 914x686, DblPAL 640x512 768x614), kept in the genlock band q -+ BAND / 720
 //        (the ring's lag drifts 720 (q - d) lines down a frame and must stay
-//        inside its D lines) and in 0.25 .. 2 (G's range; the reader's
+//        inside the ring; band_of) and in 0.25 .. 2 (G's range; the reader's
 //        window); dx = dy = d
 //   G  = 1 / b, b = d / 2 (Sharp) or d (Area), Q16: horizontal and vertical
 //   V  = c0 - b / 2 - XP d, c0 = floor(W / 2) - 639.5 d: lo at the HD
@@ -621,9 +683,8 @@ always_ff @(posedge clk_in) begin
            end
     5'd5:  begin
              r_dh  <= w_qsat;
-             // the band: D = 64 >> stride code, (D - 6) / 720
-             r_blo <= $signed({2'b0, r_q}) - ((r_ws == 2'd0) ? 28'sd1351497 : (r_ws == 2'd1) ? 28'sd605843 : 28'sd233016);
-             r_bhi <= $signed({2'b0, r_q}) + ((r_ws == 2'd0) ? 28'sd1351497 : (r_ws == 2'd1) ? 28'sd605843 : 28'sd233016);
+             r_blo <= $signed({2'b0, r_q}) - band_q(r_ws);
+             r_bhi <= $signed({2'b0, r_q}) + band_q(r_ws);
              r_st  <= 5'd6;
            end
     5'd6:  begin
@@ -731,7 +792,7 @@ logic w_toggle;
 assign w_toggle = (s_nb_o[2] != s_nb_o[1]);
 always_ff @(posedge clk_out) s_nb_o <= {s_nb_o[1:0], r_nb_tgl};
 
-// The frame's measurements and stride, and the sequencer's geometry, read
+// The frame's measurements, and the sequencer's geometry, read
 // as they are at the HD line starts: they change only at the write side's
 // restart (the sequencer ~330 clk_in later), in the first HD lines, so
 // wherever they are shown they have long settled (wizard.xdc bounds the
@@ -741,7 +802,6 @@ always_ff @(posedge clk_out) s_nb_o <= {s_nb_o[1:0], r_nb_tgl};
 (* ASYNC_REG = "TRUE" *) logic [1:0] s_seq_o = 2'b00;
 logic        r_rtg_o = 1'b0;
 logic        r_seq_o = 1'b0;
-logic [1:0]  r_ws_o  = 2'd2;
 logic [11:0] r_w_o = 12'd0, r_h_o = 12'd0;
 logic signed [12:0] r_top_o = 13'sd0;
 logic        r_val_o = 1'b0;
@@ -751,7 +811,6 @@ always_ff @(posedge clk_out) begin
   s_seq_o <= {s_seq_o[0], r_seq_on};
   r_seq_o <= s_seq_o[1];
   if (hd_hsync_negedge) begin
-    r_ws_o  <= r_ws;
     r_w_o   <= r_wm;
     r_top_o <= r_stop;
     r_h_o   <= r_hm;
@@ -810,30 +869,37 @@ always_ff @(posedge clk_out) begin
 end
 assign o_vphase = r_vph;
 
-// The row's two lines: their strides (line k after the restart at 4 + k)
-// and whether the picture has them (chipset 15 kHz: a >= 0; the
+// The row's two lines: where they start in the ring (r_ltab, entry a + the
+// picture's first line) and whether the picture has them (chipset 15 kHz: a >= 0; the
 // sequencer's: 0 <= a < H and
 // the sequencer's geometry holds, r_val_o; neither before y is loaded at HD
 // line 8, r_hdl[3]: lines 0..7 still step the last frame's y, all blanking).
 // r_lc .. r_nv follow r_yn (the next HD line's y) and are taken at the HD
-// line's start.
+// line's start.  The table is read all the time, a and a + 1 in turn by the
+// HD pixel clock (r_hd_clk_); r_ltq is a's while r_hd_clk_ is 0.
 logic signed [11:0] w_a;
 assign w_a = r_yn[35:24];
 logic signed [12:0] r_lc   = 13'sd0;
-logic [13:0]        r_cb   = 14'd0;
+logic               r_hd_clk_ = 1'b0;
+logic [5:0]         r_lti  = 6'd0;
+logic [13:0]        r_ltq  = 14'd0;
 logic               r_cv   = 1'b0, r_nv = 1'b0;
-logic [13:0]        r_bcur = 14'd0, r_bnxt = 14'd0;   // this HD line's strides, a and a + 1
+logic [13:0]        r_bcur = 14'd0, r_bnxt = 14'd0;   // this HD line's word 1 of a and a + 1
 logic               r_rowc = 1'b0, r_rown = 1'b0;     // ... shown
 logic               r_line_start = 1'b0;
 always_ff @(posedge clk_out) begin
   r_lc <= w_a + (r_seq_o ? r_top_o : 13'sd0);
-  r_cb <= 14'(r_lc + 13'sd4) << (8 + r_ws_o);
+  r_lti <= r_lc[5:0] + 6'(r_hd_clk_);
+  r_ltq <= r_ltab[r_lti];
   r_cv <= r_hdl[3] && (w_a >= 0) && (!r_seq_o || w_a < $signed({1'b0, r_h_o})) && r_val_o;
   r_nv <= r_hdl[3] && (w_a >= -1) && (!r_seq_o || w_a + 12'sd1 < $signed({1'b0, r_h_o})) && r_val_o;
   r_line_start <= hd_hsync_negedge;
+  // two clocks, one for each line (r_ltq follows r_yn only 4 clocks later)
+  if (hd_hsync_negedge || r_line_start) begin
+    if (r_hd_clk_) r_bnxt <= r_ltq;
+    else           r_bcur <= r_ltq;
+  end
   if (hd_hsync_negedge) begin
-    r_bcur <= r_cb;
-    r_bnxt <= r_cb + (14'd256 << r_ws_o);
     r_rowc <= r_cv;
     r_rown <= r_nv;
     r_vph  <= r_yn[23:16];
@@ -937,7 +1003,6 @@ logic [25:0]        r_dx = DX50;   // dx, Q24
 logic [25:0]        r_bq = DX50;   // b, Q24
 logic [19:0]        r_g  = G50S;
 logic signed [37:0] r_v  = 38'sd0; // lo at the HD hsync's end
-logic [13:0]        r_mask = 14'h3FF;   // a word's bits in the stride
 logic signed [13:0] r_e0 = 14'sd0, r_e1 = 14'sd0;   // the samples shown, [r_e0, r_e1)
 always_ff @(posedge clk_out) begin
   r_dx   <= r_seq_o ? r_sd :
@@ -949,7 +1014,6 @@ always_ff @(posedge clk_out) begin
   r_v    <= r_seq_o ? (i_area ? r_sva : r_svs) :
             38'(i_hz60 ? (i_fill ? (i_area ? VF60A : VF60S) : (i_area ? V60A : V60S)) :
                          (i_fill ? (i_area ? VF50A : VF50S) : (i_area ? V50A : V50S)));
-  r_mask <= (14'd256 << r_ws_o) - 14'd1;
   r_e0   <= (r_seq_o || i_edge_full) ? 14'sd0 : EC0;
   r_e1   <= (r_seq_o || i_edge_full) ? $signed({2'b0, r_w_o}) : EC1;
 end
@@ -968,7 +1032,6 @@ end
 //   E3  rounded                           the windows
 //   E4  w0, w2 clamped to 1               the taps (gamma), black outside
 //   E5  w2 <= 1 - w0                      outputs
-logic        r_hd_clk_ = 1'b0;
 logic        w_hdfall, w_upd;
 assign w_hdfall = (r_hd_clk_ == 1'b1 && i_hd_clk == 1'b0);   // the update clock, sync or not
 assign w_upd    = w_hdfall && ~i_hd_hsync;
@@ -997,11 +1060,9 @@ end
 // E1
 logic signed [13:0] w_i0;
 logic signed [12:0] w_wd;
-logic [13:0]        w_rw;
 logic signed [26:0] w_ov2;
 assign w_i0  = r_lo[37:24];
 assign w_wd  = w_i0[13:1];
-assign w_rw  = 14'(w_wd + 13'sd1) & r_mask;
 assign w_ov2 = $signed({3'd0, r_lo[23:0]}) + $signed({1'b0, r_bq}) - 27'sd33554432;
 logic [13:0]        r_acur = 14'd0, r_anxt = 14'd0;
 logic signed [12:0] r_wl   = 13'sd0;
@@ -1036,8 +1097,8 @@ always_ff @(posedge clk_out) begin
   if (r_hdf_q)  r_dcur <= w_doutb;   // read in the update clock (r_acur)
   if (w_upd) begin
     // E1
-    r_acur <= r_bcur | w_rw;
-    r_anxt <= r_bnxt | w_rw;
+    r_acur <= wrap(r_bcur + 14'(w_wd));
+    r_anxt <= wrap(r_bnxt + 14'(w_wd));
     r_wl   <= w_wd;
     r_adv1 <= (w_wd != r_wl);
     r_i0b1 <= w_i0[0];

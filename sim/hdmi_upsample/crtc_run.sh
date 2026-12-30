@@ -12,8 +12,8 @@
 #            from the third (the raster's active area is exactly the
 #            mode's) and stores every coded pixel once, in order ("wr
 #            check"); the ring
-#            (lag 2..D-1, the stride's D).  1280-wide modes also 1:1
-#            (rtg_check.py on frames 10, 11).
+#            (lag 2..D-1, D 64 / 32 / 16; every word the wanted line's).
+#            1280-wide modes also 1:1 (rtg_check.py on frames 10, 11).
 #            A mode whose frame is not 750 +- 1 HD lines (the 15 untuned
 #            ones, sim/rtg_crtc/frames.py --table) reports its failures
 #            as xfail: wrong on HDMI before R9 too, until it is retuned.
@@ -119,7 +119,7 @@ for l in "${legs[@]}"; do
 		m=$(genlock $log) && pass "$l ${w}x$h: $m" || bad "$l ${w}x$h: $m"
 		m=$(grep '^vsync check' $log); [[ $m =~ \ 0\ faults$ ]] && pass "$l: $m" || bad "$l: $m"
 		m=$(grep '^wr frame:' $log | tail -n +3 | sort | uniq -c | tr -s ' ' | tr '\n' ';')
-		[ "$(grep '^wr frame:' $log | tail -n +3 | grep -vc "W $w top .* H $h stride")" = 0 ] && pass "$l: $m" || bad "$l: writer frames: $m"
+		[ "$(grep '^wr frame:' $log | tail -n +3 | grep -vc "W $w top .* H $h band")" = 0 ] && pass "$l: $m" || bad "$l: writer frames: $m"
 		m=$(grep '^wr check:' $log); [[ $m =~ ^wr\ check:\ [1-9][0-9]*\ writes,\ 0\ bad$ ]] && pass "$l: $m" || bad "$l: $m"
 		m=$(python3 scl_check.py ring $log 8 2 $((d - 1))) && pass "$l: ring $m" || bad "$l: ring $m"
 		if [ "$w" = 1280 ]; then
@@ -173,7 +173,7 @@ PY
 	nomux)
 		# the mutant must fail the mode checks: report what caught it
 		c=0
-		[ "$(grep '^wr frame:' $log | tail -n +3 | grep -vc 'W 1280 top .* H 720 stride')" = 0 ] || c=$((c + 1))
+		[ "$(grep '^wr frame:' $log | tail -n +3 | grep -vc 'W 1280 top .* H 720 band')" = 0 ] || c=$((c + 1))
 		python3 rtg_check.py 1280 0 1 $B/$l 10 11 > /dev/null || c=$((c + 1))
 		[ $c -gt 0 ] && pass "$l: the mutant fails $c of 2 checks ($(grep '^wr frame:' $log | tail -1))" \
 			|| bad "$l: the mutant (no sync mux) passed"

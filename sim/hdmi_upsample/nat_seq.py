@@ -34,13 +34,22 @@ LMAX = 100                       # the restart move's range
 DMIN, DMAX = Q >> 2, 2 * Q       # d: 0.25 .. 2 (G fits Q16 in 20 bits; dx <= 2: the reader's window)
 
 
-def band(ws):
-    """the genlock band's half width: 720 (q - d) within D - 6 lines, D = 64 >> ws"""
-    return ((64 >> ws) - 6) * Q // 720
+def ring_words():
+    """the ring's size, pal_to_hd_upsample.sv's RING_WORDS"""
+    import os, re
+    rtl = open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            '../../rtl/openaars/adv7511/pal_to_hd_upsample.sv')).read()
+    return int(re.search(r'RING_WORDS = (\d+)', rtl)[1])
 
 
-def stride_of(w):
-    return 2 if w > 1024 else 1 if w > 512 else 0
+RING = ring_words()
+
+
+def band_of(w):
+    """the genlock band's half width in lines for a widest line of w samples (the RTL's band_of)"""
+    if RING == 16384:
+        return 10 if w > 1024 else 26 if w > 512 else 58
+    return 7 if w > 1664 else 10 if w > 1024 else 20 if w > 832 else 26 if w > 512 else 44 if w > 384 else 58
 
 
 def gain(b):
@@ -63,7 +72,7 @@ def rtg(W, H, top, T, p0, hz60=0, Lp=0, Lc=0, vpos=0, mrtg=True, c31=None):
     else:
         q = QHD[hz60] // T
         p = max(Q - (p0 << 24) // T, 0)
-        B = band(stride_of(W))
+        B = band_of(W) * Q // 720
     d = min(max(q if c31 else max(dW, dH), q - B), q + B)
     d = min(max(d, DMIN), DMAX)
     gs, ga = gain(d >> 1), gain(d)
@@ -82,7 +91,7 @@ def rtg(W, H, top, T, p0, hz60=0, Lp=0, Lc=0, vpos=0, mrtg=True, c31=None):
     lagb = 15 * q + min(0, m3) + LAGC - p - yng - 2 * Q
     L = max(-LMAX, min(LMAX, lagb >> 24)) if mrtg else 0
     return dict(q=q, p=p, d=d, gs=gs, ga=ga, vs=vs, va=va, ypic=ypic, y0=y0, top=tdisp, L=L,
-                valid=mrtg and L == Lc, ws=stride_of(W), lagb=lagb)
+                valid=mrtg and L == Lc, band=band_of(W), lagb=lagb)
 
 
 def lag(g, r):

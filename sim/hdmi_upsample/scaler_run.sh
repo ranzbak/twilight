@@ -77,7 +77,7 @@
 #              HD frame 8 = nat_model.py's (its RTG geometry is nat_seq.py,
 #              the sequencer bit for bit) within +-1 code, nat_check.py
 #              (a)..(d) (square pixels, centred, filling the height), the
-#              ring (lag 2..D-1: the stride's D = 64 / 32 / 16 lines) and
+#              ring (lag 2..63 / 31 / 15 lines, every word the wanted line's) and
 #              no vsync fault.  Paul's P96 modes (FrameSize / Position /
 #              SyncSize, 2026-12-18): rtg640 / rtg640a 640x480 at 28.36 MHz
 #              (4 clk_114 a pixel), 1096 x 519, Sharp / Area: 960x720 at x
@@ -91,6 +91,14 @@
 #              to q - 26/720 (an 839x629 picture, centred, never torn);
 #              rtgbp13 / 17 / 25: rtg640 with the back porch 13 / 17 / 25
 #              lines: the same picture (the first line on row 0), no RTG_VB
+#   rtgtall    1024x768 with 886 lines a frame (Picasso96Settings.txt): the
+#              one listed mode whose band 12288 ring words narrow (20
+#              lines, 26 with 16384): fewer rows, the model's picture, no tear
+#   ringw*     the ring at its limit, each band's worst case (coded pixel):
+#              ringw1024 ringw1664 ringw2048, and ringw2100, a line longer
+#              than the writer takes: cut at 2048 samples (W 2048), nothing
+#              written into the next line.  Every word read is the wanted
+#              line's (ring check: tb_crt_frame's tags), "words U" < the ring
 #   rtgvsin    1280x720 with vsync inside the active lines (+rtgvbp=-10): W
 #              1280 measured every frame, the count not saturating (plan A2;
 #              S2's wrrtgvs); the line the restart falls in is the next
@@ -191,6 +199,7 @@ declare -A NRTG=(
 	[rtg768a]="rtg1024x768 area 31 +rtgw=1024 +rtgh=768 +rtght=1173 +rtgvt=806 +rtgcpp=2 +rtghs=40 +rtgha0=100 +rtgvs=5 +rtgfp=3"
 	[rtg320]="rtg320x256 sharp 63 +rtgw=320 +rtgh=256 +rtght=1000 +rtgvt=284 +rtgcpp=8 +rtghs=64 +rtgha0=164 +rtgvs=5 +rtgfp=3"
 	[rtgclamp]="rtg640x480_t3784 sharp 31 +rtgw=640 +rtgh=480 +rtght=946 +rtgvt=600 +rtgcpp=4 +rtghs=100 +rtgha0=200 +rtgvs=5 +rtgfp=40"
+	[rtgtall]="rtg1024x768_t2560 sharp 31 +rtgw=1024 +rtgh=768 +rtght=1280 +rtgvt=885 +rtgcpp=2 +rtghs=64 +rtgha0=160 +rtgvs=8 +rtgfp=18"
 	[rtgbp13]="rtg640x480 sharp 31 $R640 +rtgvbp=13"
 	[rtgbp17]="rtg640x480 sharp 31 $R640 +rtgvbp=17"
 	[rtgbp25]="rtg640x480 sharp 31 $R640 +rtgvbp=25"
@@ -200,6 +209,10 @@ for l in "${!NRTG[@]}"; do
 	c=""; [ $k = area ] && c="+cfg=2000 "
 	ARGS[$l]="+rtg720 $t +rtgimg=build/nat_${md%_t*}.hex $c+first=8 +frames=1 +out=$B/$l"
 done
+ARGS[ringw1024]="+rtg720 +rtgw=1024 +rtgh=480 +rtght=1349 +rtgvt=560 +rtgcpp=3 +rtghs=40 +rtgha0=100 +rtgvs=5 +rtgfp=3 +first=8 +frames=2"
+ARGS[ringw1664]="+rtg720 +rtgw=1664 +rtgh=1188 +rtght=1849 +rtgvt=1226 +rtgcpp=1 +rtghs=30 +rtgha0=60 +rtgvs=5 +rtgfp=3 +first=8 +frames=2"
+ARGS[ringw2048]="+rtg720 +rtgw=2048 +rtgh=1000 +rtght=2130 +rtgvt=1064 +rtgcpp=1 +rtghs=20 +rtgha0=50 +rtgvs=5 +rtgfp=3 +first=8 +frames=2"
+ARGS[ringw2100]="+rtg720 +rtgw=2100 +rtgh=1000 +rtght=2200 +rtgvt=1030 +rtgcpp=1 +rtghs=20 +rtgha0=50 +rtgvs=5 +rtgfp=3 +first=8 +frames=2"
 ARGS[rtgpos]="+rtg720 $R640 +rtgimg=build/nat_rtg640x480.hex +hoffrtg=8 +voffrtg=4 +first=8 +frames=1 +out=$B/rtgpos"
 ARGS[rtgsw]="+rtg720 $R640 +rtgimg=build/nat_rtg640x480.hex +rtgsw=8 +first=26 +frames=1 +out=$B/rtgsw"
 ARGS[sw720]="+swrtg=6 +rtghs=22 +rtgha0=224 +rtgvs=4 +rtgfp=16 +first=12 +frames=2 +out=$B/sw720"
@@ -207,7 +220,7 @@ ARGS[sw720b]="+swrtg=6 +rtghs=22 +rtgha0=224 +rtgvs=5 +rtgfp=15 +first=12 +frame
 ALL="rat50 rat60 ratarea50 ratlace50 ratlace60 ratf60 ratvp50 ratvm50 ratvp60 ratvm60"
 ALL="$ALL nat50s nat50a nat60s nat60a nat50f nat60f edge50 edge50w edge50f edge60f fillold50 fillold60"
 ALL="$ALL nat31 nat31a nat31vp rtg720 rtg1024 rtg720c rtgvsin"
-ALL="$ALL rtg640 rtg640a rtg640v rtg720x480 rtg800 rtg800a rtg768 rtg768a rtg320 rtgclamp rtgbp13 rtgbp17 rtgbp25"
+ALL="$ALL rtg640 rtg640a rtg640v rtg720x480 rtg800 rtg800a rtg768 rtg768a rtg320 rtgclamp rtgtall ringw1024 ringw1664 ringw2048 ringw2100 rtgbp13 rtgbp17 rtgbp25"
 ALL="$ALL rtgpos rtgsw sw720 sw720b seqcons tables unitlin natmodel"
 legs=("$@"); [ ${#legs[@]} -eq 0 ] && legs=($ALL)
 # rtgpos compares against rtg640's frame
@@ -225,9 +238,14 @@ pass() { echo "  pass  $1"; }
 bad()  { echo "  FAIL  $1"; fail=1; }
 for l in "${legs[@]}"; do
 	case $l in
-	ring*)
-		first=$(echo "${ARGS[$l]}" | sed 's/.*+first=\([0-9]*\).*/\1/')
-		m=$(python3 scl_check.py ring $B/$l.log $first 3 4 notime) && pass "$l: $m" || bad "$l: $m"
+	ringw*)
+		w=${l#ringw}; [ $w = 2100 ] && w=2048
+		m=$(python3 scl_check.py ring $B/$l.log 8 2 31) && pass "$l: ring $m" || bad "$l: ring $m"
+		# (ringw1024's source starts inside its picture: its first word is black, 1 bad)
+		m=$(grep '^wr check:' $B/$l.log); n=0; [ $l = ringw1024 ] && n=1
+		[[ $m =~ ^wr\ check:\ [1-9][0-9]*\ writes,\ $n\ bad$ ]] && pass "$l: $m" || bad "$l: $m"
+		m=$(grep '^wr frame:' $B/$l.log | tail -1); [[ $m == "wr frame: W $w "* ]] && pass "$l: $m" || bad "$l: $m"
+		grep -q '^vsync FAIL' $B/$l.log && bad "$l: $(grep -c '^vsync FAIL' $B/$l.log) vsync faults"
 		;;
 	rtgsw|sw720*)
 		mx=2; [ $l = rtgsw ] && mx=3
@@ -293,7 +311,7 @@ print('rtg640 moved (8, 6): max difference %d code(s)' % d); sys.exit(int(d > 1)
 		h=" H 720"; n=3; [ $l = rtgvsin ] && { h=" H 715"; n=6; }
 		[ $l = rtgvsin ] && { m=$(python3 scl_check.py ring $B/$l.log 8 2 $hi) && pass "$l: ring $m" || bad "$l: ring $m"; }
 		m=$(grep '^wr frame:' $B/$l.log | tail -n +$n | sort | uniq -c | tr -s ' ' | tr '\n' ';')
-		[ "$(grep '^wr frame:' $B/$l.log | tail -n +$n | grep -vc "W $w top .*$h stride")" = 0 ] && pass "$l: $m" || bad "$l: writer frames: $m"
+		[ "$(grep '^wr frame:' $B/$l.log | tail -n +$n | grep -vc "W $w top .*$h band")" = 0 ] && pass "$l: $m" || bad "$l: writer frames: $m"
 		# the vsync check at the pins (tb_crt_frame.v): one 5-line pulse per HD frame
 		grep -q '^vsync FAIL' $B/$l.log && bad "$l: $(grep -c '^vsync FAIL' $B/$l.log) vsync faults, first: $(grep -m1 '^vsync FAIL' $B/$l.log)"
 		;;
