@@ -34,3 +34,14 @@ Network, Amiga: Roadshow 1.15 installed, `a2065.device` 2.16 in `DEVS:Networks/`
 `address=192.168.70.2` and `netmask=255.255.255.0`; then `AddNetInterface DEVS:NetInterfaces/A2065`, `ping -c 10 192.168.70.1`, `ShowNetStatus INTERFACE=A2065`.
 Note the figures: file down, file up (about 190 KB/s is the line's limit), the same while a file is copied on the disk, "Longest read" and the checksum counter.
 Then: reset with the network running, Offline and Online, the PC program stopped and started.  `NetShutdown` does not come back with this driver, on UAE's own card either.
+
+## Built 2026-12-30: i1a to i1d (e2fd2cb8, core e79716e; HONIG_COH=1 FPU_BANK=2 NET_A2065=1 MAX_BRAM=300)
+| | Placement | CTRL_SET | WNS | LUTs | Slices | Control sets | Block RAM |
+|-|-|-|-|-|-|-|-|
+| i1a | ExtraNetDelay_high | auto | +0.017 | 48,320 | 15,269 | 1,585 | 128 |
+| i1b | AltSpreadLogic_high | auto | +0.039 | 48,441 | 15,285 | 1,597 | 128 |
+| i1c | ExtraNetDelay_high | 8 | +0.132 | 48,924 | 15,103 | 1,207 | 128 |
+| i1d | AltSpreadLogic_high | 8 | +0.048 | 49,129 | 15,278 | 1,223 | 128 |
+
+CTRL_SET=8 stays.  Block RAM (read from the reports by the space session): 5.5 more than n1b through MAX_BRAM=300: crt_post's tables 3 (saves 756 LUTs, keep), `rtg_sprite` m0 to m3 2 (73 LUTs: back
+into LUTs, S05 does it), VexOsd's cache tags 0.5 (82 LUTs: `ram_style` in a generated file, only if block RAM runs out).
