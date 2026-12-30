@@ -1,9 +1,10 @@
 # N06 ZModem over the card
 
 An Amiga device that behaves like `serial.device` (NComm: name and unit are free to choose) and takes its bytes over the card to the PC's virtual serial port.
-Status: plan written 2026-12-30, **waits for the coordinator's decision on the contract** (section 1).  No code yet.
+Status 2026-12-30: way A accepted and built.  Results: section 6.  Not on the board yet.
+Sections 1 to 5 are the plan as it was written; what counts for the protocol is `net-contract.md`, section 8.
 
-## 1. To be decided: the way between the Amiga and the line
+## 1. Decided (way A): the way between the Amiga and the line
 
 The contract describes STREAM and CREDIT between card and PC.  It does not say how the bytes get from the Amiga to the firmware: there is no register, no part of the card RAM and no
 interrupt for it.  Two more holes come with that:
@@ -104,3 +105,67 @@ From the Amiga while it reads the disk without a pause N05 measured 91 KB/s for 
 ## 5. README
 
 `amiga_sw/OaSerial/README.md`: tool chain from a fresh system, build, copy to the Amiga, NComm's settings, `sz` and `rz` on the PC.
+
+## 6. Results
+
+| | |
+|-|-|
+| `amiga_sw/OaSerial/` | `oaserial.device` 1.0 (9.6 KB), `proto.c`, tests, README |
+| `tools/net/openaars-net` | class `Serial`; STREAM and CREDIT are gone, also from `selftest.py` |
+| `fw/ctrl/net/link.c` | the two cases for STREAM and CREDIT removed: now unknown types, counted as bad.  Nothing new in the firmware, nothing in the FPGA |
+| `sim/net_chain` | legs `serrx`, `sertx`, `serboth`, `sernet`, `serdisk` |
+
+### Speed
+
+`sim/net_chain`: the FPGA's RTL, the firmware and `openaars-net` as they are, `proto.c` as the Amiga's end, 2,000,000 baud, 150 ms each, every byte compared.
+The 68k is a bus model without a program, so the time of AmigaOS and of the terminal program is not in these figures.
+
+| Leg | To the Amiga | From the Amiga | Time left for the RISC-V's main loop |
+|-|-|-|-|
+| to the Amiga only | 191 KB/s | | 60 % |
+| from the Amiga only | | 188 KB/s | 59 % |
+| both | 188 KB/s | 188 KB/s | 49 % |
+| both, while the Amiga reads the hard disk (802 KB/s; alone 1,088) | 197 KB/s | 131 KB/s | |
+@NET@
+
+The limit is the line: 200,000 bytes/s less the headers, 193.5 KB/s by calculation (`test/speed.py`).  Only from the Amiga beside the disk it is the RISC-V: a frame from the Amiga waits for the
+main loop, which stands still for up to 41 ms while blocks are read (N05's open point; not changed here).
+
+| Other measurements | |
+|-|-|
+| `sz`/`rz`, 2 MB, through `openaars-net`'s port and `proto.c` at the line's speed (both on this PC) | 184 KB/s to the Amiga, 186 KB/s from it |
+| FS-UAE, whole driver, 1 MB to / from the Amiga, 32 KB a request | 166 / 186 KB/s |
+| the same, both ways, 1,024 bytes / 7 bytes / 1 byte a request | 306 KB/s in sum / 181 in sum / 27 |
+| 1 frame of 100 damaged / 1 of 1,000 (calculated) | 92 / 176 KB/s: each costs half a second |
+| 921,600 baud and less | the line's speed: 460,800 gives 45 KB/s, 115,200 gives 11 KB/s |
+
+### Tests that pass
+
+- `test/proto_test.py 400`: 400 random runs (up to 30 % of the frames lost, doubled, in another order, past 32 bits), 100 restarts in the middle, and single cases.
+- `openaars-net --selftest`; `make -C fw/ctrl/test run-net_test` (6,612,041 checks); `sim/net_chain` legs `boot`, `both`, `disk` as before the change in `link.c`.
+- FS-UAE with the real `a2065.device`: 42 checks of the commands; blocks; a slow reader on each side; AbortIO all the time; Amiga reset in the middle; `openaars-net` started again; the line lost for
+  5 s; bytes lost on the line; TCP/IP (Roadshow) beside it, also offline and online.
+
+### Not explained
+
+2 of 54 runs with Roadshow beside the serial port failed, within three minutes of each other.  The serial bytes were right in both.  In one of them the 1 MB that went down and back over TCP
+came back wrong or short, twice; of the other one only the word FAIL is left.  51 runs after them were right, some with the PC as busy as then.  No cause found.
+`run.py` now says how many bytes were there and where the first wrong one is.
+
+### Not tested
+
+- The board, NComm, Term: no ZModem program for the Amiga is on this PC.  `sz` and `rz` played the Amiga's part.
+- An Amiga program that uses the device while the CPU is busy with something else at a higher priority than 10.
+
+### Found on the way
+
+- `a2065.device` 2.16 sends in another order what waits behind its 4 transmit descriptors.  With 8 writes under way everything had to be sent twice (44 KB/s); the driver keeps 4.
+- A `CMD_WRITE` that waits when `openaars-net` is started again goes on in the new session: the PC then gets the rest of a block without its beginning.  ZModem repeats such a block.
+- What a program on the PC writes while no program on the Amiga has the device open arrives at the next one that opens it.
+- The kernel's virtual port holds 15 to 28 KB more than `openaars-net` itself.
+
+### Planted faults
+
+`test/mutants.py`: 13 in `proto.c`, 10 in `openaars-net`, 11 in `device.c`; each is found.  At first three were not: data beyond the limit, data for a session that is over, and (PC side)
+all taken as arrived when one frame is acknowledged.  `proto_test.py` has a check for each now.
+Not a planted fault: 8 writes instead of 4; the tests do not judge speed.

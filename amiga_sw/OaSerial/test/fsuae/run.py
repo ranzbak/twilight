@@ -65,7 +65,7 @@ class Files(http.server.BaseHTTPRequestHandler):
         self.reply(DATA)
 
     def do_POST(self):
-        came.append(self.rfile.read(int(self.headers['Content-Length'])) == DATA)
+        came.append(self.rfile.read(int(self.headers['Content-Length'])))
         self.reply(b'ok')
 
 
@@ -150,8 +150,12 @@ try:
     print(out.strip())
     ok = 'RESULT ok' in out and 'FAILED' not in out and 'NOT FINISHED' not in out
     if a.roadshow:
-        print(f'1 MB down and up over TCP meanwhile: {came.count(True)} of 2 right')
-        ok &= came == [True, True]
+        print(f'1 MB down and up over TCP meanwhile: {came.count(DATA)} of 2 right')
+        if came != [DATA] * 2:
+            ok = False
+            down = open(hd + '/down.bin', 'rb').read() if os.path.exists(hd + '/down.bin') else b''
+            print(f'on the Amiga: {len(down)} bytes, ' + ('right' if down == DATA else 'WRONG') + '; came back:', *(
+                f'{len(x)} bytes, first wrong one {next((i for i, (y, z) in enumerate(zip(x, DATA)) if y != z), None)};' for x in came))
     said = text('openaars-net.txt')
     stats = text('stats').strip()
     faults = re.search(r'faults (\d+)', stats)
