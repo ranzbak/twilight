@@ -43,6 +43,7 @@ Amiga decides; the positions in a photo are measured against the test's own rule
 | D4 | the value for channel B is shifted at every blitter cycle with the shift of that moment, not once when BLTBDAT is written | BLTBDAT written by the CPU, then BLTCON1 with another shift (channel B off) | Blitter/undocumented/undocumented1, `undocumented1_A1200.JPG`, `undocumented1_A500_ECS.JPG` | $0F0F, not shifted | $00F0 on the A1200, as UAE (the A500 adds bits of the old value, but shifts too). **Our own doing:** commit a9d39cd7 (MiSTer's fix 1.6 for Contraz Domination) brought it in; with the line before it (`bltbdat_wrtn`) the test is the same as UAE in every slot. Both cannot be had with one line: the read of BLTCON1 that 1.6 is about must not reach the register at all | programs that fill with a pattern from BLTBDAT and set the shift for it before, then change BLTCON1. MiSTer has the same fault |
 | D5 | DDFSTRT and DDFSTOP with the same value, on ECS and AGA | DDFSTRT = DDFSTOP, any value, 0 too | DDF/DDF doublematch1, reenable1, single1, hwstop1, hwstop2, arosddf4, `*_A1200.JPG` | fetches two units and stops (value 0: nothing) | A1200: such a match starts the fetch when none runs, and it goes on to the hard stop $D8; it ends the fetch when one runs. The start stays set, so the next line begins at $18 by itself. vAmiga's pictures are the same; UAE fetches one unit, also wrong. **Our own doing:** MiSTer's fix 1.8 (Roots 2.0) made the one after another stop; without it the line in which the fetch starts is right | screens that set both to one value, on purpose or before the real values are there (AROS does, the tests are made for it) |
 | D6 | DDFSTRT directly after DDFSTOP: a new start while the last unit is still fetched | DDFSTRT, DDFSTOP (start = stop + 8, stop first) | DDF/DDF single4, `single4_A1200.JPG` | the new start is taken, so the line is fetched from $18 to $D8 without a gap | A1200: the new start is lost; every line after the first has only the part from $18 to DDFSTOP. With a gap of 16 or more (single5) the start is taken, on the A1200 and in ours. UAE is wrong too (the two halves in turns, U6) | very little: needs a stop before the start |
+| D7 | a bitplane pointer written one colour clock before that plane is fetched | BPLxPTH, BPLxPTL, by the Copper in the middle of a line | Registers/BPLPTR drop22, drop44, `drop22_A1200.jpeg` | the write is taken | A1200 and UAE: the write is lost, the plane goes on with the old pointer (first pair of blocks in drop22: no change at $31, a change at $3D, one Copper cycle later) | Copper lists that change a pointer inside the picture without leaving a gap. Most change it in the border, where nothing differs |
 
 How sure, and what a repair would touch (nothing is repaired; Paul decides):
 
@@ -54,17 +55,19 @@ How sure, and what a repair would touch (nothing is repaired; Paul decides):
 | D4 | the real A1200: photo and UAE agree. Certain | agnus_blitter.v, `bltbhold`: back to `bltbdat_wrtn`, and the cause of 1.6 (the read half of CLR) kept away from the register instead |
 | D5 | the real A1200: five photos and vAmiga's pictures agree; UAE is wrong in another way. Certain | agnus_bitplanedma.v, `softena`: take out MiSTer's 1.8 (`softena_off`), a match with the fetch running ends it. Then look at Roots 2.0 again, the reason for 1.8 |
 | D6 | the real A1200: one photo; UAE is wrong in another way. Certain for a gap of 8, the only one seen | the same block as D5, in the same change |
+| D7 | the real A1200: photo and UAE agree (drop22). Certain | agnus_bitplanedma.v, the write of the pointer registers: not in the colour clock before the fetch of the same plane. Needs a look at all drop programs afterwards |
 
 ### UAE's error, or only its way to write it down: ours agrees with the photo
 
 | # | What | Test, photo | UAE (3.3.0 in FS-UAE) | Ours |
 |---|---|---|---|---|
-| U1 | end of a blit without channel D, seen by the Copper | copbbusy0, 2, 4, 6, cputim/invisible10, `*_A1200.jpeg`, `*_A500_plus.jpeg` | 2 to 14 colour clocks too early | as the photo in every line measured |
+| U1 | end of a blit without channel D, seen by the Copper | copbbusy0, 2, 4, 6, cputim/invisible10, sblit/sblit0 (no channel at all: UAE ends it five lines early), `*_A1200.jpeg`, `*_A500_plus.jpeg` | 2 to 14 colour clocks too early | as the photo in every line measured |
 | U2 | BLTBDAT written twice: the old value for the shift | misc/barrel1, `barrel1_A500_ECS.JPG` | the old value is lost ($00FF) with a fast CPU | $33FF, as the photo |
 | U3 | SKIP for the very place where the Copper is | Copper/Skip/copskip1 (no photo; vAmiga's picture) | does not skip | skips, as vAmiga |
 | U4 | line drawing without channel C | copbbusy9l, 13l | writes down slots in which nothing is moved | keeps them free; the end of the blit is at the same place |
 | U5 | place of the D cycles in fill mode | copbbusy1f, 5f, 9f, 13f, irqtim1f | the D cycle directly after the source | one or two colour clocks later; the end is the same or 2 earlier, and on an A500 plus the photo has ours |
 | U6 | DDFSTOP before DDFSTRT, so that the fetch goes on over the end of the line | DDF/DDF hwstop2, single5, `*_A1200.JPG` | the two halves in turns, one a line | both halves in every line, as the photo |
+| U7 | Copper writing register $000 with the danger bit set, OCS | Copper/halt/halt4, `halt4_A500_OCS.JPG` | goes on (the second bar) | stops, one bar, as the photo |
 
 ### Counts (2026-12-30, 21:20)
 All 655 test programs under `Agnus/` that have a disk ran on UAE (one, diwvmras, has another kind of boot block). 476 of them give the same record with
