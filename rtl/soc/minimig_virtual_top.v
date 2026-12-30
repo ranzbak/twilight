@@ -419,7 +419,7 @@ wire [ 16-1:0] ram_data; // sram data bus
 wire [ 16-1:0] ram_data2; // sram data bus 2nd word
 wire [ 16-1:0] ramdata_in; // sram data bus in
 wire [ 48-1:0] chip48; // big chip read
-wire [ 23-1:1] ram_address; // sram address bus
+wire [ 24-1:1] ram_address; // sram address bus
 wire           _ram_bhe; // sram upper byte select
 wire           _ram_ble; // sram lower byte select
 wire           _ram_bhe2; // sram upper byte select 2nd word
@@ -1453,7 +1453,7 @@ sdram_ctrl #(.WCOMB(WCOMB), .BLIT(BLIT != 0 && WCOMB != 0 && havertg && !RTG_DDR
     //  .cpu_dma      (tg68_cdma        ),
     .chipWR       (ram_data         ),
     .chipWR2      (tg68_dat_out2    ),
-    .chipAddr     ({1'b0, ram_address[22:1]}),
+    .chipAddr     (ram_address      ),
     .chipU        (_ram_bhe         ),
     .chipL        (_ram_ble         ),
     .chipU2       (_ram_bhe2        ),
@@ -1890,7 +1890,7 @@ minimig #(
     //sram pins
     .ram_data     (ram_data         ), // SRAM data bus
     .ramdata_in   (ramdata_in       ), // SRAM data bus in
-    .ram_address  (ram_address[22:1]), // SRAM address bus
+    .ram_address  (ram_address      ), // SRAM address bus
     ._ram_bhe     (_ram_bhe         ), // SRAM upper byte select
     ._ram_ble     (_ram_ble         ), // SRAM lower byte select
     ._ram_bhe2    (_ram_bhe2        ), // SRAM upper byte select 2nd word

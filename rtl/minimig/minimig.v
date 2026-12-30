@@ -198,7 +198,7 @@ module minimig #(
   //sram pins
   output  [15:0] ram_data, //sram data bus
   input [15:0] ramdata_in, //sram data bus in
-  output  [22:1] ram_address, //sram address bus
+  output  [23:1] ram_address, //sram address bus; bit 23: chip RAM above 2 MB
   output  _ram_bhe, //sram upper byte select
   output  _ram_ble, //sram lower byte select
   output  _ram_bhe2, //sram upper byte select 2nd word
@@ -410,6 +410,7 @@ wire  xbs; //cross bridge access (memory and custom registers)
 wire  ovl; //kickstart overlay enable
 wire  _led; //power led
 wire  [3:0] sel_chip; //chip ram select
+wire  sel_chiphi; //chip ram above 2 MB
 wire  [2:0] sel_slow; //slow ram select
 wire  sel_kick; //rom select
 wire  sel_kickext; // extended rom select
@@ -1097,6 +1098,7 @@ minimig_sram_bridge RAM1
   .c1(c1),
   .c3(c3),
   .bank(bank),
+  .chiphi(sel_chiphi),
   .address_in(ram_address_out),
   .data_in(ram_data_in),
   .data_out(ram_data_out),
@@ -1152,7 +1154,7 @@ gary GARY1
 (
   .clk(clk),
   .cpu_address_in(cpu_address_out),
-  .dma_address_in(dma_address_out),
+  .dma_address_in({2'b00, dma_address_out}), // Agnus: 2 MB still
   .ram_address_out(ram_address_out),
   .cpu_data_out(cpu_data_out),
   .cpu_data_in(gary_data_out),
@@ -1169,6 +1171,8 @@ gary GARY1
   .ovl(ovl),
   .dbr(dbr),
   .dbwe(dbwe),
+  .chip8m(chip8m),
+  .sel_chiphi(sel_chiphi),
   .dbs(dbs),
   .xbs(xbs),
   .memory_config(memory_config[3:0]),

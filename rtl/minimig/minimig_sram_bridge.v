@@ -35,7 +35,8 @@ module minimig_sram_bridge
 	output	_ble2,   				// sram lower byte 2nd word
 	output	_we,				// sram write enable
 	output	_oe,				// sram output enable
-	output	[22:1] address,			// sram address bus
+	input	chiphi,				// chip RAM above 2 MB: no bank, the address goes out as it is
+	output	[23:1] address,			// sram address bus; bit 23: chip RAM above 2 MB
 	output	[15:0] data,	  			// sram data das
 	input	[15:0] ramdata_in	  		// sram data das in
 );	 
@@ -77,7 +78,7 @@ wire	enable;				// indicates memory access cycle
 // generate enable signal if any of the banks is selected
 //assign enable = |bank[7:0];
 
-assign enable = (bank[7:0]==8'b00000000) ? 1'b0 : 1'b1;
+assign enable = (bank[7:0]==8'b00000000 && !chiphi) ? 1'b0 : 1'b1;
 
 // generate _we
 assign _we = (!hwr && !lwr) | !enable;
@@ -135,6 +136,7 @@ assign _ble2 = !lwr2 | !enable;
 
 
 // ram address bus
+assign address[23] = chiphi;
 assign address[17:1] = address_in[17:1];
 assign address[22:18] = (bank[7]|bank[6] ? // access to $F8-$FF or ovl
 								{ 3'b111, bank[7], address_in[18] } : (bank[5] ? // chipram access
