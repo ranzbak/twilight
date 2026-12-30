@@ -52,7 +52,7 @@ declare -A M=(   # test file sed-expression
   [round]="pixel eaga_yuv s/ + 19'sd128//"
   [clamp]="pixel eaga_yuv s/x\[17:16\] != 2'b00 ? 8'hFF : //"
   [board]="decode eaga_pixel s/OFF\[3:0\] |/(OFF[3:0] ^ {3'd0, g == 2}) |/"
-  [show]="pixel eaga_pixel s/(hit != 4'd0 || in_card) \&\& //"                     # an address outside the DDR3 read all the same
+  [show]="pixel eaga_pixel s/(in_board || in_card || in_drv) \&\& //"                     # an address outside the DDR3 read all the same
   [dense]="pixel eaga_pixel s/ \&\& !(f32 \&\& dense)//"
   # S03, raster:leg
   [size0]="driver eaga_raster s/wire        want    = .*/wire        want    = 1'b1;/"                   # the driver's raster put in step too
@@ -69,7 +69,7 @@ declare -A M=(   # test file sed-expression
   [first]="raster:sizes_18_18 path s/eaga_app \&\& !rtg_pal ? rtg_blank_d :/1'b0 ? rtg_blank_d :/"            # the first column black at a clock a pixel
   [held]="raster:sizes_10_11 path s/if (EAGA != 0 \&\& eaga_take)/if (1)/"                              # modulo and format changed in a running picture
   [no2x]="raster:sizes_16_16 eaga_raster s/cur == 5'd16/1'b0/"
-  [alpha]="same eaga_pixel s/base\[0\] | f32_r/base[0]/"
+  [alpha]="same eaga_pixel s/ base\[0\] | f32_r/ base[0]/"
 )
 if [ "$1" = mutants ]; then
   rc=0

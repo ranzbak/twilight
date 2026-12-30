@@ -25,7 +25,7 @@ module new_path (input clk, rrst_n, reset_n, we, input [7:1] a, input [15:0] d, 
   output vreq, output [31:0] vaddr, input vaccept, vvalid, input [127:0] vdata, output low, input line_end, adv, output [23:0] rgb, output black);
 wire f32; wire [23:1] st, sb; wire [15:1] str; wire [11:0] w, sp;
 eaga_regs r (.clk(clk), .reset_n(rrst_n), .we(we), .a(a), .d(d), .start(st), .sbase(sb), .stride(str), .words(w), .split(sp), .fmt32(f32));
-eaga_pixel p (.clk(clk), .reset_n(reset_n), .z3_base(0), .z3_ena(0), .card_ena(1'b1), .base({8'h40, st, 1'b0}), .fmt(clut ? 3'd1 : f32 ? 3'd5 : f16 ? 3'd2 : 3'd3),
+eaga_pixel p (.clk(clk), .reset_n(reset_n), .z3_base(0), .z3_ena(0), .card_ena(1'b1), .base({8'h40, st, 1'b0}), .in_drv(1'b1), .fmt(clut ? 3'd1 : f32 ? 3'd5 : f16 ? 3'd2 : 3'd3),
   .dense(1'b0), .width(w), .unit(2'd1), .step_own(1'b1), .step({str, 1'b0}), .split(sp), .sbase({sb, 1'b0}), .twice(1'b0), .vreq(vreq), .vaddr(vaddr), .vaccept(vaccept), .vvalid(vvalid),
   .vdata(vdata), .low(low), .aux_req(1'b0), .aux_addr(24'd0), .adv(adv), .line_end(line_end), .rgb(rgb), .black(black));
 endmodule
@@ -35,7 +35,7 @@ module full_path (input clk, rrst_n, reset_n, we, input [7:1] a, input [15:0] d,
   input line_end, adv, output [23:0] rgb, output black, output f32, output [23:1] st, output [15:1] str, output [11:0] w);
 wire [23:1] sb; wire [11:0] sp;
 eaga_regs r (.clk(clk), .reset_n(rrst_n), .we(we), .a(a), .d(d), .start(st), .sbase(sb), .stride(str), .words(w), .split(sp), .fmt32(f32));
-eaga_pixel p (.clk(clk), .reset_n(reset_n), .z3_base(zb), .z3_ena(ze), .card_ena(ce), .base(base), .fmt(fmt),
+eaga_pixel p (.clk(clk), .reset_n(reset_n), .z3_base(zb), .z3_ena(ze), .card_ena(ce), .base(base), .in_drv(1'b0), .fmt(fmt),
   .dense(dense), .width(width), .unit(unit), .step_own(own), .step(step), .split(sp), .sbase({sb, 1'b0}), .twice(1'b0), .vreq(vreq), .vaddr(vaddr), .vaccept(vaccept), .vvalid(vvalid),
   .vdata(vdata), .low(low), .aux_req(ar), .aux_addr(aa), .aux_accept(ac), .aux_valid(av), .adv(adv), .line_end(line_end), .rgb(rgb), .black(black));
 endmodule

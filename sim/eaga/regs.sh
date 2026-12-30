@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# EAGA's registers and who is shown (plan/complete/eaga.md, S05): regs_tb.sv.  GHDL 5, Verilator 5; `same` needs yosys.
+#
+#   ./regs.sh                 rows, random, both, same
+#   ./regs.sh rows            the tables of eaga.md sections 2 and 6, by hand
+#   ./regs.sh random [seed]   against the model
+#   ./regs.sh both            CPU and Copper at once, a flip as the raster takes the address, $DFF204
+#   BASE=<commit> ./regs.sh same    without EAGA honig_port, akiko and rtg_sprite are those of that commit, proven
+#   ./regs.sh mutants [name ..]     planted faults, each in the test named with it, which MUST FAIL (JOBS at a time)
+# The size: ./size.sh regs.   The pointer on the screen: ../rtg_sprite/run.sh
+set -e
+cd "$(dirname "$0")"
+R=../../rtl; B=build/regs${MUT:+_$MUT}; mkdir -p $B
+SLOT=$HOME/.cache/simslot.sh; [ -x "$SLOT" ] || SLOT=          # (the cloud VM has slots of its own)
+declare -A M=(   # test file sed-expression
+  # who is shown
+  [noon]="rows eaga_prog.v s/ \|\| \(a == 7'h3C && d\[0\]\)//"                              # ON = 1 does not take the screen
+  [nopan]="rows eaga_prog.v s/\(a == 7'h01 && on\) \|\| //"                                 # nor a new start address
+  [pan]="rows eaga_prog.v s/a == 7'h01 && on/a == 7'h01/"                                   # one with the screen off does
+  [close]="rows eaga_prog.v s/a == 7'h3C && d\[0\]\)/a == 7'h3C)/"                          # closing it does
+  [forget]="rows eaga_prog.v s/^      own    <= 1'b0;//"                                    # size 0 leaves the program's address on the P96 screen
+  [any]="rows eaga_prog.v s/wire        ok      = .*/wire ok = w_d != 16'd0;/"              # any mode counts
+  [size22]="rows eaga_prog.v s/<= 5'd21/<= 5'd22/"
+  [fmt7]="rows eaga_prog.v s/ && w_d\[3:0\] != 4'd7//"
+  [fmt12]="rows eaga_prog.v s/ && \(w_d\[3:2\] != 2'b11 \|\| w_d\[3:0\] == 4'hE\)//"
+  [p1080]="rows eaga_prog.v s/w_d\[12:8\] == 5'd17/1'b0/"
+  [half]="rows eaga_prog.v s/(w_a == AH\)  )ah     <= w_d;/\1begin ah <= w_d; addr[31:16] <= w_d; end/"      # half an address shown
+  [can]="rows eaga_prog.v s/wire        can    = .*/wire can = 1'b1;/"                      # an address outside the DDR3 counts
+  [garble]="rows eaga_prog.v s/wire        now    = .*/wire now = 1'b1;/"                   # new values in the old raster
+  [mine]="rows eaga_prog.v s/wire        mine   = .*/wire mine = 1'b1;/"
+  [modulo]="rows eaga_prog.v s/w_a == MOD\) modulo/w_a == AH) modulo/"
+  # reads
+  [rdmode]="rows eaga_prog.v s/\(!written \|\| \(on && m_fmt == 3'd0\)\)/!written/"
+  [rdold]="random eaga_prog.v s/!written \|\| \(on/1'b0 || (on/"                            # a mode from before the driver took the screen
+  [rdaddr]="rows eaga_prog.v s/AH\[5:2\] && !mine/AH[5:2] \&\& 1'b0/"
+  [tear]="both eaga_prog.v s/if \(!p_hold\) line_q/line_q/"
+  # CPU and Copper
+  [lose]="both eaga_prog.v s/if \(t_we\) t_seen/t_seen/"
+  [nodbr]="rows eaga_tap.v s/ && dbr//"                                                     # the CPU's reads taken as writes
+  [tapadr]="random eaga_tap.v s/reg_address\[8:6\] == 3'b111/reg_address[8:7] == 2'b11/"
+  [flip]="both eaga_pixel.v s/top, low24/top, base[23:1], base[0] | f32_r/"                 # half of the old address, half of the new
+  # the port
+  [answer]="rows honig_port.vhd s/done_r AND NOT quiet/done_r/"
+  [page]="rows honig_port.vhd s/eg_we_r <= quiet AND eg_in/eg_we_r <= eg_in/"               # \$DFD1F4 taken as \$DFF1F4
+  [swallow]="rows honig_port.vhd s/e_sel <= NOT addr\(11\)/NULL/"
+  [dfewr]="rows honig_port.vhd s/THEN e_sel <= NOT we/THEN e_sel <= '1'/"
+  [bytes]="rows honig_port.vhd s/X\"0000\" & wsh\(31 DOWNTO 24\) & wsh/X\"0000\" \& X\"00\" \& wsh/"
+  [long]="rows honig_port.vhd s/\"00\" AND eg = '0' ELSE/\"00\" ELSE/"
+  [mirror]="random honig_port.vhd s/CASE addr\(31 DOWNTO 12\) IS/CASE std_logic_vector'(X\"00\" \& addr(23 DOWNTO 12)) IS/"
+  [palend]="rows honig_port.vhd s/16#388# TO 16#38A#/16#388# TO 16#388#/"
+  # palette and pointer
+  [palno]="rows akiko.vhd s/pal_no when eg_on = '1' else/addr(9 downto 2) when eg_on = '1' else/"
+  [host]="rows akiko.vhd s/(host_sel <= .*) or eg_on\);/\1);/"
+  [imgdoor]="random akiko.vhd s/(img_sel    <= .*) and eg_on = '0'/\1/"                     # a colour writes into the image too
+  [plane]="rows rtg_sprite.v s/pimg_we_r && !a_r\[1\]/pimg_we_r \&\& a_r[1]/"
+  [col12]="rows rtg_sprite.v s/\{2\{d_r\[11:8\]\}\}/d_r[11:8], 4'd0/"
+  [bit13]="rows rtg_sprite.v s/pos_d\[13\]/pos_d[12]/"
+  [back]="rows rtg_sprite.v s/reg_we_r \|\| img_we_r\) ap /1'b0) ap /"
+)
+if [ "$1" = mutants ]; then
+  shift; [ $# -gt 0 ] || set -- "${!M[@]}"; mkdir -p build
+  one() { local t; read -r t _ <<< "$3"; if MUT=$2 "$1" $t > build/regsmut_$2.log 2>&1; then echo "MISSED  $2 ($t)"
+    elif grep -q "TB: FAIL" build/regsmut_$2.log; then echo "found   $2 ($t): $(grep -m1 '^FAIL' build/regsmut_$2.log)"; else echo "BROKEN  $2 ($t): $(tail -2 build/regsmut_$2.log)"; fi; }
+  export -f one
+  for m in "$@"; do printf '%s\0%s\0' "$m" "${M[$m]}"; done | xargs -0 -n 2 -P ${JOBS:-2} bash -c 'one "$0" "$1" "$2"' "./regs.sh" | tee build/regsmut.log
+  ! grep -qv "^found" build/regsmut.log; exit
+fi
+sed -n '/^-- BEGIN honig_port/,/^-- END honig_port/p' $R/soc/TG68K.vhd > $B/honig_port.vhd
+cp $R/akiko/akiko.vhd $R/eaga/*.v $R/rtg/rtg_sprite.v $B/
+if [ -n "$MUT" ]; then
+  [ -n "${M[$MUT]}" ] || { echo "unknown MUT=$MUT"; exit 2; }
+  read -r _ f e <<< "${M[$MUT]}"; cp $B/$f $B/$f.was; sed -i -E "$e" $B/$f; ! cmp -s $B/$f $B/$f.was || { echo "MUT=$MUT changes nothing"; exit 2; }
+fi
+vhd() { ghdl --synth --std=08 -fsynopsys --workdir=$B --out=verilog "$@" 2> $B/ghdl.log || { grep error $B/ghdl.log >&2; exit 2; }; }
+built=
+build() {
+  [ -z "$built" ] || return 0; built=1
+  vhd -geaga=1 $B/honig_port.vhd -e honig_port > $B/honig_port.v
+  vhd -geaga=true -ghavec2p=false $R/akiko/cornerturn.vhd $B/akiko.vhd -e akiko > $B/akiko.v
+  $SLOT verilator --binary --timing -j 2 -Wno-fatal -Wno-lint -Wno-style -Werror-IMPLICIT -Werror-PINMISSING --top-module regs_tb --Mdir $B/tb \
+    regs_tb.sv $B/honig_port.v $B/akiko.v $B/eaga_{tap,prog,regs,pixel,rows,fetch,unpack,yuv}.v $B/rtg_sprite.v > $B/build.log 2>&1 || { grep -A3 "%Error\|error:" $B/build.log | head -30; exit 2; }
+}
+run() { build; $SLOT $B/tb/Vregs_tb +test=$1 +verilator+seed+${2:-1} | tee $B/$1.log; grep -q "TB: PASS" $B/$1.log && ! grep -q "^FAIL" $B/$1.log; }
+t_same() {
+  local b=${BASE:-e76c441e} d m rc=0; mkdir -p $B/base
+  git show $b:rtl/soc/TG68K.vhd | sed -n '/^-- BEGIN honig_port/,/^-- END honig_port/p' > $B/base/honig_port.vhd
+  git show $b:rtl/akiko/akiko.vhd > $B/base/akiko.vhd; git show $b:rtl/rtg/rtg_sprite.v > $B/base/s_rtg_sprite.v; cp $B/rtg_sprite.v $B/s_rtg_sprite.v
+  for d in $B/base $B; do vhd $d/honig_port.vhd -e honig_port > $d/s_honig_port.v; vhd $R/akiko/cornerturn.vhd $d/akiko.vhd -e akiko > $d/s_akiko.v; done
+  for m in honig_port akiko rtg_sprite; do
+    $SLOT yosys -q -l $B/same_$m.log -p "read_verilog -sv $B/base/s_$m.v; prep -flatten -top $m; memory_map; opt -full; rename $m gold; design -stash g
+      read_verilog -sv $B/s_$m.v; prep -flatten -top $m; memory_map; opt -full; rename $m gate; design -stash n
+      design -copy-from g -as gold gold; design -copy-from n -as gate gate
+      equiv_make gold gate eq; hierarchy -top eq; opt -full; equiv_simple -undef; equiv_induct -undef; equiv_status -assert" > /dev/null 2>&1 \
+      && echo "SAME TB: PASS $m $(grep -h 'Found .* cells' $B/same_$m.log | tail -1)" || { tail -4 $B/same_$m.log; echo "SAME TB: FAIL $m"; rc=1; }
+  done; return $rc
+}
+case "${1:-all}" in
+  same) t_same;;
+  all) run rows; run random; run both; t_same;;
+  *) run $1 $2;;
+esac
