@@ -25,3 +25,16 @@ To settle first:
 - A program that draws with the CPU into a texture or target of the engine gains nothing there.
 
 Cost, estimate: 100 to 250 LUTs, no more than half a block RAM. Work: in AP68080 (dcache, backend) with `tb_extw` extended first; mutants: a block not marked, a dirty line dropped, a push left out.
+
+## What EAGA needs from T086 (S01, 2026-12-30)
+
+EAGA's S04 and this are **one mechanism, in this order**: S04 first (a shown picture outside the card makes every store write-through), then the map here, with the picture's blocks as marks beside the engine's. It replaces the cache part S09 had.
+- **`$DFF1EC`, `$DFF1E6` and `$DFF1F4` become naming registers**, like `tex` and `dst`: a CPU store that names an unmarked block marks, pushes once, then goes on. Mode or modulo may come after the address: mark again from the kept registers.
+- **EAGA gives first address and length**; the core does not know sizes and formats. Length = (rows - 1) x (row + modulo) + row, added up row by row (at most 1,080 clocks, 10 us, no DSP). Over a P96 screen rows and step are the driver's.
+- **How many blocks of 64 KB**: the largest picture (1280x1024x32, 5,242,880 bytes) is 80, 81 if not aligned; three such buffers up to 243; RiVA has 16 buffers of 640x360x2 or so, 8 blocks each.
+- **A picture's marks live as long as a picture outside the card is shown**, not the engine's 1.2 ms, and those of ALL buffers named since then stay, or every flip would push again. They go with the mode.
+- Naming a picture whose blocks are all marked costs nothing: no push, no walk.
+- A length the map cannot hold (a wild modulo), or a negative step: write-through for everything, as S04. Never a wrong picture.
+- A Copper write names nothing in the core. A buffer that only the Copper names is unmarked, and S04's "one CPU write is enough" no longer holds. So: when the Copper writes a naming register, EAGA asks for write-through for everything until the mode goes.
+- Clears and values that are no listed mode mark nothing and push nothing (old software, `eaga.md` section 6).
+- Tests to add: two and three buffers with the CPU drawing (no push after the first round), mode after address, modulo after address, negative modulo, flips by the Copper, a RiVA-like player with 16 buffers, engine and picture sharing a block when the engine's marks go.
