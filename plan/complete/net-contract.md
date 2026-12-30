@@ -81,6 +81,9 @@ Logic (N01):
    Until the firmware has set the MAC address the low part is `$000001`.
 5. STOP and INIT or STRT in one write, also when already stopped: only STOP counts (not as UAE).
 6. INTR = BABL, MISS, MERR, RINT, TINT or IDON; not CERR.
+7. Every STOP written raises EVENT.STOP and takes back INIT, STRT and TDMD, also when CSR0.STOP is already 1.
+8. While EVENT.STOP or EVENT 4 is pending, a firmware clear of INIT, STRT or TDMD has no effect; only bits 2 and 4 can be cleared.  Otherwise a STOP and a new INIT between
+   the firmware's read and its clear would lose that INIT.
 
 Firmware (N02):
 1. Order of events: card reset, STOP, INIT, STRT, TDMD.  After a STOP nothing of an older transmit or receive may reach CSR0 or a descriptor, also not from `net_poll()` when the
@@ -95,5 +98,22 @@ Firmware (N02):
 9. PADR and LADRF are words with the low byte first; frame data is not swapped; CSR3.BSWP is ignored.
 10. No free descriptor in the middle of a frame: the last own one gets BUFF and ERR and goes back to the host, RINT, the receiver stays on (not as UAE).
     No free descriptor at the start: MISS.
+11. Taking events: clear STOP and card reset **alone**, read EVENT again, and repeat until neither is set.  Only then clear INIT, STRT and TDMD, and act on them.  One clear for all
+    of them loses a second STOP that came after the read (found by N04, test `race-init`).
+12. OWN set without STP at the start of a transmit frame: clear OWN, no error, go to the next descriptor (UAE goes on too, but leaves OWN set).
 
 Tests (N04): where it says "not as UAE" the text here is the reference.
+
+## 7. Decisions about the line (2026-12-30, questions of N03); they go before the text above
+1. CREDIT is a running total since HELLO-OK: "you may have sent this many bytes in all", 32 bit big endian, starts at 0, wraps.
+2. STREAM: unit (1 byte), **offset of the first byte since HELLO-OK (32 bit big endian)**, bytes.  A receiver that finds a gap counts the lost bytes as received, so a frame lost on the
+   line costs its bytes and not the window.  A frame whose offset lies behind what was received is dropped.
+3. After HELLO-OK the card sends nothing until the first good frame from the PC at the new speed.  If none comes in 3 seconds it goes back to 115,200 and text.
+4. "Length over 1,600" = type + data + CRC without the escapes.
+5. One `7E` may end a frame and start the next; send both.
+6. The PC says HELLO once a second until it is answered.
+7. When the card goes back to text by itself or after a reset, it sends 40 line feeds first and waits 50 ms before the log, so the PC can change its speed.
+8. Unit 0 only.  Features in HELLO-OK: bit 0 = STREAM is there; the PC sends no STREAM or CREDIT without it.
+9. A sender of STREAM that is out of credit sends a STREAM frame without data once a second, with the offset it has reached; the receiver counts the gap as in 2.  Both sides do this.
+10. The receiver repeats its CREDIT once a second while the link is up and features bit 0 is set.  Both sides.
+11. Features in HELLO-OK: one byte behind the MAC address; a longer field is one big endian number.  No byte there = 0.
