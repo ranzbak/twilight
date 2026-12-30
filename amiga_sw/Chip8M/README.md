@@ -45,6 +45,8 @@ Then, in this directory:
     make
 
 `make test` runs it in our FS-UAE (branch and set-up: `docs/openaars.md` there) with Kickstart 3.1:
-2 and 8 MB of chip RAM, with Zorro II RAM, and with memory that the blitter cannot reach. No window
-appears. `RUN=<path>/openaars/run.py` names the program if it is not in `~/work/fsuae-openaars`.
-`MemOut.asm` is a helper of the test, not for use.
+2 and 8 MB of chip RAM, with Zorro II RAM, with memory that the blitter cannot reach, and after a warm
+reset. No window appears. `RUN=<path>/openaars/run.py` names the program if it is not in `~/work/fsuae-openaars`.
+`AMIGA_ROM=<rom>` takes another Kickstart: 3.1.4, 3.2.2 and 3.2.3 pass too. They have no icon.library, so
+give a disk that has it, or one without `Devs/Monitors/uaegfx`, in `AMIGA_HD`.
+`MemOut.asm` and `Warm.asm` are helpers of the test, not for use.

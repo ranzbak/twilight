@@ -6,10 +6,10 @@ all: Chip8M
 %: %.asm Makefile
 	$(AS) $< -o $@ $(VASM_FLAGS)
 
-test: Chip8M MemOut
+test: Chip8M MemOut Warm
 	./test.sh
 
 clean:
-	rm -f Chip8M MemOut
+	rm -f Chip8M MemOut Warm
 
 .PHONY: all test clean
