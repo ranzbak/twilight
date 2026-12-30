@@ -4,10 +4,9 @@ findings/hdmi/native-scaler-plan.md).
 
   scl_check.py ring LOG FROM [LAGMIN LAGMAX [notime]]
       tb_crt_frame's "ring N:" lines from HD frame FROM on: no read of a
-      slot being written, none overwritten during an HD line, no wrong
-      line; the lag (the line being written minus the cur line) within
-      LAGMIN..LAGMAX (default 2..15: next line complete, cur not yet
-      overwritten in a 16-line ring), and in time (the write side's
+      word the wanted line has not written yet, none of one a later line has
+      overwritten, no wrong line, fewer words in use than the ring has; the lag (the line being written minus the cur line) within
+      LAGMIN..LAGMAX (default 2..15: next line complete), and in time (the write side's
       position inside its line counted) >= LAGMIN at the line's first read
       and < LAGMAX + 1 at its last (not with a 5th argument 'notime': in
       the line-rate mode the vsync lines do not start buffers, so the time
@@ -94,9 +93,9 @@ def load(fn):
 def ring(log, frm, lo=2, hi=15, timed=True):
     rows = []
     for l in open(log):
-        m = re.match(r'ring (\d+): (\d+) lines, lag (-?\d+)\.\.(-?\d+), rd-wr (\d+), overwritten (\d+), wrongline (\d+), ratio (\d+) \(top (\d+)\), time lag (-?[\d.]+)\.\.(-?[\d.]+)', l)
+        m = re.match(r'ring (\d+): (\d+) lines, lag (-?\d+)\.\.(-?\d+), rd-wr (\d+), overwritten (\d+), wrongline (\d+), ratio (\d+) \(top (\d+)\), time lag (-?[\d.]+)\.\.(-?[\d.]+), words (\d+) of (\d+)', l)
         if m and int(m[1]) >= frm:
-            rows.append(tuple(int(x) for x in m.groups()[:9]) + m.groups()[9:])
+            rows.append(tuple(int(x) for x in m.groups()[:9]) + m.groups()[9:11] + (int(m[12]), int(m[13])))
     if not rows:
         print('no ring lines from frame %d' % frm); return False
     fmin = min(float(r[9]) for r in rows); fmax = max(float(r[10]) for r in rows)
@@ -105,9 +104,10 @@ def ring(log, frm, lo=2, hi=15, timed=True):
     lines = sum(r[1] for r in rows); top = sum(r[8] for r in rows)
     ratio = sorted(set(r[7] for r in rows))
     ok = rw == 0 and ow == 0 and wl == 0 and lmin >= lo and lmax <= hi and min(r[1] for r in rows) >= 600
-    ok = ok and (not timed or (fmin >= lo and fmax < hi + 1))
-    print('frames %d..%d, %d HD lines: lag %d..%d (allowed %d..%d), in time %.2f..%.2f, rd-wr %d, overwritten %d, wrongline %d, ratio %s, stale top-line reads %d'
-          % (rows[0][0], rows[-1][0], lines, lmin, lmax, lo, hi, fmin, fmax, rw, ow, wl, ratio, top))
+    words, size = max(r[11] for r in rows), rows[0][12]
+    ok = ok and words < size and (not timed or (fmin >= lo and fmax < hi + 1))
+    print('frames %d..%d, %d HD lines: lag %d..%d (allowed %d..%d), in time %.2f..%.2f, rd-wr %d, overwritten %d, wrongline %d, ratio %s, stale top-line reads %d, words %d of %d'
+          % (rows[0][0], rows[-1][0], lines, lmin, lmax, lo, hi, fmin, fmax, rw, ow, wl, ratio, top, words, size))
     return ok
 
 def switch(log, maxodd):
