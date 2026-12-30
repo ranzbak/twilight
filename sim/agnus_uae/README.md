@@ -10,7 +10,7 @@ The differences found are in `plan/complete/in-progress/G01-agnus-suite.md`. For
 sudo apt update
 sudo apt install -y git verilator ghdl g++ make python3 python3-xlib xserver-xephyr imagemagick patch \
     autoconf automake libtool gettext zip pkg-config libsdl2-dev libglib2.0-dev libopenal-dev libfreetype-dev libxi-dev libpng-dev zlib1g-dev \
-    libmpeg2-4-dev libjpeg-dev libglew-dev libxtst-dev
+    iverilog libmpeg2-4-dev libjpeg-dev libglew-dev libxtst-dev
 # the assembler
 wget http://sun.hasenbraten.de/vasm/release/vasm.tar.gz && tar xf vasm.tar.gz && make -C vasm CPU=m68k SYNTAX=mot
 export VASM=$PWD/vasm/vasmm68k_mot
@@ -31,6 +31,7 @@ The desktop must run X11 or XWayland; the emulator's window is inside one that i
 (UAE 3.3.0); the patch on the upstream version is not tried. vAmigaTS is GPL-3.0: nothing of it is in this repository, and must not be.
 
 `./list.sh <folder>` prints `<machine> <disk>` for every test in a folder of vAmigaTS: the machine it has photos of.
+`./all.sh <list>` runs such a list, `./all.sh sum <list>` prints one line for each program that is done.
 `V=-v ./run.sh sim ...` or `./compare.py -v <a.uae> <a.our>` lists the slots that differ.
 
 ## How it works
@@ -44,6 +45,15 @@ The desktop must run X11 or XWayland; the emulator's window is inside one that i
   clocks. Our CPU is another one again, so such a program says nothing here: `run.sh` prints `cpu`, leave it out.
 - Verdicts: `same` in every slot; `moved`: the same work in the same order, some of it in other slots; `DIFFERS`.
 - Not compared: the refresh's addresses, sprite addresses when nobody sets the pointers, a skipped MOVE's register, the slot $E0 that the Copper keeps without using.
+
+## The beam as the CPU reads it
+
+Programs that read VPOSR and VHPOSR with the CPU are not in the comparison above. `vhposr.sv` checks these two registers in every colour clock of 695 lines against
+the rule that UAE and vAmiga share (seconds; it says `PASS`; without either of the MiSTer fixes 1.13 and 1.14 it says `FAIL`):
+
+```
+iverilog -g2012 -o build/vhposr vhposr.sv ../../rtl/minimig/agnus_beamcounter.v && vvp build/vhposr
+```
 
 ## A fault is seen
 
