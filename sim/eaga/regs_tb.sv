@@ -1,6 +1,7 @@
 // EAGA's registers (S05): honig_port and akiko (TG68K.vhd, akiko.vhd, ghdl's Verilog of them), eaga_tap, eaga_prog,
 // eaga_regs, rtg_sprite and eaga_pixel's address decode together, driven as the CPU, the Copper and the raster would.
 //   +test=rows      every row of the tables in eaga.md sections 2 and 6, the outcome written down by hand here
+//   +test=riva      RiVA 0.55's own sequence, every clock looked at
 //   +test=random    anything in any order against the model below, made from eaga.md and not from the RTL
 //   +test=both      CPU and Copper at once at every distance; an address written as the raster takes it; $DFF204 as it moves
 `timescale 1ns/1ps
@@ -346,6 +347,96 @@ task t_rows();
 	pointer("$DFD1D0 is not $DFF1D0");
 endtask
 
+// RiVA 0.55-apollo (facts from its source, 2026-12-30): $DFF1F4 as a word, the same value again for every picture, $DFF1EC as one
+// long; nothing else is written, nothing read.  Flips come from a timer, anywhere in the picture.  Watched on every clock: what goes to
+// raster and pixel path may change with a flip only, and then from the one address to the other.
+bit   watch = 0; logic [31:0] w_old, w_new; logic [4:0] w_size; logic [2:0] w_fmt; logic w_hold; logic [15:0] w_mod; int w_n = 0;
+always @(negedge clk) if (watch) begin
+	w_n++;
+	if (size != w_size || fmt != w_fmt || !use_addr || modulo != w_mod || !scr) bad($sformatf("RiVA: size %0d format %0d own %b while running", size, fmt, use_addr));
+	if (addr != w_old && addr != w_new) bad($sformatf("RiVA: address %h between %h and %h", addr, w_old, w_new));
+	if (hold != w_hold) bad("RiVA: hold");
+end
+task riva_play(logic [15:0] mode, logic [31:0] buf0, int len, bit again, bit held);       // 16 buffers, from the last one on
+	automatic int b = 15; automatic pic_t e;
+	ww(32'hDFF1F4, mode); flip(buf0 + 15 * len); frame("RiVA's first picture");
+	w_size = size; w_fmt = fmt; w_mod = modulo; w_hold = held; w_old = addr; w_new = addr; watch = 1;
+	for (int i = 0; i < 80; i++) begin
+		repeat (rnd(200)) @(posedge clk);
+		if (again) ww(32'hDFF1F4, mode);
+		if (i < 3) flip(buf0 + 15 * len);
+		else begin b = (b + 1) % 16; w_new = buf0 + b * len; flip(w_new); repeat (4) @(posedge clk); w_old = w_new; end
+		if (addr != (i < 3 ? buf0 + 15 * len : w_new)) bad("RiVA: its flip lost");
+		if (again && rnd(1) != 0) ww(32'hDFF1F4, mode);       // and between a flip and the raster's address point
+	end
+	watch = 0; frame("RiVA's last picture");
+endtask
+// driver 0.8 opens a screen (16 bit) with these four calls; SetSwitch writes on a change only
+task drv08(int call, logic [31:0] a, bit sw);
+	case (call)
+		0: begin drvw('h104, 16'h0B03); for (int i = 0; i < 8; i++) drvw('h168 + 2 * i, 16'(700 + i)); end     // SetGC
+		1: drvw('h106, 1);                                                                                   // SetDAC
+		2: p96_pan(a);                                                                                       // SetPanning
+		default: if (sw) drvw('h178, 1);                                                                     // SetSwitch
+	endcase
+endtask
+// after RiVA's $0002 (its last address, in Fast RAM, stays behind): how: 0 the next screen comes in front, 1 the chipset between them;
+// ord: the order of the driver's four calls; then a program, mode first or address first
+task riva_after(int how, int ord, bit adr_first);
+	automatic logic [31:0] s = C + 32'h100 * (ord + 1); automatic int c[4], l[4] = '{0, 1, 2, 3}, o = ord; automatic string n = $sformatf("after RiVA, %0d, order %0d", how, ord);
+	for (int i = 0; i < 4; i++) begin automatic int k = o % (4 - i); o /= 4 - i; c[i] = l[k]; for (int j = k; j < 3; j++) l[j] = l[j + 1]; end
+	p96_open(C + 32'h10000, 2); ww(32'hDFF1F4, 6); flip(F1); want({n, ": RiVA"}, P96, 0, 6, F1); if (!hold) bad({n, ": hold while it plays"});
+	ww(32'hDFF1F4, 2); want({n, ": its end"}, P96, 0, 2, F1);
+	if (how == 1) begin p96_close(); want({n, ": ON = 0"}, CHIPSET); if (hold || scr) bad({n, ": hold with ON = 0"}); end
+	for (int i = 0; i < 4; i++) begin
+		drv08(c[i], s, how == 1);
+		if (how == 1 && (c[i] == 3 || !m_on)) begin frame({n, ": on the way"}); if (hold) bad({n, ": the old address is back"}); if (!m_on && now_shown().who != CHIPSET) bad({n, ": shown while off"}); end
+		else if (how == 0) begin frame({n, ": on the way"}); if (hold && c[i] == 2) bad({n, ": hold after SetPanning"}); end
+	end
+	want({n, ": the new screen"}, P96, 0, 2, s); if (hold || !scr) bad({n, ": hold on the new screen"});
+	if (ord % 2 != 0) begin p96_close(); want({n, ": closed"}, CHIPSET); if (hold || scr) bad({n, ": hold after it"}); end
+	if (adr_first) begin flip(F2); if (m_on) want({n, ": a program's address"}, P96, 0, 2, F2); else want({n, ": a program's address"}, CHIPSET); ww(32'hDFF1F4, 16'h0502); end
+	else begin ww(32'hDFF1F4, 16'h0502); frame({n, ": a program's mode"}); flip(F2); end
+	want({n, ": a program"}, PROGRAM, 5, 2, F2, 16'h0040); if (!hold) bad({n, ": hold for a program"});
+	ww(32'hDFF1F4, 0); if (m_on) want({n, ": its end"}, P96, 0, 2, s); else want({n, ": its end"}, CHIPSET); if (hold) bad({n, ": hold after a program"});
+	p96_close();
+endtask
+task t_riva();
+	logic [31:0] a; logic [15:0] m;
+	ww(32'hDFF1E6, 16'h0040);                                    // left over from another program
+	for (int c = 0; c < 4; c++) begin
+		automatic logic [31:0] s = C + 32'h10000 * (c + 1), last_a;
+		automatic logic [15:0] mode = c == 1 ? 16'h0106 : c == 2 ? 16'h0306 : 16'h0006;
+		automatic logic [31:0] bufs = c == 3 ? C + 32'h400000 : 32'h18100000;                 // 3: our own RiVA, in the card's memory
+		p96_open(s, 2); want("RiVA: its screen before", P96, 0, 2, s); if (hold) bad("RiVA: hold on a P96 screen");
+		riva_play(mode, bufs, 640 * 360 * 2, c != 3, c != 3);
+		last_a = addr;
+		if (mode[15:8] == 0) want("RiVA plays", P96, 0, 6, last_a, 0); else want("RiVA plays", PROGRAM, int'(mode[15:8]), 6, last_a, 16'h0040);
+		ww(32'hDFF1F4, 2); want("RiVA ends: section 2, its memory as 565 for a moment", P96, 0, 2, last_a);
+		p96_close(); want("the screen closes", CHIPSET); if (hold || scr) bad("RiVA: hold after its end");
+		// the address was never cleared
+		rl(32'hDFE1EC, a); if (a != last_a) bad("RiVA: the old address read back");
+		if (c[0]) begin ww(32'hDFF1F4, 16'h0505); want("the next program: the old address until its own", PROGRAM, 5, 5, last_a, 16'h0040);
+			flip(F2); want("its own", PROGRAM, 5, 5, F2, 16'h0040); ww(32'hDFF1F4, 0); want("its end", CHIPSET); end
+		else begin p96_open(s + 32'h1000, 2); want("the next P96 screen: its own address", P96, 0, 2, s + 32'h1000); if (hold) bad("RiVA: hold on the next screen");
+			ww(32'hDFF1F4, 16'h0505); want("a program over it: that screen's address, not RiVA's", PROGRAM, 5, 5, s + 32'h1000, 16'h0040);
+			ww(32'hDFF1F4, 0); want("its end", P96, 0, 2, s + 32'h1000); p96_close(); want("closed", CHIPSET); end
+	end
+	for (int h = 0; h < 2; h++) for (int o = 0; o < 24; o++) for (int f = 0; f < 2; f++) riva_after(h, o, 1'(f));
+	// the flip and the mode written again as the raster takes the address
+	p96_open(C + 32'h10000, 2); ww(32'hDFF1F4, 6); flip(F0); repeat (4) @(posedge clk);
+	for (int gap = 0; gap < 60; gap++) begin
+		automatic logic [31:0] o = gap % 2 != 0 ? F1 : F0, n = gap % 2 != 0 ? F0 : F1; automatic logic [27:0] g;
+		take = 1; flip(o); repeat (8) @(posedge clk);
+		fork begin repeat (20) @(posedge clk); ww(32'hDFF1F4, 6); flip(n); end
+			begin repeat (gap) @(posedge clk); take <= 0; @(posedge clk); @(negedge clk); g = pix.rows.base; end join
+		checks++; if (g != ddr(o) && g != ddr(n)) bad($sformatf("RiVA, distance %0d: address %h of %h and %h", gap, g, ddr(o), ddr(n)));
+	end
+	take = 1;
+	$display("RiVA: %0d clocks watched", w_n);
+	if (w_n < 10000) bad("too little seen");
+endtask
+
 function logic [31:0] any_addr();
 	case (rnd(9)) 0: return F0 + rnd(4095); 1: return F1; 2: return F2; 3: return C + rnd(32'hFFFFFF); 4: return $urandom; 5: return 0; 6: return 32'h00100000 + rnd(65535);
 		7: return {4'h1, 28'($urandom)}; 8: return {2'b01, 30'($urandom)}; default: return 32'h1F000000 - rnd(2); endcase
@@ -452,7 +543,7 @@ initial begin
 	for (int i = 0; i < 6; i++) drvw('h188 + 2 * i, 0);
 	for (int i = 0; i < 256; i++) drvl('h400 + 4 * i, 0);
 	wl(32'hDFF1D0, 0); flip(0); ww(32'hDFF1E6, 0); ww(32'hDFF388, 0);
-	case (t) "rows": t_rows(); "random": t_random(n); default: t_both(); endcase
+	case (t) "rows": t_rows(); "riva": t_riva(); "random": t_random(n); default: t_both(); endcase
 	$display("REGS %s: %0d checks, %0d errors", t, checks, errors);
 	$display("REGS TB: %s", errors == 0 && checks > 0 ? "PASS" : "FAIL");
 	$finish;

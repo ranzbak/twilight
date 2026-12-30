@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # EAGA's registers and who is shown (plan/complete/eaga.md, S05): regs_tb.sv.  GHDL 5, Verilator 5; `same` needs yosys.
 #
-#   ./regs.sh                 rows, random, both, same
+#   ./regs.sh                 rows, riva, random, both, same
 #   ./regs.sh rows            the tables of eaga.md sections 2 and 6, by hand
+#   ./regs.sh riva            RiVA 0.55's own sequence, watched on every clock
 #   ./regs.sh random [seed]   against the model
 #   ./regs.sh both            CPU and Copper at once, a flip as the raster takes the address, $DFF204
 #   BASE=<commit or directory> ./regs.sh same    without EAGA honig_port, akiko and rtg_sprite are those of that commit, proven
@@ -29,6 +30,9 @@ declare -A M=(   # test file sed-expression
   [garble]="rows eaga_prog.v s/wire        now    = .*/wire now = 1'b1;/"                   # new values in the old raster
   [mine]="rows eaga_prog.v s/wire        mine   = .*/wire mine = 1'b1;/"
   [modulo]="rows eaga_prog.v s/w_a == MOD\) modulo/w_a == AH) modulo/"
+  [again]="riva eaga_prog.v s/^      own    <= 1'b0;/&/;s/^      if \(w_we \&\& w_a == AL\) own <= 1'b1;/&\n      if (w_mode) own <= 1'b0;/"      # the same mode again forgets the address
+  [blink]="riva eaga_prog.v s/^        m_fmt  <= black/        m_fmt <= m_fmt == 0 || w_d[2:0] != m_fmt ? w_d[2:0] : 3'd0; if (0) m_fmt  <= black/"      # ... or is black for every second picture
+  [stale]="riva eaga_prog.v s/assign hold        = scr \&\& mine/assign hold        = mine/"                     # hold after the end
   # reads
   [rdmode]="rows eaga_prog.v s/\(!written \|\| \(on && m_fmt == 3'd0\)\)/!written/"
   [rdold]="random eaga_prog.v s/!written \|\| \(on/1'b0 || (on/"                            # a mode from before the driver took the screen
@@ -97,6 +101,6 @@ t_same() {
 }
 case "${1:-all}" in
   same) t_same;;
-  all) run rows; run random; run both; t_same;;
+  all) run rows; run riva; run random; run both; t_same;;
   *) run $1 $2;;
 esac

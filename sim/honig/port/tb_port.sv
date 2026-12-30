@@ -7,6 +7,7 @@ logic clk = 0; always #4 clk = ~clk;
 logic reset = 0, req = 0, we = 0, wr_idle = 1, reg_we, reg_long, reg_busy, sel, done, rd_stb, job, job_taken = 0, run = 0;
 logic [1:0] size = 0; logic [31:0] addr = 0, wdata = 0, rdata, reg_d, rd_q; logic [5:1] reg_a; logic [15:0] reg_q;
 wire busy;
+wire sel_ak, eg_we, eg_hold; wire [6:1] eg_ra; logic [15:0] eg_q = 0;      // (eaga = 0: not used)
 honig_port dut (.*);
 honig_regs regs (.clk, .reset_n(reset), .reg_we, .reg_long, .reg_a, .reg_d, .reg_busy, .reg_q, .busy, .bad_addr(1'b1), .bad_clr(),
 	.job, .job_tex(), .job_new(), .job_cont(), .job_len(), .job_taken, .rd_a(4'd0), .rd_q, .span_busy(run));
