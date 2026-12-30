@@ -81,6 +81,15 @@ port. When Chip RAM grows to 8 MB, `$200000`-`$7FFFFF` has to go there too; the 
 
 `arne.audio` asks for its buffers in Chip RAM, so AHI needs only the first row.
 
+What the sound port gives, measured in `port.sh` with the real SDRAM controller, CD audio on the port at the same time:
+
+| Chipset | CPU and OSD CPU | Clocks a line, average (longest) | That is |
+|---|---|---|---|
+| half of its slots | half of the time | 159 (1,023) | 11 MB/s: 12 channels at 60 kHz, none late |
+| three quarters | without a pause | 542 (3,967) | 3.3 MB/s: 12 channels at 44 kHz, of which 6 on this port, none late; at 60 kHz some are |
+
+A stereo sound of AHI needs 0.18 MB/s. If the chipset takes every slot, the port gets nothing, Natty no more than CD audio today.
+
 ### Fast RAM and the copyback cache
 
 On a V4 the data cache writes through, so its programs do not flush: ApolloLib, rtsigh, vcmi and ScummVM fill buffers and play them. vcmi even refills a buffer that plays, without a register write.
@@ -145,7 +154,17 @@ Our core knows only autovectors. It needs one more input beside `ipl_n`, "this l
 
 ## Size
 
-@SIZE@
+yosys (`./size.sh`), the way `sim/eaga/size.sh` counts; Vivado will say something else:
+
+| Block | LUTs | Flip-flops | Other |
+|---|---|---|---|
+| `natty` | 422 | 311 | 1 block RAM (2 halves), 2 DSP |
+| `natty_mem` | 117 | 146 | |
+| `natty_mix`, which replaces `AudioMix` | 97 | 33 | |
+| `natty_paula` | 52 | 54 | |
+| **together** | **688** | **544** | |
+
+Not in this sum: Natty's registers on `honig_port`'s side, and the SDRAM controller's `rtg` port with its address multiplexer, which is optimised away without Natty.
 
 ## Tests
 
@@ -158,6 +177,7 @@ In `sim/natty`; Verilator 5, Icarus Verilog, yosys and GHDL. Each takes about a 
 | `./port.sh`, `./port.sh mutants` | the memory: the real SDRAM controller and the vendor's SDRAM with chipset, CPU and OSD CPU busy, CD audio on the same port, the DDR3 through the real `eaga_fetch` beside a picture. Every word is right, no sample and no word of the CD is late |
 | `./same.sh` | `NATTY=0` leaves the netlists of `minimig.v` and `minimig_virtual_top.v` as they were; `honig_port` and the mixer proven equal |
 | `./size.sh` | the size with yosys |
+| `sim/kick/natty.sh`, `teeth` | the whole machine: the CPU writes a sample into every memory it has and Natty plays it, down to the mixer |
 | `sim/honig/port/run.sh` | the CPU's side: `honig_port` with and without Natty's registers |
 
 Not done: `arne.audio` itself with a small caller; data still in the cache, with the core; an image; a board.
