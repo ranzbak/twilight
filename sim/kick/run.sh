@@ -30,7 +30,7 @@ if [ "$ROM" = memtest ] || [ "$ROM" = chipspd ]; then
 	PLUS=(+own=1 "${PLUS[@]}")
 fi
 if [ "$ROM" = honig ] || [ "$ROM" = honig_coh ] || [ "$ROM" = eaga ]; then            # honig_coh, eaga: without a cache push around the jobs
-	SRC=honig.c; [ $ROM = eaga ] && { SRC=eaga.c; PLUS=(+pictures=65 "${PLUS[@]}"); }
+	SRC=honig.c; [ $ROM = eaga ] && { SRC=eaga.c; PLUS=(+pictures=66 "${PLUS[@]}"); }
 	# honig.c needs the m68k compiler of amiga_sw/HonigFlag/Makefile; without it (the VM) the image of an earlier run
 	D=$([ $ROM = honig ] || echo -DCOH)
 	ROM=$R/vm_lib/$ROM.rom
@@ -51,6 +51,7 @@ if [ "$AP080" = 1 ]; then
 	norstreq) plant W -e "s/^\t\.rst_req .*/\t.rst_req(1'b0),/" -e "s/else if (rst_ack ||/else if (1'b1 ||/" ;;
 	nosnoop)  plant W -e "s/^\t\.snoop_stb .*/\t.snoop_stb(1'b0),/" ;;
 	noack)    plant W -e "s/^\t\.rst_ack .*/\t.rst_ack(),/" ;;
+	scroff)   plant W -e "s/^\t\.EXT_SCREEN .*//" ;;
 	scrany)   D=$B/ap68080_dcache.sv; sed "s/^\t\t\t\tnames = /&1'b1 || /" "$C/rtl/ap68080_dcache.sv" > "$D"; cmp -s "$D" "$C/rtl/ap68080_dcache.sv" && exit 1 ;;
 	esac
 	CORE="$(cd "$C" && for f in $(bash tools/rtl_files.sh); do echo "$C/$f"; done) $W tap080.sv"
@@ -73,10 +74,9 @@ mgbusy)  plant TG  -e 's/ OR mg_dmaconr;/;/' ;;
 mgresp)  plant TOP -e 's/\.resp_rd(DDR3_RTG_RESP_RD)/.resp_rd(1'"'b1"')/' ;;
 mgstb)   plant TOP -e 's/\.mg_ext_stb(mg_ext_stb)/.mg_ext_stb(1'"'b0"')/' ;;
 mgfence) plant TOP -e 's/\.mg_wr_idle(ddr3_wr_idle)/.mg_wr_idle(1'"'b1"')/' ;;
-scroff)  plant W   -e "s/^\t\.EXT_SCREEN .*//" ;;
 scrlow)  plant TOP -e "s/\.eaga_scr(eaga_scr)/.eaga_scr(1'b0)/" ;;
 scrhold) plant TOP -e "s/ | eaga_hold)/)/" ;;
-""|norstreq|nosnoop|noack|scrany) ;;
+""|norstreq|nosnoop|noack|scroff|scrany) ;;
 *) echo "run.sh: unknown FAULT=$FAULT"; exit 2 ;;
 esac
 ghdl --synth --std=08 -fsynopsys --out=verilog -gap040_free_core=1 -ghavertg=$([ $HONIG = 1 ] && echo true || echo false) -ghonig=$HONIG -ghaveaudio=false -ghavec2p=false $G \

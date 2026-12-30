@@ -37,4 +37,28 @@ What S05 must do for it: see Result.
 
 ## Progress
 
+- 30 Dec: plan; RTL and benches in the core; wiring (`EAGA_COH`), `sim/kick` with `ROM=eaga`; the three changes below; hand-in.
+
+Changed after the plan:
+
+- **Size 0 with a valid format names a picture while `ext_scr` is high.** RiVA writes `$0006` over a P96 screen. Address first, then the screen opens, then `$0006`: nothing was pushed (`t_screen` 16, fails on the first version).
+- **An address in the graphics card names nothing** if the store has its top byte (`z3ram_rtg`, `z3ram_base0`; that board is always written through). About 3 LUTs.
+- **An interrupt that waits clears `xp`.** Without it: a store that names nothing is asked, an interrupt comes before its second pass, the handler's naming store passes with the other store's answer and nothing is pushed (`t_screen` 15).
+
 ## Result
+
+**What S05 must give** (both tied to 0 in `minimig_virtual_top.v` today)
+
+- `eaga_scr`: a mode is on or a P96 screen is open, from the registers **as written**, by the CPU or by the Copper, not as shown. The core takes it in WB of the store, so an ON written by the CPU counts a few clocks later.
+- `eaga_hold`: `eaga_scr`, and the address as written, each half as it comes, lies in memory of the core that is not the card's. It must be high within 1.2 ms (2**17 clocks) after the store that names the picture, and stay as long as that is so.
+- Both levels, on clk_114, no other handshake.
+
+**What T086 (H01) can build on**
+
+- `nam` in DC2: the decode of the naming stores; `tex`, `dst`, `zdst` go beside it. The store is asked once (`xt2`), and in WB its value lies on `rot`: the address for the map, a clock early for a look-up, without a path from EX.
+- `names` is the one place that decides; the answer for the second pass is `xp`, and it must die with an interrupt.
+- "Push" becomes "mark, and push if one was new". A mode without an address: the core does not know the address; the kept one is EAGA's.
+- What it saves: the card case with a repeated mode, see the costs.
+
+**Costs** (`eaga.md` section 6 for a store to `$DFF1F4` with no mode on)
+
