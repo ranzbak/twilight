@@ -43,7 +43,7 @@ A reimplementation gets a name of its own; Apollo's name stands only where we sa
 ## Rules
 - No Agnus RTL change before G01 has been proven on the unchanged unit.  C01 changes `sdram_ctrl` only, no chipset access may come later.
 - Vendor neutral RTL (inferred RAM and multipliers), every new part behind a switch, default off; a build without it is unchanged.
-- SAGA and Honig stay register compatible with Apollo`s; no registers or bits of our own in their address ranges.
+- EAGA, Natty and Honig stay register compatible with Apollo's units; no registers or bits of our own in their address ranges.
 - A name used before its declaration is an undriven wire in Vivado (Synth 8-3848, 8-311): declare first.
 - Load: a simulation or synthesis on this PC only through `~/.cache/simslot.sh <command>` (two slots, nice 19).  Legs of a minute while iterating;
   the full set once before hand-over.  Longer runs: ask the coordinator for the VM.  No local Vivado.
