@@ -875,9 +875,14 @@ set_property INCREMENTAL_CHECKPOINT {} $synthrun
 set syn_dir [expr {[info exists ::env(SYNTH_DIRECTIVE)] ? $::env(SYNTH_DIRECTIVE) : "Default"}]
 set opt_dir [expr {[info exists ::env(OPT_DIRECTIVE)] ? $::env(OPT_DIRECTIVE) : "Default"}]
 set_property STEPS.SYNTH_DESIGN.ARGS.DIRECTIVE $syn_dir $synthrun
+# MAX_BRAM: the block RAM limit synthesis works to, in RAMB36 (-1: the device's).  Its
+# estimate is made before two ROM reads share a RAMB18 (292 of 270 where the finished
+# design has 245), and what is over goes into LUTs: crt_post's decode tables, 64 LUTs each.
+set max_bram [expr {[info exists ::env(MAX_BRAM)] ? $::env(MAX_BRAM) : -1}]
+set_property STEPS.SYNTH_DESIGN.ARGS.MAX_BRAM $max_bram $synthrun
 set_property STEPS.OPT_DESIGN.ARGS.DIRECTIVE $opt_dir $impl
-puts "build_ap040.tcl: synth_design $syn_dir, opt_design $opt_dir, DDR3_L2=$ddr3_l2, SDRAM_L2=$sdram_l2, SDRAM_WCOMB=$sdram_wc, HONIG=$honig, HONIG_COH=$honig_coh, FPU_BANK=$fpu_bank, NET_A2065=$net_a2065"
-set gen_now  "[get_property generic [get_filesets sources_1]] SYNTH_DIRECTIVE=$syn_dir AREA_BLOCKS=$area_blocks $core_defs"
+puts "build_ap040.tcl: synth_design $syn_dir, MAX_BRAM=$max_bram, opt_design $opt_dir, DDR3_L2=$ddr3_l2, SDRAM_L2=$sdram_l2, SDRAM_WCOMB=$sdram_wc, HONIG=$honig, HONIG_COH=$honig_coh, FPU_BANK=$fpu_bank, NET_A2065=$net_a2065"
+set gen_now  "[get_property generic [get_filesets sources_1]] SYNTH_DIRECTIVE=$syn_dir MAX_BRAM=$max_bram AREA_BLOCKS=$area_blocks $core_defs"
 set gen_file $R/project_1/.last_generics
 set gen_was  ""
 if {[file exists $gen_file]} {
