@@ -1,0 +1,9 @@
+# G02 8 MB chip RAM
+
+After G01.  See "8 MB chip RAM, emulator-style" in `doc/backlog.md`: Agnus pointers 21 -> 23 bits, gary, bank mapper, `sdram_ctrl`, autoconfig without the Zorro II board, an OSD option (off by
+default), a small Amiga tool that adds the memory.
+
+## Progress
+- 2026-12-30: design done, `plan/complete/chip8m.md` (merged).  Off = today: proven by yosys for Agnus to the SRAM bridge (2744 cells) and `sdram_ctrl` (1312 cells) on a trial version.
+- Tasks 1-5 (option, autoconfig, gary/bridge/SDRAM, CPU decode, Amiga program) started; none touches Agnus.
+- Task 6 (Agnus) waits for G01 and for Paul to have seen its list.  Task 7 (Natty through slot 1) waits for A01.

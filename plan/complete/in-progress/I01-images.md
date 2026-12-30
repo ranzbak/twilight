@@ -1,0 +1,47 @@
+# I01 Images
+
+1: C01 + B01 + N01-N03.  2: S01`s tasks.  3: A01.  4: G02.  The coordinator builds on the VM (2 or 3 placements), checks the CPU netlist in the four memory modes, and asks Paul before loading.
+
+Trial images 2026-12-30 (C01 + B01 + N01, no new firmware, not for the board): n1a ExtraNetDelay_high WNS +0.027, 49,359 LUTs, 93.3 % slices; n1b AltSpreadLogic_high +0.085, 49,588, 97.2 %; 122.5 block RAMs.
+Build with MAX_BRAM=300 (half block RAMs): synthesis estimates 292 of 270 and puts most of crt_post's 18 decode tables into LUTs (m6a 5, n1b 12).  crt_post alone: 1,416 -> 1,014 LUTs for +1.5 block RAMs
+with a limit of 40 and 49.  Not yet tried on the whole design: 160 was a mistake, it made things worse.
+
+## From N04 (Roadshow in the emulator), for the board test of the network card
+- Roadshow 1.15 with a2065.device 2.16 works on the emulated card: DHCP, ping, 5 to 15 MB each way, Offline/Online, 1 % loss.
+- `NetShutdown` does not return with this driver, on UAE's own card either: expect it on the board, it is no fault of ours. To stop the network: Offline, or a reset.
+- Not tested there, so to do here: a reset with the network running, name lookup, ftp, transfers of minutes, NetShutdown.
+- TCP hides damaged frames: after every transfer look at Roadshow's checksum error counter, not only at the file.
+- Without a speed limit our card lost 14 of 22,917 frames (MISS, bursts of 17 to 21 frames against 16 descriptors), UAE's 2 of 21,841; cause of the difference open. The serial line is slower than that.
+
+## Try: small control sets into the logic (space list, item 18)
+`CTRL_SET=8` (build_ap040.tcl, default auto): in m4a 578 control sets hold fewer than 8 flip-flops, 2,409 flip-flops in 991 slices.  A separate synthesis: same commit, same two placements, with and without;
+compare slices, control sets, LUTs and WNS.  8 is a first guess; it can add a logic level to a tight path.  Not run yet, so the option itself is untested too.
+
+## Board test of the first real image (i1x, commit e2fd2cb8, core e79716e)
+Order: 1 to 4 without the network program, so that a fault of the network card is not mistaken for something else.
+
+| | What | Right when |
+|-|-|-|
+| 1 | Cold start, then `Reboot` three times; old core's firmware must also start (card swapped first or last) | Workbench each time; the boot log names the network card with the new firmware |
+| 2 | HRTmon: Ctrl+Break (2.39 AMMX) | opens, leaves, Ctrl does not hang |
+| 3 | 256 colours: 1280x800, 1344x768 or 1152x864; then 1440x900 and 1280x1024; the mouse pointer | thin lines and small text without lost columns, both edges of the picture there, the pointer's tip where it clicks |
+| 4 | HiColor modes, AGA screens, a game, a demo, Garden or Ink, 3 mode changes | as before |
+| 5 | Files: copy 50 MB on the hard disk and compare, with and without network traffic | equal |
+| 6 | Network: steps below | ping without loss, a file up and down with the same checksum |
+
+Network, PC (once per start of the PC; `tools/net/README.md`): `oanet0` with 192.168.70.1, then `./openaars-net --port /dev/serial/by-id/usb-Silicon_Labs_CP2105_*_if00-port0`.
+Network, Amiga: Roadshow 1.15 installed, `a2065.device` 2.16 in `DEVS:Networks/`, and `DEVS:NetInterfaces/A2065` from Roadshow's `Storage/NetInterfaces/A2065` with `configure=dhcp` replaced by
+`address=192.168.70.2` and `netmask=255.255.255.0`; then `AddNetInterface DEVS:NetInterfaces/A2065`, `ping -c 10 192.168.70.1`, `ShowNetStatus INTERFACE=A2065`.
+Note the figures: file down, file up (about 190 KB/s is the line's limit), the same while a file is copied on the disk, "Longest read" and the checksum counter.
+Then: reset with the network running, Offline and Online, the PC program stopped and started.  `NetShutdown` does not come back with this driver, on UAE's own card either.
+
+## Built 2026-12-30: i1a to i1d (e2fd2cb8, core e79716e; HONIG_COH=1 FPU_BANK=2 NET_A2065=1 MAX_BRAM=300)
+| | Placement | CTRL_SET | WNS | LUTs | Slices | Control sets | Block RAM |
+|-|-|-|-|-|-|-|-|
+| i1a | ExtraNetDelay_high | auto | +0.017 | 48,320 | 15,269 | 1,585 | 128 |
+| i1b | AltSpreadLogic_high | auto | +0.039 | 48,441 | 15,285 | 1,597 | 128 |
+| i1c | ExtraNetDelay_high | 8 | +0.132 | 48,924 | 15,103 | 1,207 | 128 |
+| i1d | AltSpreadLogic_high | 8 | +0.048 | 49,129 | 15,278 | 1,223 | 128 |
+
+CTRL_SET=8 stays.  Block RAM (read from the reports by the space session): 5.5 more than n1b through MAX_BRAM=300: crt_post's tables 3 (saves 756 LUTs, keep), `rtg_sprite` m0 to m3 2 (73 LUTs: back
+into LUTs, S05 does it), VexOsd's cache tags 0.5 (82 LUTs: `ram_style` in a generated file, only if block RAM runs out).

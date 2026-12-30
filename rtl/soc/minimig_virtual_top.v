@@ -598,8 +598,11 @@ reg [2:0] vga_strobe_ctr;
 wire vga_strobe;
 assign vga_strobe = vga_strobe_ctr==3'b000 ? 1'b1 : 1'b0;
 
-// Export a VGA pixel strobe for the dither module.
-assign VGA_PIXEL=rtg_ena ? (rtg_pixel_d | (rtg_clut_pixel & rtg_clut)) : vga_strobe;
+// The pixel strobe for the scaler (and the dither module).  The 256-colour modes' colour comes one clock
+// later (akiko.vhd's palette register), their strobe with it.
+reg rtg_clut_stb;
+always @(posedge CLK_114) rtg_clut_stb <= rtg_pixel_d | rtg_clut_pixel;
+assign VGA_PIXEL=rtg_ena ? (rtg_clut ? rtg_clut_stb : rtg_pixel_d) : vga_strobe;
 
 assign rtg_blank = crtc_on ? crtc_vblank | crtc_hblank : rtg_vblank | hblank_out;
 
