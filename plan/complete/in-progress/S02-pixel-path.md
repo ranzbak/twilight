@@ -25,5 +25,59 @@ Tests: `sim/eaga` (`same`: old and new path side by side, cut out of the top; `p
 ## Progress
 
 - 12-30: RTL written; `same`, `pixel`, `decode` pass; size: see `sim/eaga/size.sh`; `sim/rtg_ddr3` takes `EAGA=1` and `SIM=vl`.
+- 12-30: 32 bit at a pixel a clock runs dry beside Honig, CPU and blitter: black (`dense`); whole-picture legs in `sim/honig/mem`; planted faults.
+- 12-30: the final sets on the final RTL. The fault `behind` was found by luck only; the `pixel` test now stalls past two row ends on purpose. All 22 found.
 
 ## Result
+
+Size (`sim/eaga/size.sh`, yosys xc7, LUTs with LUT RAM counted as 4 a cell):
+
+| | LUTs | flip-flops | DSP | block RAM |
+|---|---|---|---|---|
+| old path | 310 | 241 | 0 | half |
+| new, as S02 connects it | 259 | 544 | 5 | half |
+| new, all that S05 will connect | 349 | 551 | 5 | half |
+
+**+39 against the gate of +110.** No Vivado run: slices and slack are not known.
+
+Proof:
+
+| Command | Result |
+|---|---|
+| `BASE=f16ff9fe sim/eaga/run.sh zero` | `EAGA = 0` is the old scan-out: 84 of 84 compared signals proven equal; `rtl/rtg` is unchanged |
+| `sim/eaga/run.sh` | `same`: 200 pictures in 8/15/16/32 bit, 591,534 pixels as the old path; `pixel`: 309 pictures, 1,477,220 pixels, 26 run dry on purpose; `decode`: 768,000 addresses; 0 errors |
+| `sim/eaga/run.sh mutants` | 22 of 22 planted faults found |
+| `SIM=vl sim/rtg_ddr3/run.sh 720p32 720p16 wide noscan line boards hooks` | `EAGA=0` 7 of 7, `EAGA=1` 7 of 7 and `sxga32` PASS; no underrun |
+| `sim/honig/mem/run.sh` | `EAGA=0` 4 of 4; `EAGA=1` 10 of 10, all with spans, CPU and blitter |
+
+Lowest fill of the FIFO (16-bit words, of 1024), with `EAGA=1`:
+
+| Picture | Traffic | Lowest |
+|---|---|---|
+| 1280x720x32 | blitter and CPU | 832 (old path 669) |
+| 1280x720x32, 1920x1080x16 | Honig, CPU, blitter | 816 |
+| 1280x1024x24 | Honig, CPU, blitter | 368 |
+| 1440x900x24 | Honig, CPU, blitter | 304 |
+| 1280x1024x32 | blitter and CPU | 80 |
+| 1280x1024x32, 1440x900x32 | Honig, CPU, blitter | **0: 313 and 2,927 pixels lost of about 1.3 million** |
+
+So 32 bit at one pixel a clock is black. The old driver has no such mode (its fastest 32-bit clock is clk/3); the same sizes in 24 bit work. A whole block RAM as FIFO may cure it; not tried.
+
+Blitter beside 1280x720: 32 bit fill 183.7 and copy 95.2 MB/s (old 174.1, 92.6); 16 bit 256.5 and 135.3 (old 260.9, 141.2, so 2 and 4 % slower).
+
+Differences from the design:
+
+- 5 DSP, not 4: five multipliers and no adders in LUTs.
+- About 300 more flip-flops, not 50: the response FIFO in LUT RAM became one 128-bit register, which is where the LUTs come from.
+- The board decode is in S02, though the design counts it in S05. It is a third copy of the map (`TG68K.vhd`, `honig_mem.v`); `decode` holds it to the first.
+- The scan-out asks for priority under 96 of 124 lines.
+
+For S03 and S05:
+
+- `reset_n` low for five clocks or more once a picture; `base` stands still in the clock after it.
+- One board per picture: a picture that runs past its board's end shows the DDR3 behind it.
+- A 32-bit picture at an odd address is taken one byte lower; a YUV pair begins at a long word.
+- After a stall over more than two row ends the picture stays shifted until the next frame.
+- `aux_*` (Natty) is tied off, the Z3 boards too: only the driver's own card window shows until S05.
+
+Not checked: Vivado; the board; `sim/kick` with `EAGA=1` (needs the CPU core, `lib/` is empty here, and the bench has no switch yet).
