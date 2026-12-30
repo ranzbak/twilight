@@ -178,7 +178,7 @@ end
 assign data_out = am_reg | (am_ram & {16{am_ram_rd}});
 
 // ------------------------------------------------------------------ serial port
-reg  [11:1] step;
+reg  [11:1] step = 11'd33;                          // here too: the phase counters add it from the first clock on
 reg  [12:0] rx_mark;
 reg   [2:0] irqen;
 reg   [7:0] n_frame, n_full;

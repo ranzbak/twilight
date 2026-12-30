@@ -366,7 +366,7 @@ task t_uart;
 		wait (!dut.tx_busy);
 		line(578, 0.0, 600); line(578, 0.02, 600); line(578, -0.02, 600); line(33, 0.02, 40); line(33, -0.02, 40);
 		// interrupts: level, idle line, send FIFO below half, enable
-		rbit = 499.8; hw(IRQEN, 2); hw(RXMARK, 3);
+		hw(UCFG, 578 * 2 + 1); rbit = 499.8; hw(IRQEN, 2); hw(RXMARK, 3);
 		sbyte(1, 1); #(rbit * 15); hck("idle too early", IRQPEND, 4); ck("h_irq", h_irq, 0); #(rbit * 8); hck("idle line", IRQPEND, 6); ck("h_irq", h_irq, 1);
 		sbyte(2, 1); hck("a byte ends idle", IRQPEND, 4); sbyte(3, 1); hck("RXMARK", IRQPEND, 6); hck("three", RXLVL, 3);
 		hck("two of three", UDATA2, 16'h0102); hck("under the mark", IRQPEND, 4); hck("UDATA2 with one takes none", RXLVL, 1); hr(UDATA2, hv); hck("still there", RXLVL, 1);
@@ -405,5 +405,5 @@ initial begin
 	$display("NET CARD %0s: %0s, %0d checks, %0d errors", errors == 0 && checks > 50 ? "PASS" : "FAIL", t, checks, errors);
 	$finish;
 end
-initial begin #400_000_000; $display("NET CARD FAIL: %0s hangs", t); $finish; end
+initial begin #60_000_000; $display("NET CARD FAIL: %0s hangs", t); $finish; end
 endmodule

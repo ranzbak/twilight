@@ -65,9 +65,9 @@ task automatic log(input string s);                       // the firmware's putc
 	#200_000;
 endtask
 
-// nothing of the card's window may reach cfide: some of its registers do not look at req
+// nothing of the card's window may reach cfide: some of its registers do not look at req; ghdl's addr[21] is address bit 23
 int leaks = 0;
-always @(posedge clk_114) if (NET != 0 && vt.hostaddr[23] && !vt.hostaddr[20] && (vt.mycfide.req || vt.mycfide.addr[23])) leaks++;
+always @(posedge clk_114) if (NET != 0 && vt.hostaddr[23] && !vt.hostaddr[20] && (vt.mycfide.req || vt.mycfide.addr[21])) leaks++;
 
 // ------------------------------------------------------------------ expansion.library
 int         nboard, net_at, toc_at;
@@ -88,14 +88,14 @@ task automatic chain(input bit shut_net);
 		if ({m1, m0} == 16'h4754) toc_at = nboard;
 		if ({m1, m0} == 16'h0202) begin net_at = nboard; net_type = ty; net_prod = pr; net_man = {m1, m0}; net_ser = {s3, s2, s1, s0}; end
 		if (shut_net && {m1, m0} == 16'h0202) wrb(24'hE8004C, 8'h00);
-		else if (ty[7:6] == 2'b10) begin wrw(24'hE80044, {z3, 8'h00}); wrb(24'hE80048, 8'h00); z3 += 8'h10; end
+		else if (ty[7:6] == 2'b10) begin wrb(24'hE80048, 8'h00); wrw(24'hE80044, {z3, 8'h00}); z3 += 8'h10; end   // 48 first: after 44 it would be the next board's, z3_base_wr does not hold on the real bus
 		else if (ty[5]) begin wrb(24'hE8004A, 8'h00); wrb(24'hE80048, 8'h20); end
 		else begin wrb(24'hE8004A, {z2[3:0], 4'h0}); wrb(24'hE80048, z2); z2++; end
 		nboard++;
 	end
 endtask
 task automatic spi_osd(input logic [15:0] w);
-	hw(32'hFFFFFFE4, 16'h0021); #300; hw(32'hFFFFFFE0, w[15:8]); #2000; hw(32'hFFFFFFE0, w[7:0]); #2000; hw(32'hFFFFFFE4, 16'h0020); #300;
+	hw(32'hFFFFFFE4, 16'h0020); #300; hw(32'hFFFFFFE0, w[15:8]); #2000; hw(32'hFFFFFFE0, w[7:0]); #2000; hw(32'hFFFFFFE4, 16'h0021); #300;
 endtask
 
 logic [15:0] q;
@@ -167,7 +167,7 @@ initial begin
 	$display("NET CARD %s: top NET_A2065=%0d fault %0d, %0d checks, %0d errors", errors == 0 && checks > 5 ? "PASS" : "FAIL", NET, F, checks, errors);
 	$finish;
 end
-initial begin #60_000_000 $display("NET CARD FAIL: top hangs"); $finish; end
+initial begin #8_000_000 $display("NET CARD FAIL: top hangs"); $finish; end
 endmodule
 
 // TG68K.vhd's chipset cycle (S_state), driven by hand

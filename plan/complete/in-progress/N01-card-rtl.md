@@ -22,3 +22,19 @@ FIFO full, autoconfig with and without the card, planted errors.  Watch the read
    is left alone and unread.  The card comes after the Toccata, so it is only offered where the Toccata is (8 MB Zorro II Fast RAM set in the OSD, 68020 or higher).
 9. A UDATA2 read takes one clk_28 more than the other accesses.
 10. The window is beside `cfide.vhd` (in `minimig_virtual_top.v`), which is unchanged; with the card, cfide sees neither the request nor the address of an access to it.
+
+## Progress, 2026-12-30
+- Built: `rtl/net/a2065.v`, `a2065_ram.v`, `a2065_uart.v`; hooks in `minimig_autoconfig.v`, `gary.v`, `minimig.v`, `minimig_virtual_top.v`, the OpenAARS top; `NET_A2065=1` in the environment
+  of `build_ap040.tcl` (`image_080.sh` passes it on in `XENV`), default 0.
+- Bench: `sim/net_card/run.sh [card|top|teeth|size]`.  `card`: the card alone, against a cycle model of the contract's order of precedence; `top`: the real `minimig_virtual_top`,
+  `cfide.vhd` and autoconfig chain, with bus models for the CPU and the OSD CPU, NET_A2065 = 1 and 0; `teeth`: 21 planted faults.
+- Result: all legs pass, also with clk_28 0.3 ns late; all 21 faults found.  Every combination of Amiga write (STOP, other) and firmware write (EVENT, CSR0, CSR0C) fell in the same clock more
+  than 40 times, point 1 of section 6 (a second STOP in the clock that clears the first) among them.
+- Size (yosys, xc7, card alone): 378 LUT cells, which it estimates at 285 logic cells after pairing; 303 flip-flops; 39 CARRY4; 9 RAMB36 + 1 RAMB18 = 9.5 block RAMs.
+- NET_A2065 = 0: `minimig_autoconfig` proven equivalent to the version before (yosys `equiv_status -assert`), `sim/autoconfig` prints the same; `gary`, `minimig` and the top only by reading and the `top` leg.
+- Not done: Vivado (timing, block RAM mapping), a real driver, the firmware against this RTL.
+
+## Seen on the way, not changed
+`minimig_autoconfig.v`, `z3_base_wr`: on the real bus the select comes clocks before the write strobe, and that counts as "a read", so the flag never holds back a 48 write that follows a 44 write.
+A system that writes register 44 before 48 for a Zorro III board would still configure the next Zorro II card (the Toccata) at the wrong base.  Kickstart does not seem to (the Toccata is found on the board);
+`sim/autoconfig` misses it because it raises select and strobe together.

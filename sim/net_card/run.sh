@@ -15,6 +15,7 @@ mkdir -p build
 card() { # <build name> <folder of the sources>
 	iverilog -g2012 -Wno-timescale -o "build/$1.vvp" tb_card.sv "$2"/*.v
 }
+cap() { while [ "$(jobs -rp | wc -l)" -ge 4 ]; do wait -n || true; done; }      # at most 4 legs at once, also without SLOT
 leg() { # <log> <command...>
 	local l=$1; shift
 	$SLOT timeout 600 "$@" > "build/$l.log" 2>&1 || true
@@ -52,8 +53,9 @@ hook() { sed -i.was "$2" "$1"; ! cmp -s "$1" "$1.was" || { echo "run.sh: the fau
 
 t_card() {
 	card card "$R/rtl/net"
-	for t in regs race uart; do leg card_$t vvp build/card.vvp +T=$t & done
-	leg card_regs_skew vvp build/card.vvp +T=regs +SKEW=300 & leg card_race_skew vvp build/card.vvp +T=race +SKEW=300 &
+	for t in regs race uart; do cap; leg card_$t vvp build/card.vvp +T=$t & done
+	cap; leg card_regs_skew vvp build/card.vvp +T=regs +SKEW=300 &
+	cap; leg card_race_skew vvp build/card.vvp +T=race +SKEW=300 &
 	wait
 }
 t_top() {
@@ -71,25 +73,25 @@ plant() { # <name> <leg of tb_card> <file> <sed>
 	found "$1" "f_$1"
 }
 t_teeth() {
-	plant ev_lost  race a2065.v "s/^\tif (rst) ev\[3:0\].*/\tif (reg_wr \&\& ha[6:2] == R_EVENT) ev <= ev \& ~hd[4:0];\n&/" &     # the firmware's clear wins over a new STOP
-	plant late_fw  race a2065.v "s/^\(wire fw_ok *= \).*/\1 1'b1;/" &
-	plant flag_or  race a2065.v "s/^\tflags <= (flags & \(.*\)) | \(({7{fw_set}} & hd\[14:8\])\);/\tflags <= (flags | \2) \& \1;/" &     # the Amiga's clear wins
-	plant stopclr  race a2065.v "s/ && !am_stop) stop <=/) stop <=/; s/(rst || (am_stop && !stop))/(rst || (am_stop \&\& !stop \&\& !fw_clr))/" &
-	plant stop_ev  race a2065.v "s/ev\[3:0\] <= 4'b0100;/ev[E_STOP] <= 1'b1;/" &
-	plant twice    race a2065.v "s/ && !hwr_last;/;/; s/ && !lwr_last;/;/" &
+	cap; plant ev_lost  race a2065.v "s/^\tif (rst) ev\[3:0\].*/\tif (reg_wr \&\& ha[6:2] == R_EVENT) ev <= ev \& ~hd[4:0];\n&/" &     # the firmware's clear wins over a new STOP
+	cap; plant late_fw  race a2065.v "s/^\(wire fw_ok *= \).*/\1 1'b1;/" &
+	cap; plant flag_or  race a2065.v "s/^\tflags <= (flags & \(.*\)) | \(({7{fw_set}} & hd\[14:8\])\);/\tflags <= (flags | \2) \& \1;/" &     # the Amiga's clear wins
+	cap; plant stopclr  race a2065.v "s/ && !am_stop) stop <=/) stop <=/; s/(rst || (am_stop && !stop))/(rst || (am_stop \&\& !stop \&\& !fw_clr))/" &
+	cap; plant stop_ev  race a2065.v "s/ev\[3:0\] <= 4'b0100;/ev[E_STOP] <= 1'b1;/" &
+	cap; plant twice    race a2065.v "s/ && !hwr_last;/;/; s/ && !lwr_last;/;/" &
 	wait
-	plant cerr     regs a2065.v "s/^\(wire        intr = \).*/\1 |flags;/" &
-	plant csr3     regs a2065.v "s/strt, init, csr3} <= 15'd0;/strt, init} <= 12'd0;/" &
-	plant romword  regs a2065.v "s/(addr\[15:6\] == 10'd0 && one_strobe)/(addr[15:6] == 10'd0)/" &
-	plant ack      regs a2065.v "s/(s2 && !two_rd)/(s1 \&\& !two_rd)/" &
-	plant rxphase  uart a2065_uart.v "s/rx_start ? 13'h1000 : rx_phase/rx_phase/" &
-	plant rxfull   uart a2065_uart.v "s/rx_end && rx_s\[1\] && !rx_lvl\[12\];/rx_end \&\& rx_s[1];/" &
-	plant txfull   uart a2065_uart.v "s/tx_push && |tx_free;/tx_push;/" &
-	plant two_one  uart a2065.v "s/(rx_lvl\[0\] && !two_rd)/rx_lvl[0]/" &
+	cap; plant cerr     regs a2065.v "s/^\(wire        intr = \).*/\1 |flags;/" &
+	cap; plant csr3     regs a2065.v "s/strt, init, csr3} <= 15'd0;/strt, init} <= 12'd0;/" &
+	cap; plant romword  regs a2065.v "s/(addr\[15:6\] == 10'd0 && one_strobe)/(addr[15:6] == 10'd0)/" &
+	cap; plant ack      regs a2065.v "s/(s2 && !two_rd)/(s1 \&\& !two_rd)/" &
+	cap; plant rxphase  uart a2065_uart.v "s/rx_start ? 13'h1000 : rx_phase/rx_phase/" &
+	cap; plant rxfull   uart a2065_uart.v "s/rx_end && rx_s\[1\] && !rx_lvl\[12\];/rx_end \&\& rx_s[1];/" &
+	cap; plant txfull   uart a2065_uart.v "s/tx_push && |tx_free;/tx_push;/" &
+	cap; plant two_one  uart a2065.v "s/(rx_lvl\[0\] && !two_rd)/rx_lvl[0]/" &
 	wait
 	$SLOT ./run.sh build_top topf 1 hooks > build/topf.log 2>&1 || cat build/topf.log
 	leg topf0 build/topf/obj/tb +F=0
-	for f in 1 2 3 4 5 6 7; do { leg topf$f build/topf/obj/tb +F=$f > /dev/null; found "top $f" topf$f; } & done
+	for f in 1 2 3 4 5 6 7; do cap; { leg topf$f build/topf/obj/tb +F=$f > /dev/null; found "top $f" topf$f; } & done
 	wait
 }
 t_size() {
