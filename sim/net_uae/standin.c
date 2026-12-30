@@ -64,6 +64,7 @@ void lance_events(void)
 		net_wr(NET_EVENT, e & (EV_RESET | EV_STOP));
 		if (e & EV_RESET) lance_init();
 		e = net_rd(NET_EVENT) & 31;
+		if (e & (EV_RESET | EV_STOP) && !BUG("events-loop")) return;	/* the next call takes it */
 	}
 	net_wr(NET_EVENT, e);
 	if (e & EV_RESET) lance_init();
@@ -146,7 +147,7 @@ int lance_transmit(void)
 		tx.at = (at + 1) % tx.len;
 		return 1;
 	}
-	for (; k < tx.len; k++) {
+	for (; k < tx.len || BUG("tx-no-ring-end"); k++) {
 		unsigned d = desc(tx.base, (at + k) % tx.len);
 		st = rd(d + 2);
 		if (!(st & 0x8000)) { broken = 1; break; }
