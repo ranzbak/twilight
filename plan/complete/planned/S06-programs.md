@@ -7,6 +7,8 @@ What, test and gate: `plan/complete/eaga.md` section 7, row S06.
 - With the buffers in the card's memory `ext_busy` stays low (`eaga_prog.v:121`), but the core does not know that an address is the card's: each write of `$DFF1EC` while a mode is on still starts a push
   of the changed lines (up to 1.5 ms) and write-through for 2**17 clocks (1.2 ms) after it.  Up to 2.7 ms of a picture's 50.  Test it as a case of its own.
 
+- Question for Paul with the EAGA image: should `$DFF3FC` (Apollo's board ID and clock multiplier) answer, and with what?  Real programs know a Vampire by it; today our core does not answer there.
+
 ## Plan
 
 (the implementer writes the plan here before starting)
