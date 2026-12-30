@@ -2,7 +2,7 @@
 """The PC side of the OpenAARS network card.
 
 One USB serial line to the board becomes a network interface (TAP), a virtual serial port (pty) and a log.
-The line protocol is plan/complete/net-contract.md, sections 3 and 7; how to use this program is in README.md.
+The line protocol is plan/complete/net-contract.md, sections 3 and 7, the serial port's section 8; how to use this program is in README.md.
 
 Three threads: the reader only moves bytes from the serial port to a 1 MB pipe, the writer only moves
 frames from a socket to the serial port, the main thread does everything else.
@@ -11,6 +11,7 @@ import argparse
 import contextlib
 import fcntl
 import os
+import random
 import select
 import signal
 import socket
@@ -26,12 +27,10 @@ BOOT_BAUD = 115200
 SILENCE = 3.0           # seconds without a good frame: the link is gone
 IDLE = 0.3              # a frame does not pause this long; what is held back is text or a broken frame
 MAX_CONTENT = 1600      # type, data and CRC
-WINDOW = 65536          # STREAM bytes the card may have under way to us
-STREAM_CHUNK = 1024
 SPEEDS = 2000000, 1000000, 460800, 115200
 
-HELLO, HELLO_OK, ALIVE, LOG, ETHER, STREAM, CREDIT = 0x00, 0x01, 0x02, 0x03, 0x10, 0x20, 0x21
-FROM_CARD = bytes([HELLO_OK, ALIVE, LOG, ETHER, STREAM, CREDIT])
+HELLO, HELLO_OK, ALIVE, LOG, ETHER = 0x00, 0x01, 0x02, 0x03, 0x10
+FROM_CARD = bytes([HELLO_OK, ALIVE, LOG, ETHER])
 JUNK, MORE = -1, -2     # not a frame: the first piece of it, the following pieces
 
 TEXT = bytes(range(32, 127)) + b'\t\n\r'
@@ -114,6 +113,118 @@ def set_line(fd, baud):
     cflag = termios.CS8 | termios.CREAD | termios.CLOCAL | BOTHER
     fcntl.ioctl(fd, TCSETS2, struct.pack(TERMIOS2, 0, 0, cflag, 0, bytes(cc), baud, baud))
     return get_baud(fd)
+
+
+class Serial:
+    """One end of the virtual serial port (contract, section 8): bytes in order, none lost, none twice.
+
+    It neither reads a clock nor touches the line.  Offsets count up without end here and have 32 bits in the
+    frames.  The Amiga's side is amiga_sw/OaSerial/proto.c, the same rules in the same order.
+    """
+    TYPE = b'\x88\xb6'
+    MAC = bytes.fromhex('024f41000001')
+    HEAD = struct.Struct('>HBB5IH')
+    DATA = 1408             # most bytes in a frame
+    WINDOW = 65536          # most bytes kept, each way
+    ACK_EVERY = 4           # frames
+    ACK_WAIT, AGAIN, ALIVE, GONE = 0.1, 0.5, 1, 3       # seconds
+
+    def __init__(self, session):
+        self.me, self.peer, self.left = session, 0, 0
+        self.out, self.inp = bytearray(), bytearray()   # from una on: not acknowledged; not read yet
+        self.clear()
+
+    def clear(self):
+        """The other side is new.  una <= nxt <= high: acknowledged, goes next, sent at least once."""
+        self.una = self.nxt = self.high = self.limit = self.short_end = 0
+        self.got = self.told = 0
+        self.inp.clear()
+        self.probe, self.ack_now, self.owed = False, True, 0
+        self.t_sent = self.t_moved = self.t_heard = self.t_owed = 0
+
+    @staticmethod
+    def near(value, by):
+        """The offset with these 32 bits that is nearest to `by`."""
+        return by + ((value - by + (1 << 31)) & 0xFFFFFFFF) - (1 << 31)
+
+    def receive(self, f, now):
+        """A frame's content behind the Ethernet header.  False: not for us."""
+        if len(f) < self.HEAD.size:
+            return False
+        magic, version, unit, source, to, at, ack, limit, n = self.HEAD.unpack_from(f)
+        if (magic, version, unit) != (0x4F41, 1, 0) or n > min(self.DATA, len(f) - self.HEAD.size):
+            return False
+        if source in (0, self.left):
+            return False
+        if source != self.peer:
+            if self.peer:
+                self.out.clear()
+                self.left = self.peer
+            self.peer = source
+            self.clear()
+        self.t_heard = now
+        if to != self.me:                       # it does not know us yet
+            self.ack_now = True
+            return True
+        ack = self.near(ack, self.una)
+        if self.una < ack <= self.high:
+            if self.probe:                      # an ack for more than the one sent again: only the answer was late
+                self.nxt = self.high if ack > self.nxt else ack
+            self.nxt = max(self.nxt, ack)
+            del self.out[:ack - self.una]
+            self.una, self.probe, self.t_moved = ack, False, now
+        self.limit = max(self.limit, self.near(limit, self.limit))
+        if n:
+            if self.near(at, self.got) != self.got or len(self.inp) + n > self.WINDOW:
+                self.ack_now = True
+                return True
+            self.inp += f[self.HEAD.size:self.HEAD.size + n]
+            self.got += n
+            if not self.owed:
+                self.t_owed = now
+            self.owed += 1
+            if n < self.DATA or self.owed >= self.ACK_EVERY:
+                self.ack_now = True
+        return True
+
+    def frame(self, now):
+        """The next frame's content, or None."""
+        if not self.peer:                       # an Amiga without the driver is not to be troubled
+            return None
+        if self.nxt != self.una and now - self.t_moved >= (self.ALIVE if now - self.t_heard > self.GONE else self.AGAIN):
+            self.nxt, self.probe, self.t_moved = self.una, True, now
+        n = 0
+        if self.limit > self.nxt and not (self.probe and self.nxt != self.una):
+            more = self.una + len(self.out) - self.nxt
+            n = min(more, self.limit - self.nxt, self.DATA)
+            # small frames: not while the window is nearly closed, and one at a time
+            if n < self.DATA and self.nxt != self.una and (n < more or self.short_end > self.una):
+                n = 0
+        if not (n or self.ack_now or self.owed and now - self.t_owed >= self.ACK_WAIT or now - self.t_sent >= self.ALIVE):
+            return None
+        self.told = self.got - len(self.inp) + self.WINDOW
+        self.owed, self.ack_now, self.t_sent = 0, False, now
+        low = [x & 0xFFFFFFFF for x in (self.nxt, self.got, self.told)]
+        f = self.HEAD.pack(0x4F41, 1, 0, self.me, self.peer, *low, n)
+        if n:
+            f += self.out[self.nxt - self.una:self.nxt - self.una + n]
+            if self.nxt == self.una:
+                self.t_moved = now
+            self.nxt += n
+            self.high = max(self.high, self.nxt)
+            if n < self.DATA:
+                self.short_end = self.nxt
+        return f
+
+    def room(self):
+        """What may be written now: no more than can go to the other side."""
+        return max(0, min(self.WINDOW, self.limit - self.una) - len(self.out))
+
+    def taken(self, n):
+        """The program has the first n bytes of inp."""
+        del self.inp[:n]
+        if self.told - self.got < self.DATA <= self.got - len(self.inp) + self.WINDOW - self.told:
+            self.ack_now = True                 # the other side had to stop and can go on
 
 
 class Line:
@@ -208,10 +319,10 @@ class Bridge:
         self.opened = lambda: None      # called each time the port has been opened
         self.line = None
         self.up = False
-        self.stream = False     # connected, and the card has the serial port
         self.said = None
         self.card_text = b''
-        self.to_pty = b''
+        self.serial = Serial(random.getrandbits(32) | 1)
+        self.amiga = b''        # its driver's address
         self.pending = b''      # looks like text, but frames flow: shown only if the card turns out to have gone
         self.since = self.fails = 0     # start of this connection; connections in a row that broke at once
         self.log_told = self.tap_told = False
@@ -258,7 +369,7 @@ class Bridge:
 
     def serve(self):
         line = self.line
-        self.up = self.stream = False
+        self.up = False
         self.deframer = Deframer(FROM_CARD)
         self.texty = False
         self.pending = b''
@@ -270,27 +381,26 @@ class Bridge:
                 next_second = time.monotonic() + 1
                 if self.up:
                     line.send(encode(ALIVE))
-                    if self.stream:
-                        self.grant()
-                        if not self.credit():       # a whole window lost on the line: only this tells the card
-                            line.send(self.stream_frame(b''))
                 else:
                     line.send(encode(HELLO, struct.pack('>BI', 1, self.ask())))
 
-            readable, writable = [line.rx], []
+            readable, writable, again = [line.rx], [], False
             if not self.up:
                 if self.tap is not None:        # a card without a cable: read and thrown away
                     readable.append(self.tap)
             elif line.room():
                 if self.tap is not None:
                     readable.append(self.tap)
-                if self.credit():
+                if f := self.serial.frame(time.monotonic()):    # one a turn: the network has its share
+                    again = line.send(encode(ETHER, self.amiga + Serial.MAC + Serial.TYPE + f))
+                if self.serial.room():
                     readable.append(self.pty)
             else:
                 writable.append(line.tx)
-            if self.to_pty:
+            if self.serial.inp:
                 writable.append(self.pty)
-            readable, writable, _ = select.select(readable, writable, [], SLOW_TEXT_TIME if self.slow else 0.1)
+            timeout = 0 if again else SLOW_TEXT_TIME if self.slow else 0.1
+            readable, writable, _ = select.select(readable, writable, [], timeout)
 
             if line.rx in readable:
                 data = os.read(line.rx, 1 << 18)
@@ -306,9 +416,9 @@ class Bridge:
                 self.down(f'no good frame for {SILENCE:.0f} seconds')
             if self.tap in readable:
                 self.from_tap()
-            if self.up and self.pty in readable and self.credit():
+            if self.pty in readable:
                 self.from_pty()
-            if self.to_pty:
+            if self.pty in writable:
                 self.write_pty()
 
     def receive(self, pieces):
@@ -334,7 +444,7 @@ class Bridge:
         if self.texty:
             self.show(data)
             return
-        if printable and len(self.pending) < WINDOW:
+        if printable and len(self.pending) < 65536:
             self.pending += data
         if kind == JUNK:
             self.damaged += 1
@@ -349,6 +459,16 @@ class Bridge:
             self.show(data)
         elif kind == ALIVE:
             self.card_text = data
+        elif kind == ETHER and data[12:14] == Serial.TYPE:
+            peer = self.serial.peer
+            if not self.serial.receive(data[14:], time.monotonic()):
+                self.damaged += 1
+                return
+            self.amiga = data[6:12]
+            if self.serial.peer != peer:
+                self.say('the serial port is open on the Amiga' + (' again' if peer else ''))
+                if peer:
+                    self.flush_pty()
         elif kind == ETHER and 14 <= len(data) <= 1514:
             self.eth_in += 1
             if self.tap is not None:
@@ -360,18 +480,6 @@ class Bridge:
                     if not self.tap_told and not isinstance(e, BlockingIOError):
                         self.say(f'the network interface takes nothing: {e.strerror}.  Is it up?  (sudo ip link set ... up)')
                         self.tap_told = True
-        elif kind == STREAM and len(data) >= 5 and data[0] == 0 and self.stream:
-            gap = (int.from_bytes(data[1:5], 'big') - self.received) & 0xFFFFFFFF
-            if gap < 1 << 31:           # lost bytes count as received, or the window shrinks
-                self.received += gap + len(data) - 5
-                if len(self.to_pty) + len(data) - 5 <= WINDOW:
-                    self.to_pty += data[5:]
-                else:                   # more than its credit
-                    self.damaged += 1
-            else:
-                self.damaged += 1
-        elif kind == CREDIT and len(data) == 5 and data[0] == 0 and self.stream:
-            self.credit_total = int.from_bytes(data[1:], 'big')
         elif kind == HELLO_OK and len(data) >= 5:
             self.hello_ok(data)
         else:
@@ -391,25 +499,15 @@ class Bridge:
             return
         self.up = True
         self.since = time.monotonic()
-        self.pending = self.to_pty = b''
-        with contextlib.suppress(OSError, termios.error):       # STREAM starts empty
-            termios.tcflush(self.pty, termios.TCIOFLUSH)        # both sides hold a part
-            other = fcntl.ioctl(self.pty, TIOCGPTPEER, os.O_RDWR | os.O_NOCTTY)
-            termios.tcflush(other, termios.TCIOFLUSH)
-            os.close(other)
-        self.stream = bool(int.from_bytes(data[11:], 'big') & 1)
-        self.credit_total = self.sent = self.received = self.granted = 0
+        self.pending = b''
         self.line.send(encode(ALIVE))
-        if self.stream:
-            self.grant()
-        self.say(f'connected, {baud} baud, MAC address {data[5:11].hex(":")}'
-                 + ('' if self.stream else ', no serial port on this card'))
+        self.say(f'connected, {baud} baud, MAC address {data[5:11].hex(":")}')
 
     def down(self, why):
         self.say(f'{why}: back to {BOOT_BAUD} baud, waiting for the card')
         if self.up:
             self.fails = self.fails + 1 if time.monotonic() - self.since < 5 else 0
-        self.up = self.stream = False
+        self.up = False
         self.noise = self.slow = 0
         if self.line.baud != BOOT_BAUD:
             self.line.speed(BOOT_BAUD)
@@ -431,37 +529,22 @@ class Bridge:
                 self.baud = speed
                 break
 
-    # STREAM.  Offsets and CREDIT are totals since HELLO-OK: 32 bits, wrapping; repeating a CREDIT is harmless.
-
-    def credit(self):
-        left = (self.credit_total - self.sent) & 0xFFFFFFFF
-        return left if left < 1 << 31 else 0
-
-    def allowed(self):
-        return self.received - len(self.to_pty) + WINDOW
-
-    def stream_frame(self, data):
-        return encode(STREAM, b'\0' + (self.sent & 0xFFFFFFFF).to_bytes(4, 'big') + data)
-
-    def grant(self):
-        total = self.allowed()
-        if self.line.send(encode(CREDIT, b'\0' + (total & 0xFFFFFFFF).to_bytes(4, 'big'))):
-            self.granted = total
+    def flush_pty(self):
+        """What waits in the virtual port was for an Amiga that has started again since."""
+        with contextlib.suppress(OSError, termios.error):
+            termios.tcflush(self.pty, termios.TCIOFLUSH)        # both sides hold a part
+            other = fcntl.ioctl(self.pty, TIOCGPTPEER, os.O_RDWR | os.O_NOCTTY)
+            termios.tcflush(other, termios.TCIOFLUSH)
+            os.close(other)
 
     def from_pty(self):
-        try:
-            data = os.read(self.pty, min(self.credit(), STREAM_CHUNK))
-        except BlockingIOError:         # flushed by the program that wrote it
-            return
-        if self.line.send(self.stream_frame(data)):
-            self.sent += len(data)
+        if n := self.serial.room():             # a frame that came in this turn may have changed it
+            with contextlib.suppress(BlockingIOError):          # flushed by the program that wrote it
+                self.serial.out += os.read(self.pty, n)
 
     def write_pty(self):
         with contextlib.suppress(BlockingIOError):
-            n = os.write(self.pty, self.to_pty)
-            self.to_pty = self.to_pty[n:]
-            if self.stream and self.allowed() - self.granted >= WINDOW // 2:
-                self.grant()
+            self.serial.taken(os.write(self.pty, self.serial.inp))
 
     def from_tap(self):
         try:

@@ -56,8 +56,7 @@ A wrong CRC, a length over 1,600 or an unknown type: dropped and counted.  Plain
 | 02 ALIVE | both | 1 a second; statistics as text from the card, empty from the PC |
 | 03 LOG | card | text of the debug log |
 | 10 ETHER | both | Ethernet frame without FCS, 14 to 1,514 bytes; the receiver pads to 60 |
-| 20 STREAM | both | unit (1 byte), bytes; the serial port for ZModem |
-| 21 CREDIT | both | unit, 32 bit count of bytes it may still get in all (flow control of STREAM) |
+| 20, 21 | - | not used (were STREAM and CREDIT; the serial port is section 8) |
 
 Speed: the card answers HELLO at the old speed, waits until the last bit is out, switches; the PC switches when it has HELLO-OK and sends ALIVE.  No good frame for 3 seconds:
 the card goes back to 115,200 and plain text; the PC says HELLO again.  HELLO with a lower baud is allowed at any time.  An Amiga reset does not touch the line.
@@ -115,6 +114,7 @@ Firmware (N02):
 Tests (N04): where it says "not as UAE" the text here is the reference.
 
 ## 7. Decisions about the line (2026-12-30, questions of N03); they go before the text above
+Section 8 replaces 1, 2, 8 to 10 and 13 (STREAM, CREDIT, features bit 0).
 1. CREDIT is a running total since HELLO-OK: "you may have sent this many bytes in all", 32 bit big endian, starts at 0, wraps.
 2. STREAM: unit (1 byte), **offset of the first byte since HELLO-OK (32 bit big endian)**, bytes.  A receiver that finds a gap counts the lost bytes as received, so a frame lost on the
    line costs its bytes and not the window.  A frame whose offset lies behind what was received is dropped.
@@ -133,3 +133,40 @@ Tests (N04): where it says "not as UAE" the text here is the reference.
 14. The PC takes three connections that fail or break within 5 s at a speed as "this speed does not work" and says HELLO with the next lower one: 2,000,000, 1,000,000, 460,800, 115,200.
     It stays there until it is started again and says so once.  The card needs nothing for this.
 15. While frames flow, only `7E`-free bytes at the start of a line may be shown as text; a broken frame is counted, never shown.
+
+## 8. The serial port (N06, 2026-12-30); goes before what is said about STREAM and CREDIT above
+1. STREAM (20) and CREDIT (21) are not used.  Features bit 0 stays 0.
+2. The serial port is Ethernet frames of type `$88B6` between the Amiga's driver (`oaserial.device`) and `openaars-net`.  The firmware does not look at them.  The program never gives them to
+   the TAP interface, and works without one (`--no-tap`).
+3. Behind the 14 bytes of the Ethernet header, all big endian:
+
+| Byte | |
+|-|-|
+| 0 | `$4F41` ("OA") |
+| 2 | version, 1 |
+| 3 | unit, 0 |
+| 4 | from: number of the sender's session, 32 bit, not 0 |
+| 8 | to: the session of the other side as last heard, 0 = none yet |
+| 12 | offset of the first data byte in this session |
+| 16 | ack: the next byte expected from the other side |
+| 20 | limit: the other side may send up to this offset, not including it |
+| 24 | number of data bytes, 16 bit, 0 to 1,408 |
+| 26 | data |
+
+4. A side takes a new session number when it starts: the driver at its first OpenDevice after a reset, the program at its start.  A HELLO-OK changes nothing (not as 7.13): a line that was
+   away for a while costs no byte.
+5. A `from` that is new: the other side has started afresh.  Offsets, ack and limit begin at 0 again, what waited for the old session is thrown away; bytes written before the first `from`
+   was heard are kept.  A frame whose `from` is the session just left (one number back) is dropped, not taken as a new start.
+   Data, ack and limit count only when `to` is the own session; otherwise the frame is only answered.
+6. Data is taken only at the offset expected.  Everything else is dropped and answered with the ack.  The sender keeps its bytes until they are acknowledged.  When the ack has not moved for 0.5 s
+   it sends **one** frame again from there: an ack beyond that frame means that only the answer was late, an ack at its end that what came behind it is lost too and is sent again.
+   So a lost frame costs time and no byte.
+7. An answer goes out after 4 data frames, at once after one with fewer than 1,408 bytes and after one that was dropped, otherwise within 0.1 s; any frame is an answer.
+   (1, 2, 4 and 8 give the same speed, `amiga_sw/OaSerial/test/speed.py`; 4 is half as many frames for the firmware as 2.)
+8. A sender has at most one frame with fewer than 1,408 bytes on its way, so that single characters go together while an answer is awaited.
+9. `limit` is what the receiver has room for.  Without room there is no sending, however long it takes.  When fewer than 1,408 bytes were left to send and room for 1,408 more has come,
+   the receiver says so at once.
+10. The driver sends a frame without data when it has said nothing for a second, to the address FF:FF:FF:FF:FF:FF until it has heard the program, afterwards to that one's address.
+    The program says nothing before it has heard a driver, then the same.  Its address is 02:4F:41:00:00:01; the Amiga's is the source address of its frames.
+11. Nothing heard for 3 s: the sender keeps the bytes and tries once a second, without end.  The Amiga's program sees a CMD_WRITE that waits once the driver's buffer is full and a CMD_READ that waits,
+    never an error; AbortIO and CMD_FLUSH work as always.

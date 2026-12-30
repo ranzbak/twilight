@@ -15,7 +15,6 @@ import time
 
 MAC = bytes.fromhex('008010123456')
 LINE_RATE = 200000      # bytes a second at 2 Mbaud
-CARD_WINDOW = 2048
 
 
 def at_2m(text):
@@ -28,31 +27,27 @@ def at_2m(text):
 
 
 class Card:
-    """The card's side, after net-contract.md sections 3 and 7."""
+    """The card's side, after net-contract.md sections 3 and 7, and the Amiga's driver of the serial port (section 8)."""
 
-    def __init__(self, net, port, features=1):
+    def __init__(self, net, port):
         self.net, self.port = net, port
         self.m, self.s = os.openpty()
         net.set_line(self.s, net.BOOT_BAUD)
         os.symlink(os.ttyname(self.s), port)
         self.lock = threading.Lock()
-        self.got = []               # frames from the PC but ALIVE, HELLO and CREDIT
-        self.features = features
-        self.stream_reset()
-        self.overrun = self.behind = False
+        self.got = []               # frames from the PC but ALIVE, HELLO and the serial port's
+        self.driver = None          # opened by driver_start()
+        self.stream_in = b''        # what the Amiga's program has read
+        self.reads = True           # it reads
+        self.lose = 0               # serial frames lost: one of so many, both ways
+        self.serial = 0             # serial frames from the PC
+        self.write_lock = threading.Lock()
         self.top = 2000000          # above this nothing gets through
-        self.lose_window = False    # lose a whole window of STREAM frames
-        self.lost = []              # their (offset, length)
-        self.stray = 0              # STREAM or CREDIT that the PC must not send
         self.gone = self.network = self.mute = self.paced = False
         self.quiet = False          # no ALIVE: it would fall into frames the test sends in pieces
         self.reset()
         self.thread = threading.Thread(target=self.run, daemon=True)
         self.thread.start()
-
-    def stream_reset(self):
-        self.credit = self.sent = self.received = self.allowed = 0
-        self.stream_in = b''
 
     def reset(self):
         self.baud = self.net.BOOT_BAUD
@@ -62,7 +57,7 @@ class Card:
 
     def new_deframer(self):
         n = self.net
-        return n.Deframer(bytes([n.HELLO, n.ALIVE, n.ETHER, n.STREAM, n.CREDIT]))
+        return n.Deframer(bytes([n.HELLO, n.ALIVE, n.ETHER]))
 
     def same_speed(self):
         return self.baud <= self.top and abs(self.net.get_baud(self.m) - self.baud) < self.baud * 0.02
@@ -89,10 +84,8 @@ class Card:
             if self.up and not self.quiet and now >= next_alive:
                 next_alive = now + 1
                 self.frame(self.net.ALIVE, b'card statistics')
-                if self.features:
-                    self.allow()
-                    self.stream_frame(b'')
-            if not select.select([self.m], [], [], 0.05)[0]:
+            self.drive()
+            if not select.select([self.m], [], [], 0.005 if self.driver else 0.05)[0]:
                 due = time.monotonic()
                 continue
             data = os.read(self.m, 256 if self.paced else 65536)
@@ -110,50 +103,59 @@ class Card:
         if kind == n.HELLO:
             version, baud = struct.unpack('>BI', x)
             if self.network and version == 1:
-                self.frame(n.HELLO_OK, struct.pack('>BI', 1, baud) + MAC + bytes([self.features]))
+                self.frame(n.HELLO_OK, struct.pack('>BI', 1, baud) + MAC + b'\0')
                 self.baud = baud
-                self.stream_reset()
             return
-        if not self.up:             # the PC has followed: from here on the card may speak
-            self.up = True
-            if self.features:
-                self.allow()
-        if kind in (n.CREDIT, n.STREAM) and not self.features:
-            self.stray += 1
-        elif kind == n.CREDIT:
-            self.credit = int.from_bytes(x[1:], 'big')
-        elif kind == n.STREAM:
-            offset, data = int.from_bytes(x[1:5], 'big'), x[5:]
-            if self.lose_window and data and (self.lost or offset == self.allowed - CARD_WINDOW):
-                self.lost.append((offset, len(data)))
-                self.lose_window = offset + len(data) < self.allowed
-                return
-            if offset < self.received:
-                self.behind = True
-                return
-            self.received = offset + len(data)
-            self.stream_in += data
-            self.overrun |= self.received > self.allowed
-            if self.received >= self.allowed:       # only when all is used up: the limit is tested each time
-                self.allow()
+        self.up = True              # the PC has followed: from here on the card may speak
+        if kind == n.ETHER and x[12:14] == n.Serial.TYPE:
+            self.serial += 1
+            if self.driver and not (self.lose and self.serial % self.lose == 0):
+                self.driver.receive(x[14:], time.monotonic())
         elif kind != n.ALIVE:
             self.got.append(x)
 
-    def allow(self):
-        self.allowed = self.received + CARD_WINDOW
-        self.frame(self.net.CREDIT, b'\0' + self.allowed.to_bytes(4, 'big'))
+    def driver_start(self):
+        """The Amiga after a reset: a new session."""
+        n = self.net
 
-    def stream_frame(self, data):
-        self.frame(self.net.STREAM, b'\0' + self.sent.to_bytes(4, 'big') + data)
+        class Driver(n.Serial):             # speaks first
+            WINDOW = 32768
 
-    def stream(self, data, lose=()):
-        for i in range(0, len(data), 1024):
-            part = data[i:i + 1024]
-            while self.credit - self.sent < len(part):
-                time.sleep(0.001)
-            if i // 1024 not in lose:
-                self.stream_frame(part)
-            self.sent += len(part)
+            def frame(self, now):
+                if self.peer or now - self.t_sent < 1:
+                    return super().frame(now)
+                self.t_sent = now
+                return self.HEAD.pack(0x4F41, 1, 0, self.me, 0, 0, 0, self.WINDOW, 0)
+        self.stream_in, self.sent_frames = b'', 0
+        self.driver = Driver(random.getrandbits(32) | 1)
+
+    def drive(self):
+        d = self.driver
+        if not d or not self.up:
+            return
+        if self.reads and d.inp:
+            self.stream_in += d.inp
+            d.taken(len(d.inp))
+        while True:
+            with self.write_lock:
+                f = d.frame(time.monotonic())
+            if not f:
+                return
+            self.sent_frames += 1
+            if not (self.lose and self.sent_frames % self.lose == 0):
+                self.serial_frame(f)
+
+    def serial_frame(self, f):
+        self.frame(self.net.ETHER, self.net.Serial.MAC + MAC + self.net.Serial.TYPE + f)
+
+    def stream(self, data):
+        """What a program on the Amiga writes: waits while the driver is full."""
+        while data:
+            with self.write_lock:
+                n = max(0, self.driver.WINDOW - len(self.driver.out))
+                self.driver.out += data[:n]
+            data = data[n:]
+            time.sleep(0.001)
 
     def unplug(self):
         os.unlink(self.port)        # first: the name of the pty may soon belong to somebody's terminal
@@ -177,7 +179,7 @@ def cpu(thread):
 
 
 def main(net):
-    faulthandler.dump_traceback_later(120, exit=True)
+    faulthandler.dump_traceback_later(180, exit=True)
     failed = []
 
     def check(what, ok, more=''):
@@ -222,12 +224,6 @@ def main(net):
         pieces += d.flush()
         ok &= b''.join(x for k, x in pieces if k < 0) == text and sum(k >= 0 for k, _ in pieces) == frames
     check('text with 7E in it between frames, cut anywhere', ok)
-
-    b = net.Bridge('', 0, None, None, None, None)
-    b.stream, b.received, b.sent = True, 2 ** 32 - 4, 2 ** 32 - 4
-    b.frame(net.STREAM, bytes.fromhex('00 00000002') + b'abc')
-    b.frame(net.CREDIT, bytes.fromhex('00 00000064'))
-    check('stream offsets and credit past 32 bits', b.received == 2 ** 32 + 5 and b.credit() == 104)
 
     told = []
     b = net.Bridge('', 0, os.open('/dev/null', os.O_RDONLY), None, None, told.append)
@@ -462,23 +458,23 @@ def main(net):
     check('Ethernet frames of 13 and 1,515 bytes dropped, both ways',
           ok and [len(x) for x in card.got] == [14, 1514] and [len(x) for x in from_card] == [60, 1514]
           and bridge.damaged == before + 2 and bridge.eth_lost == lost + 2)
-    before, total, received = bridge.damaged, bridge.credit_total, bridge.received
-    card.frame(net.STREAM, b'\1' + card.sent.to_bytes(4, 'big') + b'unit 1')
-    card.frame(net.CREDIT, b'\1' + b'\0\1\0\0')
-    ok = wait(lambda: bridge.damaged == before + 2, 1)
-    check('serial port: only unit 0', ok and (bridge.credit_total, bridge.received) == (total, received))
     card.quiet = False
 
     # 7. The serial port, with nobody reading at first; the network must go on meanwhile.
     there, back = rnd.randbytes(300000), rnd.randbytes(100000)
     slave = os.open(pty_name, os.O_RDWR | os.O_NOCTTY)
+    time.sleep(1.2)
+    check('no driver on the Amiga: no serial frames', card.serial == 0)
+    card.driver_start()
+    ok = wait(lambda: card.driver.peer and bridge.serial.peer == card.driver.me)
     threading.Thread(target=card.stream, args=(there,), daemon=True).start()
-    time.sleep(1)
-    held = card.sent
+    time.sleep(1.5)
+    held = card.driver.una
     card.got.clear()
+    from_card.clear()
     wire.send(frames[0])
-    check('serial port not read: the card stops, the network goes on',
-          held < 200000 and wait(lambda: card.got == [frames[0]], 1), f'{held} bytes under way')
+    check('serial port not read: the Amiga stops, the network goes on',
+          ok and 65536 <= held < 80000 and wait(lambda: card.got == [frames[0]], 1), f'{held} bytes held here')
 
     def write(data):
         while data:
@@ -489,65 +485,71 @@ def main(net):
         while len(got) < size and select.select([slave], [], [], seconds)[0]:
             got += os.read(slave, 65536)
         return got
+
+    def both_ways():
+        card.stream_in = b''
+        threading.Thread(target=write, args=(back,), daemon=True).start()
+        got = read(len(there))
+        wait(lambda: len(card.stream_in) >= len(back), 30)
+        return got == there and card.stream_in == back
+    check('serial port both ways', both_ways(), f'{len(there)} and {len(back)} bytes')
+    card.lose = 20
+    threading.Thread(target=card.stream, args=(there,), daemon=True).start()
+    check('one serial frame of 20 lost, both ways: no byte lost', both_ways())
+    card.lose = 0
+    check('no serial frame reaches the network interface', not from_card)
+
+    d, before = card.driver, bridge.damaged
+    good = net.Serial.HEAD.pack(0x4F41, 1, 0, d.me, d.peer, d.nxt & 0xFFFFFFFF, d.got & 0xFFFFFFFF, d.told & 0xFFFFFFFF, 3)
+    for bad in good[:3] + b'\1' + good[4:], b'\0' + good[1:], good[:2] + b'\2' + good[3:], good[:4] + b'\0\0\0\0' + good[8:]:
+        card.serial_frame(bad + b'bad')
+    card.serial_frame(good[:-2] + b'\x05\x81' + bytes(1409))
+    ok = wait(lambda: bridge.damaged == before + 5, 1)
+    card.serial_frame(good[:12] + (d.nxt + 1 & 0xFFFFFFFF).to_bytes(4, 'big') + good[16:] + b'gap')
+    check('wrong unit, magic, version, session, length: counted; a gap: not taken', ok and not read(1, 0.3) and bridge.damaged == before + 5)
+
+    card.reads = False              # the Amiga's program stands still: what is too much stays in the virtual port
+    card.stream_in = b''
+    writer = threading.Thread(target=write, args=(back,), daemon=True)
+    writer.start()
+    time.sleep(1.5)
+    held = len(card.driver.inp)
+    card.reads = True
+    check('the Amiga does not read: the PC stops', held == card.driver.WINDOW and writer.is_alive()
+          and wait(lambda: card.stream_in == back), f'{held} bytes held there')
+
+    # 8. The card goes silent in the middle of it, and comes back.
+    card.stream_in = b''
+    threading.Thread(target=card.stream, args=(there,), daemon=True).start()
     threading.Thread(target=write, args=(back,), daemon=True).start()
-    got = read(len(there))
-    wait(lambda: len(card.stream_in) >= len(back))
-    check('serial port both ways with credit', got == there and card.stream_in == back and not card.overrun and not card.behind,
-          f'{len(there)} and {len(back)} bytes, never more than {CARD_WINDOW} waiting at the card')
-
-    # STREAM frames lost on the line: single ones, and as many in a row as the window holds.
-    lose = {3, 9, 100, *range(20, 20 + net.WINDOW // 1024)}
-    threading.Thread(target=card.stream, args=(there, lose), daemon=True).start()
-    kept = b''.join(there[i:i + 1024] for i in range(0, len(there), 1024) if i // 1024 not in lose)
-    got = read(len(kept))
-    before, start = len(card.stream_in), card.received
-    threading.Thread(target=write, args=(back[:5000],), daemon=True).start()
-    wait(lambda: card.received - start >= 5000)
-    card.lose_window = True
-    threading.Thread(target=write, args=(back[5000:],), daemon=True).start()
-    ok = wait(lambda: card.received - start >= len(back))
-    expected = back
-    for offset, size in reversed(card.lost):
-        expected = expected[:offset - start] + expected[offset - start + size:]
-    ok &= sum(size for _, size in card.lost) == CARD_WINDOW and got == kept and card.stream_in[before:] == expected and not card.overrun
-    check('serial port with lost frames', ok, f'{len(there) - len(got)} and {len(back) - len(expected)} bytes lost, '
-          'the rest right')
-    damaged, was = bridge.damaged, card.sent
-    card.sent = was - 5000                  # an old offset
-    card.stream_frame(b'old')
-    card.sent = was
-    ok = wait(lambda: bridge.damaged == damaged + 1, 1) and not read(1, 0.2)
-    ok &= wait(lambda: card.credit - card.sent == net.WINDOW and bridge.credit() == CARD_WINDOW, 3)
-    check('old offset dropped, both windows whole again', ok,
-          f'{card.credit - card.sent} and {bridge.credit()} bytes')
-
-    for _ in range(200):                    # a card that does not look at its credit
-        card.stream_frame(bytes(1500))
-        card.sent += 1500
-    time.sleep(0.3)
-    most = len(bridge.to_pty)
-    while read(1, 0.3):
-        pass
-    check('card that ignores its credit', 0 < most <= net.WINDOW and
-          wait(lambda: card.credit - card.sent == net.WINDOW, 3), f'{most} bytes kept')
-
-    # 8. The card goes silent.  What waits in the serial port, both ways, belongs to the old connection.
-    card.stream(bytes(60000))
-    time.sleep(0.1)
-    waiting = len(bridge.to_pty)
+    got = read(100000)
     start = time.monotonic()
     card.mute = True
     ok = wait(lambda: not bridge.up)
     fell = time.monotonic() - start
     ok &= wait(lambda: net.get_baud(card.m) == 115200, 1) and 1.9 < fell < 3.5
-    write(b'OLD')
     card.mute = False
     check('silence', ok and wait(connected), f'given up after {fell:.1f} s, together again after '
           f'{time.monotonic() - start:.1f} s')
+    got += read(len(there) - len(got))
+    check('silence in the middle of serial traffic: no byte lost', got == there and wait(lambda: card.stream_in == back))
 
+    # The Amiga is reset in the middle: what waited is thrown away, both ways, and nothing old comes afterwards.
+    threading.Thread(target=card.stream, args=(b'o' * 60000,), daemon=True).start()
     time.sleep(0.5)
-    check('a new connection starts the serial port empty', waiting and not read(1, 0.2) and card.stream_in == b'')
-
+    waiting = len(bridge.serial.inp)
+    card.reads = False
+    write(b'OLD' * 12000)
+    time.sleep(0.3)
+    late = net.Serial.HEAD.pack(0x4F41, 1, 0, card.driver.me, bridge.serial.me, 0, 0, 65536, 0)
+    card.driver_start()
+    card.reads = True
+    ok = wait(lambda: bridge.serial.peer == card.driver.me and card.driver.peer)
+    card.serial_frame(late)         # one of before the reset
+    time.sleep(0.2)
+    ok &= waiting > 0 and not read(1, 0.2) and card.stream_in == b'' and bridge.serial.peer == card.driver.me
+    threading.Thread(target=card.stream, args=(there,), daemon=True).start()
+    check('reset of the Amiga: the serial port starts empty, then all is right', ok and both_ways(), said[-1])
     # 9. Another FPGA image: 115,200 baud text while the program is at 2 Mbaud.
     for what, first in ('card reset', b''), ('card reset in the middle of a frame', net.encode(net.ETHER, frames[1])[:99]):
         card.send(first)
@@ -586,19 +588,7 @@ def main(net):
     card.frame(net.ETHER, frames[3])
     check('unplugged and plugged in again', ok and wait(lambda: from_card == [frames[3]] and card.got == [frames[2]], 2))
 
-    # 11. A card without the serial port: the network only.
-    card.unplug()
-    card = Card(net, port, features=0)
-    card.network = True
-    ok = wait(connected)
-    write(b'waits')
-    from_card.clear()
-    wire.send(frames[4])
-    card.frame(net.ETHER, frames[5])
-    time.sleep(1.5)
-    check('card without serial port', ok and from_card == [frames[5]] and card.got == [frames[4]] and not card.stray)
-
-    # 12. A line that does 1 Mbaud and no more.
+    # 11. A line that does 1 Mbaud and no more.
     net.SILENCE, bridge.since, card.top = 0.5, 0, 1000000
     ok = wait(lambda: 'does not work' in said[-2] + said[-1])
     net.SILENCE = 3
