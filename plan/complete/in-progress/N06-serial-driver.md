@@ -57,7 +57,8 @@ A TCP connection would also do it, but then ZModem needs Roadshow configured and
 > | 24 | number of data bytes, 16 bit, 0 to 1,408 |
 > | 26 | data |
 >
-> 4. A side takes a new session number when it starts: the driver at its first OpenDevice after a reset, the program at its start and at each HELLO-OK.
+> 4. A side takes a new session number when it starts: the driver at its first OpenDevice after a reset, the program at its start.  A HELLO-OK changes nothing (not as 7.13): a line that was
+>    away for a while costs no byte.
 > 5. A `from` that is new: the other side has started afresh.  Offsets, ack and limit begin at 0 again, what waited for the old session is thrown away.
 >    Data, ack and limit count only when `to` is the own session; otherwise the frame is only answered.
 > 6. Data is taken only at the offset expected.  Everything else is dropped and answered with the ack.  The sender keeps its bytes until they are acknowledged and
