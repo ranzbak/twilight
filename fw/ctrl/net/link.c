@@ -13,6 +13,7 @@
 #define TICKS_1S    172
 #define TICKS_3S    517
 #define TICKS_50MS  10
+#define TICKS_300MS 52
 
 #define BAUD_BOOT   115200u
 #define BAUD_MAX    2000000u	/* what the board's CP2105 can do */
@@ -40,7 +41,7 @@ static uint32_t hold;
 static uint16_t new_step;
 
 static uint8_t up;		/* 1: frames, 0: plain text */
-static uint16_t now, last_good, last_alive, pause_from;
+static uint16_t now, last_good, last_alive, last_byte, pause_from;
 static uint32_t baud;
 static uint8_t mac[6];
 
@@ -57,6 +58,15 @@ static unsigned rxlen;
 static uint32_t rxpart, rxm = 1u << 24;	/* the last bytes, not in rxbuf yet */
 static uint32_t rxcrc = 0xFFFFFFFF;
 static uint8_t rxesc;
+
+static void rx_start(void)
+{
+	rxlen = 0;
+	rxcrc = 0xFFFFFFFF;
+	rxesc = 0;
+	rxpart = 0;
+	rxm = 1u << 24;
+}
 
 static int room(unsigned n)
 {
@@ -281,6 +291,10 @@ static void alive(void)
 void link_time(uint16_t ticks)
 {
 	now = ticks;
+	if (rxlen && (uint16_t)(now - last_byte) > TICKS_300MS) {
+		net_count[NC_BAD]++;	/* the rest of it, if it comes, has no CRC */
+		rx_start();
+	}
 	if (!up)
 		return;
 	if ((uint16_t)(now - last_good) > TICKS_3S) {
@@ -352,6 +366,8 @@ void link_rx(void)
 	unsigned n = net_rd(NET_RXLVL), len = rxlen, esc = rxesc, k;
 	uint32_t crc = rxcrc, part = rxpart, m = rxm, w, c;	/* part, m: as in escape() */
 
+	if (n)
+		last_byte = now;
 	if (n > LINK_RX_MAX)
 		n = LINK_RX_MAX;
 	while (n) {

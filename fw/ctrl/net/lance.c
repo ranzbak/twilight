@@ -247,14 +247,17 @@ int lance_transmit(void)
 
 	if (!ready || !(net_rd(NET_CSR0) & CSR0_TXON))
 		return 0;
-	/* owned but no start of a frame: passed over, left as it is (as UAE) */
-	for (n = 0;; n++) {
+	for (;;) {
 		a = desc(&tx);
 		md1 = rd16(a + 2);
-		if (!(md1 & MD1_OWN) || n > tx.mask)
+		if (!(md1 & MD1_OWN))
 			return 0;
 		if (md1 & MD1_STP)
 			break;
+		/* not the start of a frame: given back unused */
+		if (stopped())
+			return 0;
+		wr16(a + 2, md1 & ~MD1_OWN);
 		advance(&tx);
 	}
 	if (!(mode & MODE_LOOP) && !net_eth_room())
@@ -336,13 +339,19 @@ static void init_block(void)
    off) and the rings are not touched while they are off. */
 void lance_events(void)
 {
-	uint32_t ev = net_rd(NET_EVENT) & 0x1F, csr0, set = 0;
+	uint32_t ev, csr0, set = 0;
 
+	/* STOP and the card reset are cleared alone and until none is left: one
+	   that comes after the read must not go with the clear, and an INIT
+	   before it is void */
+	while ((ev = net_rd(NET_EVENT)) & (EV_STOP | EV_RESET)) {
+		net_wr(NET_EVENT, ev & (EV_STOP | EV_RESET));
+		if (ev & EV_RESET)
+			ready = mode = 0;
+	}
 	if (!ev)
 		return;
 	net_wr(NET_EVENT, ev);
-	if (ev & EV_RESET)
-		ready = mode = 0;
 	csr0 = net_rd(NET_CSR0);
 	if ((ev & EV_INIT) && (csr0 & CSR0_STOP)) {
 		init_block();

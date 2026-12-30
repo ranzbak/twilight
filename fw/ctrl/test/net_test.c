@@ -17,6 +17,7 @@ static uint32_t csr0 = 4, csr1, csr2, event, irqen, ucfg, mark;
 static uint8_t rxf[4096], out[1 << 20];
 static unsigned rxn, outn, txlvl, slow;	/* slow: the line takes nothing */
 static int stop_at;	/* after so many accesses of the firmware the Amiga writes STOP */
+static void (*stop_more)(void);	/* and then does this */
 
 static void amiga_csr0(uint32_t v)
 {
@@ -33,8 +34,11 @@ static void amiga_csr0(uint32_t v)
 
 static void tick(void)
 {
-	if (stop_at && !--stop_at)
+	if (stop_at && !--stop_at) {
 		amiga_csr0(4);
+		if (stop_more)
+			stop_more();
+	}
 }
 
 uint32_t net_rd(unsigned off)
@@ -80,7 +84,7 @@ void net_wr(unsigned off, uint32_t v)
 {
 	tick();
 	switch (off) {
-	case NET_EVENT: event &= ~v; break;
+	case NET_EVENT: event &= ~(event & 0x14 ? v & 0x14 : v); break;
 	case NET_CSR0:
 		CHECK(!(v & ~0x7F33u));
 		if (!(event & 0x14)) csr0 |= v;
@@ -526,11 +530,11 @@ static void t_transmit(void)
 	setdesc(TXD + 8, 0x1000, 0x8300, 1515);
 	settle();
 	CHECK(net_rd(NET_CSR0) == 0xC2F3 && r16(TXD + 10) == 0x0300);
-	/* pieces without a start are passed over */
+	/* pieces without a start go back unused */
 	setdesc(TXD + 16, 0x1000, 0x8000, 100);
 	setdesc(TXD + 24, 0x1000, 0x8300, 100);
 	settle();
-	CHECK(eth_out(&pos, fr, 100) && r16(TXD + 18) == 0x8000);
+	CHECK(eth_out(&pos, fr, 100) && r16(TXD + 18) == 0);
 	/* no end */
 	amiga_csr0(0x7F40);
 	setdesc(TXD, 0x1000, 0x8200, 100);
@@ -599,6 +603,82 @@ static void t_stop(void)
 	outn = 0;
 }
 
+/* the same during an INIT, alone and with a new INIT behind it, which has its receive ring elsewhere */
+static void second_init(void)
+{
+	w16(16, RXD + 8);
+	amiga_csr0(1);
+}
+static void t_stop_init(void)
+{
+	mkframe(80, mac, 2);
+	for (int k = 1; k < 80; k++)
+		for (int two = 0; two < 2; two++) {
+			drv_init(0, 0, 0);
+			desc_lo = desc_hi = 0;
+			setdesc(RXD, 0x1000, 0x8000, 1600);
+			setdesc(RXD + 8, 0x2000, 0x8000, 1600);
+			memset(ram + 0x2000, 0, 80);
+			amiga_csr0(4);
+			amiga_csr0(1);
+			stop_more = two ? second_init : 0;
+			stop_at = k;
+			settle(); settle();
+			while (stop_at) tick();
+			settle();
+			CHECK(net_rd(NET_CSR0) == (two ? 0x0181 : 4));
+			if (!two) continue;
+			amiga_csr0(2);
+			pc_send(0x10, fr, 80);
+			CHECK(!memcmp(ram + 0x2000, fr, 80) && r16(RXD + 2) == 0x8000);
+		}
+	stop_more = 0;
+}
+
+/* a frame that stands still for 0.3 s is lost, also when the rest comes; a pause of 0.2 s is nothing */
+static void t_standstill(void)
+{
+	uint8_t c[200], d[500];
+	mkframe(80, mac, 2);
+	c[0] = 0x10; memcpy(c + 1, fr, 80);
+	unsigned n = encode(d, c, 81);
+	uint32_t bad = net_count[NC_BAD];
+	for (int pause = 34; pause <= 60; pause += 26) {
+		drv_init(0, 0, 0);
+		setdesc(RXD, 0x1000, 0x8000, 1600);
+		amiga_csr0(0x43); settle();
+		line_in(d, 40);
+		ticks += pause; settle();
+		line_in(d + 40, n - 40);
+		CHECK(!!(csr0 & CSR0_RINT) == (pause == 34));
+		CHECK((net_count[NC_BAD] == bad) == (pause == 34));
+	}
+	line_in(d, n);
+	CHECK(csr0 & CSR0_RINT);
+	outn = 0;
+}
+
+/* HELLO while connected, at every speed the PC uses; STREAM is not there yet: features 0, and its frames change nothing */
+static void t_again(void)
+{
+	static const struct { uint32_t baud; unsigned step; } s[] = { { 1000000, 289 }, { 460800, 133 }, { 115200, 33 }, { 2000000, 578 } };
+	uint8_t c[2100];
+	for (int i = 0; i < 4; i++) {
+		uint8_t h[5] = { 1, s[i].baud >> 24, s[i].baud >> 16, s[i].baud >> 8, s[i].baud };
+		unsigned pos = 0;
+		uint32_t bad = net_count[NC_BAD];
+		pc_send(0x20, (const uint8_t *)"\0\0\0\0\0abc", 8);
+		pc_send(0x21, (const uint8_t *)"\0\0\0\1\0", 5);
+		outn = 0;
+		pc_send(0, h, 5); settle();
+		CHECK(ucfg == (1 | s[i].step << 1) && net_count[NC_BAD] == bad);
+		CHECK(decode(&pos, c) == 13 && c[0] == 1 && !memcmp(c + 2, h + 1, 4) && c[12] == 0 && pos == outn);
+		pc_send(2, 0, 0); settle();
+		CHECK(pos == outn);
+	}
+	outn = 0;
+}
+
 static void t_damage(void)
 {
 	uint8_t c[2100], d[4300];
@@ -660,6 +740,9 @@ int main(void)
 	t_transmit();
 	t_loop();
 	t_stop();
+	t_stop_init();
+	t_standstill();
+	t_again();
 	t_damage();
 	printf("%s net_test: %d checks, %d failed\n", fails ? "FAIL" : "PASS", checks, fails);
 	return fails != 0;
