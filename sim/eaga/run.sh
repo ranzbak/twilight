@@ -3,18 +3,19 @@
 # real DDR3 controller and other traffic: EAGA=1 ../rtg_ddr3/run.sh and
 # EAGA=1 ../honig/mem/run.sh.  Verilator.
 #
-#   ./run.sh               all of it (about a minute)
+#   ./run.sh               all of it (some minutes; the raster is the long part)
 #   ./run.sh same          today's driver's pictures: the old path and this one
 #                          side by side, cut out of minimig_virtual_top.v
 #   ./run.sh pixel         every format and start against a model (pixel_tb.sv)
 #   ./run.sh raster        S03: the raster with the pixel path behind it, beside Agnus's beam counter (raster_tb.sv), and its
-#                          table (raster_table.py); LEGS="flip modes" for some of it, JOBS at a time.  Into the HDMI scaler:
+#                          table (raster_table.py); LEGS="flip modes_0_2" for some of it, JOBS at a time.  Into the HDMI scaler:
 #                          ../hdmi_upsample/eaga_run.sh
+#   ./run.sh driver        S03: with no Apollo size the raster is rtl/rtg/rtg_crtc.v clock for clock, proven by yosys
 #   ./run.sh decode        the address translation against TG68K.vhd's (ghdl)
 #   BASE=<commit> ./run.sh zero   EAGA = 0 is the scan-out of minimig_virtual_top.v in that commit (from
 #                          before EAGA), proven by yosys; the blocks in it are the same files
 #   MUT=<name> ./run.sh <same|pixel|decode>   a planted fault, MUST FAIL; the names are below
-#   ./run.sh mutants       all of them, each in the test named with it
+#   ./run.sh mutants [name ..]  these or all of them, each in the test named with it
 # The size: ./size.sh
 set -e
 cd "$(dirname "$0")"
@@ -53,24 +54,40 @@ declare -A M=(   # test file sed-expression
   [board]="decode eaga_pixel s/OFF\[3:0\] |/(OFF[3:0] ^ {3'd0, g == 2}) |/"
   [show]="pixel eaga_pixel s/(hit != 4'd0 || in_card) \&\& //"                     # an address outside the DDR3 read all the same
   [dense]="pixel eaga_pixel s/ \&\& !(f32 \&\& dense)//"
+  # S03, raster:leg
+  [size0]="driver eaga_raster s/wire        want    = .*/wire        want    = 1'b1;/"                   # the driver's raster put in step too
+  [early]="raster:flip eaga_raster s/else if (h == ha \&\& v == va) frame_n/else if (h == 14'd40) frame_n/"     # the address taken at the blank's start
+  [nofollow]="raster:sizes_10_10 eaga_raster s/good <= fits;/good <= 1'b0;/"
+  [only312]="raster:sizes_9_9 eaga_raster s/len\[21:14\] == 8'd138/len[21:11] == 11'd1106/"
+  [any]="raster:modes_0_2 eaga_raster s/wire        fits  = .*/wire        fits  = 1'b1;/"                    # NTSC and the rest followed too
+  [still]="raster:modes_3_5 eaga_raster s/wire        over  = .*/wire        over  = 1'b0;/"                  # still in step with a beam that stands
+  [vsync]="raster:sizes_10_10 eaga_raster s/12'd5  : vsstrt/12'd1  : vsstrt/;s/12'd7  : vsstop/12'd2  : vsstop/"   # before the latest pulse
+  [vsync1080]="raster:sizes_17_17 eaga_raster s/12'd5  : vsstrt/12'd3  : vsstrt/"
+  [twoirq]="raster:sizes_10_10 eaga_raster s/(eof \&\& !(follow \&\& want))/eof/"
+  [atonce]="raster:sizes_10_11 eaga_raster s/end else if (picture) begin/end else begin/"                     # a size taken in the middle of a picture
+  [row]="raster:sizes_9_9 eaga_raster s/row( 304,  224/row( 304,  223/"
+  [first]="raster:sizes_18_18 path s/eaga_app \&\& !rtg_pal ? rtg_blank_d :/1'b0 ? rtg_blank_d :/"            # the first column black at a clock a pixel
+  [held]="raster:sizes_10_11 path s/if (EAGA != 0 \&\& eaga_take)/if (1)/"                              # modulo and format changed in a running picture
+  [no2x]="raster:sizes_16_16 eaga_raster s/cur == 5'd16/1'b0/"
   [alpha]="same eaga_pixel s/base\[0\] | f32_r/base[0]/"
 )
 if [ "$1" = mutants ]; then
   rc=0
-  for m in "${!M[@]}"; do read -r t _ <<< "${M[$m]}"
-    if MUT=$m "$0" $t > build/mut_$m.log 2>&1; then echo "MISSED  $m ($t)"; rc=1
+  shift; [ $# -gt 0 ] || set -- "${!M[@]}"
+  for m in "$@"; do read -r t _ <<< "${M[$m]}"
+    if MUT=$m LEGS=${t#*:} "$0" ${t%:*} > build/mut_$m.log 2>&1; then echo "MISSED  $m ($t)"; rc=1
     elif grep -q "TB: FAIL" build/mut_$m.log; then echo "found   $m ($t): $(grep -m1 '^FAIL' build/mut_$m.log)"
     else echo "BROKEN  $m ($t)"; tail -3 build/mut_$m.log; rc=1; fi
   done
   exit $rc
 fi
+mutate() { cp $1 $1.was; sed -i "$e" $1; ! cmp -s $1 $1.was || { echo "MUT=$MUT changes nothing"; exit 2; }; }
 SRC=""
 for f in $R/eaga/*.v; do cp $f $B/; SRC="$SRC $B/$(basename $f)"; done
 if [ -n "$MUT" ]; then
   [ -n "${M[$MUT]}" ] || { echo "unknown MUT=$MUT"; exit 2; }
   read -r _ f e <<< "${M[$MUT]}"
-  sed -i "$e" $B/$f.v
-  ! cmp -s $B/$f.v $R/eaga/$f.v || { echo "MUT=$MUT changes nothing"; exit 2; }
+  [ $f = path ] || mutate $B/$f.v
 fi
 vl() {   # top files..
   $SLOT verilator --binary --timing -j 2 -Wno-fatal -Wno-lint -Wno-style -Werror-IMPLICIT -Werror-PINMISSING -DSOC_SIM --top-module $1 --Mdir $B/$1 "${@:2}" > $B/$1.build.log 2>&1 \
@@ -112,12 +129,25 @@ t_zero() {
     equiv_make gold gate eq; hierarchy -top eq; opt -full; equiv_simple -undef; equiv_induct -undef; equiv_status -assert" \
     && echo "ZERO TB: PASS $(grep -h 'Found .* cells' $B/zero.log | tail -1)" || { tail -5 $B/zero.log; echo "ZERO TB: FAIL"; return 1; }
 }
+# with no Apollo size the raster is the driver's (rtl/rtg/rtg_crtc.v) clock for clock, whatever the chipset does; frame_n's rise is new
+t_driver() {
+  echo 'module crtc_n (input clk, reset_n, we, input [4:1] a, input [15:0] d, input vbl, output [15:0] q, output on, disp, hs, vs, hblank, vblank, irq);
+eaga_raster r (.clk(clk), .reset_n(reset_n), .we(we), .a(a), .d(d), .q(q), .size(5'"'"'d0), .vbl(vbl), .on(on), .disp(disp), .hs(hs), .vs(vs), .hblank(hblank), .vblank(vblank), .irq(irq)); endmodule
+module crtc_o (input clk, reset_n, we, input [4:1] a, input [15:0] d, input vbl, output [15:0] q, output on, disp, hs, vs, hblank, vblank, irq);
+rtg_crtc r (.clk(clk), .reset_n(reset_n), .we(we), .a(a), .d(d), .q(q), .on(on), .disp(disp), .hs(hs), .vs(vs), .hblank(hblank), .vblank(vblank), .irq(irq)); endmodule' > $B/crtc_two.v
+  $SLOT yosys -q -l $B/driver.log -p "read_verilog -sv $R/rtg/rtg_crtc.v $B/eaga_raster.v $B/crtc_two.v; prep -flatten -top crtc_o; opt -full; rename crtc_o gold; design -stash g
+    read_verilog -sv $B/eaga_raster.v $R/rtg/rtg_crtc.v $B/crtc_two.v; prep -flatten -top crtc_n; opt -full; memory_map; opt -full; opt_dff -sat; opt -full; clean -purge; cd crtc_n; rename r.eof r.eof_eol; cd ..; rename crtc_n gate; design -stash n
+    design -copy-from g -as gold gold; design -copy-from n -as gate gate
+    equiv_make gold gate eq; hierarchy -top eq; opt -full; equiv_simple -undef; equiv_induct -undef; equiv_status -assert" \
+    && echo "DRIVER TB: PASS $(grep -h 'Found .* cells' $B/driver.log | tail -1)" || { tail -5 $B/driver.log; echo "DRIVER TB: FAIL"; return 1; }
+}
 # the raster (raster_tb.sv): one program, its legs side by side (JOBS at a time, default 2)
-RASTER="sizes_1_4 sizes_5_8 sizes_9_12 sizes_13_16 sizes_17_18 sizes_19_21 flip modes"
+RASTER="sizes_1_4 sizes_5_8 sizes_9_12 sizes_13_16 sizes_17_18 sizes_19_21 flip modes_0_2 modes_3_5 modes_6_8 modes_9_11"
 raster_leg() { local t f n; IFS=_ read -r t f n <<< "$1"; $SLOT $B/raster_tb/Vraster_tb +test=$t ${f:++from=$f +to=$n} > $B/raster_$1.log; }
 t_raster() {
   python3 raster_table.py $B/eaga_raster.v | tail -1 | tee $B/table.log
   raster_path
+  [ "$f" != path ] || mutate $B/path.v
   $SLOT verilator --binary --timing -j 2 -Wno-fatal -Wno-lint -Wno-style -Werror-IMPLICIT -Werror-PINMISSING -DSOC_SIM --top-module raster_tb --Mdir $B/raster_tb \
     ../kick/kick.vlt raster_tb.sv vid_mem.sv $B/path.v $R/minimig/agnus_beamcounter.v $SRC > $B/raster_tb.build.log 2>&1 || { grep -A3 "%Error\|error:" $B/raster_tb.build.log | head -30; exit 2; }
   export -f raster_leg; export SLOT B
@@ -132,4 +162,4 @@ t_decode() {
   ghdl --synth --std=08 --workdir=$B --out=verilog -gsize_log2=27 -gextra=3 $B/z3_ddr3_decode.vhd -e z3_ddr3_decode > $B/z3_ddr3_decode.v 2> $B/ghdl.log
   vl decode_tb decode_tb.sv $B/z3_ddr3_decode.v $SRC
 }
-for t in ${*:-same pixel raster decode}; do t_$t; done
+for t in ${*:-driver same pixel raster decode}; do t_$t; done

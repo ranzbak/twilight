@@ -61,7 +61,7 @@ The second condition is mine: moving a hidden P96 screen must not end a program'
 
 ## 3. Raster, flips, HDMI
 
-**In Apollo's modes the raster follows the chipset's vertical blank.** Programs time themselves with that interrupt; a raster beside it would tear a two-buffer program every few seconds. The table's rasters are as long as 312 chipset lines (2,266,368 clocks of clk_114, within 400), and the pulse sets the raster
+**In Apollo's modes the raster follows the chipset's vertical blank.** Programs time themselves with that interrupt; a raster beside it would tear a two-buffer program every few seconds. The table's rasters are as long as 312 chipset lines (2,266,368 clocks of clk_114, or up to 1,400 less), and the pulse sets the raster
 back to the start of its blank.
 
 **When it follows: if the last two chipset pictures took 2,260,992 to 2,277,375 clocks**, one compare of the counter's upper bits. That holds 312 and 313 lines and nothing else (a line is 7,264 clocks).
