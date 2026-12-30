@@ -58,5 +58,6 @@ A reimplementation gets a name of its own; Apollo's name stands only where we sa
 - A name used before its declaration is an undriven wire in Vivado (Synth 8-3848, 8-311): declare first.
 - Load: a simulation or synthesis on this PC only through `~/.cache/simslot.sh <command>` (two slots, nice 19).  Legs of a minute while iterating;
   the full set once before hand-over.  Longer runs: ask the coordinator for the VM.  No local Vivado.
+- **A proof "off = as today" is itself tested:** plant a fault at an input of every submodule that stays a black box; it must be found, and the number of compared points is printed.  (S03's first proof said 84 of 84 and compared almost nothing.)
 - Commits on the own branch, with the project's trailer; nobody pushes.  Files under someone else's licence are not copied in.
 - Nobody touches the board, its serial port, the SD card or flash.
