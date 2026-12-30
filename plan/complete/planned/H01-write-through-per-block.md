@@ -43,5 +43,5 @@ EAGA's S04 and this are **one mechanism, in this order**: S04 first (a shown pic
 "I read this 64-byte block"; stores to those blocks then have to write through as well, and a block that is already changed in the cache has to be written out before Natty's first read of it.
 Music plays all the time, so this must not slow down any other store. See `doc/natty.md`, "Fast RAM and the copyback cache" (branch cc-a01).
 
-**To decide here (from RiVA, 2026-12-30):** a flip to a picture in the graphics card's memory needs no push at all, since the cache never holds that memory.  S04 pushes anyway, because it looks at the address
-only for "not 0".  With the map of blocks the named block is looked up in any case; leave noncachable blocks out if it costs no path.
+**To decide here (from RiVA, 2026-12-30):** a flip to a picture in the graphics card's memory needs no push at all, since that memory is cached write-through and never has a changed line (`ap68080.sv:117`).  S04 pushes anyway, because it looks at the address
+only for "not 0".  With the map of blocks the named block is looked up in any case; leave the card out if S04 has not done so.
