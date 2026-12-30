@@ -12,3 +12,7 @@ with a limit of 40 and 49.  Not yet tried on the whole design: 160 was a mistake
 - Not tested there, so to do here: a reset with the network running, name lookup, ftp, transfers of minutes, NetShutdown.
 - TCP hides damaged frames: after every transfer look at Roadshow's checksum error counter, not only at the file.
 - Without a speed limit our card lost 14 of 22,917 frames (MISS, bursts of 17 to 21 frames against 16 descriptors), UAE's 2 of 21,841; cause of the difference open. The serial line is slower than that.
+
+## Try: small control sets into the logic (space list, item 18)
+`CTRL_SET=8` (build_ap040.tcl, default auto): in m4a 578 control sets hold fewer than 8 flip-flops, 2,409 flip-flops in 991 slices.  A separate synthesis: same commit, same two placements, with and without;
+compare slices, control sets, LUTs and WNS.  8 is a first guess; it can add a logic level to a tight path.  Not run yet, so the option itself is untested too.
