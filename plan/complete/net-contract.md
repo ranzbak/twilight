@@ -71,3 +71,29 @@ Receive: no free descriptor -> MISS, as the data sheet.  Address filter: own add
 ## 5. PC program
 `tools/net/openaars-net` (Python 3, standard library only; C if it does not reach 200 KB/s): `--port`, `--baud 2000000`, TAP interface `oanet0`, a pty for the STREAM, the log to a file
 or the screen.  It needs no root itself: the README gives the one `ip tuntap add ... user` line and optional NAT.  Self-test without board or root: `--selftest`.
+
+## 6. Decisions after reading UAE (2026-12-30, found by N04); they go before the text above
+Logic (N01):
+1. While EVENT.STOP or EVENT 4 (card reset) is pending, firmware writes to CSR0 and CSR0C have no effect.  A new STOP in the clock in which the firmware clears that event: the event stays set.
+2. STOP going 0 -> 1 also sets CSR3 to 0.  INIT does not.
+3. Masks: CSR1 `$FFFE`, CSR2 `$00FF`, CSR3 `$0007`.  STOP leaves RAP.  Card reset: CSR0 `$0004`, CSR1-3 and RAP 0, card RAM as it was.
+4. Autoconfig serial number: MAC bytes 2 to 5, so `$10xxxxxx`.  `$0000-$003F`: the ROM answers byte reads only, word reads give 0.  `$4000-$4003`: byte reads 0, byte writes nothing.
+   Until the firmware has set the MAC address the low part is `$000001`.
+5. STOP and INIT or STRT in one write, also when already stopped: only STOP counts (not as UAE).
+6. INTR = BABL, MISS, MERR, RINT, TINT or IDON; not CERR.
+
+Firmware (N02):
+1. Order of events: card reset, STOP, INIT, STRT, TDMD.  After a STOP nothing of an older transmit or receive may reach CSR0 or a descriptor, also not from `net_poll()` when the
+   interrupt handler has taken the STOP in between: a generation count, checked with interrupts off right before the write.
+2. A received frame gets 4 bytes FCS behind it, in the order of the line (low byte first), and the length in RMD3 counts them.
+3. MODE_LOOP: the frame goes back into the receiver through the address filter and not to the line, internal and external alike (not as UAE).
+4. MODE_DTCR set and TMD1 bit 13 clear: the driver has put the FCS itself, cut the last 4 bytes.  Otherwise send as it is.
+5. A frame under 60 bytes is sent without an error (the far side pads); not as UAE.
+6. Without TDMD the transmit ring is looked at too, in `net_poll()`.  The pointer waits at a descriptor it does not own (not as UAE).
+7. INIT and STRT in one write: DTX and DRX from the new mode word.
+8. LADRF: the real hash (CRC-32, 6 top bits).  Promiscuous takes everything.
+9. PADR and LADRF are words with the low byte first; frame data is not swapped; CSR3.BSWP is ignored.
+10. No free descriptor in the middle of a frame: the last own one gets BUFF and ERR and goes back to the host, RINT, the receiver stays on (not as UAE).
+    No free descriptor at the start: MISS.
+
+Tests (N04): where it says "not as UAE" the text here is the reference.
