@@ -28,9 +28,9 @@ Section 6, points 9 to 12:
 - 10: `WaitTimer(1)` (5.8 to 11.6 ms) before UCFG bit 0; nothing is written to the send FIFO before.  Checked in the test's card model.
 - 11: IRQPEND is not used.  RXMARK is set to 256 before IRQEN; UDATA2 is read only with 4 bytes or more there, and never written beyond TXFREE.  Checked in the model.
 - 12: event 4 is taken at power-up and at each Amiga reset; the MAC address stays, only `hrst` clears it.
-- 8 and 11 (firmware): `t_stop_init` puts STOP, and STOP plus INIT, at each access; it fails with the old `lance_events()` and passes now.
+- 8 and 11 (firmware): `t_stop_init` puts STOP, and STOP plus INIT, at each of the first 79 accesses; it fails with the old `lance_events()` and passes now.
 
-Numbers (2,000,000 baud, SDRAM latency 8 plus up to 8 clocks; counted in the simulation):
+Numbers before the critic's list (2,000,000 baud, SDRAM latency 8 plus up to 8 clocks; counted in the simulation):
 | | clocks per byte | instructions per byte | CPU | longest run of the handler |
 |-|-|-|-|-|
 | receive, 1514 bytes | 61 | 25 | 10.7 % | 589 us |
@@ -43,3 +43,28 @@ Longest wait: TDMD 742 us, RINT 1,463 us after the frame's last byte (idle time 
 Size: BIN 112,320 -> 119,404 bytes, bss 70,120 -> 82,924; `_end` 0x33654, so about 36 KB stay free below `drivesnd.bin`.
 
 Not checked: the firmware on N01's RTL; the board; Amiga drivers (N04, N05).
+
+## After the critic's list (2026-12-30, 6013ba5e)
+1. and 4. A budget (`service()` in `net.c`): after about 2 ms of work in a step of TIMER (5.8 ms) the card's events have no interrupt until `net_poll()` comes in the next step.
+   The line is still served.  When the main loop stays away for a whole step, an interrupt of the line goes on.  The work is estimated (`net_work`): the CPU has no fine clock, `mcycle`
+   reads 0.  One STOP a call.
+2. `lance_transmit()` and the receiver look at each descriptor at most once a call.
+3. `mutants.sh` copies `net/`; `net_test` and `coldboot_test` are among its controls; 25 mutants for `net/`.
+5. `make check` (m): 35,398 bytes free between `_end` and `drivesnd.bin`.
+6. Plain terminal, interrupts on: `putchar` waits for room.  Connected, or interrupts off: text is dropped, `[... n]` says how much.
+7. The change of speed needs no poll: with 32 bytes or fewer left to send the send interrupt stays on until the line is empty (HELLO-OK: about 2.2 ms, once).  When more is waiting (log text at
+   115,200) the next poll or the next byte from the PC does it.
+8. README put right.
+
+`sim/net_fw/run.py`, main loop passes of 100 us work with a `net_poll()` each (that call alone costs 14 % of the time without any traffic):
+| | main loop's share | longest gap |
+|-|-|-|
+| TDMD every us | 58.5 % | 1.7 ms |
+| STOP every us | 60.2 % | 1.6 ms |
+| STOP, INIT, STRT in turn every us | 51.4 % | 2.1 ms |
+| OWN set again in each descriptor, without / with STP | 73.1 / 86.7 % | 0.9 / 0.02 ms |
+| 60-byte frames both ways, also with TDMD every us | 53.9 % | 1.1 ms |
+| 1,514-byte frames both ways (line full in both directions) | 60.9 % | 1.7 ms |
+| slow memory (20 + 16 clocks): STOP, INIT, STRT / 1,514 bytes / every byte 7E | 41.7 / 46.5 / 47.8 % | 2.6 / 2.4 / 3.8 ms |
+
+The price: a TDMD can wait 5.7 ms, and 12.9 ms and more while the main loop does not poll; there the Amiga's sending falls to about half of the line, receiving does not.
