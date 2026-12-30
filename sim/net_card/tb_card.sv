@@ -164,6 +164,13 @@ task t_regs;
 		hw(EV, 16'h001f);
 		aw(RDP, 16'h0104); hw(EV, 16'h0004); ack("STOP with IDON", RDP, 16'h0004);
 		aw(RDP, 16'h0047); hck("STOP INIT STRT when stopped", EV, 16'h0004); ack("INEA with STOP when stopped", RDP, 16'h0044);
+		// STOP when stopped takes back a pending INIT, STRT and TDMD
+		hw(EV, 16'h0004); aw(RDP, 16'h000b); hck("pending, stopped", EV, 16'h000b); aw(RDP, 16'h0004); hck("second STOP takes them back", EV, 16'h0004); hw(EV, 16'h0004);
+		// the firmware has read INIT; STOP and a new INIT, STRT, TDMD come; its late clear must not take the new ones
+		aw(RDP, 16'h0001); hck("INIT read", EV, 16'h0001); aw(RDP, 16'h0004); aw(RDP, 16'h0001); hw(EV, 16'h0001); hck("new INIT stays", EV, 16'h0005);
+		aw(RDP, 16'h000a); hw(EV, 16'h000b); hck("new STRT TDMD stay", EV, 16'h000f); hw(EV, 16'h001f); hck("only STOP taken", EV, 16'h000b); hw(EV, 16'h000b); hck("then the others", EV, 0);
+		@(negedge clk) rst = 1; repeat (4) @(negedge clk); rst = 0; repeat (2) @(negedge clk);
+		aw(RDP, 16'h000b); hw(EV, 16'h000b); hck("behind a card reset", EV, 16'h001b); hw(EV, 16'h0010); hck("card reset taken", EV, 16'h000b);
 		// INIT does not touch CSR3
 		hw(EV, 16'h001f); acsr(3, 5); acsr(0, 1); hck("CSR3 after INIT", CSR3, 5);
 		// card reset: registers, one event; MAC, IRQEN, UCFG and card RAM stay
@@ -227,7 +234,7 @@ always @(negedge clk) if (mon) begin
 	if (a_wr) n = (n & ~(din & 16'h7f00) & ~16'h0040) | (din & 16'h0040);
 	n = n | fs;
 	if (a_wr && din[2]) n = m[2] ? n | 4 : 4;
-	if (f_wr && h_addr[6:2] == 1) mev = mev & ~h_d;
+	if (f_wr && h_addr[6:2] == 1) mev = mev & ~(held ? h_d & 16'h0014 : h_d);
 	if (a_wr) mev = din[2] ? (mev & 16) | 4 : mev | (din & 11);
 	if (a_wr && f_wr) case (h_addr[6:2])
 		1: same[din[2] ? 0 : 1] = same[din[2] ? 0 : 1] + 1;
@@ -248,7 +255,7 @@ task pair(input [15:0] ad, input [16:0] ha, input [15:0] hd);
 endtask
 task prepare(input [15:0] e);                                                      // running, no event but e
 	begin
-		hw(EV, 16'h1f); hw(CSR0C, 16'h7f37); hw(CSR0, 16'h0033); aw(RDP, 16'h0040 | e);
+		hw(EV, 16'h14); hw(EV, 16'h1f); hw(CSR0C, 16'h7f37); hw(CSR0, 16'h0033); aw(RDP, 16'h0040 | e);
 	end
 endtask
 task t_race;
@@ -262,6 +269,13 @@ task t_race;
 			pair(16'h0004, EV, 16'h0004);
 			hr(EV, hv);
 			if (dut.ev[2]) begin hw(CSR0, 16'h0100); hw(CSR0C, 16'h0004); ack("firmware behind a second STOP", RDP, 16'h0004); end
+			// section 6, 8: INIT read; STOP, a new INIT, and the firmware's clear of the first at every distance
+			prepare(16'h0000); aw(RDP, 16'h0041);
+			fork
+				begin repeat (40) @(posedge c114); aw(RDP, 16'h0004); aw(RDP, 16'h0001); end
+				begin repeat (2*off - 20) @(posedge c114); hw(EV, 16'h0001); end
+			join
+			hck("INIT behind a STOP", EV, 16'h0005);
 			// a STOP against the end of an INIT
 			prepare(16'h0000);
 			pair(16'h0004, CSR0, 16'h0133); ack("STOP against IDON", RDP, 16'h0004); hck("STOP seen", EV, 16'h0004);

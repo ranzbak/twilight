@@ -78,6 +78,9 @@ t_teeth() {
 	cap; plant flag_or  race a2065.v "s/^\tflags <= (flags & \(.*\)) | \(({7{fw_set}} & hd\[14:8\])\);/\tflags <= (flags | \2) \& \1;/" &     # the Amiga's clear wins
 	cap; plant stopclr  race a2065.v "s/ && !am_stop) stop <=/) stop <=/; s/(rst || (am_stop && !stop))/(rst || (am_stop \&\& !stop \&\& !fw_clr))/" &
 	cap; plant stop_ev  race a2065.v "s/ev\[3:0\] <= 4'b0100;/ev[E_STOP] <= 1'b1;/" &
+	cap; plant rule8    race a2065.v "s/ & {1'b1, fw_ok, 1'b1, fw_ok, fw_ok});/);/" &                     # a late clear takes a new INIT
+	cap; plant rule8r   regs a2065.v "s/ & {1'b1, fw_ok, 1'b1, fw_ok, fw_ok});/);/" &
+	cap; plant rule7    regs a2065.v "s/ev\[3:0\] <= 4'b0100;/ev[3:0] <= stop ? ev[3:0] | 4'b0100 : 4'b0100;/" &
 	cap; plant twice    race a2065.v "s/ && !hwr_last;/;/; s/ && !lwr_last;/;/" &
 	wait
 	cap; plant cerr     regs a2065.v "s/^\(wire        intr = \).*/\1 |flags;/" &

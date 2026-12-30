@@ -126,9 +126,10 @@ always @(posedge clk) begin
 		csr2 <= 8'd0;
 	end
 
-	// events: a new one wins over the firmware taking the old one
+	// events: a new one wins over the firmware taking the old one.  With STOP or a card reset pending the firmware can take only
+	// those two: an INIT that is pending now is not the one it has read, a STOP came in between.
 	rst_last <= rst;
-	ev <= ev & ~({5{reg_wr && ha[6:2] == R_EVENT}} & hd[4:0]);
+	ev <= ev & ~({5{reg_wr && ha[6:2] == R_EVENT}} & hd[4:0] & {1'b1, fw_ok, 1'b1, fw_ok, fw_ok});
 	if (am_stop)      ev[3:0] <= 4'b0100;                  // STOP takes back the others
 	else if (am_csr0) begin
 		if (data_in[0]) ev[E_INIT] <= 1'b1;
