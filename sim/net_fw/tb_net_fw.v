@@ -111,7 +111,7 @@ module tb_net_fw;
         endcase
         if (wr) case ({addr[7:2], 2'b00})
           8'h04: begin
-            ev = ev & ~q[4:0];
+            ev = ev & ~((ev[2] | ev[4]) ? q[4:0] & 5'h14 : q[4:0]);  // contract 6.8
             if (q[3]) begin if (cyc - t_event > w_event) w_event <= cyc - t_event; end
           end
           8'h08: if (!ev[2] && !ev[4]) begin
