@@ -1,0 +1,64 @@
+--- a/src/debug.cpp
++++ b/src/debug.cpp
+@@ -1080,6 +1080,33 @@
+ static struct dma_rec *dma_record[2];
+ static int dma_record_toggle;
+ 
++// G01: the use of every DMA slot, frames G01_FROM to G01_TO (counted from the first vertical blank), to the file G01_DMA; of the frames before
++// them only the blitter's, as BLT; then the emulator ends
++extern int lof_store;
++static void g01_dump (void)
++{
++	static int frame;
++	static FILE *f;
++	const char *n = getenv ("G01_DMA");
++	if (!n || !debug_dma)
++		return;
++	const int from = atoi (getenv ("G01_FROM")), to = atoi (getenv ("G01_TO"));
++	frame++;
++	if (!f && !(f = fopen (n, "w")))
++		return;
++	static const char *kind[] = {"?", "ref", "cpu", "cpu", "cop", "aud", "blt", "blt", "blt", "bpl", "spr", "dsk"};
++	const struct dma_rec *dr = dma_record[dma_record_toggle];
++	for (int v = 0; v < NR_DMA_REC_VPOS; v++)
++		for (int h = 0; h < NR_DMA_REC_HPOS; h++, dr++)
++			if (dr->reg != 0xffff && dr->type > 0 && dr->type < DMARECORD_MAX && (frame >= from || (dr->type >= DMARECORD_BLITTER && dr->type < DMARECORD_BITPLANE)))
++				fprintf (f, "%d %d %d %s %03x %06x %04x\n", frame, v, h, frame < from ? "BLT" : kind[dr->type], dr->reg & 0xfff, dr->addr & 0xffffff, dr->dat);
++	if (frame >= to) {
++		fclose (f);
++		fflush (NULL);
++		_exit (0);
++	}
++}
++
+ void record_dma_reset (void)
+ {
+ 	int v, h;
+@@ -1087,6 +1114,7 @@
+ 
+ 	if (!dma_record[0])
+ 		return;
++	g01_dump ();
+ 	dma_record_toggle ^= 1;
+ 	dr = dma_record[dma_record_toggle];
+ 	for (v = 0; v < NR_DMA_REC_VPOS; v++) {
+--- a/src/custom.cpp
++++ b/src/custom.cpp
+@@ -6452,7 +6452,7 @@
+ 				cop_state.state = COP_read1;
+ #ifdef DEBUGGER
+ 				if (debug_dma)
+-					record_dma (reg, data, cop_state.ip - 2, old_hpos, vpos, DMARECORD_COPPER);
++					record_dma (cop_state.ignore_next ? 0x8c : reg, data, cop_state.ip - 2, old_hpos, vpos, DMARECORD_COPPER);   // G01: a skipped MOVE writes nothing
+ 				if (memwatch_enabled)
+ 					debug_wgetpeekdma_chipram(cop_state.ip - 2, data, MW_MASK_COPPER, reg);
+ #endif
+@@ -7755,6 +7755,8 @@
+ #ifdef DEBUGGER
+ 	if (debug_copper)
+ 		record_copper_reset ();
++	if (getenv ("G01_DMA"))
++		debug_dma = 1;
+ 	if (debug_dma)
+ 		record_dma_reset ();
+ #endif
