@@ -1,4 +1,4 @@
-// vhposr.sv - what VPOSR and VHPOSR return in every colour clock around the end of a line, against UAE (custom.cpp, VHPOSR) and vAmiga, which agree:
+// vhposr.sv - what VPOSR and VHPOSR return in every colour clock around the end of a line, against UAE and WinUAE (custom.cpp, VHPOSR):
 // the horizontal value is 4 ahead of the DMA slot (our hpos is 5 ahead), and the new line number shows only from horizontal value 2 on.
 // This is what the MiSTer fixes 1.13 and 1.14 (findings/aga-chipset/mister-fixes.md) set right.  Programs that read the beam with the CPU are not in the
 // slot by slot comparison, so it is checked here.

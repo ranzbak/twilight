@@ -49,7 +49,7 @@ The desktop must run X11 or XWayland; the emulator's window is inside one that i
 ## The beam as the CPU reads it
 
 Programs that read VPOSR and VHPOSR with the CPU are not in the comparison above. `vhposr.sv` checks these two registers in every colour clock of 695 lines against
-the rule that UAE and vAmiga share (seconds; it says `PASS`; without either of the MiSTer fixes 1.13 and 1.14 it says `FAIL`):
+the rule in the source of UAE and WinUAE (seconds; it says `PASS`; without either of the MiSTer fixes 1.13 and 1.14 it says `FAIL`):
 
 ```
 iverilog -g2012 -o build/vhposr vhposr.sv ../../rtl/minimig/agnus_beamcounter.v && vvp build/vhposr
