@@ -147,6 +147,7 @@ endtask
 // +mgonly +mgn=<requests>: random traffic, the blitter copying unchecked beside it;
 //   +mgcfg=1: the boards elsewhere and board 2 off; +mgreset: a reset every few thousand clocks
 // +span ..: speed (mg_span.v)
+integer sp_b = 0;
 integer rs, sp_t0, sp_g0, sp_clk, sp_l0, sp_l;
 task mg_legs;
   begin
@@ -164,7 +165,17 @@ task mg_legs;
       repeat (3000) @(posedge clk);
       sp_g0 = sp.done; sp_l0 = sp.lines; n_batch = 0;
       st_clk = 0; st_rd0 = 0; st_rd1 = 0; st_rd2 = 0; st_wr = 0; st_w2r = 0; st_low = 0; st_lvl = 2047; st_on = 1'b1;
-      if ($test$plusargs("cpu"))     // the CPU writes and reads all the time
+      if ($test$plusargs("blits"))   // the CPU and the blitter, both all the time
+        fork
+          for (i = 0; st_clk < sp_clk; i = i + 4) begin cpu_wr(24'hB80000 + i % 65536, i); cpu_rd(24'h840000 + i % 65536, v); end
+          while (st_clk < sp_clk) begin
+            sp_b = sp_b + 1;
+            bl_reg(4'h0, 16'h0098); bl_reg(4'h1, 16'h0000); bl_reg(4'h2, 16'h0084); bl_reg(4'h3, 16'h0006);
+            bl_reg(4'h4, 2560); bl_reg(4'h5, 2560); bl_reg(4'h6, 2560); bl_reg(4'h7, 16); bl_reg(4'hA, sp_b % 2);   // copies and fills
+            while (bl_busy !== 1'b0) @(posedge clk);
+          end
+        join
+      else if ($test$plusargs("cpu"))     // the CPU writes and reads all the time
         fork
           for (i = 0; st_clk < sp_clk; i = i + 4) begin cpu_wr(24'hB80000 + i % 65536, i); cpu_rd(24'h840000 + i % 65536, v); end
           repeat (sp_clk) @(posedge clk);
@@ -175,6 +186,7 @@ task mg_legs;
       $display("HONIG span: %0.1f M lines/s, %0.1f MB/s, %0.1f M pixels/s | display %0.1f MB/s, bus %0.1f %%, %0d turns, %0d batches, low %0.1f %%",
                sp_l * 113.4375 / st_clk, sp_l * 16 * 113.4375 / st_clk, (sp.done - sp_g0) * 8 * 113.4375 / st_clk,
                st_rd1 * 16 * 113.4375 / st_clk, 400.0 * (st_rd0 + st_rd1 + st_rd2 + st_wr) / st_clk, st_w2r, n_batch, 100.0 * st_low / st_clk);
+      if (sp_b != 0) $display("HONIG span: %0d fills and copies of 2560 x 16 beside it", sp_b);
       mg_end_run;
     end else begin
       keep = $test$plusargs("mgonly");   // the display goes on for the whole run

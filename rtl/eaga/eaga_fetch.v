@@ -46,7 +46,7 @@ module eaga_fetch (
   output wire [35:0]  wd,          // {mark, word}
   output reg  [6:0]   wline = 7'd0,// lines complete in the FIFO, modulo 128
   input  wire         line_free,   // the reader has left a line
-  output reg          low = 1'b0   // about half empty in a frame: the blitter and Honig hold off
+  output reg          low = 1'b0   // in a frame, a quarter or more empty: the blitter and Honig hold off
 );
   // ---- requests
   reg  [27:4] blk;
@@ -81,7 +81,7 @@ module eaga_fetch (
     end
     used <= reset_n ? used + {{6{line_free && !take}}, line_free != take} : 7'd0;
     room <= used[6:3] != 4'hF;     // two clocks late: 120 + 3 stays under 128
-    low  <= reset_n && !(used[6] && used[5:3] != 3'd0);
+    low  <= reset_n && used[6:5] != 2'b11;   // under 96 of 124
   end
 
   reg rst_d = 1'b1;

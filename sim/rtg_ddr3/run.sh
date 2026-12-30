@@ -16,7 +16,7 @@
 #   MUT=p2chalf ./run.sh hooks   planar to chunky: the plane long's halves swapped: MUST FAIL
 #   MUT=lzero ./run.sh hooks     line: a zero work variable steps major only: MUST FAIL
 #   EAGA=1 ./run.sh          EAGA's pixel path (rtl/eaga) as the scan-out, every pixel's colour checked;
-#                            it also has the legs sxga32 and wxga32
+#                            it also has the leg sxga32
 #   SIM=vl ./run.sh          Verilator, many times faster (default iv: iverilog, which sees X)
 #   OLD=1 ./run.sh           the old engine (rtg_blit + rtg_blit_ddr3) instead of rtg_blit2
 #   JOBS=2 ./run.sh          two vvp at a time (machine cap: 2 sims)
@@ -29,9 +29,8 @@
 #   720p16  the same, 16 bit
 #   wide    1920 words of 16 bit at one word a clock in a 2200-clock line
 #           (the load of a 1920-wide line at 113 MHz, 227 MB/s, 13 % blank)
-#   sxga32  1280x1024 32 bit at a pixel a clock, 2126x1066: 4 bytes a clock in the
-#           line, more than the DDR3 gives beside other traffic
-#   wxga32  1440x900 32 bit, the same, 2426x934
+#   sxga32  (EAGA) 1280x1024 32 bit at a pixel a clock, 2126x1066: right here, without
+#           Honig; with it the FIFO runs dry and so EAGA shows black (sim/honig/mem)
 #   noscan  no scan-out
 #   line    720p32 with every CPU read through ddr3_fastram's line port (ddr_burst)
 #   hooks   the hardware hooks alone (template, pattern, planar to chunky,
@@ -90,7 +89,6 @@ declare -A L=(
   [720p16]=""
   [wide]="+htot=2200 +act=1920 +cpw=1 +vact=720 +vtot=754"
   [sxga32]="+bpp32 +htot=2126 +act=1280 +cpw=1 +vact=1024 +vtot=1066"
-  [wxga32]="+bpp32 +htot=2426 +act=1440 +cpw=1 +vact=900 +vtot=934"
   [noscan]="+noscan"
   [line]="+bpp32 +lineport"
   [boards]="+boards +noscan"

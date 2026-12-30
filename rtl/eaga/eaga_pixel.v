@@ -7,11 +7,15 @@
 //             Not in the DDR3: nothing is read and black is 1.
 //   fmt       Apollo's: 1 8 bit, 2 R5G6B5, 3 1R5G5B5, 4 R8G8B8, 5 A8R8G8B8, 6 YUV;
 //             others black
+//   dense     a pixel every clock.  With 32 bit that is as much as the DDR3 gives at
+//             its best; beside the CPU, Honig and the blitter the FIFO runs dry
+//             (sim/honig/mem, legs sxga32 and wxga32), so it is black
 //   width     the row's length in units of unit + 1 bytes: pixels and their size,
 //             or (driver) 16-bit words.  0: one endless row
 //   step_own  1: step is the whole way from row to row (the driver's stride);
 //             0: the bytes to skip after a row, signed (Apollo's modulo)
 //   split     (driver) from this row on the picture is at sbase in the card; $FFF off
+//   reset_n   low for at least five clocks, once a picture
 //   adv       once a pixel; the next pixel's colour is in rgb two clocks later
 //   line_end  once after each shown row, 20 clocks or more before the next
 //   aux_*     a second reader on the same port, for Natty (eaga_fetch)
@@ -29,6 +33,7 @@ module eaga_pixel #(
   // the picture
   input  wire [31:0]  base,
   input  wire [2:0]   fmt,
+  input  wire         dense,
   input  wire [11:0]  width,
   input  wire [1:0]   unit,
   input  wire         step_own,
@@ -79,7 +84,7 @@ module eaga_pixel #(
     f32_r <= f32;
     if (!reset_n) begin
       top  <= hit[0] ? hi[0] : hit[1] ? hi[1] : hit[2] ? hi[2] : hit[3] ? hi[3] : 4'hF;
-      show <= (hit != 4'd0 || in_card) && fmt != 3'd0 && fmt != 3'd7;
+      show <= (hit != 4'd0 || in_card) && fmt != 3'd0 && fmt != 3'd7 && !(f32 && dense);
     end
     black <= !show;
   end

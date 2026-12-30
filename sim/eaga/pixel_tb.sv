@@ -14,7 +14,7 @@ module pixel_tb;
   logic clk = 0;
   always #4.4 clk = ~clk;
 
-  logic         rst_n = 0, own = 0, card = 1, adv = 0, line_end = 0, fill = 0, aux_req = 0;
+  logic         rst_n = 0, own = 0, card = 1, dense = 0, adv = 0, line_end = 0, fill = 0, aux_req = 0;
   logic [31:0]  base = 0, z3b = {8'h56, 8'h54, 8'h50, 8'h48}, fillw = 0;
   logic [3:0]   ena = 4'hF;
   logic [2:0]   fmt = 1;
@@ -28,7 +28,7 @@ module pixel_tb;
   wire [31:0]   vaddr;
   wire [127:0]  vdata;
   wire [23:0]   rgb;
-  eaga_pixel dut (.clk(clk), .reset_n(rst_n), .z3_base(z3b), .z3_ena(ena), .card_ena(card), .base(base), .fmt(fmt), .width(width), .unit(unit),
+  eaga_pixel dut (.clk(clk), .reset_n(rst_n), .z3_base(z3b), .z3_ena(ena), .card_ena(card), .base(base), .fmt(fmt), .dense(dense), .width(width), .unit(unit),
     .step_own(own), .step(step), .split(split), .sbase(sbase), .vreq(vreq), .vaddr(vaddr), .vaccept(vacc), .vvalid(vval), .vdata(vdata), .low(low),
     .aux_req(aux_req), .aux_addr(aux_addr), .aux_accept(aux_acc), .aux_valid(aux_val), .adv(adv), .line_end(line_end), .rgb(rgb), .black(black));
   vid_mem m (.clk(clk), .fill(fill), .fillw(fillw), .rate(rate), .vreq(vreq), .vaddr(vaddr), .vaccept(vacc), .vvalid(vval), .vdata(vdata));
@@ -87,14 +87,14 @@ module pixel_tb;
   // ---- raster: a line begins with its blank, a frame with six blank lines, the first of them the frame reset
   int  hx = 0, hy = 0, htot = 100, act = 50, cpp = 1, vact = 8, w = 50, bpp = 1, from = 0;
   longint ddr = 0;
-  int  rstep = 0;
+  int  rstep = 0, rlen = 5;
   logic run = 0, chk = 0, expect_black = 0, adv_d = 0;
   int  px = 0, adv_x = 0, row = 0, adv_y = 0;
   always @(posedge clk) begin
     if (run) begin
       if (hx == htot - 1) begin hx <= 0; hy <= hy == vact + 5 ? 0 : hy + 1; end else hx <= hx + 1;
     end else begin hx <= 0; hy <= 0; end
-    rst_n    <= run && hy != 0;
+    rst_n    <= run && (hy != 0 || hx >= rlen);
     adv      <= hy >= 6 && hx >= htot - act && (hx - (htot - act)) % cpp == cpp - 1;
     line_end <= hy >= 7 && hx == 1;
     adv_x    <= (hx - (htot - act)) / cpp;
@@ -144,15 +144,16 @@ module pixel_tb;
     if (brd < 3 && $urandom % 2) begin ddr += 32'h1000000 * rnd(1, (8 >> brd) - 2); base = {z3b[8 * brd +: 8], 24'd0} + 32'(ddr - DB[brd]); end
     split = $urandom % 6 == 0 ? 12'(rnd(0, vact)) : 12'hFFF;
     sbase = 24'($urandom % (12 << 20)) & ~24'd3;
-    fill = 0; expect_black = 0; from = 0;
+    fill = 0; expect_black = 0; from = 0; dense = cpp == 1 && fmt != 5;
     case (kind)
       1: begin                                                // nothing to show
         expect_black = 1;
-        case ($urandom % 5)
+        case ($urandom % 6)
           0: base = $urandom & 32'h00FFFFFF;                  // chip RAM and the rest of the 24-bit space
           1: base = 32'h57000000 | ($urandom & 24'hFFFFFF);   // the SDRAM board
           2: fmt = $urandom % 2 ? 0 : 7;
           3: base = 32'h80000000 | $urandom;
+          4: begin fmt = 5; dense = 1; end                    // 32 bit at a pixel a clock
           default: base = 32'h00000000;
         endcase
         n_black++;
@@ -163,6 +164,7 @@ module pixel_tb;
     if (kind == 2) begin w = w & ~1; bpp = 2; act = w * cpp; htot = act + hb; end
     nf[fmt]++;
     rate = 5'(rnd(13, 16));
+    rlen = $urandom % 2 ? 5 : htot;                           // short: what was asked before it is still to come
     d0 = dut.unpack.n_dry; r0 = n_read;
     run <= 1; chk = 1;
     if (kind == 3) begin                                      // dry: from row 1 on nothing comes for longer than the FIFO lasts and a little over a row

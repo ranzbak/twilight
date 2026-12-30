@@ -706,6 +706,7 @@ eaga_pixel #(.SIZE_LOG2(z3ram3_size_log2), .EXTRA(ddr3_extra_boards)) mypixel
     .card_ena(1'b1),
     .base({8'h40, e_start, 1'b0}),
     .fmt(rtg_clut ? 3'd1 : rtg_fmt32 ? 3'd5 : rtg_16bit ? 3'd2 : 3'd3),
+    .dense(rtg_pixelwidth == 4'd0),
     .width(e_words),
     .unit(2'd1),
     .step_own(1'b1),
