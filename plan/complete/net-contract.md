@@ -108,3 +108,6 @@ Tests (N04): where it says "not as UAE" the text here is the reference.
 6. The PC says HELLO once a second until it is answered.
 7. When the card goes back to text by itself or after a reset, it sends 40 line feeds first and waits 50 ms before the log, so the PC can change its speed.
 8. Unit 0 only.  Features in HELLO-OK: bit 0 = STREAM is there; the PC sends no STREAM or CREDIT without it.
+9. A sender of STREAM that is out of credit sends a STREAM frame without data once a second, with the offset it has reached; the receiver counts the gap as in 2.  Both sides do this.
+10. The receiver repeats its CREDIT once a second while the link is up and features bit 0 is set.  Both sides.
+11. Features in HELLO-OK: one byte behind the MAC address; a longer field is one big endian number.  No byte there = 0.
