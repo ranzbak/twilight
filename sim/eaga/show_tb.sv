@@ -54,10 +54,12 @@ module show_tb;
   endfunction
   localparam int A = 32'h40123450, B = 32'h40345678, F = 32'h49876540, S = 32'h40600000;
   int dstep = 800, dfmt = 2, dsplit = 4095;
+  task settle(input int n); while (int'(u.eaga_cur) != n) @(posedge clk); endtask
   // look at a whole picture: the address, format and row distance; own: Apollo's size 1, 10 or 18, else the driver's 320 x 40
   task look(input string s, input logic [31:0] at, input int f, input int st, input int own = 0, input int sp = 4095);
     int n, sd; where = s; base = at; fmt = 3'(f); step = st; w = own >= 10 ? 1280 : 320; h = own == 18 ? 1024 : own == 10 ? 720 : own ? 200 : 40; split = sp; sbase = S;
-    repeat (2) begin wait (u.rtg_frame_n); wait (!u.rtg_frame_n); end
+    settle(own);                                                 // (a size changes with the chipset's vertical blank)
+    repeat (own != 0 ? 1 : 2) begin wait (u.rtg_frame_n); wait (!u.rtg_frame_n); end
     if (int'(u.eaga_cur) != own) bad($sformatf("size %0d shown", u.eaga_cur));
     if (!u.crtc_on || !scr) bad("no RTG picture");
     if (hold != (use_f(at))) bad("hold");
@@ -81,7 +83,7 @@ module show_tb;
     t <= t + 1; tk <= u.eaga_take; if (tk && !u.eaga_take) begin period <= t - tf; tf <= t; end
     if (int'(u.eaga_late) > late) late <= int'(u.eaga_late);      // the most it was lengthened
   end
-  task aim(input int k); @(negedge u.eaga_take); repeat (4) @(posedge clk); while (t < tf + period + k) @(posedge clk); endtask
+  task aim(input int k); int at; @(negedge u.eaga_take); repeat (4) @(posedge clk); at = tf + period + k; while (t < at) @(posedge clk); endtask
   task either(input string s, input int k, input logic [31:0] a0, input int f0, input int s0, input logic [31:0] a1, input int f1, input int s1, input int own = 0);
     int e0, e1, n; where = $sformatf("%s, %0d", s, k); w = 320; h = own ? 200 : 40; x = 0; y = 0; n = 0; e0 = 0; e1 = 0;
     repeat (30) @(posedge clk);
@@ -104,7 +106,7 @@ module show_tb;
   task flood(input int n);
     @(posedge u.eaga_take);
     fork
-      while (n > 16 ? !(u.rtg_frame_n && tk) : int'(u.eaga_late) < n) begin
+      while (n > 16 ? !u.rtg_frame_n : int'(u.eaga_late) < n) begin
         @(posedge clk); ea <= ea == 5'h16 ? 5'h17 : 5'h16; ed <= ea == 5'h16 ? 32'(F[15:0]) : 32'(F[31:16]); eg_we <= 1; @(posedge clk); eg_we <= 0;
       end
       while (!u.rtg_frame_n && (n > 16 || int'(u.eaga_late) < n)) begin @(posedge clk); ta <= 5'h13; td <= 0; tgl <= !tgl; repeat (3) @(posedge clk); end
@@ -144,7 +146,7 @@ module show_tb;
       for (int k = -9; k < 4 && !copper; k += 4) begin
         pan(A); prg(9'h1EC, F[31:16]); prg(9'h1EE, F[15:0]); prg(9'h1F4, 16'h0001);
         aim(k); prg(9'h1F4, 16'h0102); either("a program's size, the driver's picture first", k, F, 1, 4095, A, 2, 17);
-        prg(9'h1F4, 0); aim(0); while (u.eaga_cur != 0) @(posedge clk); aim(0); aim(0);
+        prg(9'h1F4, 0); settle(0); aim(0); aim(0);
       end
       p96(A, 2);
       adr(B);                          look("a program's address alone", B, 2, 800);
@@ -165,24 +167,24 @@ module show_tb;
       ext = 1; p96(A, 1, 17);          look("P96, 8 bit, a lower half, rtg_ext", A, 1, 800, 0, 17);
       prg(9'h1E6, 16'd40); adr(F); prg(9'h1F4, 16'h0102); look("Apollo's 320x200 over it", F, 2, 680, 1);
       drv(8'h7A, 0); prg(9'h1F4, 16'h0101); look("... 8 bit, P96's display off", F, 1, 360, 1);
-      prg(9'h1E6, 0); repeat (2) aim(0); step = 320;
+      prg(9'h1E6, 0); step = 320;
       for (int k = -5; k < 2; k += 3) begin
-        prg(9'h1F4, 16'h0101); repeat (3) aim(0);
+        prg(9'h1F4, 16'h0101); settle(1); aim(0);
         aim(k); prg(9'h1F4, 16'h0000); either("the program ends", k, F, 1, 4095, F, 0, 4095, 1);
       end
       late = 0; for (int f = 4; f < 6; f++) begin
-        prg(9'h1F4, f == 4 ? 16'h1204 : 16'h0A05); repeat (3) aim(0);
+        prg(9'h1F4, f == 4 ? 16'h1204 : 16'h0A05); settle(f == 4 ? 18 : 10); wait (u.rtg_frame_n);
         fork flood(8); look("the largest pictures, the take 12 clocks longer", F, f, f == 4 ? 3840 : 5120, f == 4 ? 18 : 10); join
       end
       if (late < 10 || late > 14) bad($sformatf("%0d clocks longer", late));
-      prg(9'h1F4, 16'h0101); repeat (3) aim(0);
+      prg(9'h1F4, 16'h0101); settle(1); wait (u.rtg_frame_n);
       flood(17); if (late > 16) bad($sformatf("%0d clocks longer", late)); step = 320; either("writes on and on", 0, F, 0, 4095, F, 0, 4095, 1);
       ext = 0; prg(9'h1F4, 16'h0000); prg(9'h1E6, -16'sd80);
       p96(A, 1);                       look("P96, 8 bit", A, 1, 800);
       adr(B);                          look("a program over it", B, 1, 800);
       drv(8'h78, 0); adr(F);
       prg(9'h1F4, 16'h0102);           look("no P96 screen, 320x200", F, 2, 560, 1);
-      prg(9'h1F4, 16'h0000); where = "the end"; repeat (2 * 2273632) @(posedge clk);
+      prg(9'h1F4, 16'h0000); where = "the end"; settle(0); repeat (100) @(posedge clk);
       if (u.crtc_on || scr || hold) bad("the chipset is not shown");
     end
     $display("SHOW: %0d pictures, %0d pixels, %0d errors", steps, pixels, errs);

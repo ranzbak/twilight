@@ -11,7 +11,7 @@ SLOT=${SLOT-$HOME/.cache/simslot.sh}; [ -x "$SLOT" ] || SLOT=
 ROOT=$(cd ../.. && pwd)
 if [ "$1" = faults ]; then rc=0
   for f in "TG68K TG68K.vhd s/mem_burst *=> [a-z0-9_]*/mem_burst => '0'/" "TG68K TG68K.vhd s/ext_addr *=> [a-z0-9_]*/ext_addr => (others => '0')/" "TG68K TG68K.vhd s/(q_req AND x_akiko)/(x_req AND x_akiko)/" \
-    "minimig minimig.v s/\.reg_address_in(reg_address)/.reg_address_in(8'd0)/" "minimig minimig.v s/\.adr  *(reg_address)/.adr(8'd0)/" \
+    "minimig minimig.v s/\.reg_address_in(reg_address)/.reg_address_in(8'd0)/" "minimig minimig.v s/\.clk7_en(clk7_en)/.clk7_en(1'b0)/" \
     "minimig_virtual_top minimig_virtual_top.v s/\.we(rtg_crtc_we & havertg)/.we(1'b0)/" "minimig_virtual_top minimig_virtual_top.v s/\.clut(rtg_pal)/.clut(1'b0)/" \
     "minimig_virtual_top minimig_virtual_top.v s/\.mg_ext_busy(mg_ext_busy | eaga_hold)/.mg_ext_busy(1'b0)/" "minimig_virtual_top minimig_virtual_top.v s/\.line_end(rtg_line_end)/.line_end(1'b0)/"; do
     read -r m file e <<< "$f"
