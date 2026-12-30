@@ -549,10 +549,11 @@ wire [3:0]  eaga_pw;
 wire [11:0] eaga_width;
 wire        eaga_twice;
 wire        eaga_app = EAGA != 0 && eaga_cur != 5'd0;   // Apollo's raster is on
-// modulo and format stand still while a picture is shown, as its address does in the pixel path
+// modulo and format stand still while a picture is shown, as its address does in the pixel path (rtg_blank_d2: a
+// palette picture's last pixel is still on its way as eaga_take rises)
 reg  [15:0] eaga_mod_q;
 reg  [2:0]  eaga_fmt_q;
-always @(posedge CLK_114) if (EAGA != 0 && eaga_take) {eaga_mod_q, eaga_fmt_q} <= {eaga_modulo, eaga_fmt};
+always @(posedge CLK_114) if (EAGA != 0 && eaga_take && rtg_blank_d2) {eaga_mod_q, eaga_fmt_q} <= {eaga_modulo, eaga_fmt};
 wire        rtg_pal  = eaga_app ? eaga_fmt_q == 3'd1 : rtg_clut;   // the colour goes through the palette
 generate
 if (EAGA != 0) begin : g_raster
@@ -660,8 +661,11 @@ reg [2:0] vga_strobe_ctr;
 wire vga_strobe;
 assign vga_strobe = vga_strobe_ctr==3'b000 ? 1'b1 : 1'b0;
 
-// Export a VGA pixel strobe for the dither module.
-assign VGA_PIXEL=rtg_ena ? (rtg_pixel_d | (rtg_clut_pixel & rtg_half)) : vga_strobe;
+// The pixel strobe for the scaler (and the dither module).  The 256-colour modes' colour comes one clock
+// later (akiko.vhd's palette register), their strobe with it.
+reg rtg_clut_stb;
+always @(posedge CLK_114) rtg_clut_stb <= rtg_pixel_d | (rtg_clut_pixel && !eaga_app);
+assign VGA_PIXEL=rtg_ena ? (rtg_pal ? rtg_clut_stb : rtg_pixel_d) : vga_strobe;
 
 assign rtg_blank = crtc_on ? crtc_vblank | crtc_hblank : rtg_vblank | hblank_out;
 

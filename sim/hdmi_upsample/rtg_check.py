@@ -10,10 +10,7 @@ whose lines are W pixels wide.  Every HD pixel (x, r) must be the source
 pixel (x - x0 - DX, r - y0), x0 = (1280 - W) // 2 (W > 1280: a centred
 crop), and black where that pixel lies outside the source (the columns
 outside W, and the rows outside 0..719).  DX is the horizontal offset the
-leg expects: 0 for the 16-bit modes, or "clut" = 1 for the CLUT modes:
-their pixel comes one clk_114 after the 16-bit modes' (akiko.vhd's CLUT
-register), past pal_to_hd_upsample's tap (RTG_STB_LAT 1), so the CLUT
-modes land one pixel right -- the first column black, the last pixel lost.  y0 is
+leg expects: 0 in every mode.  y0 is
 taken from the first frame and must be the same in every frame.  ONCE 1:
 every source line 0..719 appears in exactly one HD row of every frame (no
 line dropped or repeated: y0 = 0).  Prints x0, y0, the frames; exit 1 on
@@ -94,7 +91,7 @@ def main():
         mono(sys.argv[2], [int(f) for f in sys.argv[3:]])
         return
     w, once, prefix = int(sys.argv[1]), int(sys.argv[3]), sys.argv[4]
-    dx = 1 if sys.argv[2] == 'clut' else int(sys.argv[2])
+    dx = int(sys.argv[2])
     frames = [int(f) for f in sys.argv[5:]]
     x0 = (1280 - w) // 2
     hx = np.arange(1280)

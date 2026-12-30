@@ -30,7 +30,7 @@ Proof (`sim/sdram_ctrl_ab`):
 - `sim/sdram_coherency`, 2 rounds: default parameters PASS; image parameters 9 failures in F1-F6, with the old controller too
   (`linebuf.sh` says that F5 fails with WCOMB=0; which of the six these nine are was not looked up).  Old and new give the same result text.
 - `sim/sdram_timing`: did not compile before (old CPU port); repaired, slow and fast sg7: the same text with the old and the new controller, all reads right.
-- `sim/chip32` (not asked for): started on the VM, no result yet; its controller has parameters that the induction covers.
+- `sim/chip32` (not asked for): passes on the VM, see below; the default parameters, not the image's.
 - `sim/cpu_cache_sdram` holds file lists only, there is no bench to run.
 
 Levels (LUT and MUXF, `levels.sh`) from the chipset's inputs, and LUTs of the whole of `sdram_ctrl`, before -> after:

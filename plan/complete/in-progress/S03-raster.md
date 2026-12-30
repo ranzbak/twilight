@@ -17,8 +17,7 @@ What, test and gate: `plan/complete/eaga.md` section 7, row S03.
 Rasters: chosen by `sim/eaga/raster_table.py`: 0 to 1392 clocks shorter than 312 chipset lines (a line is a multiple of 16 clocks, which makes the table small; `eaga.md` said within 400), the scaler's lines-per-line inside its genlock band (then nothing is cut), 0.7 ms of blank or more (1080p: 0.47).
 So in step the blank is up to 1,392 clocks longer with 312 lines and up to 8,656 with 313; the vsync comes at 10,256 clocks or later, so always after the pulse.
 
-Assumed of the colour: one strobe a pixel (`VGA_PIXEL`), 16-bit colour at the scaler's tap one clock after it. Whole clocks a pixel only (1 to 16), so B02's fault (the palette one clock late) touches just the sizes with one clock a pixel
-in 8 bit (1280x1024, 1440x900, 1920x1080: one pixel to the right). Nothing here relies on it or corrects it.
+The colour: one strobe a pixel (`VGA_PIXEL`), the colour at the scaler's tap one clock after it. Since the merge of `cc-clut` that holds in 8 bit as well, on Apollo's sizes too (`rtg_pal` picks the late strobe).
 In 16 bit at one clock a pixel the first column is black for another reason (the blank ends a clock after the first pixel): repaired for Apollo's modes.
 
 Tests: first `sim/hdmi_upsample` (scaler) with the raster in step at 312, 313 and interlace. Then all sizes free and in step, changes between modes, PAL, NTSC, DblPAL, no pulse;
@@ -30,6 +29,8 @@ Tests: first `sim/hdmi_upsample` (scaler) with the raster in step at 312, 313 an
 - 12-30: the raster was 149 LUTs over `rtg_crtc`. One register (`apollo`) saves about 60.
 - 12-30: final sets on the final RTL, S02's `same`, `pixel`, `decode` again too, and 5 of its 31 planted faults.
 - 12-30: all 21 sizes through the scaler. Sizes 3, 4 and 16 had less than its two lines of margin: new rasters.
+
+- 12-30: `core-complete` merged (`cc-clut`: the 256-colour strobe comes with its colour). Modulo and format are taken two clocks later, or a new format would hit the last pixel of a palette picture. The raster bench now shows 8 bit on all 21 sizes.
 
 ## Sizes 3, 4 and 16: rasters changed
 
@@ -66,8 +67,7 @@ Planted faults (`sim/eaga/run.sh mutants <name>`), 14 of 14 found: address taken
 
 Known and left:
 
-- 8 bit at one clock a pixel (sizes 17, 18, 20) is one pixel to the right (B02's fault, the palette a clock late).
-- A program that ends while the raster runs by itself (NTSC and the like) loses the very last pixel of its last picture.
+- A program that ends while the raster runs by itself (NTSC and the like) loses the very last pixel of its last picture (in 8 bit at one clock a pixel the last two).
 - Back into step: one cut picture and up to 3 HDMI frames of another length, as the design says.
 
 Not checked: Vivado (fit, timing), the board, the whole machine with `EAGA = 1`. The driver's modes: 3 of 41 through the new raster into the scaler (the proof covers the raster itself). How much of a 1080p picture the scaler cuts or shrinks: its scale lies outside the scaler's range, as designed.
@@ -80,7 +80,7 @@ In `minimig_virtual_top.v` four wires are tied to 0 (`assign eaga_size = ...` an
 |---|---|
 | `eaga_size` [4:0] | Apollo's size 1 to 21 while his picture is to show, else 0. May change at any time; taken at the next frame start. 22 to 31 show as 1280x720: do not pass them on |
 | `eaga_base` [31:0] | address; taken as `eaga_take` falls. It must stand still in that clock and the next one |
-| `eaga_modulo` [15:0] | signed bytes; `eaga_fmt` [2:0]: 1 to 6. Taken while `eaga_take` is 1, then held |
+| `eaga_modulo` [15:0] | signed bytes; `eaga_fmt` [2:0]: 1 to 6. Taken while `eaga_take` is 1 (from its third clock on), then held |
 | `eaga_take` | 1 from the frame start to a line before the picture |
 | `eaga_cur` [4:0], `eaga_app` | the size shown now; Apollo's picture is on |
 | `eaga_line` [11:0] | for `$DFF204`: the raster's line, 0 is the blank's first, the picture is at the end. It runs for the driver's raster too |

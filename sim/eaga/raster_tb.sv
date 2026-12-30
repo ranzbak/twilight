@@ -59,7 +59,7 @@ module raster_tb;
   wire [23:0]  rgb;
   wire [31:0]  vaddr;
   wire [127:0] vdata;
-  path #(.EAGA(1)) u (.CLK_114(clk), .CLK_28(clk28), .tg68_rst_114(rst_n), .tg68_host_addr(a), .tg68_host_d(d), .reg_we(crtc_we && a[7:5] == 0), .crtc_we(crtc_we && a[7:5] == 3),
+  path #(.EAGA(1)) u (.CLK_114(clk), .CLK_28(clk28), .tg68_rst_114(rst_n), .tg68_host_addr(a), .tg68_host_d(d), .spr_we(2'b00), .reg_we(crtc_we && a[7:5] == 0), .crtc_we(crtc_we && a[7:5] == 3),
     .ena_mm(1'b0), .rtg_clut(clut), .rtg_16bit(1'b1), .rtg_ext(1'b0), .rtg_pixelwidth(4'd1), .hbl(1'b0), .vbl(vbl_int),
     .eaga_size(size), .eaga_base(base), .eaga_modulo(modulo), .eaga_fmt(fmt),
     .DDR3_VID_REQ_VALID(vreq), .DDR3_VID_REQ_ADDR(vaddr), .DDR3_VID_REQ_ACCEPT(vacc), .DDR3_VID_RESP_VALID(vval), .DDR3_RTG_RESP_RDATA(vdata), .VGA_PIXEL(stb), .rgb(rgb), .blank(blank));
@@ -105,8 +105,6 @@ module raster_tb;
   wire  in_step = u.g_raster.myraster.follow && u.g_raster.myraster.want;
   logic follow_new = 0, fq = 0;
   wire  cut_ok = follow_new || (in_step && !fq);
-  // the known fault (B02): in 8 bit at one clock a pixel the palette's colour comes a pixel late
-  wire late8 = pfmt == 1 && (cur == 17 || cur == 18 || cur == 20);
   always @(posedge clk) begin
     sd  <= stb;
     tk  <= u.eaga_take;
@@ -116,7 +114,7 @@ module raster_tb;
     if (sd && cur != 0) begin
       pixels++;
       // (a program that ends while the raster runs by itself: its very last pixel is behind the switch to the chipset's picture)
-      if (whole && !ended && !(u.eaga_cur == 0 && x == SW[cur] - 1 && y == SH[cur] - 1) && rgb !== (late8 ? (x == 0 ? 24'd0 : want(x - 1, y)) : want(x, y)))
+      if (whole && !ended && !(u.eaga_cur == 0 && x == SW[cur] - 1 && y == SH[cur] - 1) && rgb !== want(x, y))
         bad($sformatf("size %0d fmt %0d line %0d pixel %0d: %h, expect %h", cur, pfmt, y, x, rgb, want(x, y)));
       x++;
     end
@@ -124,7 +122,7 @@ module raster_tb;
     ends <= {ends[2:0], u.crtc_hblank && !hbq && !vbq};
     if (ends[0]) lastl = u.crtc_vblank;
     if (ends[3] && cur != 0) begin
-      if (x != SW[cur]) begin if (cut_ok) cuts++; else bad($sformatf("size %0d: a line of %0d pixels", cur, x)); end
+      if (x != SW[cur] && !(u.eaga_cur == 0 && y == SH[cur] - 1 && x >= SW[cur] - 2)) begin if (cut_ok) cuts++; else bad($sformatf("size %0d: a line of %0d pixels", cur, x)); end
       x = 0; y++;
       if (lastl) begin
         if (y != SH[cur]) begin if (cut_ok) cuts++; else bad($sformatf("size %0d: %0d lines", cur, y)); end
@@ -220,8 +218,7 @@ module raster_tb;
   task pick(input int n);                                      // a format the size can show, 16 bit and others in turn
     logic [2:0] f;
     case (n % 4) 0: f = 1; 1: f = 2; 2: f = 4; default: f = SW[n] * SH[n] < 1000000 ? 3'd5 : 3'd2; endcase
-    if (n == 18) f = 2;                                        // the first column at a clock a pixel
-    if (n == 17) f = 2;
+    if (n == 17 || n == 18) f = 2;                             // the first column at a clock a pixel
     fmt = f; modulo = n % 3 == 0 ? 16'd0 : n % 3 == 1 ? 16'(4 * rnd(1, 500)) : 16'(-4 * rnd(1, 60));
     base = 32'h40100000 + ($urandom % 32'h200000 & (f == 1 || f == 4 ? 32'hFFFFFFFF : 32'hFFFFFFFC));
   endtask
@@ -242,6 +239,8 @@ module raster_tb;
         pick(n); size = 5'(n);
         chipmode(n % 2 ? LONG : SHORT); pulses(4);    // the first may be of any length
         steady(2, $sformatf("size %0d, %0s", n, cm.name()));
+        repeat (rnd(100000, 2000000)) @(posedge clk);             // another format under a running picture; 8 bit in every size
+        fmt = fmt == 1 ? 3'd2 : 3'd1; base[1:0] = 0;
         chipmode(LACE); pulses(4);
         steady(2, $sformatf("size %0d, %0s", n, cm.name()));
       end

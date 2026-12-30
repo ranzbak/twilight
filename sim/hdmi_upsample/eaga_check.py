@@ -35,7 +35,7 @@ for leg in sys.argv[2:]:
         if leg not in ('pal',): bad.append('wr check ' + (m[0] if m else 'missing'))
     info = ''
     if leg[0] in 'sc' and leg[1].isdigit() or leg.startswith('m_'):
-        n = int(re.search(r'_?(\d+)', leg)[1] if leg[0] == 's' else leg.split('_')[1]) if leg[0] in 'sc' else {'m_free': 10, 'm_tap': 18}[leg]
+        n = int(re.search(r'_?(\d+)', leg)[1] if leg[0] == 's' else leg.split('_')[1]) if leg[0] in 'sc' else {'m_free': 10, 'm_tap': 18, 'm_stb': 20}[leg]
         kind = leg.split('_')[1] if leg[0] == 's' else '313' if leg == 'm_free' else '312'
         last = max(hd)
         L = [hd[f] for f in range(last - 3, last + 1)]
@@ -65,7 +65,7 @@ for leg in sys.argv[2:]:
         if not ok: bad.append('ring: ' + r)
         P = {pic[k] for k in range(max(pic) - 2, max(pic) + 1)}
         if len(P) != 1: bad.append('the picture changes at the end')
-    if leg in ('m_free', 'm_tap'):
+    if leg in ('m_free', 'm_tap', 'm_stb'):
         print('  %s  %s: the mutant %s' % (('pass', leg, 'fails: ' + '; '.join(bad)) if bad else ('FAIL', leg, 'passes')))
         fail |= not bad
     else:

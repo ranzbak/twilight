@@ -64,8 +64,8 @@
 #              frame 750: the reader falls behind 4 lines a frame until the
 #              write side's restart); rtg1024: 1024 wide, centred (32 lines
 #              in the ring); rtg720c: 113.44 MHz, 2496 x 757, 720p60, a CLUT
-#              mode: its pixel one clk_114 later than the 16-bit modes', past
-#              the write's tap of 1 -- one pixel right (dx 1, pinned).  Each
+#              mode: its pixel one clk_114 later than the 16-bit modes', and
+#              its strobe with it.  Each
 #              also: the ring check (lag 2..15, rtg1024 ..31), the RTG path
 #              in frames 8, 9 ("rtg path N"), the writer (tb_crt_frame "the
 #              writer": every coded pixel stored once, in order, at its word;
@@ -308,7 +308,6 @@ print('rtg640 moved (8, 6): max difference %d code(s)' % d); sys.exit(int(d > 1)
 		fi
 		w=1280; dx=0; hi=15
 		[ $l = rtg1024 ] && { w=1024; hi=31; }
-		[ $l = rtg720c ] && dx=clut
 		if [ $l != rtgvsin ]; then
 			m=$(python3 rtg_check.py $w $dx 1 $B/$l 8 9) && pass "$l: $m" || bad "$l: $m"
 			m=$(python3 scl_check.py ring $B/$l.log 8 2 $hi) && pass "$l: ring $m" || bad "$l: ring $m"
