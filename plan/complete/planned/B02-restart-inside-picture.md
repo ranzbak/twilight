@@ -27,6 +27,13 @@ The table of line places is numbered from the restart, so these rows are looked 
 LUT cells (yosys, the scaler alone), before and after: 2591 -> 2560; -nowidelut 2579 -> 2462; -abc9 2098 -> 2071; -nodsp 5577 -> 5608.
 Random switches (12 seeds of the critic's bench): 101 settled pictures the same, of 11 that were wrong or black before 9 are right now and 2 (834x322, the same mode twice) have the 13 wrong rows above; none worse.
 
+The whole set on the VM (107 legs, RTL of 426cb455 against 0a782610): 103 legs have pictures and were compared frame by frame, 99 are the same; the other four (`seqcons`, `tables`, `unitlin`, `natmodel`) only calculate, and pass.
+- `off`, `sw`: one frame at the switch differs.
+- `rtgvsin`: frames 2 to 4 after the start; the new RTL shows the settled picture from frame 4, the old one from 5.  The settled pictures are the same.
+- `rtgsw320`: the case repaired.
+- `rtgsw`, `sw720`, `sw720b` show the same picture although TOP now comes from the new place (14 for 13, 17 for 13): the old restart found its way there.  The stuck 1280x720 picture is proven by the random switches only (seed 322: 470 rows wrong, now 0), not by a leg of the set.
+Only `rtgsw320` with the old RTL, and the five crtc legs below with both, fail.
+
 ## Beside it: 256 colours at 75.62 and 113.44 MHz (the five crtc legs m6, m7, m14, m19, m20)
 
 It is the card's RTL, not the bench's copy of it.  `sim/eaga/run.sh`'s cut of `minimig_virtual_top.v`, run with those modes and a picture whose byte at x is x, gives where the scaler samples:
