@@ -100,7 +100,7 @@ Firmware (N02):
     No free descriptor at the start: MISS.
 11. Taking events: clear STOP and card reset **alone**, read EVENT again, and repeat until neither is set.  Only then clear INIT, STRT and TDMD, and act on them.  One clear for all
     of them loses a second STOP that came after the read (found by N04, test `race-init`).
-12. OWN set without STP at the start of a transmit frame: skip the descriptor, give it back without an error (as UAE).
+12. OWN set without STP at the start of a transmit frame: clear OWN, no error, go to the next descriptor (UAE goes on too, but leaves OWN set).
 
 Tests (N04): where it says "not as UAE" the text here is the reference.
 
