@@ -120,6 +120,7 @@ Tests (N04): where it says "not as UAE" the text here is the reference.
 5. One `7E` may end a frame and start the next; send both.
 6. The PC says HELLO once a second until it is answered.
 7. When the card goes back to text by itself or after a reset, it sends 40 line feeds first and waits 50 ms before the log, so the PC can change its speed.
+   A card that is reset in the middle of a frame and speaks again within 0.3 s loses about 1,300 characters of log on the PC: accepted; N05 measures how long a restart takes.
 8. Unit 0 only.  Features in HELLO-OK: bit 0 = STREAM is there; the PC sends no STREAM or CREDIT without it.
 9. A sender of STREAM that is out of credit sends a STREAM frame without data once a second, with the offset it has reached; the receiver counts the gap as in 2.  Both sides do this.
 10. The receiver repeats its CREDIT once a second while the link is up and features bit 0 is set.  Both sides.
