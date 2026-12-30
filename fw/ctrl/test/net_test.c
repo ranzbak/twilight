@@ -7,6 +7,7 @@
 #include <string.h>
 #include "net/net_hw.h"
 #include "net/link.h"
+#include "net/net.h"
 
 static int fails, checks;
 #define CHECK(c) do { checks++; if (!(c)) { fails++; printf("FAIL %s:%d: %s\n", __func__, __LINE__, #c); } } while (0)
@@ -32,8 +33,11 @@ static void amiga_csr0(uint32_t v)
 	event |= (v & 1 ? EV_INIT : 0) | (v & 2 ? EV_STRT : 0) | (v & 8 ? EV_TDMD : 0);
 }
 
+static uint32_t card_id, macreg, accesses, waited;	/* waited: whole timer steps */
+static int irq_on, legacy;	/* legacy: characters to the debug UART */
 static void tick(void)
 {
+	accesses++;
 	if (stop_at && !--stop_at) {
 		amiga_csr0(4);
 		if (stop_more)
@@ -46,6 +50,7 @@ uint32_t net_rd(unsigned off)
 	uint32_t v;
 	tick();
 	switch (off) {
+	case NET_ID: return card_id;
 	case NET_EVENT: return event;
 	case NET_CSR0:
 		v = csr0;
@@ -98,10 +103,13 @@ void net_wr(unsigned off, uint32_t v)
 	case NET_UERR: break;
 	case NET_UCFG:
 		CHECK(!txlvl);	/* never in the middle of a byte */
+		CHECK(waited >= 1);	/* the debug UART's last byte is out (contract 6.10) */
 		ucfg = v;
 		break;
 	case NET_IRQEN: irqen = v; break;
 	case NET_RXMARK: mark = v; break;
+	case NET_MACLO: macreg = (macreg & 0xFF0000) | v; break;
+	case NET_MACHI: macreg = (macreg & 0xFFFF) | v << 16; break;
 	default: CHECK(!"write to an unknown register");
 	}
 }
@@ -726,10 +734,44 @@ static void t_damage(void)
 	outn = 0;
 }
 
+/* ---- what net.c needs from the rest of the firmware */
+unsigned short hosttest_timer(void) { return ticks; }
+void hosttest_uart(int c) { (void)c; legacy++; }
+void WaitTimer(unsigned long n) { waited += n; }
+uint32_t hosttest_irq_save(void) { return 0; }
+void hosttest_irq_restore(uint32_t s) { (void)s; }
+void IrqSetHandler(unsigned bit, void (*h)(void)) { CHECK(bit == 5 && h); }
+void IrqSetMode(unsigned bit, int level) { CHECK(bit == 5 && level); }
+void IrqEnable(unsigned bit) { CHECK(bit == 5); irq_on = 1; }
+void rv_putc(int c);
+
+/* Contract 6.9 and 6.12: without the card one read of the ID and nothing
+   else, ever; with it the power-up's card reset is taken like any other. */
+static void t_boot(void)
+{
+	static const uint32_t other[] = { 0, 0xFFFF, 0xA264, 0x65A2, 0xFFFFA265 };
+	unsigned i;
+
+	for (i = 0; i < sizeof other / sizeof *other; i++) {
+		card_id = other[i];
+		accesses = 0;
+		net_init();
+		net_poll();
+		CHECK(!net_putc('x'));
+		rv_putc('x');
+		CHECK(accesses == 1 && !irq_on && !waited && legacy == (int)i + 1);
+	}
+	card_id = NET_ID_VALUE;
+	event = EV_RESET;
+	net_init();
+	CHECK(irq_on && macreg == 0x4F4101 && (ucfg & 1) && mark == 256 && (irqen & 1));
+	lance_events();
+	CHECK(!event && csr0 == 4);
+}
+
 int main(void)
 {
-	lance_init();
-	link_init(mac);
+	t_boot();	/* lance_init() and link_init() are in net_init() */
 	t_text();
 	t_hello();
 	t_alive();

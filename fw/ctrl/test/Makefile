@@ -108,8 +108,8 @@ $(eval $(call TEST,migrate_test,$$(MIG_SRCS),,$$(GOLD)/migrate.txt))
 $(B)/migrate_test $(B)/migrate_test_32: $(B)/osdcfg.inc
 
 # net_test: the network card (net/lance.c the Am7990, net/link.c the serial
-# link to the PC) on a model of the card's registers, RAM and FIFOs
-$(eval $(call TEST,net_test,$$(SRC)/net/lance.c $$(SRC)/net/link.c,,))
+# link to the PC, net/net.c's start) on a model of the card's registers, RAM and FIFOs
+$(eval $(call TEST,net_test,$$(SRC)/net/lance.c $$(SRC)/net/link.c $$(SRC)/net/net.c,,))
 
 # sdc_test: the SD card peripheral driver (sdc.c, findings/sdcard-engine
 # Task 9) with the real arch/irq.c on the mock's interrupt controller, the

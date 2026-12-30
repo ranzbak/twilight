@@ -73,12 +73,15 @@ void rv_putc(int c)
 
 void net_init(void)
 {
+	/* A core without the card has the SD engine here: this one read asks its
+	   empty FIFO for two bytes, which sets its error bit; sdc.c's start
+	   clears that.  So once, before the SD card is used, and nothing else. */
 	if (net_rd(NET_ID) != NET_ID_VALUE)
 		return;
 	net_wr(NET_MACHI, mac[3]);
 	net_wr(NET_MACLO, mac[4] << 8 | mac[5]);
 	lance_init();
-	WaitTimer(1);	/* the debug UART's last byte leaves before the pin changes hands */
+	WaitTimer(1);	/* 5.8 ms or more: the debug UART's last byte is out before the pin changes hands */
 	link_init(mac);	/* sends line feeds; the PC then has 50 ms to change its speed */
 	WaitTimer(10);
 	net_on = 1;
