@@ -185,6 +185,19 @@ static void race_between() {
 	if (race_wait-- > 0) return;
 	for (int n = 0; n < race_rate && race_at < race_ops.size(); n++) { auto [a, v] = race_ops[race_at++]; wr(a, v); }
 }
+// One call of the firmware while the Amiga does the same thing before every access of it: it must end by itself.
+static std::function<void()> poke; static long poke_left;
+static void one_call(const char *what, std::function<void()> p, std::function<void()> call) {
+	poke = p; poke_left = 20000;
+	static const char *w; w = what;
+	card::between = [] { want(poke_left-- > 0, "%s: one call does not end", w); poke(); };
+	call(); card::between = nullptr;
+}
+static void works_after(const char *what) {
+	poke = nullptr; card::watch = true; Drv d; d.start(); line.clear();
+	Frame f = in_frame(100, 7), g = out_frame(90, 8); receive(f); d.expect(0, f, what); d.put(0, g); wr(RDP, 0x48); rest();
+	want(line.size() == 1 && line[0] == g, "%s: the next frame out did not come", what);
+}
 enum Shape { SAME, MOVED, RINGS };                       // the restart: the same layout; everything elsewhere; the new rings over the old ones, the other way round
 // "INIT" also with the whole restart between two accesses: while it reads the block the firmware writes nothing but CSR0, so that is fair.
 static void race(const char *what, Shape shape, std::function<void(Drv &)> before, std::function<void(Drv &)> during) {
@@ -354,6 +367,25 @@ static vector<std::pair<string, std::function<void()>>> &tests() {
 		for (int n : { 1515, 1536, 2000, 4095 }) { power_on(); Drv d; d.start(); d.put(0, out_frame(1500, 1)); wr(d.td(0) + 4, -n); wr(RDP, 0x48); rest();
 			want(!(rd(d.td(0) + 2) & 0x8000) && (csr0() & (TINT | BABL | TXON)) == (TINT | BABL | TXON) && line.empty(), "%d bytes: TMD1 %04X, CSR0 %04X", n, rd(d.td(0) + 2), csr0());
 			auto f = out_frame(80, 2); d.put(1, f); wr(RDP, 0x48); rest(); want(!line.empty() && line.back() == f, "%d bytes: the next frame does not go", n); }
+	}},
+	{"one-call-ends", [] {                           // the contract is silent about the ends of the ring; what the descriptors say then is printed
+		struct { const char *what; std::function<void()> p; } stops[] = {
+			{ "STOP at every access", [] { wr(RDP, STOP); } }, { "STOP and INIT at every access", [] { wr(RDP, STOP); wr(RDP, INIT); } }, { "reset at every access", [] { card::reset(); } } };
+		for (auto &s : stops) { power_on(); Drv d; d.start(); wr(RDP, STOP); one_call(s.what, s.p, [] { lance_events(); });
+			for (int i = 0; i < 20; i++) one_call(s.what, s.p, [] { lance_events(); lance_transmit(); });
+			one_call(s.what, s.p, [] { receive(in_frame(300, 3)); }); works_after(s.what); }
+		for (int first : { 0x8200, 0x8000 }) {         // a ring without ENP, without STP; every descriptor given back is the card's again at once
+			const char *what = first & 0x200 ? "transmit ring without ENP" : "transmit ring without STP";
+			power_on(); static Drv d; d = Drv(); d.start(); card::watch = false; for (int i = 0; i < 4; i++) d.put(i, out_frame(100, 1), i ? 0x8000 : first);
+			wr(RDP, 0x48); lance_events(); static uint16_t seen; seen = 0;
+			one_call(what, [] { for (int i = 0; i < 4; i++) { uint16_t s = rd(d.td(i) + 2); if (!(s & 0x8000)) { seen |= s; wr(d.td(i) + 2, 0x8000); } } }, [] { lance_transmit(); });
+			printf("     note, %s: TMD1 %04X in all, CSR0 %04X, %zu frames sent\n", what, seen, csr0(), line.size());
+			wr(RDP, STOP); rest(); works_after(what); }
+		{ const char *what = "receive ring shorter than the frame";
+			power_on(); static Drv d; d = Drv(); d.rlen = 2; d.size = 64; d.start(); card::watch = false; static uint16_t seen; seen = 0; static int given; given = 0;
+			one_call(what, [] { for (int i = 0; i < 4; i++) { uint16_t s = rd(d.rdd(i) + 2); if (!(s & 0x8000)) { seen |= s; given++; wr(d.rdd(i) + 2, 0x8000); } } }, [] { receive(in_frame(1500, 4)); });
+			printf("     note, %s: %d descriptors, RMD1 %04X in all, CSR0 %04X\n", what, given, seen, csr0());
+			wr(RDP, STOP); rest(); works_after(what); }
 	}},
 	{"odd-shapes", [] {                              // the contract is silent: it must end; what happens is printed
 		for (int k = 0; k < 2; k++) { power_on(); Drv d; d.start(); card::watch = false;

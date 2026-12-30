@@ -23,3 +23,7 @@ All three steps done, on `lance.c` of c9ba0c75 (cc-n02) and `a2065.v` of dea9594
 
 Not covered: no copy of the data sheet was at hand, that column is from memory. Serial line, IRQPEND, autoconfig and two accesses in one clock (N01's own bench).
 Compared with the contract only, not with UAE: the exclusions listed by name in `uae_ref.cpp`. No TCP/IP stack, no throughput, nothing on the board.
+
+Second run, 2026-12-30, on `lance.c` of 6013ba5e (cc-n02: bounded loops, time budget) and `a2065.v` of ada0c865 (cc-n01, after the critic): the same tests, no difference; FS-UAE 200 pings: 199 right, 1 lost.
+New test `one-call-ends`: the Amiga writes STOP, STOP and INIT, or resets before every access of the firmware, or gives every descriptor back at once. One call must end, and the card must work afterwards.
+The `lance.c` of c9ba0c75 fails it (endless loop at STOP). 52 of 52 planted errors found.

@@ -48,3 +48,5 @@ rint-early driver
 tint-early driver
 no-stop-check driver-restarts
 chain-error-lost random:ram
+events-loop one-call-ends
+tx-no-ring-end one-call-ends
