@@ -27,13 +27,17 @@ FIFO full, autoconfig with and without the card, planted errors.  Watch the read
 - Built: `rtl/net/a2065.v`, `a2065_ram.v`, `a2065_uart.v`; hooks in `minimig_autoconfig.v`, `gary.v`, `minimig.v`, `minimig_virtual_top.v`, the OpenAARS top; `NET_A2065=1` in the environment
   of `build_ap040.tcl` (`image_080.sh` passes it on in `XENV`), default 0.
 - Bench: `sim/net_card/run.sh [card|top|teeth|size]`.  `card`: the card alone, against a cycle model of the contract's order of precedence; `top`: the real `minimig_virtual_top`,
-  `cfide.vhd` and autoconfig chain, with bus models for the CPU and the OSD CPU, NET_A2065 = 1 and 0; `teeth`: 24 planted faults.
-- Result: all legs pass, also with clk_28 0.3 ns late; all 24 faults found.  Every combination of Amiga write (STOP, other) and firmware write (EVENT, CSR0, CSR0C) fell in the same clock more
+  `cfide.vhd` and autoconfig chain, with bus models for the CPU and the OSD CPU, NET_A2065 = 1 and 0; `teeth`: 33 planted faults.
+- Result: all legs pass, also with clk_28 0.3 ns late; all 33 faults found.  Every combination of Amiga write (STOP, other) and firmware write (EVENT, CSR0, CSR0C) fell in the same clock more
   than 40 times, point 1 of section 6 (a second STOP in the clock that clears the first) among them.
 - Size (yosys, xc7, card alone): 380 LUT cells, which it estimates at 289 logic cells after pairing; 303 flip-flops; 39 CARRY4; 9 RAMB36 + 1 RAMB18 = 9.5 block RAMs.
 - NET_A2065 = 0: `minimig_autoconfig` proven equivalent to the version before (yosys `equiv_status -assert`), `sim/autoconfig` prints the same; `gary`, `minimig` and the top only by reading and the `top` leg.
 - Section 6, rules 7 and 8: tested with STOP = 1 and INIT, STRT, TDMD pending, and with "INIT read, STOP, new INIT, late clear" at 52 distances.
 - Not done: Vivado (timing, block RAM mapping), a real driver, the firmware against this RTL.
+
+After the critic (2026-12-30): legs for the nine faults the bench missed; `no_rw_check` out of the card RAM; the clock crossing written down in `wizard.xdc` and `cfide.vhd`;
+a pull-up on `uart1_rxd` for both v5 boards, **also in images with NET_A2065 = 0**, whose only change it is.  UDATA2 written with one place free: the first (high) byte goes in, the second is lost.
+Size looked at once: a registered read mux would save about 16 logic cells of 289 and make register reads a clock older; not done.
 
 ## Seen on the way, not changed
 `minimig_autoconfig.v`, `z3_base_wr`: on the real bus the select comes clocks before the write strobe, and that counts as "a read", so the flag never holds back a 48 write that follows a 44 write.

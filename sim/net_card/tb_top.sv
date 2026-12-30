@@ -80,6 +80,7 @@ endtask
 task automatic chain(input bit shut_net);
 	logic [7:0] ty, pr, m1, m0, s3, s2, s1, s0;
 	logic [7:0] z2 = 8'hE9, z3 = 8'h40;
+	logic [15:0] junk;
 	nboard = 0; net_at = -1; toc_at = -1;
 	forever begin
 		reg8(0, ty); reg8(4, pr); reg8(16, m1); reg8(20, m0); reg8(24, s3); reg8(28, s2); reg8(32, s1); reg8(36, s0);
@@ -90,7 +91,11 @@ task automatic chain(input bit shut_net);
 		if (shut_net && {m1, m0} == 16'h0202) wrb(24'hE8004C, 8'h00);
 		else if (ty[7:6] == 2'b10) begin wrb(24'hE80048, 8'h00); wrw(24'hE80044, {z3, 8'h00}); z3 += 8'h10; end   // 48 first: after 44 it would be the next board's, z3_base_wr does not hold on the real bus
 		else if (ty[5]) begin wrb(24'hE8004A, 8'h00); wrb(24'hE80048, 8'h20); end
-		else begin wrb(24'hE8004A, {z2[3:0], 4'h0}); wrb(24'hE80048, z2); z2++; end
+		else begin
+			wrb(24'hE8004A, {z2[3:0], 4'h0});
+			if ({m1, m0} == 16'h0202) vt.tg68k.cycle(1, 24'hE80048, {z2, 8'hA5}, 2'b10, junk); else wrb(24'hE80048, z2);   // the card must take its own lane
+			z2++;
+		end
 		nboard++;
 	end
 endtask
@@ -128,6 +133,8 @@ initial begin
 		ck("card after the Toccata", net_at, toc_at + 1); ck("last", nboard, net_at + 1); ck("type", net_type, 8'hC1); ck("product", net_prod, 8'h70);
 		ck("serial", net_ser, 32'h10963c5a); ck("configured", vt.board_configured, 6'b111111); ck("base", vt.minimig.net_base_addr, 8'hEA);
 		ckw("Toccata still answers", 24'hE90000, 16'h8080);
+		// not before the chain is through
+		vt.minimig.autoconfig.autoconfig_done = 0; repeat (4) @(posedge clk_28); ckb("chain not done", 24'hEA0000, 8'h00); vt.minimig.autoconfig.autoconfig_done = 1;
 		// card RAM: words, bytes, both sides
 		wrw(24'hEA8000, 16'h1234); wrb(24'hEA8000, 8'hAB); wrb(24'hEA8003, 8'hCD); wrb(24'hEA8002, 8'hEF); wrw(24'hEAFFFE, 16'h5678);
 		ckw("RAM word", 24'hEA8000, 16'hAB34); ckb("RAM byte", 24'hEA8003, 8'hCD); hck("RAM host", 32'hFFEE0004, 16'hEFCD); hck("RAM host end", 32'hFFEEFFFC, 16'h5678);
@@ -163,6 +170,9 @@ initial begin
 		ckw("silent", 24'hEA8000, 16'h0000);
 		chain(1); ck("card there again", net_at, toc_at + 1); ck("shut up", vt.minimig.autoconfig_shutup, 6'b100000); ck("chain ends", nboard, net_at + 1);
 		ckw("silent", 24'hEA8000, 16'h0000); ckw("Toccata", 24'hE90000, 16'h8080);
+		// the OSD CPU's reset with the line given to the card: the pin goes back to the boot log
+		hw(32'hFFEF0034, 578 * 2 + 1); hw(32'hFFEF003C, 16'h0007); locked = 0; wait (!vt.reset_out); #2000 locked = 1; wait (vt.reset_out); #20_000 line = "";
+		log("second"); ck("log after a second OSD reset", line == "second", 1); hck("IRQEN", 32'hFFEF003C, 0); hck("ID", 32'hFFEF0000, 16'hA265);
 	end
 	$display("NET CARD %s: top NET_A2065=%0d fault %0d, %0d checks, %0d errors", errors == 0 && checks > 5 ? "PASS" : "FAIL", NET, F, checks, errors);
 	$finish;

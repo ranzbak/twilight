@@ -39,6 +39,9 @@ top_build() { # <build name> <NET> [hooks: the planted faults of tb_top's +F]
 		hook "$B/top.v" "s/= net_txd_ena ? net_txd/= net_txd_ena || tb_top.F == 4 ? net_txd/"
 		hook "$B/minimig_autoconfig.v" "s/ac_next = ac_last; /ac_next = tb_top.F == 5 ? 3'b111 : ac_last; /"
 		hook "$B/gary.v" "s/^assign sel_net = cpu_address_in\[23:16\] == net_base_addr_reg/assign sel_net = (cpu_address_in[23:16] | (tb_top.F == 6)) == (net_base_addr_reg | (tb_top.F == 6))/"
+		hook "$B/top.v" "s/\.net_rst_n    (reset_out /.net_rst_n    (reset_out || tb_top.F == 8 /"
+		hook "$B/gary.v" "s/&& autoconfig_done_reg; \/\/ the A2065/\&\& (autoconfig_done_reg || tb_top.F == 9); \/\/ the A2065/"
+		hook "$B/minimig_autoconfig.v" "s/net_base_addr <= data_in\[15:8\]/net_base_addr <= tb_top.F == 10 ? data_in[7:0] : data_in[15:8]/"
 		hook "$B/minimig.v" "s/|int2_net/|(int2_net \&\& tb_top.F != 7)/; s/| int2_net/| (int2_net \&\& tb_top.F != 7)/"
 	fi
 	verilator --binary --timing -j 2 -O3 --x-assign fast --x-initial fast -Wno-fatal -Werror-PINMISSING -Werror-IMPLICIT -Wno-lint -Wno-style \
@@ -85,6 +88,12 @@ t_teeth() {
 	wait
 	cap; plant cerr     regs a2065.v "s/^\(wire        intr = \).*/\1 |flags;/" &
 	cap; plant csr3     regs a2065.v "s/strt, init, csr3} <= 15'd0;/strt, init} <= 12'd0;/" &
+	cap; plant csr3ev   regs a2065.v "s/^\tif (rst) begin\$/\tif (am_stop) csr3 <= 3'd0;\n&/" &              # every STOP clears CSR3
+	cap; plant csr2stop regs a2065.v "s/^\tif (rst) begin\$/\tif (am_stop) csr2 <= 8'd0;\n&/" &
+	cap; plant chip5000 regs a2065.v "s/addr\[15:2\] == 14'h1000;/{addr[15:13], addr[11:2]} == 13'h800;/" &
+	cap; plant rom1000  regs a2065.v "s/addr\[15:6\] == 10'd0/{addr[15:13], addr[11:6]} == 9'd0/" &
+	cap; plant ramx     regs a2065_ram.v "s/^\t\([ab]\)_q <= mem\[\1_addr\];/\t\1_q <= a_we \&\& a_en \&\& b_en \&\& a_addr == b_addr ? 8'hxx : mem[\1_addr];/" &
+	cap; plant two_low  uart a2065.v "s/(reg_wr && (ha\[6:2\] == R_UDATA || tx_two))/(reg_wr \&\& (ha[6:2] == R_UDATA || (tx_two \&\& |tx_free[11:1])))/" &   # with one place free the second byte goes in
 	cap; plant romword  regs a2065.v "s/(addr\[15:6\] == 10'd0 && one_strobe)/(addr[15:6] == 10'd0)/" &
 	cap; plant ack      regs a2065.v "s/(s2 && !two_rd)/(s1 \&\& !two_rd)/" &
 	cap; plant rxphase  uart a2065_uart.v "s/rx_start ? 13'h1000 : rx_phase/rx_phase/" &
@@ -94,7 +103,7 @@ t_teeth() {
 	wait
 	$SLOT ./run.sh build_top topf 1 hooks > build/topf.log 2>&1 || cat build/topf.log
 	leg topf0 build/topf/obj/tb +F=0
-	for f in 1 2 3 4 5 6 7; do cap; { leg topf$f build/topf/obj/tb +F=$f > /dev/null; found "top $f" topf$f; } & done
+	for f in 1 2 3 4 5 6 7 8 9 10; do cap; { leg topf$f build/topf/obj/tb +F=$f > /dev/null; found "top $f" topf$f; } & done
 	wait
 }
 t_size() {

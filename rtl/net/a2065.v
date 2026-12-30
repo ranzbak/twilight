@@ -5,7 +5,7 @@
 // Bench: sim/net_card/run.sh.  Plain Verilog-2005, no vendor primitives.
 //
 // Host port: h_req, h_wr, h_addr and h_d are clk_114 registers of host_bridge.vhd, stable from h_req's rise to its fall,
-// which follows h_ack; clk_114 and clk_28 are phase-aligned.  They are taken into registers of clk first (s1), the access
+// which follows h_ack; clk_114 and clk_28 are phase-aligned and timed as one clk_114 cycle (wizard.xdc).  They are taken into registers of clk first (s1), the access
 // happens in s1, h_q is loaded in s2 (UDATA2: its second byte in s3), h_ack rises with the last of h_q and falls after h_req.
 module a2065 (
 	input             clk,

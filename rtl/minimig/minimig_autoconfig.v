@@ -35,6 +35,8 @@ module minimig_autoconfig #(
 	// acdevice 100.  Its ROM nibbles come from the card (net_rom), as the serial
 	// number is the MAC address; the Zorro III Ethernet entry at 'h100 of the
 	// ROM, which no build ever offered, stays unread.
+	// It must not get a base in $EC0000-$EFFFFF: TG68K.vhd (sel_audio) sends that to
+	// the SDRAM.  With the Toccata the only Zorro II I/O boards, they get $E90000 and $EA0000.
 	parameter NET_A2065 = 1'b0
 ) (
 	input clk,

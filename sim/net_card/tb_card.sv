@@ -111,7 +111,14 @@ always @(posedge clk) begin
 end
 
 // ------------------------------------------------------------------ registers
-integer i, j, k;
+integer i, j, k, off;
+reg [31:0] w;
+integer same [0:5];
+reg mix = 0;
+always @(posedge clk) if (mix && dut.ram_h.a_en && dut.ram_h.b_en && dut.ram_h.a_addr == dut.ram_h.b_addr) begin
+	if (dut.ram_h.a_we && !dut.ram_h.b_we) same[4] = same[4] + 1;
+	if (dut.ram_h.b_we && !dut.ram_h.a_we && rd) same[5] = same[5] + 1;
+end
 reg [15:0] shadow [0:16383];
 reg [15:0] r, r2;
 task t_regs;
@@ -157,7 +164,7 @@ task t_regs;
 		// STRT again and TDMD; STOP takes the events back, clears CSR3, keeps RAP
 		aw(RDP, 16'h004a); hck("EVENT TDMD STRT", EV, 16'h000a); ack("TDMD reads 0", RDP, 16'h0073);
 		hw(CSR0, 16'h7f00);
-		aw(RDP, 16'h004f); ack("STOP", RDP, 16'h0004); hck("EVENT STOP", EV, 16'h0004); hck("CSR3 after STOP", CSR3, 0); hck("CSR1 after STOP", CSR1, 16'h1234);
+		aw(RDP, 16'h004f); ack("STOP", RDP, 16'h0004); hck("EVENT STOP", EV, 16'h0004); hck("CSR3 after STOP", CSR3, 0); hck("CSR1 after STOP", CSR1, 16'h1234); hck("CSR2 after STOP", CSR2, 16'h0056);
 		// the firmware is behind: nothing of it arrives until it takes the STOP
 		hw(CSR0, 16'h7f33); hw(CSR0C, 16'h0004); ack("late CSR0 write", RDP, 16'h0004);
 		aw(RDP, 16'h0001); hck("INIT behind STOP", EV, 16'h0005); hw(EV, 16'h0004); hw(CSR0C, 16'h0004); hw(CSR0, 16'h0101); ack("after the STOP", RDP, 16'h0181);
@@ -171,6 +178,15 @@ task t_regs;
 		aw(RDP, 16'h000a); hw(EV, 16'h000b); hck("new STRT TDMD stay", EV, 16'h000f); hw(EV, 16'h001f); hck("only STOP taken", EV, 16'h000b); hw(EV, 16'h000b); hck("then the others", EV, 0);
 		@(negedge clk) rst = 1; repeat (4) @(negedge clk); rst = 0; repeat (2) @(negedge clk);
 		aw(RDP, 16'h000b); hw(EV, 16'h000b); hck("behind a card reset", EV, 16'h001b); hw(EV, 16'h0010); hck("card reset taken", EV, 16'h000b);
+		// only the STOP that goes from 0 to 1 clears CSR3
+		acsr(3, 5); aw(RAP, 0); aw(RDP, 16'h0004); hck("CSR3, STOP when stopped", CSR3, 5); hw(EV, 16'h0004);
+		// the chip and the ROM at their own addresses only
+		acsr(1, 16'h1234);
+		for (i = 2; i < 15; i = i + 1) begin
+			k = RDP ^ (1 << i); if (k >= 64) begin ack("RDP elsewhere", k, 0); aw(k, 16'hffff); ack("RAP elsewhere", k + 2, 0); aw(k + 2, 3); end
+			if (i > 5 && i != 14) begin am(0, 1 << i, 0, 2'b10, av); ck("ROM elsewhere", av, 0); end
+		end
+		am(0, RDP, 0, 2'b10, av); ck("RDP byte", av, 0); ack("RAP kept", RAP, 1); hck("CSR1 kept", CSR1, 16'h1234);
 		// INIT does not touch CSR3
 		hw(EV, 16'h001f); acsr(3, 5); acsr(0, 1); hck("CSR3 after INIT", CSR3, 5);
 		// card reset: registers, one event; MAC, IRQEN, UCFG and card RAM stay
@@ -192,16 +208,16 @@ task t_regs;
 		end
 		am(0, 16'h0040, 0, 2'b10, av); ck("$40", av, 0);
 		// card RAM: every address line, bytes, both sides at once
-		for (i = 0; i < 16384; i = i + 1) shadow[i] = 16'hxxxx;
+		for (i = 0; i < 16384; i = i + 1) begin shadow[i] = 0; dut.ram_h.mem[i] = 0; dut.ram_l.mem[i] = 0; end   // as the FPGA starts it
 		for (i = 0; i < 15; i = i + 1) begin k = i ? 1 << (i-1) : 0; shadow[k] = $random(seed); if (i[0]) aw(16'h8000 + 2*k, shadow[k]); else hw(4*k, shadow[k]); end
 		for (i = 0; i < 15; i = i + 1) begin k = i ? 1 << (i-1) : 0; ack("RAM address lines", 16'h8000 + 2*k, shadow[k]); hck("RAM address lines", 4*k, shadow[k]); end
 		am(1, 16'h8000, 16'h1122, 2'b10, junk); am(1, 16'hfffe, 16'h3344, 2'b11, junk); am(1, 16'hfffe, 16'h5566, 2'b01, junk);
-		hck("RAM high byte", 0, {8'h11, shadow[0][7:0]}); hck("RAM low byte", 17'hfffc, 16'h3366); shadow[0][15:8] = 8'h11;
+		hck("RAM high byte", 0, {8'h11, shadow[0][7:0]}); hck("RAM low byte", 17'hfffc, 16'h3366); shadow[0][15:8] = 8'h11; shadow[16383] = 16'h3366;
 		fork
 			for (i = 0; i < 3000; i = i + 1) begin       // even words the Amiga's, odd ones the firmware's; each reads the other's too
 				k = ($random(seed) & 62); r = $random(seed);
 				if (r[0]) begin shadow[k] = r; aw(16'h8000 + 2*k, r); end
-				ar(16'h8000 + 2*k, av); if (^shadow[k] !== 1'bx && av !== shadow[k]) ck("RAM Amiga", av, shadow[k]);
+				ar(16'h8000 + 2*k, av); if (av !== shadow[k]) ck("RAM Amiga", av, shadow[k]);
 			end
 			for (j = 0; j < 3000; j = j + 1) begin
 				r2 = $random(seed);
@@ -211,15 +227,28 @@ task t_regs;
 				end
 			end
 		join
+		for (i = 0; i < 16384; i = i + 1) begin hr(4*i, hv); if (hv !== shadow[i]) ck("RAM, all of it", hv, shadow[i]); end
+		// one side reads a word while the other writes it: the old or the new value
+		for (i = 0; i < 6; i = i + 1) same[i] = 0;
+		mix = 1; aw(16'h9000, 16'h5555);
+		for (j = 0; j < 400; j = j + 1) begin
+			r = $random(seed); r2 = shadow[2048]; shadow[2048] = r; k = $random(seed) & 63;
+			fork
+				if (j[0]) begin repeat (32) @(posedge c114); aw(16'h9000, r); end else begin repeat (32) @(posedge c114); ar(16'h9000, av); end
+				begin repeat (k) @(posedge c114); if (j[0]) hr(17'h2000, hv); else hw(17'h2000, r); end
+			join
+			if (j == 0) r2 = 16'h5555;
+			w = j[0] ? hv : av; if (w[15:0] !== r && w[15:0] !== r2) ck("read beside a write", w[15:0], r); 
+			ack("written", 16'h9000, r);
+		end
+		mix = 0; ck("same clock, host reads", same[4] > 2, 1); ck("same clock, Amiga reads", same[5] > 2, 1);
 	end
 endtask
 
 // ------------------------------------------------------------------ races, against the contract as rules in order
 reg  [15:0] m = 16'h0004, mev = 0;
-reg   [2:0] m3 = 0;
 reg         mon = 0, mrst = 0, held;
 reg  [15:0] fs, fc, n;
-integer     same [0:5];
 wire        a_wr = dut.chip_wr && !addr[1] && dut.rap == 0;                         // when it happens: the design's strobes; what happens: the ports
 wire        f_wr = dut.reg_wr;
 always @(negedge clk) if (mon) begin
@@ -245,7 +274,6 @@ always @(negedge clk) if (mon) begin
 	mrst = rst;
 	m = n;
 end
-integer off, w;
 // one pair: a firmware write <off> clk_114 after an Amiga write of CSR0 began
 task pair(input [15:0] ad, input [16:0] ha, input [15:0] hd);
 	fork
@@ -399,7 +427,8 @@ task t_uart;
 		hck("empty", RXLVL, 0);
 		for (i = 0; i < 300; i = i + 1) begin sbyte(8'h80, 0); rxd = 1; #(rbit * 2); end hck("framing errors saturate", UERR, 16'hffff);
 		hw(UCFG, 1); hw(UDATA, 8'hee);                                                  // step 0: the line stands still
-		for (i = 0; i < 2047; i = i + 1) begin hw(UDATA, i * 7); if (i == 1022) hck("half", IRQPEND & 'h1ffff, 0); if (i == 1021) hck("below half", IRQPEND, 4); end
+		for (i = 0; i < 2046; i = i + 1) begin hw(UDATA, i * 7); if (i == 1022) hck("half", IRQPEND & 'h1ffff, 0); if (i == 1021) hck("below half", IRQPEND, 4); end
+		hck("one free", TXFREE, 16'h8001); hw(UDATA2, {8'(2046 * 7), 8'hdd});               // the first byte goes in, the second is lost
 		hck("send full", TXFREE, 16'h8000); hw(UDATA2, 16'hdead); hck("send full", TXFREE, 16'h8000);
 		tbit = rbit; ngot = 0; nwrong = 0; listen = 1; hw(UCFG, 2047 * 2 + 1); wait (!dut.tx_busy); #(tbit * 3) listen = 0;
 		ck("sent from full", ngot, 2048); ck("first", got[0], 8'hee); for (i = 0; i < 2047; i = i + 1) if (got[i+1] !== ((i * 7) & 255)) ck("sent content", got[i+1], (i * 7) & 255);
