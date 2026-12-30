@@ -14,5 +14,6 @@ void link_time(uint16_t ticks);	/* ALIVE, time-out */
 void link_putc(int c);		/* text: to the terminal as it is, or as LOG frames */
 
 #define LINK_RX_MAX 512
+#define LINK_FEED   40	/* line feeds before the text after a change of speed or a reset */
 
 #endif

@@ -12,6 +12,7 @@
 
 #define TICKS_1S    172
 #define TICKS_3S    517
+#define TICKS_50MS  10
 
 #define BAUD_BOOT   115200u
 #define BAUD_MAX    2000000u	/* what the board's CP2105 can do */
@@ -26,13 +27,19 @@ static uint8_t ring[RING];
 static uint32_t head, tail;	/* free running */
 static uint32_t irqen;
 
-/* A change of speed waits until the line has sent everything up to hold;
-   what comes after goes out at the new speed. */
+/* A change of speed.  In every state but OPEN the line gets what lies before
+   hold, the rest waits in the ring. */
+static enum {
+	OPEN,
+	SWITCH,		/* until the last bit has left at the old speed */
+	QUIET,		/* to frames: until the PC is heard at the new speed */
+	FEED, PAUSE	/* to text: the line feeds, then 50 ms for the PC to follow */
+} state;
 static uint32_t hold;
-static uint16_t new_step;	/* 0: none */
+static uint16_t new_step;
 
 static uint8_t up;		/* 1: frames, 0: plain text */
-static uint16_t now, last_good, last_alive;
+static uint16_t now, last_good, last_alive, pause_from;
 static uint32_t baud;
 static uint8_t mac[6];
 
@@ -91,12 +98,12 @@ static void frame(uint8_t type, const uint8_t *p, unsigned n)
    cable pulled out, and the Amiga's driver does not wait. */
 int net_eth_room(void)
 {
-	return !up || room(WORST(ETH_MAX));
+	return !up || state != OPEN || room(WORST(ETH_MAX));
 }
 
 void net_eth_send(const uint8_t *f, unsigned len)
 {
-	if (up)
+	if (up && state == OPEN)
 		frame(T_ETHER, f, len);
 }
 
@@ -106,6 +113,7 @@ static void set_speed(uint32_t b)
 	baud = b;
 	hold = head;
 	new_step = STEP(b);
+	state = SWITCH;
 }
 
 static void hello(const uint8_t *p)
@@ -116,7 +124,7 @@ static void hello(const uint8_t *p)
 
 	/* the answer to the last one is still on its way, or no room: the PC
 	   asks again */
-	if (new_step || !room(WORST(sizeof ok)))
+	if (state == SWITCH || !room(WORST(sizeof ok)))
 		return;
 	if (b < BAUD_BOOT)
 		b = BAUD_BOOT;
@@ -131,7 +139,14 @@ static void hello(const uint8_t *p)
 	frame(T_HELLO_OK, ok, sizeof ok);
 	set_speed(b);
 	up = 1;
-	last_alive = now;
+}
+
+/* the PC looks for them to find the speed */
+static void feed(void)
+{
+	unsigned i;
+	for (i = 0; i < LINK_FEED; i++)
+		ring[head++ % RING] = '\n';
 }
 
 static void link_down(void)
@@ -141,6 +156,7 @@ static void link_down(void)
 	up = 0;
 	tail = head;	/* frames nobody hears */
 	set_speed(BAUD_BOOT);
+	feed();
 	for (i = 0; i < logn; i++)
 		ring[head++ % RING] = logbuf[i];
 	logn = log_due = 0;
@@ -225,7 +241,7 @@ void link_time(uint16_t ticks)
 		return;
 	if ((uint16_t)(now - last_good) > TICKS_3S) {
 		link_down();
-	} else if ((uint16_t)(now - last_alive) >= TICKS_1S) {
+	} else if (state == OPEN && (uint16_t)(now - last_alive) >= TICKS_1S) {
 		last_alive = now;
 		log_flush();	/* a line without an end */
 		alive();
@@ -260,6 +276,8 @@ static void frame_in(void)
 		goto bad;
 	}
 	last_good = now;
+	if (state == QUIET)
+		state = OPEN;
 	return;
 bad:
 	net_count[NC_BAD]++;
@@ -320,26 +338,37 @@ void link_rx(void)
 /* ---- send */
 int link_tx_busy(void)
 {
-	return head != tail || new_step;
+	return head != tail || state != OPEN;
 }
 
 void link_tx(int more)
 {
-	uint32_t avail, n, state, en;
+	uint32_t avail, n, line, en;
 
 	if (log_due)
 		log_flush();
-	if (head == tail && !new_step) {
+	if (head == tail && state == OPEN) {
 		avail = 0;
 	} else {
-		state = net_rd(NET_TXFREE);
-		avail = (new_step ? hold : head) - tail;
-		if (new_step && !avail && !(state & TXFREE_BUSY)) {
-			net_wr(NET_UCFG, 1 | new_step << 1);
-			new_step = 0;
-			avail = head - tail;
+		line = net_rd(NET_TXFREE);
+		if (hold == tail && !(line & TXFREE_BUSY)) {
+			if (state == SWITCH) {
+				net_wr(NET_UCFG, 1 | new_step << 1);
+				last_good = now;
+				state = QUIET;
+				if (!up) {
+					hold += LINK_FEED;
+					state = FEED;
+				}
+			} else if (state == FEED) {
+				pause_from = now;
+				state = PAUSE;
+			} else if (state == PAUSE && (uint16_t)(now - pause_from) > TICKS_50MS) {
+				state = OPEN;
+			}
 		}
-		n = state & TXFREE_MASK;
+		avail = (state == OPEN ? head : hold) - tail;
+		n = line & TXFREE_MASK;
 		if (n > avail)
 			n = avail;
 		avail -= n;
@@ -380,5 +409,6 @@ void link_init(const uint8_t m[6])
 	   comes with the idle line */
 	net_wr(NET_RXMARK, 256);
 	net_wr(NET_UCFG, 1 | STEP(BAUD_BOOT) << 1);
+	feed();
 	link_tx(0);
 }

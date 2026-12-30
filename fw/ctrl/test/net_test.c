@@ -245,6 +245,9 @@ static void mkframe(unsigned len, const uint8_t *dst, unsigned seed)
 
 static void t_text(void)
 {
+	settle();
+	CHECK(outn == 40 && out[0] == '\n' && out[39] == '\n');
+	outn = 0;
 	link_putc('h'); link_putc('i'); link_putc('\n');
 	settle();
 	CHECK(outn == 3 && !memcmp(out, "hi\n", 3));
@@ -280,18 +283,45 @@ static void t_hello(void)
 	slow = 0; txlvl = 0;
 	settle();
 	CHECK(ucfg == (1 | 578 << 1));
+	/* not a byte before the PC is heard at the new speed: no log, no
+	   ALIVE, no frame of the Amiga's; those do not wait either */
+	ticks += 200; settle();
+	uint8_t e[60] = { 0 };
+	CHECK(net_eth_room());
+	net_eth_send(e, 60);
+	settle();
+	CHECK(outn == n);
+	pc_send(2, 0, 0); settle();
 	CHECK(decode(&pos, c) == 3 && !memcmp(c, "\3x\n", 3));
+	CHECK(decode(&pos, c) > 20 && c[0] == 2 && decode(&pos, c) == 0);
 	outn = 0;
 	/* limits */
 	uint8_t lo[5] = { 1, 0, 0, 0x25, 0x80 }, bad[5] = { 2, 0, 0x1E, 0x84, 0x80 };
 	pc_send(0, lo, 5); settle();
 	CHECK(ucfg == (1 | 33 << 1));
+	pc_send(2, 0, 0);
 	uint32_t b = net_count[NC_BAD];
 	outn = 0;
 	pc_send(0, bad, 5);
 	CHECK(net_count[NC_BAD] == b + 1 && outn == 0);
 	pc_send(0, h, 5); settle();
 	CHECK(ucfg == (1 | 578 << 1));
+	pc_send(2, 0, 0);
+	outn = 0;
+}
+
+/* the way back to text: 40 line feeds, more than 50 ms, the log */
+static void back_to_text(void)
+{
+	outn = 0;
+	link_putc('t'); link_putc('\n');
+	settle(); settle();
+	CHECK(ucfg == (1 | 33 << 1));
+	CHECK(outn == 40 && out[0] == '\n' && out[39] == '\n');
+	ticks += 8; settle();
+	CHECK(outn == 40);
+	ticks += 3; settle();
+	CHECK(outn == 42 && !memcmp(out + 40, "t\n", 2));
 	outn = 0;
 }
 
@@ -312,12 +342,22 @@ static void t_alive(void)
 	line_in(junk, sizeof junk);
 	CHECK(ucfg == (1 | 578 << 1));
 	ticks += 18;
-	settle(); outn = 0;
-	CHECK(ucfg == (1 | 33 << 1));
-	link_putc('t'); settle();
-	CHECK(outn == 1 && out[0] == 't');
+	slow = 1; txlvl = 100;	/* the end of the last frame leaves first */
+	link_time(ticks);
+	link_tx(0);
+	CHECK(ucfg == (1 | 578 << 1));
+	slow = 0; txlvl = 0;
+	back_to_text();
+	/* a HELLO, and then nothing more from the PC */
 	uint8_t h[5] = { 1, 0, 0x1E, 0x84, 0x80 };
 	pc_send(0, h, 5); settle();
+	CHECK(ucfg == (1 | 578 << 1));
+	ticks += 517; settle();
+	CHECK(ucfg == (1 | 578 << 1));
+	ticks += 1; link_time(ticks);
+	back_to_text();
+	pc_send(0, h, 5); settle();
+	pc_send(2, 0, 0);
 	CHECK(ucfg == (1 | 578 << 1));
 	outn = 0;
 }

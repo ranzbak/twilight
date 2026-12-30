@@ -42,10 +42,19 @@ int net_putc(int c)
 	if (!net_on)
 		return 0;
 	s = irq_save();
+	link_time(TIMER);
 	link_putc(c);
 	link_tx(more);
 	irq_restore(s);
 	return 1;
+}
+
+static void drain(void)
+{
+	while (link_tx_busy()) {
+		link_time(TIMER);	/* a PC that is gone ends the waiting */
+		link_tx(0);
+	}
 }
 
 /* trap.c's crash message: interrupts are off for good, so it waits for the line */
@@ -55,12 +64,11 @@ void rv_putc(int c)
 		RS232(c);
 		return;
 	}
-	while (link_tx_busy())
-		link_tx(0);
+	drain();
 	link_putc(c);
 	link_tx(0);
-	while (c == '\n' && link_tx_busy())
-		link_tx(0);
+	if (c == '\n')
+		drain();
 }
 
 void net_init(void)
@@ -71,7 +79,8 @@ void net_init(void)
 	net_wr(NET_MACLO, mac[4] << 8 | mac[5]);
 	lance_init();
 	WaitTimer(1);	/* the debug UART's last byte leaves before the pin changes hands */
-	link_init(mac);
+	link_init(mac);	/* sends line feeds; the PC then has 50 ms to change its speed */
+	WaitTimer(10);
 	net_on = 1;
 	IrqSetHandler(IRQ_NET, service);
 	IrqSetMode(IRQ_NET, 1);
