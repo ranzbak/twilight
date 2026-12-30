@@ -1928,7 +1928,6 @@ minimig #(
     .c1           (c1               ), // clk28m clock domain signal synchronous with clk signal
     .c3           (c3               ), // clk28m clock domain signal synchronous with clk signal delayed by 90 degrees
     .cck          (cck              ), // colour clock output (3.54 MHz)
-    .clk_114      (CLK_114          ),
     .natty_new    (nt_new           ),
     .natty_set    (nt_set           ),
     .natty_clr    (nt_clr           ),

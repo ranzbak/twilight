@@ -215,7 +215,6 @@ module minimig #(
   input c3, // clock enable signal
   input cck, // colour clock enable
   // Natty (clk_114): channels 0-3 are Paula's voices
-  input clk_114,
   input  [3:0] natty_new,
   output [3:0] natty_set,
   output [3:0] natty_clr,
