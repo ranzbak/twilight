@@ -23,4 +23,6 @@ Then the wiring, after merging `cc-s03` again: whole TG68K, `sim/kick` twice.
 
 ## Progress
 
+- The pointer's image memories `m0` to `m3` in `rtg_sprite.v` are now forced into LUT RAM (coordinator, 2026-12-30: Vivado had put them into 4 half block RAMs; about +73 LUTs in Vivado, not part of this gate). S07 does not reuse them: its image has 8 bits a pixel, 8192 bits, and gets the half block RAM of its own that `eaga.md` counts for it.
+
 ## Result

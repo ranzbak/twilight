@@ -5,7 +5,7 @@
 #   ./regs.sh rows            the tables of eaga.md sections 2 and 6, by hand
 #   ./regs.sh random [seed]   against the model
 #   ./regs.sh both            CPU and Copper at once, a flip as the raster takes the address, $DFF204
-#   BASE=<commit> ./regs.sh same    without EAGA honig_port, akiko and rtg_sprite are those of that commit, proven
+#   BASE=<commit or directory> ./regs.sh same    without EAGA honig_port, akiko and rtg_sprite are those of that commit, proven
 #   ./regs.sh mutants [name ..]     planted faults, each in the test named with it, which MUST FAIL (JOBS at a time)
 # The size: ./size.sh regs.   The pointer on the screen: ../rtg_sprite/run.sh
 set -e
@@ -83,12 +83,13 @@ build() {
 run() { build; $SLOT $B/tb/Vregs_tb +test=$1 +verilator+seed+${2:-1} | tee $B/$1.log; grep -q "TB: PASS" $B/$1.log && ! grep -q "^FAIL" $B/$1.log; }
 t_same() {
   local b=${BASE:-e76c441e} d m rc=0; mkdir -p $B/base
-  git show $b:rtl/soc/TG68K.vhd | sed -n '/^-- BEGIN honig_port/,/^-- END honig_port/p' > $B/base/honig_port.vhd
-  git show $b:rtl/akiko/akiko.vhd > $B/base/akiko.vhd; git show $b:rtl/rtg/rtg_sprite.v > $B/base/s_rtg_sprite.v; cp $B/rtg_sprite.v $B/s_rtg_sprite.v
+  src() { if [ -d "$b" ]; then cat "$b/$1"; else git show "$b:$1"; fi; }
+  src rtl/soc/TG68K.vhd | sed -n '/^-- BEGIN honig_port/,/^-- END honig_port/p' > $B/base/honig_port.vhd
+  src rtl/akiko/akiko.vhd > $B/base/akiko.vhd; src rtl/rtg/rtg_sprite.v > $B/base/s_rtg_sprite.v; cp $B/rtg_sprite.v $B/s_rtg_sprite.v
   for d in $B/base $B; do vhd $d/honig_port.vhd -e honig_port > $d/s_honig_port.v; vhd $R/akiko/cornerturn.vhd $d/akiko.vhd -e akiko > $d/s_akiko.v; done
-  for m in honig_port akiko rtg_sprite; do
-    $SLOT yosys -q -l $B/same_$m.log -p "read_verilog -sv $B/base/s_$m.v; prep -flatten -top $m; memory_map; opt -full; rename $m gold; design -stash g
-      read_verilog -sv $B/s_$m.v; prep -flatten -top $m; memory_map; opt -full; rename $m gate; design -stash n
+  for m in honig_port akiko rtg_sprite; do                                  # (the new pins left open: nothing may hang on them; ghdl numbers its own names n<i>_o anew)
+    $SLOT yosys -q -l $B/same_$m.log -p "read_verilog -sv $B/base/s_$m.v; prep -flatten -top $m; rename -hide $m/w:n*_* $m/w:*.n*_*; memory_map; opt -full; rename $m gold; design -stash g
+      read_verilog -sv $B/s_$m.v; prep -flatten -top $m; delete $m/o:eg_* $m/o:sel_ak; delete -port $m/i:eg $m/i:eg_* $m/i:col_we $m/i:pimg_we $m/i:pos_* $m/i:app; rename -hide $m/w:n*_* $m/w:*.n*_*; memory_map; opt -full; rename $m gate; design -stash n
       design -copy-from g -as gold gold; design -copy-from n -as gate gate
       equiv_make gold gate eq; hierarchy -top eq; opt -full; equiv_simple -undef; equiv_induct -undef; equiv_status -assert" > /dev/null 2>&1 \
       && echo "SAME TB: PASS $m $(grep -h 'Found .* cells' $B/same_$m.log | tail -1)" || { tail -4 $B/same_$m.log; echo "SAME TB: FAIL $m"; rc=1; }

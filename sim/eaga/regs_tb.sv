@@ -125,13 +125,32 @@ function bit honig(logic [31:0] a);           // touches the Honig registers, wh
 	return a + 3 >= 32'hDFF250 && a <= 32'hDFF28F || a + 3 >= 32'hDFF3EA && a <= 32'hDFF3EB || a + 3 >= 32'hDFF3FC && a <= 32'hDFF3FD;
 endfunction
 bit serial = 1;       // one thing at a time: the model follows, and the chipset's bus shows the CPU's cycles
-task ak_cycle(logic [10:0] a, logic [15:0] d, bit w, bit eg);     // TG68K.vhd's Akiko sequencer
+// Each of the long tasks runs in a process of its own (Verilator copies a task into every place that calls it).
+logic [10:0] k_a; logic [15:0] k_d; bit k_w, k_eg; int k_go = 0, k_fin = 0;
+task ak_cycle(logic [10:0] a, logic [15:0] d, bit w, bit eg); k_a = a; k_d = d; k_w = w; k_eg = eg; k_go++; wait (k_fin == k_go); endtask
+initial forever begin wait (k_fin != k_go); ak_body(k_a, k_d, k_w, k_eg); if (k_w && !k_eg) m_drv(int'(k_a), k_d); k_fin++; end
+logic [31:0] c_a, c_v; int c_n; bit c_w; int c_go = 0, c_fin = 0;
+task cpu(logic [31:0] a, int n, bit w, logic [31:0] v = 0); c_a = a; c_n = n; c_w = w; c_v = v; c_go++; wait (c_fin == c_go); endtask
+initial forever begin wait (c_fin != c_go); cpu_body(c_a, c_n, c_w, c_v); c_fin++; end
+logic [8:1] b_r; logic [15:0] b_v; int b_go = 0, b_fin = 0;
+task dma(logic [8:1] r, logic [15:0] v); b_r = r; b_v = v; b_go++; wait (b_fin == b_go); endtask      // a cycle of the chipset's own
+initial forever begin wait (b_fin != b_go); dma_body(b_r, b_v); if (serial && b_r >= 8'hE0 && b_r != 8'hFF) m_prog(int'(b_r[5:1]), b_v); b_fin++; end
+string f_s; pic_t f_e; bit f_hand; int f_go = 0, f_fin = 0;
+task frame(string s); f_s = s; f_hand = 0; f_go++; wait (f_fin == f_go); endtask
+task want(string s, who_t w, int sz = 0, int f = 0, logic [31:0] a = 0, logic [15:0] m = 0);      // the outcome by hand
+	f_e.who = w; f_e.size = sz; f_e.fmt = f; f_e.addr = a; f_e.mod = m; f_s = s; f_hand = 1; f_go++; wait (f_fin == f_go);
+endtask
+initial forever begin wait (f_fin != f_go); frame_body(f_s);
+	if (f_hand && !same(now_shown(), f_e)) bad($sformatf("%s: %s, must be (by hand) %s", f_s, show(now_shown()), show(f_e)));
+	f_fin++; end
+
+task ak_body(logic [10:0] a, logic [15:0] d, bit w, bit eg);     // TG68K.vhd's Akiko sequencer
 	@(posedge clk); ak_eg <= eg; ak_a <= a; ak_d <= d; ak_wr <= w;
 	@(posedge clk); ak_req <= 1;
 	do @(posedge clk); while (!ak_ack);
 	ak_req <= 0; repeat (2) @(posedge clk);
 endtask
-task cpu(logic [31:0] a, int n, bit w, logic [31:0] v = 0);
+task cpu_body(logic [31:0] a, int n, bit w, logic [31:0] v);
 	automatic logic [31:0] sh = v << (32 - 8 * n), exp = 0, p = a; automatic int own = m_owner(a, w), left = n, t = 0;
 	@(posedge clk); req <= 1; cwe <= w; csize <= n == 1 ? 0 : n == 2 ? 1 : 2; caddr <= a; cdata <= v;
 	@(negedge clk);
@@ -165,13 +184,13 @@ task ww(logic [31:0] a, logic [15:0] v); cpu(a, 2, 1, v); endtask
 task wl(logic [31:0] a, logic [31:0] v); cpu(a, 4, 1, v); endtask
 task rw(logic [31:0] a, output logic [15:0] v); cpu(a, 2, 0); v = got[15:0]; endtask
 task rl(logic [31:0] a, output logic [31:0] v); cpu(a, 4, 0); v = got; endtask
-task drvw(int o, logic [15:0] v); ak_cycle(o, v, 1, 0); m_drv(o, v); endtask              // the driver's card, $B80000 + o
+task drvw(int o, logic [15:0] v); ak_cycle(11'(o), v, 1, 0); endtask              // the driver's card, $B80000 + o
 task drvl(int o, logic [31:0] v); drvw(o, v[31:16]); drvw(o + 2, v[15:0]); endtask
-task dma(logic [8:1] r, logic [15:0] v);      // a cycle of the chipset's own
+task dma_body(logic [8:1] r, logic [15:0] v);
 	while (ph != 1) @(posedge clk);
 	dbr <= 1; ra <= r; rd <= v; repeat (16) @(posedge clk); dbr <= 0; ra <= 8'hFF; rd <= 16'hDEAD;
 endtask
-task cop(int n, logic [15:0] v); dma(8'(8'hE0 + n), v); if (serial) m_prog(n, v); endtask     // the Copper: MOVE to $1C0 + 2 n
+task cop(int n, logic [15:0] v); dma(8'(8'hE0 + n), v); endtask     // the Copper: MOVE to $1C0 + 2 n
 task copl(int n, logic [31:0] v); cop(n, v[31:16]); cop(n + 1, v[15:0]); endtask
 
 // ---------------------------------------------------------------- the check: the picture of the next frame
@@ -188,7 +207,7 @@ function pic_t now_shown();
 	return p;
 endfunction
 int seen [0:2]; int n_sz0 = 0;
-task frame(string s);
+task frame_body(string s);
 	automatic pic_t p, e; automatic logic [31:0] a;
 	repeat (4) @(posedge clk);
 	// before the raster has changed: nothing half done
@@ -201,11 +220,6 @@ task frame(string s);
 	a = m_on && !addr_wr ? m_daddr() : m_addr;
 	if (scr != (m_on || m_mode().size != 0)) bad({s, ": scr"});
 	if (hold != ((m_on || m_mode().size != 0) && a < 32'h1F000000 && a >= 32'h10000000)) bad({s, ": hold"});
-endtask
-task want(string s, who_t w, int sz = 0, int f = 0, logic [31:0] a = 0, logic [15:0] m = 0);      // by hand
-	automatic pic_t e; e.who = w; e.size = sz; e.fmt = f; e.addr = a; e.mod = m;
-	frame(s);
-	if (!same(now_shown(), e)) bad($sformatf("%s: %s, must be (by hand) %s", s, show(now_shown()), show(e)));
 endtask
 task pointer(string s);
 	repeat (4) @(posedge clk);
@@ -383,40 +397,40 @@ endtask
 task t_both();
 	logic [31:0] a;
 	ww(32'hDFF1F4, 16'h0B05); flip(F0); ww(32'hDFF1E6, 0); serial = 0;
-	for (int dist = 0; dist < 96 && errors < 12; dist++) for (int r = 0; r < 6; r++) begin
+	for (int gap = 0; gap < 96 && errors < 12; gap++) for (int r = 0; r < 6; r++) begin
 		automatic logic [31:0] ca = any_addr(), x = $urandom; automatic logic [15:0] cm = {8'(1 + rnd(20)), 8'(1 + rnd(2))};
 		while (ph != 0) @(posedge clk);
 		fork
-			begin repeat (48 - dist / 2) @(posedge clk);
+			begin repeat (48 - gap / 2) @(posedge clk);
 				case (r) 0, 1: wl(32'hDFF1EC, ca); 2: ww(32'hDFF1F4, cm); 3: ww(32'hDFF1E6, x[15:0]); 4: drvw('h108, 16'h1234); default: wl(32'hDFF1D0, x); endcase end
-			begin repeat (dist - dist / 2) @(posedge clk);
+			begin repeat (gap - gap / 2) @(posedge clk);
 				case (r) 0, 4: cop(26, cm); 1: cop(19, x[15:0]); 2, 3: copl(22, ca); default: begin cop(19, x[15:0]); cop(26, cm); end endcase end
 		join
 		repeat (12) @(posedge clk); checks++;
-		if (r < 4 && addr != ca) bad($sformatf("distance %0d, %0d: the address lost", dist, r));
-		if (r inside {0, 2, 4, 5} && (dut.last[26] != cm || {3'd0, dut.m_size, 5'd0, dut.m_fmt} != cm)) bad($sformatf("distance %0d, %0d: the mode lost", dist, r));
-		if (r inside {1, 3, 5} && modulo != x[15:0]) bad($sformatf("distance %0d, %0d: the modulo lost", dist, r));
-		if (r == 5 && {spr.ax, spr.ay} != {x[27:16], x[11:0]}) bad($sformatf("distance %0d: the pointer lost", dist));
+		if (r < 4 && addr != ca) bad($sformatf("distance %0d, %0d: the address lost", gap, r));
+		if (r inside {0, 2, 4, 5} && (dut.last[26] != cm || {3'd0, dut.m_size, 5'd0, dut.m_fmt} != cm)) bad($sformatf("distance %0d, %0d: the mode lost", gap, r));
+		if (r inside {1, 3, 5} && modulo != x[15:0]) bad($sformatf("distance %0d, %0d: the modulo lost", gap, r));
+		if (r == 5 && {spr.ax, spr.ay} != {x[27:16], x[11:0]}) bad($sformatf("distance %0d: the pointer lost", gap));
 	end
 	// the driver takes the screen as the Copper sets a mode: either way round, but whole
 	drvw('h178, 1);
-	for (int dist = 0; dist < 64; dist++) begin
+	for (int gap = 0; gap < 64; gap++) begin
 		cop(26, 0);
 		while (ph != 0) @(posedge clk);
-		fork begin repeat (32) @(posedge clk); drvw('h178, 1); end begin repeat (dist) @(posedge clk); cop(26, 16'h0B05); end join
+		fork begin repeat (32) @(posedge clk); drvw('h178, 1); end begin repeat (gap) @(posedge clk); cop(26, 16'h0B05); end join
 		repeat (8) @(posedge clk); checks++;
 		if (!(dut.m_size == 0 && dut.m_fmt == 0 && !dut.written || dut.m_size == 11 && dut.m_fmt == 5 && dut.written)) bad("half a change");
-		if (dist > 50 && dut.m_size != 11) bad("the Copper's mode lost behind the driver");
+		if (gap > 50 && dut.m_size != 11) bad("the Copper's mode lost behind the driver");
 	end
 	drvw('h178, 0);
 	// an address written as the raster takes it: the old one or the new one
 	ww(32'hDFF1F4, 16'h0B02); flip(F0); repeat (4) @(posedge clk); cur <= 11;
-	for (int dist = 0; dist < 40; dist++) begin
-		automatic logic [31:0] o = dist % 2 != 0 ? F1 : F0, n = dist % 2 != 0 ? F0 : F1; automatic logic [27:0] t;
+	for (int gap = 0; gap < 40; gap++) begin
+		automatic logic [31:0] o = gap % 2 != 0 ? F1 : F0, n = gap % 2 != 0 ? F0 : F1; automatic logic [27:0] t;
 		take <= 1; flip(o); repeat (8) @(posedge clk);
 		fork begin repeat (20) @(posedge clk); flip(n); end
-			begin repeat (dist) @(posedge clk); take <= 0; @(posedge clk); @(negedge clk); t = pix.rows.base; end join
-		checks++; if (t != ddr(o) && t != ddr(n)) bad($sformatf("distance %0d: address %h of %h and %h", dist, t, ddr(o), ddr(n)));
+			begin repeat (gap) @(posedge clk); take <= 0; @(posedge clk); @(negedge clk); t = pix.rows.base; end join
+		checks++; if (t != ddr(o) && t != ddr(n)) bad($sformatf("distance %0d: address %h of %h and %h", gap, t, ddr(o), ddr(n)));
 	end
 	// $DFF204 while the line goes on: both words of one line
 	for (int i = 0; i < 400; i++) begin
@@ -443,5 +457,5 @@ initial begin
 	$display("REGS TB: %s", errors == 0 && checks > 0 ? "PASS" : "FAIL");
 	$finish;
 end
-initial begin #400ms; bad("no end"); $display("REGS TB: FAIL"); $finish; end
+initial begin #400ms; $display("ph %0d req %b sel %b done %b ak_req %b ak_ack %b rst %b dbr %b", ph, req, sel, done, ak_req, ak_ack, rst, dbr); bad("no end"); $display("REGS TB: FAIL"); $finish; end
 endmodule

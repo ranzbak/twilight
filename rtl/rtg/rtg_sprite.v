@@ -116,10 +116,11 @@ always @(posedge clk) begin
 end
 
 // The image: one 32 x 16 RAM per word of a row, so a row reads in one clock.
-reg [15:0] m0 [0:31];   // plane 0, pixels 0..15
-reg [15:0] m1 [0:31];   // plane 0, pixels 16..31
-reg [15:0] m2 [0:31];   // plane 1, pixels 0..15
-reg [15:0] m3 [0:31];   // plane 1, pixels 16..31
+// (Left alone, Vivado may take half a block RAM for each.)
+(* ram_style = "distributed" *) reg [15:0] m0 [0:31];   // plane 0, pixels 0..15
+(* ram_style = "distributed" *) reg [15:0] m1 [0:31];   // plane 0, pixels 16..31
+(* ram_style = "distributed" *) reg [15:0] m2 [0:31];   // plane 1, pixels 0..15
+(* ram_style = "distributed" *) reg [15:0] m3 [0:31];   // plane 1, pixels 16..31
 // (Apollo's image: the left half of rows 0 to 15)
 wire [4:0] wrow = pimg_we_r ? {1'b0, a_r[5:2]} : a_r[7:3];
 always @(posedge clk) begin
@@ -149,7 +150,7 @@ reg        apl = 1'b0;      // Apollo's pointer; 0 without EAGA
 always @(posedge clk)
     if (vblank && lrst) begin
         xl    <= ap ? ax : x;
-        enal  <= (ap || (ena && !app)) && !hid;
+        enal  <= (ap || (ena && !(EAGA != 0 && app))) && !hid;
         zooml <= zoom && !ap;
         apl   <= ap;
     end

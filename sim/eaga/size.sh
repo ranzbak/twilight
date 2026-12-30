@@ -8,6 +8,7 @@
 #   ./size.sh -v         and EAGA's blocks one by one
 #   ./size.sh raster     S03: the raster beside rtl/rtg/rtg_crtc.v (gate +130), and what stands around it in
 #                        minimig_virtual_top.v once S05 sets a size (selectors, modulo and format held)
+#   ./size.sh regs       S05: the registers, their port, palette and pointer, each with EAGA less without (gate +360)
 cd "$(dirname "$0")"
 mkdir -p build
 cat > build/size.v <<'V'
@@ -49,11 +50,27 @@ assign base = app ? ab : {8'h40, st, 1'b0}, fmt = app ? f : clut ? 3'd1 : f32 ? 
 assign width = app ? aw : w, split = app ? 12'hfff : sp, unit = !app ? 2'd1 : f == 1 ? 2'd0 : f == 4 ? 2'd2 : f == 5 ? 2'd3 : 2'd1, step = app ? m : {str, 1'b0};
 endmodule
 V
-size() {   # top module: LCs + 4 x RAM32M, and what else there is
-  yosys -q -p "read_verilog -sv ../../rtl/rtg/rtg_linegen.v ../../rtl/rtg/rtg_fetch_ddr3.v ../../rtl/rtg/rtg_fifo.v ../../rtl/rtg/rtg_crtc.v ../../rtl/eaga/*.v build/size.v; synth_xilinx -family xc7 -flatten -top $1; tee -o build/size_$1.txt stat -tech xilinx" > /dev/null
+size() {   # top module: LCs + 4 x RAM32M, and what else there is   [other sources, options of read_verilog, a command after it]
+  yosys -q -p "read_verilog -sv $3 ${2:-../../rtl/rtg/rtg_linegen.v ../../rtl/rtg/rtg_fetch_ddr3.v ../../rtl/rtg/rtg_fifo.v ../../rtl/rtg/rtg_crtc.v ../../rtl/eaga/*.v build/size.v}; $4 synth_xilinx -family xc7 -flatten -top $1; tee -o build/size_$1.txt stat -tech xilinx" > /dev/null
   awk -v t="$1" '/number of LCs/ {n = $NF} $1 ~ /^LUT[1-6]$/ {l += $2} $1 == "RAM32M" {r = $2} $1 ~ /^FD/ {f += $2} $1 == "RAMB18E1" {b = $2} $1 == "RAMB36E1" {b += 2 * $2} $1 == "DSP48E1" {d = $2} $1 == "CARRY4" {c = $2}
     END {printf "%-12s %4d LUTs (%d + 4 x %d RAM32M), %4d raw, %4d flip-flops, %d CARRY4, %d half block RAM, %d DSP\n", t, n + 4 * r, n, r, l + 4 * r, f, c, b, d}' build/size_$1.txt
 }
+if [ "$1" = regs ]; then
+  n() { awk '{print $2}' <<< "$1"; }
+  s=0; two() { local d=$(( $(n "$2") - $(n "$1") )); echo "$1"; echo "$2"; echo "    +$d"; s=$((s + d)); }
+  for e in 0 1; do
+    sed -n '/^-- BEGIN honig_port/,/^-- END honig_port/p' ../../rtl/soc/TG68K.vhd > build/size_port.vhd
+    ghdl --synth --std=08 --out=verilog -geaga=$e build/size_port.vhd -e honig_port > build/size_port_$e.v 2> build/size_ghdl.log || { cat build/size_ghdl.log; exit 2; }
+    ghdl --synth --std=08 -fsynopsys --out=verilog -geaga=$([ $e = 1 ] && echo true || echo false) ../../rtl/akiko/cornerturn.vhd ../../rtl/akiko/akiko.vhd -e akiko > build/size_akiko_$e.v 2> build/size_ghdl.log || { cat build/size_ghdl.log; exit 2; }
+  done
+  two "$(size honig_port build/size_port_0.v)" "$(size honig_port build/size_port_1.v)"
+  two "$(size akiko build/size_akiko_0.v)" "$(size akiko build/size_akiko_1.v)"
+  two "$(size rtg_sprite ../../rtl/rtg/rtg_sprite.v)" "$(size rtg_sprite ../../rtl/rtg/rtg_sprite.v "" "chparam -set EAGA 1 rtg_sprite;")"
+  for m in eaga_prog eaga_tap; do x=$(size $m); echo "$x"; s=$((s + $(n "$x"))); done
+  size glue
+  echo "S05: +$s LUTs without the selectors of minimig_virtual_top.v (gate +360)"
+  [ $s -le 360 ]; exit
+fi
 if [ "$1" = raster ]; then
   o=$(size rtg_crtc); r=$(size eaga_raster); echo "$o"; echo "$r"; size glue
   d=$(( $(awk '{print $2}' <<< "$r") - $(awk '{print $2}' <<< "$o") ))

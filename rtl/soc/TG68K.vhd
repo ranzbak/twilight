@@ -498,7 +498,10 @@ entity TG68K is
 		-- 1: the Honig 3D unit's registers (honig_port above) and its busy
 		-- in bit 14 of $DFF002.  Needs ap080.  0: those addresses are the
 		-- chipset's, as before.  plan/honig/README.md.
-		honig           : integer := 0
+		honig           : integer := 0;
+		-- 1: the registers of the EAGA screen (rtl/eaga/eaga_prog.v), on the
+		-- same port.  Needs ap080.  0: those addresses are the chipset's.
+		eaga            : integer := 0
 	);
 	port(
 		clk             : in     std_logic;
@@ -672,6 +675,12 @@ entity TG68K is
 		mg_ext_stb      : in     std_logic                     := '0';
 		mg_ext_busy     : in     std_logic                     := '0';
 		mg_ext_addr     : in     std_logic_vector(21 downto 6) := (others => '0');
+		-- eaga: words to eaga_prog.v (with mg_a, mg_d) and its answer; the old pointer's for rtg_sprite (on host_addr / host_d)
+		eg_we           : out    std_logic;
+		eg_ra           : out    std_logic_vector(6 downto 1);
+		eg_hold         : out    std_logic;
+		eg_q            : in     std_logic_vector(15 downto 0) := (others => '0');
+		eg_spr_we       : out    std_logic_vector(1 downto 0);
 		-- Audio interface
 		audio_buf       : in     std_logic;
 		audio_ena       : out    std_logic;
@@ -999,6 +1008,10 @@ ARCHITECTURE logic OF TG68K IS
 	SIGNAL ak_done    : std_logic;
 	SIGNAL x_bltf     : std_logic;   -- the blitter's long-word window
 	SIGNAL x_mg       : std_logic;                      -- honig_port's
+	SIGNAL x_eak      : std_logic;                      -- of them those this sequencer answers (eaga)
+	SIGNAL x_eak_r    : std_logic := '0';
+	SIGNAL ak_go      : std_logic;                      -- a request for Akiko's sequencer
+	SIGNAL ak_eg      : std_logic := '0';               -- the access under way is x_eak's
 	SIGNAL mg_done    : std_logic;
 	SIGNAL mg_rd      : std_logic;
 	SIGNAL mg_rdata   : std_logic_vector(31 downto 0);
@@ -1455,8 +1468,12 @@ BEGIN
 	-- The Honig 3D unit.  x_a16 keeps saying '1' for its accesses: that only
 	-- lets clkena_r run as on an idle bus (bus_release), and saves the decode
 	-- there.  x_a16_s, which the adapter and the chipset cycle go by, says '0'.
-	g_mg : IF honig /= 0 GENERATE
+	g_mg : IF honig /= 0 OR eaga /= 0 GENERATE
 		mg_port : ENTITY work.honig_port
+			GENERIC MAP(
+				honig => honig,
+				eaga  => eaga
+			)
 			PORT MAP(
 				clk     => clk,
 				reset   => reset,
@@ -1475,7 +1492,12 @@ BEGIN
 				reg_a    => mg_a,
 				reg_d    => mg_d,
 				reg_busy => mg_reg_busy,
-				reg_q    => mg_q
+				reg_q    => mg_q,
+				sel_ak   => x_eak,
+				eg_we    => eg_we,
+				eg_ra    => eg_ra,
+				eg_hold  => eg_hold,
+				eg_q     => eg_q
 			);
 		-- Programs wait for the unit with the blitter's busy bit (plan/honig, M07).
 		PROCESS(clk)
@@ -1489,7 +1511,7 @@ BEGIN
 			END IF;
 		END PROCESS;
 	END GENERATE;
-	g_nomg : IF honig = 0 GENERATE
+	g_nomg : IF honig = 0 AND eaga = 0 GENERATE
 		x_mg     <= '0';
 		mg_done  <= '0';
 		mg_rd    <= '0';
@@ -1498,9 +1520,16 @@ BEGIN
 		mg_long  <= '0';
 		mg_a     <= (OTHERS => '0');
 		mg_d     <= (OTHERS => '0');
+		x_eak    <= '0';
+		eg_we    <= '0';
+		eg_ra    <= (OTHERS => '0');
+		eg_hold  <= '0';
 	END GENERATE;
-	ASSERT honig = 0 OR ap080 /= 0
-		REPORT "TG68K: honig needs ap080 (honig_port relies on its handshake)"
+	-- (x_a16 says '1' here too, clkena_r runs on and q_req with it never stands: so x_req, as the port does)
+	x_eak_r <= x_req AND x_eak WHEN rising_edge(clk);
+	ak_go   <= (q_req AND x_akiko) OR (x_req AND x_eak_r);
+	ASSERT (honig = 0 AND eaga = 0) OR ap080 /= 0
+		REPORT "TG68K: honig and eaga need ap080 (honig_port relies on its handshake)"
 		SEVERITY failure;
 
 	-- x_req AS THE clk_114 SEQUENCERS SEE IT.  (AP68040; the AP68080 is at the
@@ -1685,7 +1714,7 @@ BEGIN
 			rtg_blt_d32  <= (OTHERS => '0');
 		ELSIF rising_edge(clk) THEN
 			-- the completion level lasts exactly as long as the request does
-			IF (q_req AND x_akiko) = '0' THEN
+			IF ak_go = '0' THEN
 				ak_done <= '0';
 			END IF;
 			rtg_blt_we32 <= '0';
@@ -1712,8 +1741,9 @@ BEGIN
 						rtg_blt_d32 <= x_wdata;
 						ak_rsh      <= rtg_blt_q & rtg_blt_q;
 						ak_done     <= '1';
-					ELSIF (q_req AND x_akiko) = '1' AND ak_done = '0' THEN
+					ELSIF ak_go = '1' AND ak_done = '0' THEN
 						akiko_addr <= x_addr(10 DOWNTO 0);
+						ak_eg      <= x_eak_r;
 						ak_rsh     <= (OTHERS => '0');
 						CASE x_size IS
 							WHEN "00" =>
@@ -2540,7 +2570,8 @@ BEGIN
 			havertg   => havertg,
 			haveaudio => haveaudio,
 			havec2p   => havec2p,
-			rtg_card_only => rtg_ddr3 /= 0 and haveddr3
+			rtg_card_only => rtg_ddr3 /= 0 and haveddr3,
+			eaga      => eaga /= 0
 		)
 		PORT MAP(                       -- @suppress "The order of the associations is different from the declaration order"
 			clk            => clk,
@@ -2551,6 +2582,8 @@ BEGIN
 			wr             => akiko_wr,
 			req            => akiko_req,
 			ack            => akiko_ack,
+			eg             => ak_eg,
+			eg_spr_we      => eg_spr_we,
 			host_req       => host_req_r,
 			host_ack       => host_ack,
 			host_q         => host_q,
