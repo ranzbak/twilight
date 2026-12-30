@@ -21,7 +21,7 @@ The seven of the first version are settled in `net-contract.md`, section 7 (bran
 Result of `./openaars-net --selftest` (23 s, all passed): 199 KB/s in both directions at once for 5 s, nothing lost, 6 % of one core in the last run (3.6 to 6 %), longest read 768 of the 4,095 bytes the kernel holds
 (worst of all runs 2,816; 1,284 with another program busy on the same core).  Without a limit on the line about 10 MB/s.  200 damaged frames among 400 good ones, lost bytes, 3 s of silence, reset with 115,200 baud text
 (11 characters lost, once 33), unplugging, STREAM with credit both ways.  Ten planted errors: nine found; the tenth only costs CPU time.
-Second round, same day, after section 7: offsets in STREAM, features bit 0.  New legs: single STREAM frames and a whole window lost, both directions (68,608 and 2,048 bytes), the rest right and
+Second round, same day, after section 7: offsets in STREAM, features bit 0.  New legs: a whole window of STREAM lost in each direction, from the card single frames too (68,608 and 2,048 bytes), the rest right and
 both windows whole afterwards; an old offset; counters past 32 bits; a card without the serial port gets no STREAM or CREDIT.  Five planted errors in the new code: all found.
 ZModem: `sz` to `rz`, 1.5 MB through the virtual port and the played card, identical.
 
