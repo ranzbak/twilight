@@ -25,3 +25,28 @@ UAE's cycle-exact mode is best for OCS/ECS; its AGA slots are a second opinion, 
 vAmigaTS is here since 2026-12-30: ~/.cache/vamigats/src (commit 119af0ad, 3.7 GB, 2,204 disks; read only, never into this repository).  82 tests set FMODE
 (Agnus/Registers/FMODE 29, Agnus/DDF/AGADDF 18, Denise 35), 78 of them with a photo of a real A1200: AGA is covered better than thought above.  151 Agnus folders have
 A1200 photos.  `*_ocs.raw/.tiff`, `*_ecs.raw/.tiff` are vAmiga's own output, the JPG/JPEG files are photos of real machines.
+
+## Part 1 is there: `sim/agnus_ab` (2026-12-30)
+Old against new, clock by clock; 1309 coverage points, 94 of 94 planted faults found. See its README.
+
+## Part 2: differences between the unchanged Agnus and the references
+How: `sim/agnus_uae`, the same program on UAE and on our chipset, slot by slot. Nothing below is repaired. Line and colour clock as UAE counts them. A photo of a real
+Amiga decides; the positions in a photo are measured against the test's own ruler (about 11 pixels a colour clock, so 2 colour clocks are easy to tell).
+
+### Ours: the reference is most likely right
+
+| # | What | Registers | Test, photo | Ours | A real Amiga | Software it could touch |
+|---|---|---|---|---|---|---|
+| D1 | AGA, more planes than the mode has slots for with FMODE 0 | BPLCON0 (BPU 5 to 8 with HIRES, 3 to 8 with SHRES), FMODE 0 | DDF/AGADDF agaddf1 to 8, `agaddf3_A1200.jpeg` | fetches 4 planes (super hires 2), in the Copper's slots too, so the Copper is late | A1200: no bitplane DMA at all, the area stays black; UAE the same | programs that set too many planes by mistake or while they change the mode, on AGA. No title known |
+| D2 | the blitter is ready one Copper cycle (2 colour clocks) later on AGA when channel D is used | BLTSIZE, a Copper WAIT with BFD 0; most likely also BBUSY in DMACONR | Blitter/bbusy copbbusy1f, 3, 5, 9f, 13f, `*_A1200.jpeg` against `*_A500_plus.jpeg` | as an A500 plus, on AGA too; FS-UAE the same as ours | A1200: 2 later (line 66 of copbbusy5: $60, ours $5E); A500 plus: exactly ours | Copper lists that chain blits: a hair more free time here than on an A1200, so harmless |
+| D3 | bitplane DMA in the last line of a frame when the window is still open | DIWSTOP past line 311 | Blitter/bbusy and bususage, all (DIWSTOP $572C); not visible in the photos | fetches in line 312 | UAE and WinUAE: the vertical blank starts with the last line and shuts the window (A1000: with line 0) | 80 slots a frame more taken from the blitter and the CPU; pointers one line further at the end of the frame, for programs that do not set them again |
+
+### UAE's error, or only its way to write it down: ours agrees with the photo
+
+| # | What | Test, photo | UAE (3.3.0 in FS-UAE) | Ours |
+|---|---|---|---|---|
+| U1 | end of a blit without channel D, seen by the Copper | copbbusy0, 2, 4, 6, `*_A1200.jpeg`, `*_A500_plus.jpeg` | 2 to 14 colour clocks too early | as the photo in every line measured |
+| U2 | BLTBDAT written twice: the old value for the shift | misc/barrel1, `barrel1_A500_ECS.JPG` | the old value is lost ($00FF) with a fast CPU | $33FF, as the photo |
+| U3 | SKIP for the very place where the Copper is | Copper/Skip/copskip1 (no photo; vAmiga's picture) | does not skip | skips, as vAmiga |
+| U4 | line drawing without channel C | copbbusy9l, 13l | writes down slots in which nothing is moved | keeps them free; the end of the blit is at the same place |
+| U5 | place of the D cycles in fill mode | copbbusy1f, 5f, 9f, 13f | the D cycle directly after the source | one or two colour clocks later; the end is the same or 2 earlier, and on an A500 plus the photo has ours |

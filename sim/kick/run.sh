@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # run.sh [AP080=0|1] [ROM=<path>|memtest|chipspd|honig] [DDR3=0|1] [HONIG=0|1 [COH=0|1]] [L2=0|1: SDRAM_L2] [THREADS=n] [BUILD=0|1] [RUN=0|1] [TAG=name] [+plusarg...]
 # Kickstart from reset to the first disk access; the last lines say KICK PASS or KICK FAIL (README.md).
-# Log: build/kick/<TAG>.log. In the environment: JOBS=n compile jobs (3), CORE080=<folder> another AP68080 (COH=1 needs one with EXT_WRITER).
+# Log: build/kick/<TAG>.log. In the environment: JOBS=n compile jobs (3), CORE080=<folder> another AP68080 (COH=1 needs one with EXT_WRITER),
+# EXTRA=<files> more sources (sim/agnus_uae/tap.sv).
 set -euo pipefail
 cd "$(dirname "$0")"
 R=$(cd ../.. && pwd)
@@ -93,7 +94,7 @@ verilator --cc --exe --build -j "${JOBS:-3}" --threads "$THREADS" -O3 --x-assign
 	kick.vlt -y "$R/rtl/minimig" -y "$R/rtl/sdram" -y "$R/rtl/rtg" -y "$R/rtl/fifo" -y "$R/rtl/io" -y "$R/rtl/clock" -y "$R/rtl/ddr3" -y "$R/rtl/honig" \
 	-y "$R/rtl/openaars/pcf2123" +libext+.v+.sv "$R/rtl/openaars/pcf2123/spi_master.v" "$R/rtl/soc/openaars_defines.vh" \
 	"$R/rtl/sdram/dpram_inf_generic.v" "$R/rtl/minimig/minimig_autoconfig_rom.v" $CORE "$(lib AP68040)/rtl/ap040_bus16_adapter.v" \
-	"$B/tg68k.v" "$B/top.v" "$B/agnus_copper.v" "$B/paula_floppy_fifo.v" tb_kick.sv kick.cpp > "$B/verilate.log" 2>&1 || { grep -A4 "%Error\|error:" "$B/verilate.log" | head -60; exit 1; }
+	"$B/tg68k.v" "$B/top.v" "$B/agnus_copper.v" "$B/paula_floppy_fifo.v" ${EXTRA:-} tb_kick.sv kick.cpp > "$B/verilate.log" 2>&1 || { grep -A4 "%Error\|error:" "$B/verilate.log" | head -60; exit 1; }
 fi
 [ "$RUN" = 1 ] || exit 0
 O=$R/build/kick; mkdir -p "$O"

@@ -17,6 +17,7 @@ typedef uint64_t u64;
 #endif
 
 static VerilatedContext *ctx;
+static bool prog = false;                           // +dma=: a test program of sim/agnus_uae instead of a Kickstart, which has none of its milestones
 static bool own = false;                            // memtest.s instead of a Kickstart
 static u64 cyc = 0;                                 // clk_114 cycles since the clocks started
 static double ms(u64 c) { return c / 113437.5; }    // Amiga time
@@ -114,7 +115,7 @@ static void fail(const char *fmt, ...) {
 	       (unsigned long long)cyc, ms(cyc));
 }
 static void reach(int m, const char *fmt, ...) {
-	if (done || own || m < next_ms) return;
+	if (done || own || prog || m < next_ms) return;
 	char t[300]; va_list a; va_start(a, fmt); vsnprintf(t, sizeof t, fmt, a); va_end(a);
 	if (m > next_ms) { say("%s (%s) came first", ms_name[m], t); fail("milestone %d before its turn", m + 1); return; }
 	say("MILESTONE %d %s: %s", m + 1, ms_name[m], t);
@@ -249,7 +250,7 @@ void kick_flush(int n, svBit acked, svBit hurry) {
 void kick_reg(int r, int d) {
 	if (r == 0x1FC) { own_fmode = d; return; }
 	if (own) { if (r == 0x180 && !done) own_color(d); return; }
-	if (r == 0x180 && (u32)d != lastcol) { lastcol = d; if (next_ms <= M_EXEC) say("COLOR00 = %03x", d); }
+	if (r == 0x180 && (u32)d != lastcol) { lastcol = d; if (next_ms <= M_EXEC && !prog) say("COLOR00 = %03x", d); }
 	if (r == 0x080) cop1 = (cop1 & 0xFFFF) | d << 16;
 	if (r == 0x082) cop1 = (cop1 & 0xFF0000) | (d & 0xFFFE);
 	if (r == 0x100) bplcon0 = d;
@@ -265,7 +266,7 @@ void kick_frame(int bpl, int cop, int dmacon) {
 int kick_cfg(int i) {
 	static const int fast = num("fast", 0), turbo = num("turbo", 0), ide = num("ide", 1);
 	static const int slow = num("slow", 0);
-	const int f[] = {0x0418, 0x1403 | turbo << 2, 0x2403 | slow << 2 | fast << 4, 0x4400, 0x5400 | ide, 0x0800};
+	const int f[] = {0x0400 | (int)num("chip", 0x18), 0x1403 | turbo << 2, 0x2403 | slow << 2 | fast << 4, 0x4400, 0x5400 | ide, 0x0800};
 	if (own && i >= 6) {
 		if (spi.empty()) return -2;
 		const int x = spi.front(); spi.erase(spi.begin());
@@ -328,8 +329,13 @@ int main(int argc, char **argv) {
 	const int f_at = num("fault_at", 0);
 	if (fault == "rom") { u32 w = num("fault_word", 0x20000); sdram[ROM + w] ^= 0x0100; printf("planted fault: ROM word %05x\n", w); }
 
-	own = num("own", 0) != 0;
+	own = num("own", 0) != 0; prog = !arg("dma", "").empty();
 	srand(num("seed", 1));
+	if (prog) {                                           // loader.s copies its program to $70000; 80 ms less when it is there
+		const u32 n = (peek(0xF80FFC) + 1) / 2;
+		for (u32 i = 0; i < n; i++) sdram[0x38000 + i] = sdram[ROM + 0x800 + i];
+		sdram[ROM + 0x7FE] = sdram[ROM + 0x7FF] = 0;
+	}
 	if (own) { sdram[ROM + 4] = 0; sdram[ROM + 5] = num("param", 7); }     // PARAM of memtest.s
 
 	Vtb_kick *t = new Vtb_kick(ctx);
@@ -360,7 +366,7 @@ int main(int argc, char **argv) {
 			if (!own) look();
 			if (next_ms >= f_at) { t->f_dtack = fault == "dtack"; t->f_vbl = fault == "vbl"; f_vec = fault == "vec"; }
 			if ((next_ms > 0 || own) && cyc - commit_cyc > w_commit) fail("no instruction completed for %.0f ms", ms(cyc - commit_cyc));
-			if (!own && cyc - ms_cyc > w_ms) fail("no milestone for %.0f ms", ms(cyc - ms_cyc));
+			if (!own && !prog && cyc - ms_cyc > w_ms) fail("no milestone for %.0f ms", ms(cyc - ms_cyc));
 			if (cyc > w_total) fail("time limit");
 			if (cyc >= maxcyc) { dump_ring(); printf("stopped at +cycles\n"); break; }
 			auto now = std::chrono::steady_clock::now();
