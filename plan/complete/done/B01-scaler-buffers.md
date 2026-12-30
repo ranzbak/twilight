@@ -58,3 +58,4 @@ Block RAM of 7 series: 512x72, 1024x36, 2048x18, 4096x9, 8192x4, 16384x2, 32768x
 - New legs: ringw512, ringw816, ringw832, ringw1024b, the worst or nearly worst mode for each edge from a sweep of 12000 random timings a width.
   Planted: the band of 58 lines at 512 samples (251842 wrong reads) and that of 26 at 832 (764); ringw512 and ringw832 fail.
 - Passed: ringw*, rtgtall, rtg768, rtg800, rtg1024, rtg720c, rat50 (PAL), rat60 (NTSC).
+- Run again by the coordinator on the commit itself (426cb455): ringw512, ringw816, ringw832, ringw1024b, all pass. The whole set of 71 legs runs with B02.
