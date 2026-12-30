@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The PC's end of oatest.c: does on the virtual serial port what the Amiga asks for.   agent.py <port>
-  give SEED N | both SEED N SEED N (to and from the Amiga) | slow SEED N | hex DIGITS | junk N | end"""
+  give SEED N | both SEED N SEED N (to and from the Amiga) | slow SEED N | hex DIGITS | junk N | stop (run.py does it) | end"""
 import os
 import sys
 import threading
@@ -87,6 +87,8 @@ while True:
         while not got.endswith(b'@@START@@\n'):
             got = got[-20:] + read()
         say('the Amiga is there again')
+    elif what == 'stop':
+        time.sleep(60)
     elif what == 'end':
         break
     else:

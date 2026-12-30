@@ -1,5 +1,5 @@
 /* oatest LEG...: tests oaserial.device on the Amiga; agent.py is at the other end of the PC's virtual serial port.
-   One line a check, "RESULT ok" at the end.  Legs: cmds blocks slow abort reset stream=<bytes> */
+   One line a check, "RESULT ok" at the end.  Legs: cmds blocks slow abort reset gone stream=<bytes> down=<bytes> up=<bytes> */
 #include <exec/types.h>
 #include <exec/memory.h>
 #include <exec/execbase.h>
@@ -248,6 +248,22 @@ static void reset_leg(void)
 	transfer("after the reset: both ways", 100000, 100000, 8192, 0, 0);
 }
 
+/* the PC's program ends and comes again as another session */
+static void gone(void)
+{
+	ask("stop\n");
+	Delay(100);
+	start(wr, CMD_WRITE, buf2, BIG);
+	start(rd, CMD_READ, buf, 10);
+	Delay(200);		/* 4 s without an answer */
+	check("without the PC: reading and writing wait", !CheckIO((struct IORequest *)rd) && !CheckIO((struct IORequest *)wr));
+	AbortIO((struct IORequest *)wr); AbortIO((struct IORequest *)rd);
+	check("AbortIO works", CheckIO((struct IORequest *)rd) && CheckIO((struct IORequest *)wr) && WaitIO((struct IORequest *)wr) == IOERR_ABORTED && WaitIO((struct IORequest *)rd) == IOERR_ABORTED);
+	check("32,768 bytes are in the driver", wr->IOSer.io_Actual == 32768);
+	Delay(500);
+	transfer("the PC is there again: both ways, nothing of the old bytes", 100000, 100000, 8192, 0, 0);
+}
+
 static int run(void)
 {
 	static char arg[256]; char *a = arg, *w; LONG v; int i;
@@ -279,6 +295,7 @@ static int run(void)
 			check("a slow program on the PC", answer());
 		} else if (equal(w, "abort", 6)) transfer("AbortIO all the time: every byte once", 150000, 150000, 20000, 1, 0);
 		else if (equal(w, "reset", 6)) reset_leg();
+		else if (equal(w, "gone", 5)) gone();
 		else if (equal(w, "stream=", 7) && StrToLong(w + 7, &v) > 0) transfer("a long one, both ways", v, v, 32768, 0, 0);
 		else if (equal(w, "down=", 5) && StrToLong(w + 5, &v) > 0) transfer("a long one to the Amiga", v, 0, 32768, 0, 0);
 		else if (equal(w, "up=", 3) && StrToLong(w + 3, &v) > 0) transfer("a long one from the Amiga", 0, v, 32768, 0, 0);

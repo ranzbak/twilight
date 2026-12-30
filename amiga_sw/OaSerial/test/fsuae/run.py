@@ -2,9 +2,10 @@
 """oaserial.device in FS-UAE, the whole way: oatest -> oaserial.device -> a2065.device -> lance.c, link.c (wire.cpp) -> pty -> openaars-net
 -> its virtual serial port -> agent.py.  No window appears.
 
-  run.py [--lose N] [--roadshow DIR] [--amiga 'LINE'] LEG ...      legs of oatest.c: cmds blocks slow abort reset stream=N down=N up=N
+  run.py [--lose N] [--roadshow DIR] [--amiga 'LINE'] LEG ...      legs of oatest.c: cmds blocks slow abort reset gone stream=N down=N up=N
 
---lose N: N bytes of a million vanish on the line, each way.  --restart S: openaars-net is stopped S seconds after the start and started again.
+--lose N: N bytes of a million vanish on the line, each way.  The leg gone
+stops openaars-net and starts it again; --freeze: it stands still for 5 s in the middle of the first transfer, so the card gives the line up.
 --roadshow: a real TCP/IP program works beside it: 1 MB comes down over TCP and goes back up, twice; with --offline the card goes offline and online first.
 Needs a bootable Workbench (AMIGA_HD), a Kickstart (AMIGA_ROM), DRIVER=<a2065.device>, FSUAE=<tree of make.sh>: everybody's own copies."""
 import argparse
@@ -31,7 +32,7 @@ OANET = os.environ.get('OANET', top + '/../../tools/net/openaars-net')
 p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 p.add_argument('--lose', type=int, default=0)
 p.add_argument('--seed', type=int, default=1)
-p.add_argument('--restart', type=float)
+p.add_argument('--freeze', action='store_true')
 p.add_argument('--roadshow', nargs='?', const=home('~/.cache/roadshow/full/Roadshow-1.15'))
 p.add_argument('--offline', action='store_true')
 p.add_argument('--baud', default='2000000')
@@ -121,19 +122,30 @@ try:
     def program():
         return start('openaars-net', OANET, '--port', tmp + '/port', '--serial-link', tmp + '/serial', '--log', tmp + '/log', '--stats', '--baud', a.baud, *net)
     pc = program()
-    until = time.time() + 30
-    while not os.path.islink(tmp + '/serial') and time.time() < until:
+
+    def pc_end():
+        until = time.time() + 30
+        while not os.path.islink(tmp + '/serial') and time.time() < until:
+            time.sleep(.1)
+        return start('agent', sys.executable, here + '/../agent.py', tmp + '/serial')
+    agent, stopped = pc_end(), False
+    while amiga.poll() is None:
         time.sleep(.1)
-    agent = start('agent', sys.executable, here + '/../agent.py', tmp + '/serial')
-    if a.restart:
-        time.sleep(a.restart)
-        agent.kill()
-        pc.send_signal(signal.SIGTERM)
-        pc.wait()
-        pc = program()
-        time.sleep(1)
-        agent = start('agent', sys.executable, here + '/../agent.py', tmp + '/serial')
-    amiga.wait()
+        said = text('agent.txt')
+        if a.freeze and ' both ' in said:
+            a.freeze = False
+            time.sleep(1.5)
+            pc.send_signal(signal.SIGSTOP)
+            time.sleep(5)
+            pc.send_signal(signal.SIGCONT)
+        if ' stop\n' in said and not stopped:
+            stopped = True
+            agent.kill()
+            pc.terminate()
+            pc.wait()
+            time.sleep(6)
+            pc = program()
+            agent = pc_end()
     out = text('amiga.txt')
     print(out.strip())
     ok = 'RESULT ok' in out and 'FAILED' not in out and 'NOT FINISHED' not in out
