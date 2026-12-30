@@ -2,6 +2,7 @@
 """The serial port's protocol, C against Python (and each against itself), over a line that loses, doubles and
 reorders frames, in simulated time.   proto_test.py [number of random runs]"""
 import random
+import struct
 import sys
 
 from ends import C, Py, Line
@@ -108,6 +109,14 @@ def main(runs):
         ok = state.peer == 9 and not x.receive(late, 1.2) and state.peer == 9
         check(f'{kind.__name__}: a frame of the session just left is dropped', ok)
 
+    # Data for a session that is over
+    for kind in C, Py:
+        x = kind(7)
+        x.receive(data_frame(8, 6, 0, 100), 1)
+        ok = not x.waiting()
+        x.receive(data_frame(8, 7, 0, 100), 1)
+        check(f'{kind.__name__}: takes only data for its own session', ok and x.waiting() == 100)
+
     # What a program writes before the other side is there is kept; without it no more than one frame a second.
     a, b = C(1), Py(2)
     line = Line(a, b)
@@ -125,21 +134,22 @@ def main(runs):
     check('written before the PC is there: kept, one try a second', n == a.size and got == before[:n] and 9 <= quiet[0] <= 11 and quiet[1] == 0, f'{quiet[0]} frames in 10 s')
 
     # The other side goes away for 20 s in the middle.  Tries once a second, and then it goes on.
-    line.sent = [0, 0]
-    line.dead = True
-    data = random.Random(5).randbytes(20000)
-    a.write(data)
-    for k in range(40000):
-        line.step()
-        if k == 8000:
-            line.sent = [0, 0]
-    quiet = line.sent[:]
-    line.dead = False
-    got = bytearray()
-    for _ in range(6000):
-        line.step()
-        got += b.read(5000)
-    check('silence for 20 s: nothing lost', got == data and quiet[0] <= 17, f'{quiet[0]} frames in the last 16 s')
+    for x, y in (a, b), (b, a):
+        line.sent = [0, 0]
+        line.dead = True
+        data = random.Random(5).randbytes(20000)
+        x.write(data)
+        for k in range(40000):
+            line.step()
+            if k == 8000:
+                line.sent = [0, 0]
+        quiet = max(line.sent)
+        line.dead = False
+        got = bytearray()
+        for _ in range(6000):
+            line.step()
+            got += y.read(5000)
+        check(f'{type(x).__name__} sends, silence for 20 s: nothing lost', got == data and quiet <= 17, f'{quiet} frames in the last 16 s')
 
     # Quiet: one frame a second each.  A reader that does not read: the sender stops, and goes on at once when there is room.
     line.sent = [0, 0]
@@ -180,8 +190,19 @@ def main(runs):
         x.frame(k)
         y.frame(k)
     check('rubbish does no harm', x.waiting() <= x.size and y.waiting() <= y.size)
+
+    # A sender that does not keep to the limit
+    for kind in C, Py:
+        x = kind(1)
+        for k in range(60):
+            x.receive(data_frame(2, 1, k * 1408, 1408), 1)
+        check(f'{kind.__name__}: no more is taken than there is room for', x.size - 1408 < x.waiting() <= x.size)
     print(f'{bad} failed' if bad else 'all passed')
     return bool(bad)
+
+
+def data_frame(me, to, at, n):
+    return struct.pack('>HBB5IH', 0x4F41, 1, 0, me, to, at, 0, 0, n) + bytes(n)
 
 
 def new_frame(end, to):

@@ -474,7 +474,7 @@ def main(net):
     from_card.clear()
     wire.send(frames[0])
     check('serial port not read: the Amiga stops, the network goes on',
-          ok and 65536 <= held < 80000 and wait(lambda: card.got == [frames[0]], 1), f'{held} bytes held here')
+          ok and 65536 <= held < 200000 and wait(lambda: card.got == [frames[0]], 1) and card.driver.una == held, f'{held} bytes held here')
 
     def write(data):
         while data:

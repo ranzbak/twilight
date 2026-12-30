@@ -2,7 +2,7 @@
 #include "proto.h"
 
 #ifndef OA_ACK_EVERY
-#define OA_ACK_EVERY 2		/* data frames; test/speed.py */
+#define OA_ACK_EVERY 4		/* data frames; test/speed.py */
 #endif
 #define T_ACK    100		/* ms: the longest an acknowledgement waits for company */
 #define T_AGAIN  500		/* no progress for so long: send again */
