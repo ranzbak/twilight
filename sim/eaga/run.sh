@@ -105,9 +105,10 @@ vl() {   # top files..
   $SLOT $B/$1/V$1 $ARGS | tee $B/$1.log
   grep -q "TB: PASS" $B/$1.log && ! grep -q "^FAIL\|ERROR" $B/$1.log
 }
-raster_path() {   # the same with the ties of S05's registers as ports, for raster_tb
+raster_path() {   # the same with what eaga_prog.v drives there as ports, for raster_tb
   cut_path
-  sed -i -E '/^assign eaga_(size|base|modulo|fmt) /d; /^wire .* eaga_(size|base|modulo|fmt);/d; s/^  input \[1:0\] spr_we/  input [4:0] eaga_size, input [31:0] eaga_base, input [15:0] eaga_modulo, input [2:0] eaga_fmt,\n&/' $B/path.v
+  sed -i -E '/^assign eaga_(size|base|modulo|fmt|use) =/d; /^wire .* eaga_(size|base|modulo);/d; s/^  input \[1:0\] spr_we/  input [4:0] eaga_size, input [31:0] eaga_base, input [15:0] eaga_modulo, input [2:0] e_fmt,\n&/
+    s/^assign rgb = /assign eaga_use = eaga_size != 5'"'"'d0, eaga_fmt = eaga_use ? e_fmt : 3'"'"'d0;\n&/' $B/path.v
 }
 cut_path() {   # the scan-out of minimig_virtual_top.v as module path, with what stands around it there as ports
   local T=${1:-$R/soc/minimig_virtual_top.v}
@@ -117,6 +118,7 @@ module path #(parameter EAGA = 0, havertg = 1, RTG_DDR3 = 1, z3ram3_size_log2 = 
   input [1:0] spr_we, input [7:0] tg68_host_addr, input [15:0] tg68_host_d, input [3:0] rtg_pixelwidth,
   output DDR3_VID_REQ_VALID, output [31:0] DDR3_VID_REQ_ADDR, input DDR3_VID_REQ_ACCEPT, DDR3_VID_RESP_VALID, input [127:0] DDR3_RTG_RESP_RDATA,
   output VGA_PIXEL, output [23:0] rgb, output blank);
+wire [46:0] cpu_boards = 1 << 44;   // the card
 wire _15khz = 1, cs = 0, vs = 0, hs = 0; reg cs_reg, vs_reg, hs_reg; wire [7:0] red = 0, green = 0, blue = 0; reg [7:0] red_reg, green_reg, blue_reg;'
     sed -n '/^\/\/ RTG support\.\.\./,/^\/\/ R11 write combining/p' $T |
       sed -E '/^wire (rtg_clut|rtg_16bit|rtg_ext);/d; /^wire \[3:0\] rtg_pixelwidth;/d'
@@ -125,6 +127,12 @@ wire _15khz = 1, cs = 0, vs = 0, hs = 0; reg cs_reg, vs_reg, hs_reg; wire [7:0] 
     echo 'assign rtg_ena_mm = ena_mm, hblank_out = hbl, vblank_out = vbl, rtg_vbend = 0, rtg_crtc_we = crtc_we, rtg_spr_we = {reg_we, spr_we}, rtg_baseaddr = 0, rtg_fromram = 0, rtg_fill = 0;
 reg [23:0] pal; always @(posedge CLK_114) pal <= {rtg_clut_idx, ~rtg_clut_idx, rtg_clut_idx[3:0], rtg_clut_idx[7:4]};   // akiko.vhd: a clock
 assign {rtg_clut_r, rtg_clut_g, rtg_clut_b} = pal;
+'; ! grep -q 'wire .*eaga_use;' $T || echo "assign eg_spr_we = 0, eg_ptr_we = 0, eg_ptr_y = 0, eg_ptr_d = 0;   // no program (rtl/eaga/eaga_prog.v)
+assign eaga_size = 5'd0;
+assign eaga_base = 32'd0;
+assign eaga_modulo = 16'd0;
+assign eaga_fmt = 3'd0;
+assign eaga_use = 1'd0;"; echo '
 assign rgb = {red_reg, green_reg, blue_reg}; assign blank = rtg_blank_d3x; reg rtg_blank_d3x; always @(posedge CLK_114) rtg_blank_d3x <= !rtg_show;
 endmodule'; } > $B/path.v
   [ "$f" != path ] || mutate $B/path.v
