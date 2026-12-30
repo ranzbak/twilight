@@ -20,7 +20,7 @@ Start: image m6a, 48,479 LUTs, 121 of 135 block RAMs, 93.3 % of the slices, WNS 
 | A01 | Arne audio | S01 (memory port) | 500-1,000 | 1-2 |
 | G01 | Test suite for the unchanged Agnus | - | - | - |
 | G02 | 8 MB chip RAM | G01 | 150-350 | 0 |
-| H01 | CPU writes at full speed beside the 3D engine (core task T086) | - | 100-250 | 0-1 |
+| H01 | CPU writes at full speed beside the 3D engine (core task T086); second image | C01, B01, N01-N03 merged | 100-250 | 0-1 |
 | X01 | Other SAGA screen features, one at a time | S01, G01 for the Copper part | 1,150-2,300 | ? |
 | I01 | Images: one after C01+B01+N*, one after S01, one after A01, one after G02 | | | |
 

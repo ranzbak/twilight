@@ -97,3 +97,14 @@ Firmware (N02):
     No free descriptor at the start: MISS.
 
 Tests (N04): where it says "not as UAE" the text here is the reference.
+
+## 7. Decisions about the line (2026-12-30, questions of N03); they go before the text above
+1. CREDIT is a running total since HELLO-OK: "you may have sent this many bytes in all", 32 bit big endian, starts at 0, wraps.
+2. STREAM: unit (1 byte), **offset of the first byte since HELLO-OK (32 bit big endian)**, bytes.  A receiver that finds a gap counts the lost bytes as received, so a frame lost on the
+   line costs its bytes and not the window.  A frame whose offset lies behind what was received is dropped.
+3. After HELLO-OK the card sends nothing until the first good frame from the PC at the new speed.  If none comes in 3 seconds it goes back to 115,200 and text.
+4. "Length over 1,600" = type + data + CRC without the escapes.
+5. One `7E` may end a frame and start the next; send both.
+6. The PC says HELLO once a second until it is answered.
+7. When the card goes back to text by itself or after a reset, it sends 40 line feeds first and waits 50 ms before the log, so the PC can change its speed.
+8. Unit 0 only.  Features in HELLO-OK: bit 0 = STREAM is there; the PC sends no STREAM or CREDIT without it.

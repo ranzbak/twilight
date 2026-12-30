@@ -1,6 +1,9 @@
 # H01 Write-through only for the memory the engine uses
 
-Go from Paul 2026-12-30 ("performance was pretty bad in some demos because of this"). Work: AP68080, branch `t086`, task T086 there.
+Into the plan by Paul, 2026-12-30 ("the performance was pretty bad in some demos because of this"). Not started. The work itself is T086 in AP68080, `plan/planned/`.
+
+**When:** after C01, B01 and N01 to N03 are merged, by an agent of its own; it touches only the CPU core, so it can run beside S02 and A01. It goes into the second image, so that a fault there cannot be
+mistaken for one of the network card.
 
 From Paul's question whether the slow-down can be solved. Design on paper: nothing built, simulated or measured. Replaces I04 and I06 if it works. Programs see nothing of it.
 
