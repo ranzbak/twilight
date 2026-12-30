@@ -58,10 +58,10 @@ size() {   # top module: LCs + 4 x RAM32M, and what else there is   [other sourc
 if [ "$1" = regs ]; then
   n() { awk '{print $2}' <<< "$1"; }
   s=0; two() { local d=$(( $(n "$2") - $(n "$1") )); echo "$1"; echo "$2"; echo "    +$d"; s=$((s + d)); }
-  for e in 0 1; do
+  for e in 0 1; do     # (akiko without its chunky-to-planar half, whose multiplexers yosys maps 50 LUTs smaller with EAGA than without)
     sed -n '/^-- BEGIN honig_port/,/^-- END honig_port/p' ../../rtl/soc/TG68K.vhd > build/size_port.vhd
     ghdl --synth --std=08 --out=verilog -geaga=$e build/size_port.vhd -e honig_port > build/size_port_$e.v 2> build/size_ghdl.log || { cat build/size_ghdl.log; exit 2; }
-    ghdl --synth --std=08 -fsynopsys --out=verilog -geaga=$([ $e = 1 ] && echo true || echo false) ../../rtl/akiko/cornerturn.vhd ../../rtl/akiko/akiko.vhd -e akiko > build/size_akiko_$e.v 2> build/size_ghdl.log || { cat build/size_ghdl.log; exit 2; }
+    ghdl --synth --std=08 -fsynopsys --out=verilog -ghavec2p=false -geaga=$([ $e = 1 ] && echo true || echo false) ../../rtl/akiko/cornerturn.vhd ../../rtl/akiko/akiko.vhd -e akiko > build/size_akiko_$e.v 2> build/size_ghdl.log || { cat build/size_ghdl.log; exit 2; }
   done
   two "$(size honig_port build/size_port_0.v)" "$(size honig_port build/size_port_1.v)"
   two "$(size akiko build/size_akiko_0.v)" "$(size akiko build/size_akiko_1.v)"
