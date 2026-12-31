@@ -164,3 +164,29 @@ Switch `DDR3_POST=1` in `tools/vivado/build_ap040.tcl` (needs `AP080=1`, `DDR3_L
 **Limits.**  Stores to the same 16 bytes without a pause and without a read stay in the buffer until the next interrupt (`shortcut:` in the source).  A job's start waits up to 15 clocks and one write longer for a last store.
 
 **B, the path I fear.**  In the state that waits for a line the 32 data bits need no enable at all: they may load every clock, and the DDR3's answer then only steers the beat counter and one flag, five or six flip-flops in place of 32 enables.  `x_rdata_r` takes the data a clock later, from registers.
+
+## 7. Step B as built
+Switch `DDR3_LINE64=1` in `tools/vivado/build_ap040.tcl` (needs `AP080=1`, `DDR3_L2=0` and a core with `LONG_LINE`), independent of `DDR3_POST`.  Without it the netlist and the core are today's.  Results and tests: `in-progress/H02-long-bursts.md`.
+
+- **Core:** parameter `LONG_LINE`, port `mem_blk`, all of it in `ap68080_biu.sv`: a flag "whole line" and one "this beat is the last", both registers.  The data cache is not touched; it takes 16 beats as it took four times four.
+- **Sequencer** (`ap040_ram_seq`, `line64`): the two states of a line are used again, so no state is new.  The DDR3's answer steers the address of the long word (2 bits), a beat counter, a block counter and one flag.
+  The data goes through two registers that load at every clock.  The 128-bit multiplexer and the hand-shake a long word are gone, so **the sequencer is smaller than today's**.
+- **Front end** (`ddr3_fastram`, `LINE64`): sends the second to fourth request itself, counts the answers that are under way, and gives a pulse for each 16 bytes.  A CPU reset in the middle: the requests that were sent are waited for, and their answers go nowhere.
+- **Scheduler:** nothing in its accept changes.  It gives out two bits (`p0_go_o`), and the front end looks at them before it asks: simpler than `p0_cont` in section 1, and no gate deeper where all three ports meet.
+- **The rule as built** (row "one burst more at most" in section 2): not twice in a row while another port waits; and at most one read in the queue, for which it waits 32 clocks at most.
+
+**Paths**, under `openaars_virtual_top/` unless said otherwise:
+| From | To |
+|---|---|
+| `ddr3_sched`: the read answer's owner (LUT RAM) and its valid flag, through `ddr3_top`'s `resp_valid` and `ln_rd` | `ram_seq_ddr/{u_wadr_r[3:2],bcnt,nblk,v1,st,l_req_r}`: **the one I would look at first**; LUT RAM and about three LUTs, where a register `line_ack` was before |
+| the same, with `more`, `fly`, `cdc_req` | `ddr3_fastram_i/bstate` |
+| `ram_seq_ddr/u_wadr_r[3:2]` and the controller's data register (half a clock) | `ddr3_fastram_i`'s `cpu_rdat`: the path of a single read today, now used by lines too |
+| `ddr3_sched/{turn_q,oth_q,rq_n}` | `ddr3_fastram_i/{cdc_req,more}` and the enable of `cdc_addr[5:4]` |
+| `ram_seq_ddr/{done_r,st}` | `tg68k/x_ack_r`, `x_burst_r`: not on `cpu_ph`'s grid during a line; `cpu_r1.xdc`, which an AP68080 build uses, has no exception on them |
+| the core's `biu/{end_q,l64}` with `mem_ack` | `biu/mem_req` and the state: a register in place of a compare of the beat counter |
+
+**Shared with C, laid out for both:** `mem_blk[3:0]` (C names the dirty blocks with it) and its way to the front end, `nblk` and `bcnt` in the sequencer, the counter of answers, the 4-bit beat counter in the port rules of `sim/ap080_port`.  C adds a state for the write, and `lw_req`, `lw_rdy`, `lw_take`, `lw_stb`.
+
+**Merging**
+- `cc-a03`: neighbouring lines only in `ddr3_fastram.v`, `minimig_virtual_top.v`, `sim/kick/run.sh`, `tb_kick.sv`, `build_ap040.tcl`; both sides stay.  A line is on its way longer in one piece, but Natty's question goes to the core, which knows of the line from before the first request, as today.
+- `cc-t089` (core): `ap68080_dcache.sv` is not in B.  Both change `tb/unit/tb_extw.sv`: B only adds the parameter `LONG` there.

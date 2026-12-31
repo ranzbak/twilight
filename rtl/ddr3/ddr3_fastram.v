@@ -127,7 +127,10 @@ module ddr3_fastram #(
   parameter L2 = 1,
   // 1: every CPU store goes through the RTG window's write combining, not only
   // the window's (H02 part A; for L2 = 0).  0: the window's only.
-  parameter POST = 0
+  parameter POST = 0,
+  // 1: a line read is up to four requests, one behind the other, and answered
+  // block by block (H02 part B; needs SYNC = 1, L2 = 0).  See the line port.
+  parameter LINE64 = 0
 ) (
   // ---- system, clk_sys (113.4375 MHz) -------------------------------------
   input  wire           sysclk,
@@ -166,6 +169,18 @@ module ddr3_fastram #(
   input  wire           line_req,
   output reg            line_ack = 1'b0,
   output wire [128-1:0] line_rdat,
+  // LINE64 = 1: line_ack is not used.  The front end's data register (cpu_rdat)
+  // shows the long word at cpu_wadr[3:1] of the held response as it was a clock
+  // ago, so the requester steps cpu_wadr[3:2] and needs no line_rdat.
+  //   line_all   with line_req: all 64 bytes, from the 16 at cpu_wadr on,
+  //              upwards and round; 0: these 16 only
+  //   line_beat  pulse, once for each 16 bytes: they are held from this clock
+  //              on, for four clocks at least.  line_req may fall at the first
+  //   line_go    from ddr3_sched (p0_go_o): [0] no other port is waiting for
+  //              its turn, [1] the read queue has room for the others
+  input  wire           line_all,
+  input  wire [  2-1:0] line_go,
+  output wire           line_beat,
 
   // ---- memory island port, clk_mem (100 MHz; = clk_114 locked with SYNC) --
   input  wire           clk_mem,
@@ -259,7 +274,11 @@ localparam [1:0]
 reg  [ 2-1:0] bstate;
 reg  [ 3-1:0] burst_cnt;
 reg  [ 3-1:0] burst_first;
-reg           ln_rd;          // the read in flight is the line port's
+reg           ln_rd;          // the read in flight is the line port's; LINE64: its answers count (no CPU reset since)
+reg  [ 2-1:0] more = 2'd0;    // LINE64: requests of this line still to send
+reg  [ 6-1:0] more_age = 6'd0; // ... clocks that the next one has waited
+wire          req_wait;       // a request is not accepted yet
+wire          last_ans;       // no answer but the one that comes now is outstanding
 // the line the controller holds ("RTG window reads" below)
 reg           rl_v = 1'b0, rl_ok = 1'b0;   // rl_ok: no write since the read was issued
 reg  [27:4]   rl_la;
@@ -407,6 +426,14 @@ end
 
 wire [3-1:0] deliver_idx = burst_first + burst_cnt;   // wraps in the line
 
+// LINE64: the second to fourth request of a line.  The scan-out and the
+// engines wait behind this port in ddr3_sched, so these do not go in front of
+// one of them twice running, and they leave the read queue half empty; but a
+// reader without a pause keeps it so for ever, and would shut the CPU out:
+// after 32 clocks only the turn counts.
+wire          ln_next = LINE64 != 0 && more != 2'd0 && !cdc_req && !req_wait;
+assign line_beat = LINE64 != 0 && port_done && ln_rd;
+
 // RTG window write combining (RTG_WIN != 0): the window is cache-inhibited, so
 // every CPU store would be a DDR3 burst of its own, and a store stream would
 // take the bus from the scan-out.  Stores to one line gather here (posted,
@@ -465,6 +492,10 @@ always @ (posedge sysclk) begin
       cdc_addr     <= #1 32'd0;
       cdc_wdata    <= #1 CAL_LINE;
     end
+    if (LINE64 != 0) begin
+      more         <= #1 2'd0;
+      ln_rd        <= #1 1'b0;
+    end
     readcache_fill <= #1 1'b0;
     writebuffer_ack<= #1 1'b0;
     burst_cnt      <= #1 3'd0;
@@ -476,6 +507,7 @@ always @ (posedge sysclk) begin
 
     case (bstate)
       B_IDLE : begin
+        if (LINE64 != 0) ln_rd <= #1 1'b0;     // a write's answer is not a beat
         if (wc_take) begin
           // RTG window: into the combine buffer, posted
           wc_v            <= #1 1'b1;
@@ -510,6 +542,7 @@ always @ (posedge sysclk) begin
             cdc_wdata       <= #1 128'd0;
             cdc_req         <= #1 1'b1;
             ln_rd           <= #1 1'b1;
+            if (LINE64 != 0) more <= #1 {2{line_all}};
             bstate          <= #1 B_READ;
           end else if (cache_req && rl_hit) begin
             burst_first     <= #1 cpuAddr_r[3:1];
@@ -539,8 +572,14 @@ always @ (posedge sysclk) begin
           rl_v      <= #1 rl_ok && (L2 == 0 || (RTG_WIN != 4'h0 && cdc_addr[27:24] == RTG_WIN));
           rl_la     <= #1 cdc_addr[27:4];
           burst_cnt <= #1 3'd0;
-          bstate    <= #1 ln_rd ? B_IDLE : B_DELIVER;  // port_rdata is valid from next cycle
-          if (ln_rd) line_ack <= #1 1'b1;
+          if (LINE64 == 0 || (more == 2'd0 && !cdc_req && last_ans))
+            bstate  <= #1 ln_rd ? B_IDLE : B_DELIVER;  // port_rdata is valid from next cycle
+          if (LINE64 == 0 && ln_rd) line_ack <= #1 1'b1;
+        end
+        if (ln_next && line_go[0] && (line_go[1] || more_age[5])) begin
+          cdc_addr[5:4] <= #1 cdc_addr[5:4] + 2'd1;
+          cdc_req       <= #1 1'b1;
+          more          <= #1 more - 2'd1;
         end
       end
 
@@ -557,6 +596,10 @@ always @ (posedge sysclk) begin
       default : bstate <= #1 B_IDLE;
     endcase
     if (!line_req) line_ack <= #1 1'b0;
+    if (LINE64 != 0) begin
+      more_age <= #1 !ln_next ? 6'd0 : more_age[5] ? more_age : more_age + 6'd1;
+      if (!cache_rst) ln_rd <= #1 1'b0;       // the CPU that asked is gone
+    end
     if (writebuffer_req || rtg_wr) begin   // over B_READ's set
       rl_v  <= #1 1'b0;
       rl_ok <= #1 1'b0;
@@ -566,6 +609,8 @@ end
 
 
 assign line_rdat = port_rdata;
+
+initial if (LINE64 != 0 && (SYNC == 0 || L2 != 0)) begin $display("ERROR: ddr3_fastram: LINE64 needs SYNC = 1 and L2 = 0"); $finish; end
 
 
 //// debug taps ////
@@ -610,12 +655,17 @@ if (SYNC) begin : g_sync
   // nobody owns), and B_IDLE starts nothing new until the old response has
   // drained.  A reset there costs one discarded response, nothing else.
   reg req_hold = 1'b0;
+  // LINE64: with several requests under way, `fly` counts the answers to come.
   reg inflight = 1'b0;
+  reg [2:0] fly = 3'd0;
   always @ (posedge sysclk) begin
     if (cdc_req || req_hold) req_hold <= #1 !req_accept;
     if (cdc_req)             inflight <= #1 1'b1;
-    else if (resp_valid)     inflight <= #1 1'b0;
+    else if (resp_valid && last_ans) inflight <= #1 1'b0;
+    if (LINE64 != 0)         fly <= #1 fly + {2'd0, cdc_req} - {2'd0, resp_valid};
   end
+  assign req_wait    = req_hold;
+  assign last_ans    = LINE64 == 0 || fly == 3'd1;
   assign req_valid   = cdc_req || req_hold;
   assign req_wr      = cdc_be;        // 16'h0000 for a read
   assign req_addr    = cdc_addr;
@@ -628,6 +678,8 @@ if (SYNC) begin : g_sync
   assign dbg_req_tgl = req_valid;     // no toggles any more: the live valid
   assign dbg_ack_tgl = resp_valid;    // and the response pulse instead
 end else begin : g_cdc
+  assign req_wait   = 1'b0;
+  assign last_ans   = 1'b1;
   assign port_done  = cdc_done;
   assign port_rdata = cdc_rdata;
 

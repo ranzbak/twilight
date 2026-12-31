@@ -7,7 +7,7 @@
 # The parameters are the image's (tools/vivado/build_ap040.tcl); NATTY=0 without the audio unit, CHIP8M=1 with 8 MB of chip RAM, on both sides.
 #   EAGA=1 BASE=<commit> ./whole.sh         ... with EAGA on both sides, for a change that must not show until its new inputs (tied to 0) do something;
 #                              S07: with SED for the one difference on purpose (\$DFF3AC, eaga.md section 2a)
-#   BASE=<commit> ./whole.sh ddr3_fastram   the front end of the DDR3, not with the others: for H02 (DDR3_POST = 0)
+#   BASE=<commit> ./whole.sh ddr3_fastram ddr3_sched ddr3_top   the DDR3's side, not with the others: for H02 (DDR3_POST = 0, DDR3_LINE64 = 0; POST=1: DDR3_POST = 1 on both sides)
 #   BASE=<commit> ./whole.sh faults     one at an input of a module below: each MUST FAIL
 set -e; export LC_ALL=C NATTY=${NATTY:-1} CHIP8M=${CHIP8M:-0} EAGA=${EAGA:-0}
 cd "$(dirname "$0")"; mkdir -p build/whole
@@ -30,17 +30,19 @@ side() {   # gold|gate, the directory with its rtl, module: build/whole/<module>
   case $m in
   TG68K)
     ghdl --synth --std=08 -fsynopsys --out=verilog -gap080=1 -gap040_free_core=1 -gap040_has_mmu=0 -gcpu_clk_ratio=1 -ghavertg=true -ghonig=1 -geaga=$EAGA -gnatty=$NATTY -ghaveaudio=true -ghavec2p=false -ghaveddr3=true -gz3ram3_size_log2=27 \
-      -gddr3_extra_boards=3 -grtg_ddr3=1 -gz3ram_stripe=0 $T/rtl/soc/ap040_ram_seq.vhd $T/rtl/akiko/cornerturn.vhd $T/rtl/akiko/akiko.vhd $T/rtl/soc/TG68K.vhd -e TG68K > $o.v 2> $o.ghdl.log || { tail $o.ghdl.log; exit 2; }
+      -gddr3_extra_boards=3 -grtg_ddr3=1 -gz3ram_stripe=0 $([ ${POST:-0} = 0 ] || echo -gddr_post=1) $T/rtl/soc/ap040_ram_seq.vhd $T/rtl/akiko/cornerturn.vhd $T/rtl/akiko/akiko.vhd $T/rtl/soc/TG68K.vhd -e TG68K > $o.v 2> $o.ghdl.log || { tail $o.ghdl.log; exit 2; }
     python3 whole.py $T/rtl/soc/TG68K.vhd ap68080_minimig ap040_bus16_adapter > $o.lib.v; libs=$o.lib.v ;;
   minimig) cp $T/rtl/minimig/minimig.v $o.v; python3 whole.py $T/rtl/audio/AudioMix.vhd AudioMix > $o.lib.v; { for f in toccata/toccata pcf2123/rtc_spi_clock; do sed -n '/^module /,/^ *);/p' $T/rtl/openaars/$f.sv; echo endmodule; done; } >> $o.lib.v; libs="$o.lib.v $T/rtl/net/a2065.v $(ls $T/rtl/{minimig,natty,eaga}/*.v | grep -v /minimig.v)"; p=(-set NATTY $NATTY -set NET_A2065 1 -set RTG_DDR3 1 -set Z3RAM3 1 -set Z3RAM3_DDR3 1 -set Z3RAM3_DDR3_LOG2 27 -set Z3RAM3_EXTRA 3 -set SD_ENGINE 1 -set CHIP8M $CHIP8M) ;;
-  ddr3_fastram) cp $T/rtl/ddr3/ddr3_fastram.v $o.v; libs="$T/rtl/ddr3/ddr3_cdc.v $T/rtl/sdram/cpu_cache_new.v"; p=(-set L2 0 -set RTG_WIN "4'hF") ;;
+  ddr3_fastram) cp $T/rtl/ddr3/ddr3_fastram.v $o.v; libs="$T/rtl/ddr3/ddr3_cdc.v $T/rtl/sdram/cpu_cache_new.v"; p=(-set L2 0 -set POST ${POST:-0} -set RTG_WIN "4'hF") ;;
+  ddr3_sched) cp $T/rtl/ddr3/ddr3_sched.v $o.v; libs= ;;
+  ddr3_top) cp $T/rtl/ddr3/ddr3_top.v $o.v; libs="$(ls $T/rtl/ddr3/*.v | grep -v /ddr3_top.v) $ROOT/lib/core_ddr3_controller/src_v/ddr3_core.sv $ROOT/lib/core_ddr3_controller/src_v/phy/xc7/ddr3_dfi_phy.v"; p=(-set BIST 0) ;;
   minimig_virtual_top) cp $T/rtl/soc/minimig_virtual_top.v $o.v
     { python3 whole.py $T/rtl/soc/TG68K.vhd TG68K; python3 whole.py $T/rtl/host/cfide.vhd cfide; python3 whole.py $T/rtl/audio/AudioMix.vhd AudioMix; python3 whole.py $T/rtl/rtg/VideoStream.vhd VideoStream; python3 whole.py $T/rtl/host/host_bridge.vhd host_bridge; sed -n '/^module ap68080_reset/,/^endmodule/p' $T/rtl/soc/ap68080_minimig.sv; } > $o.lib.v
     libs="$o.lib.v $T/rtl/clock/amiga_clk.v $T/rtl/sdram/sdram_ctrl.v $T/rtl/soc/fpga_temp.v $T/rtl/host/sdcard_spi.v $(ls $T/rtl/minimig/minimig.v $T/rtl/{rtg,eaga,ddr3,honig,natty}/*.v)"; p=(-set NATTY $NATTY -set EAGA $EAGA -set havertg 1 -set HONIG 1 -set RTG_DDR3 1 -set haveddr3 1 -set ap080 1
-      -set NET_A2065 1 -set SDRAM_L2 0 -set SDRAM_WCOMB 0 -set DDR3_L2 0 -set SD_ENGINE 1 -set z3ram3_size_log2 27 -set ddr3_extra_boards 3 -set haveaudio 1 -set havec2p 0 -set CHIP8M $CHIP8M) ;;
+      -set NET_A2065 1 -set SDRAM_L2 0 -set SDRAM_WCOMB 0 -set DDR3_L2 0 $([ ${POST:-0} = 0 ] || echo -set DDR3_POST 1) -set SD_ENGINE 1 -set z3ram3_size_log2 27 -set ddr3_extra_boards 3 -set haveaudio 1 -set havec2p 0 -set CHIP8M $CHIP8M) ;;
   esac
   libs=$(echo $libs)
-  yosys -q -l $o.log -p "read_verilog -sv -lib -I$ROOT/fpga/openaars -I$T/rtl/soc $libs; read_verilog -sv -DSOC_SIM -I$ROOT/fpga/openaars -I$T/rtl/soc $o.v; $([ ${#p[@]} = 0 ] || echo "chparam ${p[*]} $m;")
+  yosys -q -l $o.log -p "$([ -z "$libs" ] || echo "read_verilog -sv -lib -I$ROOT/fpga/openaars -I$T/rtl/soc $libs;") read_verilog -sv -DSOC_SIM -I$ROOT/fpga/openaars -I$T/rtl/soc $o.v; $([ ${#p[@]} = 0 ] || echo "chparam ${p[*]} $m;")
     hierarchy -check -top $m; proc; flatten; opt -full; rename -hide w:n*_* w:*.n*_*; memory -nomap; memory_map; async2sync; opt -full; expose -evert t:* t:\$* %d t:\$paramod* %u; delete =A:blackbox
     tee -q -o $o.outs select -list o:*; tee -q -o $o.ins select -list i:*; rename -top $s; write_rtlil $o.il" > $o.out 2>&1 || { tail -5 $o.out; exit 2; }
   sed -i 's/genblk[0-9]*\.//g' $o.il $o.outs $o.ins

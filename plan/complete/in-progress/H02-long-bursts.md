@@ -226,3 +226,35 @@ Coordinator, 2026-12-31: "with Honig in use the write side gives nothing" holds 
 - **The fence without `wpend` cannot be missed by any test** (reason in the contract, section 2); it stays because it costs one input and does not rest on clock counts.
 - Trial merge with `cc-a03` (e8131053, and the core of `cc-t089` as it lay there uncommitted at 15:00): `natty.sh fill` reads two of 107,294 lines without an answer from the core, both in steps on the SDRAM, and 4 of 401,074 samples are wrong.  **With `DDR3_POST=0` the same: one line, 4 samples.**  So that is left over from A03 and T089, not from A; the longest answer is 1,049 clocks with A, 1,119 without.
 - The core cuts misaligned stores into aligned pieces, so the sequencer never has a second half to write.  `store_rules` stops the run when that changes: then a reset between two halves needs its own planted fault.
+
+**After the critic of A** (`cc-h02crit` 16f74a38: no lost, late or misplaced store, no hang)
+- The RTG blitter waited for a pause in the CPU's stores (8,214 clocks beside 1,024 of them): repaired, contract section 6.  `sim/kick/honig.sh blitf blitfteeth`: 59 clocks at the most, with a memory that is held up too; both planted faults found.
+- `rnd_store.py` now stores to four areas with the same low 24 address bits, in three boards; `xhiadr` (those bits left out of the combine buffer's compare) is found.
+- `store_rules.sv` now also sees an old value behind the last one and a byte that nobody stored; `xoldbe`, `xbeold` are found, and `tb_store_rules.sv` tests the rules themselves.
+
+## Step B: built, 2026-12-31 (branch `cc-h02` here and in the core)
+
+`DDR3_LINE64=1` (off by default, independent of `DDR3_POST`; needs a core with `LONG_LINE`): what it does and its paths are in [H02-contract.md](../H02-contract.md), section 7.
+
+**Speed**, simulated, clocks (`sim/ap080_port`, real `TG68K`, `ddr3_fastram`, `ddr3_sched`), in brackets with a 1280x720x32 screen:
+| | none | A | B | A+B |
+|---|---:|---:|---:|---:|
+| a store, long word | 12.1 | 8.1 | 12.1 | 8.1 |
+| a line read | 153 (155) | 153 (155) | **49** (60) | **49** (60) |
+| a line read, and written | 177 | 177 | 74 | 74 |
+| a read with one dirty block out | 221 | 210 | 115 | 106 |
+| a read with four dirty blocks out | 386 | 331 | 284 | 229 |
+
+Beside a unit that reads without a pause a line takes 168 clocks (227 today); the screen's FIFO stays at 109 of 128 or more, its longest wait is 91 clocks (91 today).
+
+**Programs**, simulated clocks in all, less than without (the core with a memory model that answers at the board's speed):
+| | A | B | A+B |
+|---|---:|---:|---:|
+| `bench_burst` | -8.1 % | -21.9 % | -30.0 % |
+| copies to the RTG card (`tocard`) | -19.6 % | -14.0 % | -33.6 % |
+| Gravity's kernels | -8.4 % | -6.9 % | -15.3 % |
+| Ink's kernels | -8.3 % | -11.2 % | -19.5 % |
+
+Calculated from step 1's measurements, not simulated with the RTL: B alone Masagin +5.4 to +7.1 %, Garden +0.7 to +7.3 %, RiVA 12.0 to 13.2-13.6 pictures a second.
+
+**Size** (yosys, xc7): the sequencer gets smaller (LUT/FF 584/176, with B 456/177, A+B 468/178), the front end 1668/536, with B 1592/546, A+B 1697/546; the scheduler's rule is inside yosys' noise; the core's bus unit 198 LUTs both ways, 2 flip-flops more.  No block RAM.

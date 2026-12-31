@@ -53,7 +53,12 @@ ENTITY ap040_ram_seq IS
 		-- 1: a write is answered as soon as it is latched; wpend is high until
 		-- its last unit has been acknowledged.  Whoever reads memory behind
 		-- the CPU's back, and a reset, must wait for that (H02).
-		post : integer := 0
+		post : integer := 0;
+		-- 1: a line read is answered a long word a clock, straight from the unit
+		-- port's data register, and with blk it is 64 bytes in one request.
+		-- take and l_rdat are then not used, l_ack is a pulse for each 16 bytes
+		-- (needs line_burst = 1; ddr3_fastram LINE64).
+		line64 : integer := 0
 	);
 	PORT (
 		clk      : IN  std_logic;                        -- memory clock
@@ -95,6 +100,7 @@ ENTITY ap040_ram_seq IS
 		-- line, word k at [16k+15:16k], valid from l_ack until the next line
 		-- or unit read (the backend holds it).
 		line     : IN  std_logic := '0';
+		blk      : IN  std_logic_vector(3 downto 0) := "0000"; -- line64, with line: /= 0 is the whole 64 bytes, from the 16 at addr on, upwards and round
 		take     : IN  std_logic := '0';
 		burst    : OUT std_logic;
 		l_req    : OUT std_logic;
@@ -106,6 +112,8 @@ END ap040_ram_seq;
 ARCHITECTURE rtl OF ap040_ram_seq IS
 
 	TYPE state_t IS (RS_IDLE, RS_LAUNCH, RS_WAIT, RS_GAP, RS_DONE, RS_LREQ, RS_LBEAT);
+	SIGNAL nblk   : unsigned(1 downto 0);       -- line64: blocks of 16 bytes behind this one
+	SIGNAL v1     : std_logic;                  -- line64: the unit port's data register gets a long word at this edge's end
 	SIGNAL st     : state_t;
 
 	SIGNAL cur    : unsigned(aw-1 downto 0);      -- byte address of the next byte
@@ -216,6 +224,8 @@ BEGIN
 			l_req_r  <= '0';
 			bidx     <= (OTHERS => '0');
 			bcnt     <= (OTHERS => '0');
+			nblk     <= (OTHERS => '0');
+			v1       <= '0';
 			u_req_r  <= '0';
 			u_we_r   <= '0';
 			u_ir_r   <= '0';
@@ -227,6 +237,19 @@ BEGIN
 			-- (a burst's beats ride over the router's q_req masks: take ends it)
 			IF req = '0' AND st /= RS_LBEAT THEN
 				done_r <= '0';
+			END IF;
+
+			-- take this unit's bytes, MSB first, into the left-aligned read
+			-- buffer.  A long word of a line (pos and p0 are 0, ncov is 4) is
+			-- taken at every clock, valid or not: only done_r knows (line64).
+			IF (st = RS_WAIT AND u_ack = '1') OR (line64 /= 0 AND (st = RS_LREQ OR st = RS_LBEAT)) THEN
+				FOR p IN 0 TO 3 LOOP
+					IF p >= p0 AND p < p0 + ncov THEN
+						k := to_integer(pos) + (p - p0);
+						rbuf(31 - 8*k downto 24 - 8*k) <=
+							u_rdat(31 - 8*p downto 24 - 8*p);
+					END IF;
+				END LOOP;
 			END IF;
 
 			CASE st IS
@@ -242,6 +265,8 @@ BEGIN
 						wsh    <= w_v;
 						rbuf   <= (OTHERS => '0');
 						sz_r   <= size;
+						nblk   <= (OTHERS => blk(0));
+						v1     <= '0';
 						u_we_r <= we;
 						u_ir_r <= ir;
 						-- the first unit's fields, so RS_LAUNCH only waits for
@@ -284,7 +309,26 @@ BEGIN
 					END IF;
 
 				WHEN RS_LREQ =>
-					IF l_ack = '1' THEN
+					IF line64 /= 0 THEN
+						-- l_ack: the controller shows 16 bytes, for four clocks.  The
+						-- front end's register loads the long word at u_wadr at every
+						-- clock, rbuf a clock behind it; so the answer moves only the
+						-- address, a counter and v1, and no data waits for it.
+						done_r <= v1;
+						v1     <= '0';
+						IF l_ack = '1' THEN
+							l_req_r <= '0';
+						END IF;
+						IF l_ack = '1' OR bcnt /= 0 THEN
+							v1   <= '1';
+							u_wadr_r(3 downto 2) <= std_logic_vector(unsigned(u_wadr_r(3 downto 2)) + 1);
+							bcnt <= bcnt + 1;
+							IF bcnt = 3 THEN
+								nblk <= nblk - 1;
+								IF nblk = 0 THEN st <= RS_LBEAT; END IF;
+							END IF;
+						END IF;
+					ELSIF l_ack = '1' THEN
 						l_req_r <= '0';
 						rbuf    <= lword(l_rdat, bidx);
 						done_r  <= '1';
@@ -292,9 +336,16 @@ BEGIN
 					END IF;
 
 				WHEN RS_LBEAT =>
+					IF line64 /= 0 THEN
+						-- the last two long words, and until the request is gone
+						done_r <= v1;
+						v1     <= '0';
+						IF req = '0' AND v1 = '0' AND done_r = '0' THEN
+							st <= RS_IDLE;
+						END IF;
 					-- done_r stays up: the router answers one beat per kernel
 					-- edge, and take moves rbuf on before the next one samples it
-					IF take = '1' THEN
+					ELSIF take = '1' THEN
 						IF bcnt = 3 THEN
 							done_r <= '0';
 							st     <= RS_IDLE;
@@ -334,15 +385,6 @@ BEGIN
 
 				WHEN RS_WAIT =>
 					IF u_ack = '1' THEN
-						-- take this unit's bytes, MSB first, into the
-						-- left-aligned read buffer
-						FOR p IN 0 TO 3 LOOP
-							IF p >= p0 AND p < p0 + ncov THEN
-								k := to_integer(pos) + (p - p0);
-								rbuf(31 - 8*k downto 24 - 8*k) <=
-									u_rdat(31 - 8*p downto 24 - 8*p);
-							END IF;
-						END LOOP;
 						cur     <= cur + to_unsigned(ncov, aw);
 						left    <= left - to_unsigned(ncov, 3);
 						pos     <= pos + to_unsigned(ncov, 3);
@@ -385,7 +427,7 @@ BEGIN
 
 	u_req  <= u_req_r;
 	l_req  <= l_req_r;
-	burst  <= '1' WHEN st = RS_LBEAT ELSE '0';
+	burst  <= '1' WHEN st = RS_LBEAT OR (line64 /= 0 AND st = RS_LREQ) ELSE '0';
 	u_we   <= u_we_r;
 	u_ir   <= u_ir_r;
 	u_wadr <= u_wadr_r;

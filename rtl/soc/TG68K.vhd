@@ -529,6 +529,9 @@ entity TG68K is
 		-- ddr3_fastram has them; ddr_wr_pend covers the time between
 		-- (plan/complete/H02-contract.md, part A).
 		ddr_post         : integer := 0;
+		-- 1: a line of 64 bytes is read with one request (the core's mem_blk),
+		-- a long word a clock (ap040_ram_seq line64; ddr3_fastram LINE64)
+		ddr_line64       : integer := 0;
 		-- 1: with the AGA chipset, an aligned longword to chip RAM -- or a
 		-- longword READ of the Kickstart ROM with Turbo kick off -- is ONE 7 MHz
 		-- chipset cycle carrying both words, as on the A1200/A4000's 32-bit chip
@@ -615,6 +618,7 @@ entity TG68K is
 		-- (ddr3_fastram's line_*)
 		ddr_line_req    : out    std_logic;
 		ddr_wr_pend     : out    std_logic;                      -- ddr_post: an answered store that ddr3_fastram's wr_idle does not know yet
+		ddr_line_blk    : out    std_logic_vector(3 downto 0);   -- ddr_line64: /= 0 the 64 bytes round that line, in that order
 		ddr_line_ack    : in     std_logic                     := '0';
 		ddr_line_rdat   : in     std_logic_vector(127 downto 0) := (others => '0');
 		-- the DDR3 island's init-done flag: before it an access is held
@@ -1001,6 +1005,7 @@ ARCHITECTURE logic OF TG68K IS
 	SIGNAL x_we       : std_logic;
 	SIGNAL x_instr    : std_logic;
 	SIGNAL x_size     : std_logic_vector(1 downto 0);
+	SIGNAL m_blk      : std_logic_vector(3 downto 0) := "0000"; -- the AP68080's, with a line read: all 64 bytes
 	SIGNAL x_line     : std_logic;                      -- a line read the DDR3 may burst
 	SIGNAL x_addr     : std_logic_vector(31 downto 0);
 	SIGNAL x_wdata    : std_logic_vector(31 downto 0);
@@ -1322,6 +1327,7 @@ ARCHITECTURE logic OF TG68K IS
 			mem_instr    : out std_logic;
 			mem_size     : out std_logic_vector(1 downto 0);
 			mem_line     : out std_logic;
+			mem_blk      : out std_logic_vector(3 downto 0);
 			mem_addr     : out std_logic_vector(31 downto 0);
 			mem_wdata    : out std_logic_vector(31 downto 0);
 			mem_fc       : out std_logic_vector(2 downto 0);
@@ -1720,7 +1726,7 @@ BEGIN
 		ddr_gate  <= '1' WHEN ddr_gate_free /= 0 ELSE unit_gate;
 
 		ram_seq_ddr : entity work.ap040_ram_seq
-			GENERIC MAP(aw => 28, line_burst => ddr_burst, post => ddr_post)
+			GENERIC MAP(aw => 28, line_burst => ddr_burst, post => ddr_post, line64 => ddr_line64)
 			PORT MAP(
 				clk    => clk,
 				reset  => reset,
@@ -1744,6 +1750,7 @@ BEGIN
 				u_rdat => ddr_rdat,
 				u_ack  => ddr_ack_q,
 				line   => x_line,
+				blk    => m_blk,
 				take   => x_ack_r,
 				burst  => rd_burst,
 				l_req  => ddr_line_req,
@@ -1893,6 +1900,7 @@ BEGIN
 	END PROCESS;
 
 	ddr_wr_pend <= rd_wpend;
+	ddr_line_blk <= m_blk;                              -- (no walker beside the core that has it)
 	x_done <= rs_ack OR rd_ack OR ak_done OR c32_done OR mg_done;
 
 	-- CHIP32's completion level: set when the chipset cycle it started is
@@ -2423,6 +2431,7 @@ BEGIN
 					mem_instr    => m_instr,
 					mem_size     => m_size,
 					mem_line     => m_line,
+					mem_blk      => m_blk,
 					mem_addr     => m_addr,
 					mem_wdata    => m_wdata,
 					mem_fc       => m_fc,
@@ -2876,6 +2885,24 @@ BEGIN
 					END IF;
 				END IF;
 			END IF;
+			-- ddr_line64: the long words of a line come one a clock, so not on
+			-- cpu_ph's grid (nothing but the core sees them), and the data
+			-- register loads at every clock: x_ack_r alone says when it counts
+			IF ddr_line64 /= 0 THEN
+				IF x_req = '1' AND rd_ack = '1' AND rd_burst = '1' THEN
+					x_ack_r   <= '1';
+					x_burst_r <= '1';
+				END IF;
+				IF rs_ack = '1' THEN
+					x_rdata_r <= rs_rdata;
+				ELSIF rd_ack = '1' THEN
+					x_rdata_r <= rd_rdata;
+				ELSIF c32_done = '1' THEN
+					x_rdata_r <= r_data & r_data2;
+				ELSE
+					x_rdata_r <= ak_rsh;
+				END IF;
+			END IF;
 		END IF;
 	END PROCESS;
 
@@ -2891,6 +2918,9 @@ BEGIN
 		SEVERITY failure;
 	ASSERT ddr_post = 0 OR ap080 /= 0
 		REPORT "TG68K: ddr_post needs ap080 (only its reset waits for the stores)"
+		SEVERITY failure;
+	ASSERT ddr_line64 = 0 OR (ap080 /= 0 AND ddr_burst /= 0)
+		REPORT "TG68K: ddr_line64 needs ap080 and ddr_burst"
 		SEVERITY failure;
 	ASSERT ap080 = 0 OR (ap040_free_core /= 0 AND ap040_faster = 0)
 		REPORT "TG68K: ap080 = 1 needs ap040_free_core = 1 and ap040_faster = 0"

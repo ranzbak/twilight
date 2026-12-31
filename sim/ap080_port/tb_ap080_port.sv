@@ -16,14 +16,18 @@
 // +honig: t_honig.s; the unit's real registers, and custom registers with  //
 // Agnus' decode (bits 8-1, a read is a write of $FFFF).                    //
 // +eaga: t_eaga.s (TG68K.vhd eaga = 1), with rtl/eaga/eaga_prog.v.         //
-// POST: ddr3_fastram's (with TG68K.vhd ddr_post).  +scan: a screen of      //
+// POST, LINE64: ddr3_fastram's (with TG68K.vhd ddr_post, ddr_line64).  +scan: a screen of      //
 // 1280x720x32 reads the DDR3; +eng: a unit that reads and writes there at  //
-// random.  +resets=<n>: n resets of the CPU at any time, as the machine    //
+// random, +engfull: reads without a pause; +maxwait=<n>: the screen's       //
+// longest wait for the scheduler.  +resets=<n>: n resets of the CPU at any time, as the machine    //
+// (+hard: every second one in the middle of a line that the memory holds  //
+// up: the board's, the front end's too, or without POST in turn one that   //
+// does not wait for the core, as ap68080_reset's after 4.6 ms)             //
 // does them (ap68080_reset); then the program has to run to its end.       //
 // A write to $F110 prints the clocks since the last one (t_rate.s).        //
 //--------------------------------------------------------------------------//
 `timescale 1ns/1ps
-module tb_ap080_port #(parameter int POST = 0);
+module tb_ap080_port #(parameter int POST = 0, parameter int LINE64 = 0);
 logic clk = 0; always #4 clk = ~clk;
 wire  reset;
 logic sysrst = 0, nrst_in = 0; initial begin repeat (20) @(posedge clk); sysrst = 1; end
@@ -47,7 +51,7 @@ wire [15:0] dr2 = as ? 16'hBEEF : chip[ca + 1];
 
 logic ram_req, ram_we, ram_ir, ram_ack = 0; logic [24:0] ram_wadr; logic [3:0] ram_bs; logic [31:0] ram_wdat, ram_rdat = 0;
 logic ddr_req, ddr_we, ddr_ir, ddr_ack; logic [26:0] ddr_wadr; logic [3:0] ddr_bs; logic [31:0] ddr_wdat, ddr_rdat; logic wr_pend;
-logic l_req, l_ack; logic [127:0] l_rdat;
+logic l_req, l_ack16, l_beat; logic [127:0] l_rdat; logic [3:0] l_blk; wire [1:0] l_go; wire l_ack = LINE64 != 0 ? l_beat : l_ack16;
 int rw8 = 0;
 logic [31:0] dbg_pc;
 
@@ -109,11 +113,11 @@ TG68K dut (
 	.data_read(dr), .data_read2(dr2), .ena7RDreg(ena7RD), .ena7WRreg(ena7WR),
 	.ram_rdat, .ram_ack, .ram_hit(1'b0), .ddr_rdat, .ddr_ack, .ddr_hit(1'b0), .ddr_line_ack(l_ack), .ddr_line_rdat(l_rdat), .ddr_ready(memrdy), .ddr_wr_pend(wr_pend),
 	.ziiram_active(1'b0), .ziiiram_active(1'b0), .ziiiram2_active(1'b0), .ziiiram3_active(1'b1), .z3ram_rtg(1'b0), .chip8m,
-	.z3ram3_base(8'h50), .z3ram2_base(8'h00), .z3ram3x_base(24'd0), .ziiiram3x_active(3'd0), .snoop_stb(1'b0), .snoop_addr(32'd0),
+	.z3ram3_base(8'h50), .z3ram2_base(8'h00), .z3ram3x_base(24'h5E5C58), .ziiiram3x_active(3'd7), .snoop_stb(1'b0), .snoop_addr(32'd0),
 	.eth_en(1'b1), .frometh(16'd0), .ethready(1'b0), .slow_config(2'b00), .aga(aga[0]), .turbochipram(turbo[0]), .turbokick(1'b0),
 	.fastchip(1'b0), .ichip_ok(1'b1), .rtg_clut_idx(eg_idx), .rtg_blt_q(16'd0), .rtg_crtc_q(16'd0), .audio_buf(1'b0), .host_ack(1'b0), .host_q(16'd0),
 	.addr, .data_write(dw), .data_write2(dw2), .as, .uds, .lds, .uds2, .lds2, .rw, .vma(), .wrd(),
-	.ram_req, .ram_we, .ram_ir, .ram_wadr, .ram_bs, .ram_wdat, .ddr_req, .ddr_we, .ddr_ir, .ddr_wadr, .ddr_bs, .ddr_wdat, .ddr_line_req(l_req),
+	.ram_req, .ram_we, .ram_ir, .ram_wadr, .ram_bs, .ram_wdat, .ddr_req, .ddr_we, .ddr_ir, .ddr_wadr, .ddr_bs, .ddr_wdat, .ddr_line_req(l_req), .ddr_line_blk(l_blk),
 	.mg_we, .mg_long, .mg_a, .mg_d, .mg_reg_busy, .mg_q, .mg_busy, .nt_we(), .nt_a, .nt_busy(1'b0), .nt_q(16'd0), .nt_irq(1'b0), .mg_wr_idle(wr_idle), .mg_ext_stb(1'b0), .mg_ext_busy(1'b0), .mg_ext_addr(16'd0), .eaga_scr(1'b0), .eg_we, .eg_ra, .eg_hold, .eg_q, .eg_spr_we(eg_spr), .eg_np_we(np_we), .eg_np_win(np_win),
 	.mg_ext_card(1'b0), .eaga_n(7'd0), .eaga_all(1'b0), .snd_req(1'b0), .snd_ln(26'd0), .snd_ok(),
 	.dbg_pc, .dbg_fault_addr(), .dbg_ir(), .dbg_sr(), .dbg_exc_vec(), .dbg_flags(), .dbg_phist(), .dbg_rtg(), .sel_eth(), .cache_inhibit(), .cacheline_clr(),
@@ -122,18 +126,21 @@ TG68K dut (
 	.audio_ena(), .audio_int(), .rst_req, .rst_ack, .host_req(), .host_addr(h_a), .host_d(h_d), .host_wr()
 );
 
-ap68080_reset #(.LIMIT(17)) rst (.clk, .ram_ok(memrdy), .nreset_in(nrst_in), .nreset(reset), .rst_req, .rst_ack, .hurry());
+ap68080_reset #(.LIMIT(17)) rst (.clk, .ram_ok(memrdy && !hard && !cut), .nreset_in(nrst_in), .nreset(reset), .rst_req, .rst_ack, .hurry());
+
+int   nmid = 0; bit   hard = 0, cut = 0, hard_on; initial hard_on = $test$plusargs("hard") != 0;
+//                                        // the board's reset: the front end's too, not the scheduler's
 
 // ---- the DDR3: the real front end and scheduler, and a memory whose reads come 9 clocks after dfi_rddata_en (sim/kick/tb_kick.sv: g_sched)
 wire         req_v, req_acc, rsp_v, init, fr_idle; wire [15:0] req_wr; wire [31:0] req_a; wire [127:0] req_d, rsp_d;
 assign       wr_idle = fr_idle && !wr_pend;           // as in minimig_virtual_top.v
 /* verilator lint_off PINMISSING */
-ddr3_fastram #(.SYNC(1), .RTG_WIN(4'hF), .L2(0), .POST(POST)) fr (.sysclk(clk), .reset_in(sysrst), .cache_rst(reset), .cacheline_clr(1'b0), .cpu_cache_ctrl(4'd0), .ddr_ready(memrdy),
+ddr3_fastram #(.SYNC(1), .RTG_WIN(4'hF), .L2(0), .POST(POST), .LINE64(LINE64)) fr (.sysclk(clk), .reset_in(sysrst && !hard), .cache_rst(reset), .cacheline_clr(1'b0), .cpu_cache_ctrl(4'd0), .ddr_ready(memrdy),
 	.wr_idle(fr_idle), .rtg_wr(p2_v && p2_acc && p2_wr != 0), .cpu_req(ddr_req), .cpu_we(ddr_we), .cpu_ir(ddr_ir), .cpu_wadr(ddr_wadr), .cpu_bs(ddr_bs), .cpu_wdat(ddr_wdat), .cpu_rdat(ddr_rdat),
-	.cpu_ack(ddr_ack), .cpu_hit(), .line_req(l_req), .line_ack(l_ack), .line_rdat(l_rdat), .clk_mem(clk), .init_done(init),
+	.cpu_ack(ddr_ack), .cpu_hit(), .line_req(l_req), .line_ack(l_ack16), .line_rdat(l_rdat), .line_all(l_blk[0]), .line_go(l_go), .line_beat(l_beat), .clk_mem(clk), .init_done(init),
 	.req_valid(req_v), .req_wr(req_wr), .req_addr(req_a), .req_wdata(req_d), .req_accept(req_acc), .resp_valid(rsp_v), .resp_rdata(rsp_d));
 /* verilator lint_on PINMISSING */
-bit   scan, eng; initial begin scan = $test$plusargs("scan") != 0; eng = $test$plusargs("eng") != 0; end
+bit   scan, eng, engfull; int maxwait = 0; initial begin scan = $test$plusargs("scan") != 0; eng = $test$plusargs("eng") != 0; engfull = $test$plusargs("engfull") != 0; void'($value$plusargs("maxwait=%d", maxwait)); end
 logic p1_v = 0, p2_v = 0; logic [31:0] p1_a = 32'h0F000000, p2_a = 32'h00800000; logic [15:0] p2_wr = 0; wire p1_acc, p1_ack, p2_acc;
 wire [14:0] fa; wire [2:0] fba; wire cas_n, cs_n, ras_n, we_n, wd_en, rd_en; wire [31:0] wd; wire [3:0] wm; logic [31:0] rd = 0; logic rd_valid = 0;
 // +stall: a memory that now and then takes nothing for up to 4,000 clocks.  The real one never waits like that; but only then is a store still
@@ -141,25 +148,25 @@ wire [14:0] fa; wire [2:0] fba; wire cas_n, cs_n, ras_n, we_n, wd_en, rd_en; wir
 bit   stall_on; initial stall_on = $test$plusargs("stall") != 0; int stall = 0; wire req_vs = req_v && stall == 0, sch_acc; assign req_acc = sch_acc && stall == 0;
 always @(posedge clk) stall <= stall != 0 ? stall - 1 : stall_on && req_v && req_acc && rnd(63) == 0 ? rnd(4095) : 0;
 ddr3_sched #(.DDR_MHZ(1)) sch (.clk_i(clk), .rst_i(!sysrst), .init_done_o(init),
-	.p0_valid_i(req_vs), .p0_wr_i(req_wr), .p0_addr_i(req_a), .p0_wdata_i(req_d), .p0_accept_o(sch_acc), .p0_ack_o(rsp_v), .p0_rdata_o(rsp_d),
+	.p0_valid_i(req_vs), .p0_wr_i(req_wr), .p0_addr_i(req_a), .p0_wdata_i(req_d), .p0_accept_o(sch_acc), .p0_ack_o(rsp_v), .p0_rdata_o(rsp_d), .p0_go_o(l_go),
 	.p1_valid_i(p1_v), .p1_addr_i(p1_a), .p1_accept_o(p1_acc), .p1_ack_o(p1_ack),
 	.p2_valid_i(p2_v), .p2_wr_i(p2_wr), .p2_addr_i(p2_a), .p2_wdata_i({4{p2_a}}), .p2_accept_o(p2_acc), .p2_ack_o(), .p2_ack_rd_o(), .rdata_o(),
 	.dfi_address_o(fa), .dfi_bank_o(fba), .dfi_cas_n_o(cas_n), .dfi_cke_o(), .dfi_cs_n_o(cs_n), .dfi_odt_o(), .dfi_ras_n_o(ras_n), .dfi_reset_n_o(),
 	.dfi_we_n_o(we_n), .dfi_wrdata_o(wd), .dfi_wrdata_en_o(wd_en), .dfi_wrdata_mask_o(wm), .dfi_rddata_en_o(rd_en), .dfi_rddata_i(rd), .dfi_rddata_valid_i(rd_valid), .dfi_rddata_dnv_i(2'b00));
-logic [127:0] dm [0:1048575]; initial for (int i = 0; i < 1048576; i++) dm[i] = '0;       // 16 MB
-logic [13:0] mrow [0:7]; logic [19:0] wqa [0:63]; logic [127:0] rqd [0:63]; logic [5:0] wq_w = 0, wq_r = 0, rq_w = 0, rq_r = 0; logic [1:0] wb = 0, rb = 0; logic [8:0] en_d = 0;
+logic [127:0] dm [0:16777215]; initial for (int i = 0; i < 16777216; i++) dm[i] = '0;       // 256 MB
+logic [13:0] mrow [0:7]; logic [23:0] wqa [0:63]; logic [127:0] rqd [0:63]; logic [5:0] wq_w = 0, wq_r = 0, rq_w = 0, rq_r = 0; logic [1:0] wb = 0, rb = 0; logic [8:0] en_d = 0;
 wire [3:0] cmd = {cs_n, ras_n, cas_n, we_n}; wire [23:0] dla = {mrow[fba], fba, fa[9:3]};
 always @(posedge clk) begin
 	if (cmd == 4'b0011) mrow[fba] <= fa[13:0];
-	if (cmd == 4'b0101) begin rqd[rq_w] <= dm[dla[19:0]]; rq_w <= rq_w + 1; end
-	if (cmd == 4'b0100) begin wqa[wq_w] <= dla[19:0]; wq_w <= wq_w + 1; end
+	if (cmd == 4'b0101) begin rqd[rq_w] <= dm[dla]; rq_w <= rq_w + 1; end
+	if (cmd == 4'b0100) begin wqa[wq_w] <= dla; wq_w <= wq_w + 1; end
 	if (wd_en) begin
 		for (int k = 0; k < 4; k++) if (!wm[k]) dm[wqa[wq_r]][32 * wb + 8 * k +: 8] <= wd[8 * k +: 8];
 		wb <= wb + 1; if (wb == 3) wq_r <= wq_r + 1;
 	end
 	en_d <= {en_d[7:0], rd_en}; rd_valid <= en_d[8];
 	if (en_d[8]) begin rd <= rqd[rq_r][32 * rb +: 32]; rb <= rb + 1; if (rb == 3) rq_r <= rq_r + 1; end
-	if (p2_acc || !p2_v) begin p2_v <= eng && init && rnd(3) != 0; p2_wr <= rnd(1) != 0 ? 16'hFFFF : 16'h0; p2_a <= 32'h00800000 + 32'(16 * rnd(4095)); end
+	if (p2_acc || !p2_v) begin p2_v <= eng && init && (engfull || rnd(3) != 0); p2_wr <= !engfull && rnd(1) != 0 ? 16'hFFFF : 16'h0; p2_a <= 32'h00800000 + 32'(16 * rnd(4095)); end
 end
 int  w1 = 0, maxw = 0, lvl = 128, fly = 0, hc = 0, minl = 128, nmark = 0, mark0 = 0, nrd = 0, nwr = 0;
 bit  lq = 0;
@@ -171,12 +178,12 @@ always @(posedge clk) begin
 		if (hc < 2560 && hc % 8 == 7 && lvl != 0) lvl = lvl - 1;
 		if (p1_ack) begin lvl = lvl + 1; fly = fly - 1; end
 		if (p1_v && p1_acc) begin fly = fly + 1; p1_a <= {8'h0F, p1_a[23:0] + 24'd16}; end
-		w1 <= p1_v && !p1_acc ? w1 + 1 : 0; if (w1 > maxw) maxw = w1;
+		w1 <= p1_v && !p1_acc ? w1 + 1 : 0; if (w1 > maxw) maxw = w1; if (maxwait != 0 && w1 > maxwait) begin $display("ERROR the screen waits for more than %0d clocks", maxwait); $finish; end
 		p1_v <= fly < 8 && lvl + fly < 128; if (lvl < minl) minl = lvl;
 	end
 end
 final if (scan) $display("the screen's FIFO: lowest %0d of 128, longest wait %0d clocks", minl, maxw);
-store_rules stores (.clk, .on(memrdy), .nreset(reset), .wr_idle, .s_ack(dut.x_ack_r && dut.x_we && dut.x_ddr), .s_size(dut.x_size), .s_addr(dut.ddraddr), .s_data(dut.x_wdata),
+store_rules stores (.clk, .on(memrdy && !hard), .nreset(reset), .wr_idle, .s_ack(dut.x_req && dut.x_ack_r && dut.x_we && dut.x_ddr), .s_size(dut.x_size), .s_addr(dut.ddraddr), .s_data(dut.x_wdata),
 	.w_ack(req_v && req_acc && req_wr != 0), .w_be(req_wr), .w_addr(req_a), .w_data(req_d));
 // Natty's wait for the stores before its question (natty_mem.v, NATTY_COH), asked again and again: a clock with took, then one with sent.  +nopend: took
 // does not know of the store in ap040_ram_seq
@@ -278,11 +285,16 @@ initial begin
 		repeat (500 + rnd(20000)) @(posedge clk);
 		nrst_in <= 0; for (int k = 0; k < 100000 && reset; k++) @(posedge clk);
 		if (reset) complain("no reset");
+		if (hard_on && i % 2 != 0) begin nrst_in <= 1; wait (reset); repeat (500 + rnd(20000)) @(posedge clk);
+			for (int k = 0; k < 200000 && LINE64 != 0 && !(stall > 3000 && fr.g_sync.fly > 1); k++) @(posedge clk);
+			if (stall > 3000 && fr.g_sync.fly > 1) nmid++;
+			nrst_in <= 0; if (POST == 0 && i % 4 == 3) cut <= 1; else hard <= 1; repeat (20) @(posedge clk); hard <= 0; cut <= 0; wait (!reset); end
 		repeat (rnd(100)) @(posedge clk);
 		result = 0; nrst_in <= 1;
 	end
 	while (result == 0 && timeout > 0) begin @(posedge clk); timeout--; end
 	$display("%0d SDRAM units, %0d chipset cycles (%0d long), %0d DDR3 lines, pc %h", nram, nchip, nc32, nline, dbg_pc);
+	if (hard_on) $display("%0d resets in the middle of a line", nmid);
 	if (chip8m) $display("%0d long chipset cycles above 2 MB", nhi);
 	if (nhi < minhi) complain("too few long cycles above 2 MB");
 	if (maxchip != 0 && nchip > maxchip) complain("too many chipset cycles: the code is not cached");
