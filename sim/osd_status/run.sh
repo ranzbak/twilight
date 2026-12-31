@@ -10,6 +10,8 @@
 #     mutant_ver    layer version byte 11 left at 1     -> (a) fails
 #     mutant_rtg    byte 14 a constant 0                -> (b) fails
 #     mutant_alias  cfide: 0x54 still the PAL register  -> (g) fails
+#     mutant_param  8 MB chip RAM without CHIP8M       -> (e) fails
+#     mutant_1byte  the old one-byte command keeps it  -> (f) fails
 #
 # cfide's I2C master (SystemVerilog) is not elaborated (havei2c false): its
 # entity comes from sim/host_bridge/verilator/blackbox.vhd.
@@ -20,7 +22,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 MODES="$*"
 [ -z "$MODES" ] && MODES="normal"
-[ "$MODES" = mutants ] && MODES="mutant_ver mutant_rtg mutant_alias"
+[ "$MODES" = mutants ] && MODES="mutant_ver mutant_rtg mutant_alias mutant_param mutant_1byte"
 
 rc=0
 for mode in $MODES; do
@@ -35,8 +37,14 @@ for mode in $MODES; do
 			sed "s/4'd11   : rtl_ver = 8'd2;/4'd11   : rtl_ver = 8'd1;/" "$osd" > "$run/userio_osd.v"
 			osd="$run/userio_osd.v"; want=FAIL; mustfail="(a)" ;;
 		mutant_rtg)
-			sed "s/4'd14   : rtl_ver = {7'd0, rtg_ena};/4'd14   : rtl_ver = 8'd0;/" "$osd" > "$run/userio_osd.v"
+			sed "s/4'd14   : rtl_ver = {6'd0, CHIP8M, rtg_ena};/4'd14   : rtl_ver = 8'd0;/" "$osd" > "$run/userio_osd.v"
 			osd="$run/userio_osd.v"; want=FAIL; mustfail="(b)" ;;
+		mutant_param)
+			sed "s/t_chip8m <= #1 CHIP8M & /t_chip8m <= #1 /" "$osd" > "$run/userio_osd.v"
+			osd="$run/userio_osd.v"; want=FAIL; mustfail="(e)" ;;
+		mutant_1byte)
+			sed "s/if (dat_cnt <= 1) t_chip8m/if (dat_cnt == 1) t_chip8m/" "$osd" > "$run/userio_osd.v"
+			osd="$run/userio_osd.v"; want=FAIL; mustfail="(f)" ;;
 		mutant_alias)
 			sed 's/if addr(3 downto 2) = "01" then/if false then/' "$cfide" > "$run/cfide.vhd"
 			cfide="$run/cfide.vhd"; want=FAIL; mustfail="(g)" ;;

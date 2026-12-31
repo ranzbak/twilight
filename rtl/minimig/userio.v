@@ -27,7 +27,8 @@
 
 module userio #(
   // Passed straight through to the OSD controller; see userio_osd.v.
-  parameter [7:0] CORE_CAPS = 8'h00
+  parameter [7:0] CORE_CAPS = 8'h00,
+  parameter [0:0] CHIP8M = 1'b0
 ) (
   input  wire           clk,                // bus clock
   input  wire           reset,              // reset
@@ -74,6 +75,7 @@ module userio #(
   // reading them told us nothing.
   output wire [  8-1:0] memory_config,
   output wire           z3ram_rtg,          // SDRAM Z3 board = RTG video memory (userio_osd.v)
+  output wire           chip8m,             // 8 MB of chip RAM is asked for (userio_osd.v)
   output wire [  5-1:0] chipset_config,
   output wire [  4-1:0] floppy_config,
   output wire [  2-1:0] scanline,
@@ -575,7 +577,7 @@ wire [31:0] in_diag = {in_sticky,
                        _fire0, potcap[1], _mleft0, _mright0, _lmb, _rmb, joy1enable, key_disable};
 
 //instantiate osd controller
-userio_osd #(.CORE_CAPS(CORE_CAPS)) osd1
+userio_osd #(.CORE_CAPS(CORE_CAPS), .CHIP8M(CHIP8M)) osd1
 (
   .in_diag          (in_diag),
   .in_diag_clr      (in_diag_clr),
@@ -594,6 +596,7 @@ userio_osd #(.CORE_CAPS(CORE_CAPS)) osd1
   .key_disable      (key_disable),
   .memory_config    (memory_config),
   .z3ram_rtg        (z3ram_rtg),
+  .chip8m           (chip8m),
   .chipset_config   (chipset_config),
   .floppy_config    (floppy_config),
   .scanline         (scanline),

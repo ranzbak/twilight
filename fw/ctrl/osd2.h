@@ -55,6 +55,7 @@
    the status byte and the RTG Video Pos register: version 2. */
 #define OSD2_REQUIRED 2
 #define OSD2_ST_RTG   0x01    /* status bit 0: the RTG screen is on */
+#define OSD2_ST_CHIP8M 0x02   /* bit 1: the core can have 8 MB of chip RAM */
 
 /* SPI command bytes */
 #define OSD2_CMD_TXT  0x2C
@@ -162,10 +163,12 @@ void osd2_disable(void);
 /* n glyphs from glyph `first`, 16 bytes each (row-major, bit 7 = left) */
 void osd2_font(unsigned first, unsigned n, const unsigned char *data);
 
-/* 1: the RTG screen is on now (VERSION byte 14, one SPI transaction of 15
+/* the status byte (OSD2_ST_*; VERSION byte 14, one SPI transaction of 15
    bytes; it reads byte 9 too, which clears the input diagnostic's sticky
    half: nothing in this firmware reads it).  0 on a core below
    OSD2_V_STATUS, without asking. */
+unsigned char osd2_status(void);
+/* 1: the RTG screen is on now */
 unsigned char osd2_rtg_active(void);
 
 #endif

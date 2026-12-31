@@ -111,6 +111,8 @@ module minimig_openaars_top #(
   parameter NET_A2065 = 0,
   // 1: EAGA's pixel path (minimig_virtual_top EAGA); needs RTG_DDR3
   parameter EAGA = 0,
+  // 1: 8 MB of chip RAM in the OSD (minimig_virtual_top CHIP8M)
+  parameter CHIP8M = 0,
   // 1: the audio unit Natty (doc/natty.md); needs HONIG, and EAGA for samples in the DDR3
   parameter NATTY = 0,
   // AP68040 island clock divider: 30 = clk_114/3 (stage D3),
@@ -703,6 +705,7 @@ minimig_virtual_top
   .HONIG(HONIG),
   .NET_A2065(NET_A2065),
   .EAGA(EAGA),
+  .CHIP8M(CHIP8M),
   .NATTY(NATTY),
   .cpu_clk_divide(CPU_CLK_DIVIDE),
   .sdram_clk_lead_x10(SDRAM_CLK_LEAD_X10),

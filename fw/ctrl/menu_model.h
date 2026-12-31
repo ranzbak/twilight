@@ -103,6 +103,11 @@ enum {
 	MMF_FIELDS
 };
 unsigned char mm_get_field(unsigned char f);
+/* 0.5, 1.0, 1.5, 2.0 MB and 8.0 MB, the last only while mm_chip8m says the
+   core can (ui.c asks it when System opens) and the chipset is AGA */
+extern unsigned char mm_chip8m;
+unsigned char mm_get_chip(unsigned char arg);
+void mm_step_chip(unsigned char arg, int dir);
 void mm_set_field(unsigned char f, unsigned char v);
 /* OCS-A500, OCS-A1000, ECS, AGA */
 unsigned char mm_get_chipset(unsigned char arg);

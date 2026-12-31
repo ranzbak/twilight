@@ -93,7 +93,7 @@ module agnus_blitter
 	input 	[15:0] data_in,	    		// bus data in
 	output	[15:0] data_out,			// bus data out
 	input 	[8:1] reg_address_in,		// register address inputs
-	output 	[20:1] address_out, 		// chip address outputs
+	output 	[22:1] address_out, 		// chip address outputs
 	output 	reg [8:1] reg_address_out	// register address outputs
 );
 

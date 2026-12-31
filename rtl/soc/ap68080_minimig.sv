@@ -48,6 +48,8 @@ module ap68080_minimig (
 	input  wire         ext_stb,
 	input  wire         ext_busy,
 	input  wire  [21:6] ext_addr,
+	// the screen unit (EAGA), used only with EAGA_COH defined as well: a mode is on.  While its registers name a picture outside of the card, ext_busy is high too
+	input  wire         ext_scr,
 
 	// TG68K.vhd's m_* channel
 	output wire         mem_req,
@@ -90,6 +92,9 @@ always_ff @(posedge clk) ipl_r <= ipl_n;
 `ifdef HONIG_COH
 	.EXT_WRITER   (1),
 `endif
+`ifdef EAGA_COH
+	.EXT_SCREEN   (1),
+`endif
 `ifdef AP080_FPU_BANK
 	.FPU_BANK     (`AP080_FPU_BANK),     // FPU registers 8 to 31 and three operands, for maggie.library (a core with T082)
 `endif
@@ -99,6 +104,9 @@ always_ff @(posedge clk) ipl_r <= ipl_n;
 	.ext_stb      (ext_stb),
 	.ext_busy     (ext_busy),
 	.ext_addr     (ext_addr),
+`endif
+`ifdef EAGA_COH
+	.ext_scr      (ext_scr),
 `endif
 	.clk          (clk),
 	.rst_n        (nreset),

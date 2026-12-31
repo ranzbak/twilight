@@ -99,7 +99,7 @@ ap68080_minimig dut (
 	.z2ram_ena(1'b1), .z3ram_base0(5'b01000), .z3ram_ena0(1'b0), .z3ram_blk(16'(`Z3BLK)), .z3ram_base2(8'd0), .z3ram_ena2(1'b0), .z3ram_rtg(1'b0),
 	.ichip_ena(ichip_ena), .slow_cfg(2'b01),
 	.snoop_stb(snoop_stb), .snoop_addr(snoop_addr),
-	.ext_stb(1'b0), .ext_busy(1'b0), .ext_addr(16'd0),
+	.ext_stb(1'b0), .ext_busy(1'b0), .ext_addr(16'd0), .ext_scr(1'b0),
 	.mem_req(mem_req), .mem_write(mem_write), .mem_instr(mem_instr), .mem_size(mem_size), .mem_line(mem_line),
 	.mem_addr(mem_addr), .mem_wdata(mem_wdata), .mem_fc(mem_fc), .mem_ack(mem_ack), .mem_burst(mem_burst),
 	.mem_rdata(mem_rdata), .ipl_n(~ipl), .irq_v20(1'b0),

@@ -549,6 +549,9 @@ entity TG68K is
 		-- the first ZIII board is the RTG video memory (minimig_autoconfig.v):
 		-- its copyback pages are cached write-through (the faster core)
 		z3ram_rtg       : in     std_logic                     := '0';
+		-- $200000-$7FFFFF is chip RAM (plan/complete/chip8m.md).  There is no Zorro II board then, but for the dirty
+		-- lines the CPU writes at the reset that switches: ziiram_active, still held, sends those to the SDRAM
+		chip8m          : in     std_logic                     := '0';
 		-- A31-A24 of the base the OS assigned to the third ZIII RAM board,
 		-- latched by rtl/minimig/minimig_autoconfig.v.  Valid once
 		-- ziiiram3_active is set; the decode below follows it rather than
@@ -648,6 +651,7 @@ entity TG68K is
 		mg_ext_stb      : in     std_logic                     := '0';
 		mg_ext_busy     : in     std_logic                     := '0';
 		mg_ext_addr     : in     std_logic_vector(21 downto 6) := (others => '0');
+		eaga_scr        : in     std_logic                     := '0'; -- a mode of the screen unit is on (EAGA_COH)
 		-- Audio interface
 		audio_buf       : in     std_logic;
 		audio_ena       : out    std_logic;
@@ -1207,6 +1211,7 @@ ARCHITECTURE logic OF TG68K IS
 			ext_stb      : in  std_logic;
 			ext_busy     : in  std_logic;
 			ext_addr     : in  std_logic_vector(21 downto 6);
+			ext_scr      : in  std_logic;
 			mem_req      : out std_logic;
 			mem_write    : out std_logic;
 			mem_instr    : out std_logic;
@@ -1370,8 +1375,8 @@ BEGIN
 	                 '1' WHEN rtg_ddr = '1' AND sel_32 = '1' AND x_addr(31 downto 24) = z3ram2_base AND z3ram2_ena = '1' AND sel_z3ram3 = '0' ELSE '0';
 	sel_z2ram     <= '1' WHEN (x_addr(31 downto 24) = X"00") AND ((x_addr(23 downto 21) = "001") OR (x_addr(23 downto 21) = "010") OR (x_addr(23 downto 21) = "011") OR (x_addr(23 downto 21) = "100")) AND z2ram_ena = '1' ELSE '0';
 	--sel_eth         <= '1' WHEN (x_addr(31 downto 24) = eth_base) AND eth_cfgd='1' ELSE '0';
-	sel_chip      <= '1' WHEN (x_addr(31 downto 24) = X"00") AND (x_addr(23 downto 21) = "000") ELSE '0'; --$000000 - $1FFFFF
-	sel_chipram   <= '1' WHEN sel_chip = '1' AND turbochip_d = '1' ELSE '0';
+	sel_chip      <= '1' WHEN (x_addr(31 downto 24) = X"00") AND (x_addr(23 downto 21) = "000" OR (chip8m = '1' AND x_addr(23) = '0')) ELSE '0'; --$000000 - $1FFFFF, or - $7FFFFF
+	sel_chipram   <= '1' WHEN sel_chip = '1' AND turbochip_d = '1' AND x_addr(22 downto 21) = "00" ELSE '0'; -- the SDRAM port's addresses end at 2 MB
 	sel_kick      <= '1' WHEN (x_addr(31 downto 24) = X"00") AND ((x_addr(23 downto 19) = "11111") OR (x_addr(23 downto 19) = "11100")) AND x_we = '0' ELSE '0'; -- $F8xxxx, $E0xxxx, read only
 	sel_kickram   <= '1' WHEN sel_kick = '1' AND turbokick_d = '1' ELSE '0';
 	sel_slow      <= '1' WHEN (x_addr(31 downto 24) = X"00") AND ((x_addr(23 downto 20) = X"C" AND ((x_addr(19) = '0' AND slow_config /= "00") OR (x_addr(19) = '1' AND slow_config(1) = '1'))) OR (x_addr(23 downto 19) = X"D" & '0' AND slow_config = "11")) ELSE '0'; -- $C00000 - $D7FFFF
@@ -2271,6 +2276,7 @@ BEGIN
 					ext_stb      => mg_ext_stb,
 					ext_busy     => mg_ext_busy,
 					ext_addr     => mg_ext_addr,
+					ext_scr      => eaga_scr,
 					mem_req      => m_req,
 					mem_write    => m_write,
 					mem_instr    => m_instr,

@@ -65,6 +65,8 @@ module minimig_autoconfig #(
 	// the chain, its base and its decode stay what they are; with ddr3_only
 	// it is still offered (the DDR3 board then follows it).
 	input         z3ram_rtg,
+	// 8 MB of chip RAM lies at $200000-$7FFFFF: no Zorro II RAM board, the chain begins with the one after it
+	input         chip8m,
 	input m68020,
 	input ram_64meg,
 	output reg [5:0] board_configured,
@@ -215,6 +217,8 @@ begin
 			// their address decodes in TG68K.vhd.
 			if (ddr3_only && Z3RAM3)
 				acdevice <= z3ram_rtg ? 3'b001 : 3'b011;
+			else if (chip8m)
+				acdevice <= ac_next(3'b000);
 			else
 				acdevice <= |fastram_config ? 3'b000 : 3'b111;
 			init<=1'b0;
