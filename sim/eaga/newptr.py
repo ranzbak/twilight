@@ -173,9 +173,102 @@ class Leg:
             else: self.move(*p)
             self.do("T"); self.look(); self.end()
 
+def crit2(l, seed, rounds):
+    """what a user must see, whatever came before: not the RTL's rule but its outcome.  The base class only keeps the memories."""
+    r = l.r = random.Random(1000 + seed); l.p96(2); l.p96_image(); X = [0x180, 0x182, 0x184, 0x186]
+    for o in X: l.drv(o, 0)
+    wait = lambda: l.do("N", r.choice((0, 3, r.randrange(40), r.randrange(900), r.randrange(50000))))
+    xy = lambda: (r.randrange(-20, 300), r.randrange(-20, 30))
+    def mouse():
+        for o, v in zip(X, xy()): l.drv(o, v)
+    def drvreg():
+        k = r.randrange(5)
+        if k < 2: mouse()
+        elif k == 2: l.drv(0x184, r.randrange(2))
+        elif k == 3: l.drv(0x186, r.randrange(2))
+        else: l.drv(0x188 + 2 * r.randrange(6), r.randrange(65536))
+    def newimg(clear=False):
+        l.word(0xDFF390, 0)
+        for i in range(512): l.long(0xDFF394, 0 if clear else l.some() << 16 | l.some())
+    def bits():                                    # a program's odd words
+        k = r.randrange(5)
+        if k == 0: l.word(0xDFF390, r.randrange(512)); l.long(0xDFF394, l.some() << 16 | l.some())
+        elif k == 1: l.word(0xDFF3A8, r.randrange(256)); l.long(0xDFF3AA, r.randrange(1 << 24))
+        elif k == 2: l.move(*xy())
+        elif k == 3: l.word(r.choice((0xDFF1D0, 0xDFF1D2)), r.choice((0x3FFF, 0x1010, 0x7FFF, 40)))
+        else: l.park()
+    def oldimg():
+        for i in range(16): l.long(0xDFF800 + 4 * i, r.randrange(1 << 32))
+        for i in (2, 4, 6): l.word(0xDFF3A0 + i, r.randrange(4096))
+    def mode(s=None):                              # written, not waited for
+        l.long(0xDFF1EC, FAST); l.word(0xDFF1E6, 0); m = s or r.choice((1, 2, 16)); l.word(0xDFF1F4, m << 8 | 2); return m
+    def reinit():
+        l.do("R"); l.p96(2); l.p96_image()
+    def end():
+        k = r.randrange(6)
+        if k < 3: l.word(0xDFF1F4, 0)
+        elif k == 3: l.do("X")                     # the CPU's RESET instruction
+        elif k == 4: l.do("D", "178", "1")         # the driver takes the screen
+        else: l.do("D", "100", "%x" % (CARD >> 16 & 255)); l.do("D", "102", "%x" % (CARD & 0xFFFF))
+    def settle(m):
+        l.do("S", m); l.do("T"); l.do("T"); l.size = m; l.fmt, l.base = (2, FAST) if m else (l.dfmt, CARD)
+    def p96s(x, y):                                # its image as it stands in the memory
+        o = [q[:] for q in l.old]; c = l.col[:]; z = 2 if l.zoom else 1
+        return (x, y, 32 * z, lambda a, b: (c[o[b // z][a // z]], False) if o[b // z][a // z] else None)
+    def olds(x, y):
+        o = [q[:] for q in l.old]; c = l.col[:]; return (x, y, 16, lambda a, b: (c[o[b][a]], False) if o[b][a] else None)
+    def news(x, y):
+        n, c = l.new[:], l.pal[:]; return (x, y, 32, lambda a, b: (c[n[32 * b + a][0]], not n[32 * b + a][1]) if n[32 * b + a][0] else None)
+    def see(what, why): l.why[len(l.expect)] = why; l.look([what]); l.end()
+    l.why = {}
+    for i in range(256): l.word(0xDFF3A8, i); l.long(0xDFF3AA, r.randrange(1 << 24))
+    for n in range(rounds):
+        for _ in range(r.randrange(9)):            # anything at all, at any moment
+            r.choice((drvreg, drvreg, bits, bits, l.p96_image, oldimg, newimg, mode, end, end, lambda: newimg(True), lambda: l.do("X")))(); wait()
+        if r.randrange(12) == 0: reinit()
+        k = r.randrange(8)
+        if k == 0:                                 # the Workbench: the program is gone, Intuition sets its pointer, the mouse moves
+            end(); l.word(0xDFF1F4, 0); wait(); settle(0); l.p96_image(); mouse(); l.drv(0x184, 1); l.do("T"); see(p96s(l.px, l.py), "W1 driver's image and place")
+            continue
+        l.word(0xDFF1F4, 0); settle(0); l.p96_image(); mouse(); l.drv(0x184, 1); wait()          # a sound Workbench, then a program
+        early = r.randrange(2); m = r.choice((1, 2, 16)); at = xy()
+        own = k in (1, 2, 3); old = k == 4
+        if early:                                  # image and place before the size
+            if own: newimg()
+            if old: oldimg()
+            if own or old: l.move(*at)
+            wait()
+        mode(m)
+        if not early:
+            wait()
+            if own: newimg()
+            if old: oldimg()
+        if not early or not own: settle(m); l.move(*at)
+        if early and own:                          # (P96's image between the program's and its size takes the pointer, as on Apollo's card)
+            for _ in range(r.randrange(3)): drvreg(); wait()
+            settle(m)
+        for _ in range(r.randrange(5)):            # the system goes on underneath
+            if old or r.randrange(3): drvreg()
+            else: l.p96_image()
+            wait()
+        settle(m)
+        see((news if own else olds if old else p96s)(*at), "P%d early %d" % (k, early))
+        if k == 7: continue
+        for _ in range(r.randrange(4)):            # it goes on, may hide or clear its pointer, or write another size
+            if old: r.choice((l.park, lambda: l.move(*xy()), drvreg))()
+            else: r.choice((bits, bits, lambda: newimg(True), newimg, drvreg, l.p96_image, lambda: mode()))()
+            wait()
+        l.drv(0x184, 1); end(); last = r.randrange(3)
+        if last == 0 and not old: l.park()         # the last words, in the same picture or the next
+        settle(0)
+        if old: continue
+        if last: see(p96s(l.px, l.py), "E0 ended, at once")
+        mouse(); l.do("T"); see(p96s(l.px, l.py), "E1 ended, the mouse moved")
+    open("/dev/null")
+
 def leg(name):
     kind, *arg = name.split("_"); arg = [int(x) for x in arg]
-    l = Leg(kind in ("random",))
+    l = Leg(kind.startswith("random"))
     if kind == "sizes":
         l.image()
         for s in range(arg[0], arg[1] + 1):
@@ -281,6 +374,20 @@ def leg(name):
         l.image(); l.program(1, 2); l.do("T"); l.move(290, 5)
         for s, f in ((17, 1), (2, 6), (18, 2), (16, 1), (20, 3), (9, 5), (13, 4), (3, 2)):
             l.do("Y", 100); l.move(SIZES[s][0] - 20, -3); l.program(s, f); l.look(); l.end()
+    elif kind == "randomlate":    # after the size has gone a program clears its image as well
+        l.p96(2); l.p96_image()
+        for o, v in ((0x180, 5), (0x182, 4), (0x184, 1), (0x186, 0)): l.drv(o, v)
+        l.image(); l.program(1, 2); l.move(30, 10); l.do("T"); l.look(); l.end(); l.ends(); l.shape(); 
+        for i in range(512): l.long(0xDFF394, 0)
+        for o, v in ((0x184, 0), (0x184, 1), (0x180, 50), (0x182, 6)): l.drv(o, v)
+        l.owner = l.place = "p96"; l.do("T"); l.look(); l.end()
+    elif kind == "randomearly":   # P96 sets its image between the program's image and its size
+        l.p96(2); l.p96_image()
+        for o, v in ((0x180, 5), (0x182, 4), (0x184, 1), (0x186, 0)): l.drv(o, v)
+        l.image(); l.move(30, 10); p = l.pointer(); l.p96_image()
+        if arg[0]: l.drv(0x180, 6)
+        l.program(1, 2); l.do("T"); l.look([p]); l.end()
+    elif kind == "randomcrit": crit2(l, arg[0], arg[1] if len(arg) > 1 else 150)
     elif kind == "random":
         l.r = random.Random(arg[0]); r = l.r
         l.p96(2); l.p96_image(); l.old_image(); l.image(); l.move(0, 0)
@@ -354,7 +461,7 @@ def check(name, d):
                 bad += 1
                 if bad < 9:
                     k = wrong[0] if wrong else 0
-                    print("FAIL %s picture %d (%dx%d, format %d, pointer %s): %d of %d pixels, %d wrong, the first in line %d, column %d: %s, must be %s" % (
+                    print(getattr(l, "why", {}).get(n, ""), "FAIL %s picture %d (%dx%d, format %d, pointer %s): %d of %d pixels, %d wrong, the first in line %d, column %d: %s, must be %s" % (
                         name, n, w, h, fmt, ptr[0] and ptr[0][:3], len(got), len(want), len(wrong), k // w, k % w, got[k] if k < len(got) else "-", want[k]))
     log = open(d + "/log").read()
     for s in log.split("\n"):

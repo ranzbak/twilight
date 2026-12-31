@@ -19,7 +19,7 @@ module newptr_tb;
   always #4.4 clk = ~clk;
   logic [1:0] div = 0;
   always @(posedge clk) div <= div + 1;
-  logic rst_n = 0, reg_we = 0, crtc_we = 0, clut = 0, f16 = 1;
+  logic crst = 0; logic rst_n = 0, reg_we = 0, crtc_we = 0, clut = 0, f16 = 1;
   logic [1:0] spr_we = 0, eg_spr_we = 0;
   logic [3:0] pw = 1;
   logic [7:0] a = 0; logic [15:0] d = 0;
@@ -34,7 +34,7 @@ module newptr_tb;
 
   localparam logic [46:0] BOARDS = {1'b1, 1'b0, 1'b1, 1'b0, 3'b000, 8'h48, 32'd0};     // the card, and the first DDR3 board at $48000000
   path #(.EAGA(1)) u (.CLK_114(clk), .CLK_28(div[1]), .tg68_rst_114(rst_n), .tg68_host_addr(a), .tg68_host_d(d), .spr_we(spr_we), .reg_we(reg_we), .crtc_we(crtc_we),
-    .ena_mm(1'b0), .chipset_reset(1'b0), .rtg_clut(clut), .rtg_16bit(f16), .rtg_ext(1'b0), .rtg_pixelwidth(pw), .hbl(1'b0), .vbl(1'b0), .cpu_boards(BOARDS),
+    .ena_mm(1'b0), .chipset_reset(crst), .rtg_clut(clut), .rtg_16bit(f16), .rtg_ext(1'b0), .rtg_pixelwidth(pw), .hbl(1'b0), .vbl(1'b0), .cpu_boards(BOARDS),
     .eg_we(eg_we), .eg_hold(eg_hold), .eg_ra(eg_ra), .mg_a(reg_a), .mg_d(reg_d), .eg_q(eg_q), .eaga_t_tgl(1'b0), .eaga_t_a(5'd0), .eaga_t_d(16'd0), .eaga_scr(), .eaga_hold(),
     .eg_spr_we(eg_spr_we), .eg_np_we(np_we), .eg_np_win(np_win), .eg_np_a({nt_a, reg_a}), .eg_np_d(reg_d[15:0]),
     .DDR3_VID_REQ_VALID(vreq), .DDR3_VID_REQ_ADDR(vaddr), .DDR3_VID_REQ_ACCEPT(vacc), .DDR3_VID_RESP_VALID(vval), .DDR3_RTG_RESP_RDATA(vdata), .VGA_PIXEL(stb), .rgb(rgb), .blank(blank));
@@ -109,6 +109,7 @@ module newptr_tb;
         "T": begin while (u.rtg_vbl) @(posedge clk); while (!u.rtg_vbl) @(posedge clk); repeat (4) @(posedge clk); end
         "Y": begin code = $fscanf(fi, "%d", x1); while (int'(u.eaga_line) != x1) @(posedge clk); end
         "R": begin rst_n <= 0; repeat (40) @(posedge clk); rst_n <= 1; repeat (8) @(posedge clk); end
+        "X": begin crst <= 1; repeat (4000) @(posedge clk); crst <= 0; repeat (8) @(posedge clk); end
         "G": while (armed != arm) @(posedge clk);
         "N": begin code = $fscanf(fi, "%d", x1); repeat (x1) @(posedge clk); end
         "C": begin code = $fscanf(fi, "%s %d %d %d", name, w, h, cpp); fo = $fopen({dir, "/", name}, "w"); arm = arm + 1; end

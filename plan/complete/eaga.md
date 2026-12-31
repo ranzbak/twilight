@@ -94,6 +94,10 @@ What Apollo says (`ApolloKnowledgeBase/core/saga-registers/pointer.md`, `ApolloL
   The bus with EAGA on differs from S05 in these writes of a word or a byte and in nothing else; what S05 changed is in section 1.
 - Over a black picture (a format or address not supported) and over the chipset's own screen there is no pointer, as with the old one.
 - P96's image and colours stay untouched, so ours is right again as soon as the driver writes its image.
+- **Limits, left as they are** (second reader, 2026-12-31; 1,201 random pictures found no other):
+  - A program that clears its image after its size has gone (not in the same picture) leaves an invisible pointer on the Workbench until P96's next image or a reset (`randomlate`, fails on purpose). It looks like `ApolloPointer`, whose pointer must stay.
+  - P96 sets its image between a program's image and its size: P96's image at the program's place, or none until the program's next place (`randomearly_0`, `randomearly_1`, fail on purpose). Apollo's card has one image for all and would show the wrong one too.
+  - After a program with the old 16x16 pointer P96's comes back at the next mouse move, not at once.
 
 ## 3. Raster, flips, HDMI
 

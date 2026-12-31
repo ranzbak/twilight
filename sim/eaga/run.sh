@@ -299,7 +299,7 @@ new_path() {   # show_path with the pointers' doors as ports, for newptr_tb
   sed -i -E '/^assign eg_(spr|np)_we = 0/d; /^wire .* eg_(spr_we|np_we|np_a|np_d)[,;]/d; s/^  input chipset_reset,/  input eg_np_we, eg_np_win, input [10:1] eg_np_a, input [15:0] eg_np_d, input [1:0] eg_spr_we,\n&/' $B/path.v
 }
 # half of the legs with the port as it is with Natty: its address bit 10 comes another way
-NEW="doors demo busy end hidden mode load_18 load_17 live p96 formats_1_2 formats_3_4 formats_5_6 sizes_1_4 sizes_5_8 sizes_9_13 sizes_14_17 sizes_18_21 random_1 random_2 random_3 random_4 random_5 random_6"
+NEW="doors demo busy end hidden mode load_18 load_17 live p96 formats_1_2 formats_3_4 formats_5_6 sizes_1_4 sizes_5_8 sizes_9_13 sizes_14_17 sizes_18_21 random_1 random_2 random_3 random_4 random_5 random_6 randomcrit_11_100 randomcrit_12_100"      # randomcrit_<seed>_<rounds>: the second reader's model of what a user must see
 new_leg() {
   local l=$1 d=$B/new_$1 s=; mkdir -p $d; [[ $l != random* ]] || s=_small
   python3 -I newptr.py gen $l $d && $SLOT $B/newptr_tb$s/Vnewptr_tb +dir=$d > $d/log 2>&1; python3 -I newptr.py check $l $d > $B/new_$l.log 2>&1 || echo "FAIL $l" >> $B/new_$l.log; rm -r $d
