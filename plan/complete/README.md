@@ -10,7 +10,7 @@ Start: image m6a, 48,479 LUTs, 121 of 135 block RAMs, 93.3 % of the slices, WNS 
 |---|---|---|---:|---:|
 | C01 | Shorter address path into the SDRAM | - | 0 | 0 |
 | B01 | Scaler line buffers of the exact length | - | 0 | -6 |
-| B03 | The DDR3's start: its calibration's result in the boot log, tried again when it fails, a hard reset that cannot leave its port dead (after image i6a stayed black once) | - | 20 | 0 |
+| B03 | The DDR3's start: its calibration's result in the boot log, tried again when it fails, a hard reset that cannot leave its users dead (seven units, not two); handed in (cc-b03 0f8ca9a2), critic running | - | 20 | 0 |
 | N01 | Network card: the FPGA part | contract in `net-contract.md` | 200-300 | 9-10 |
 | N02 | Network card: Am7990 in the firmware, the link, the boot log | contract | 0 | 0 |
 | N03 | PC program: network interface, serial port for ZModem, log | contract | - | - |
