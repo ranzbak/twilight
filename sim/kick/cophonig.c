@@ -37,6 +37,7 @@ static void rubbish(int by_copper)              // no target, or it might be thi
 	if (by_copper) w16(0x200 + r, v); else MW(r, v);
 }
 
+#ifndef COPHCRIT                                // cophcrit.c has its own
 void run(void)
 {
 	stage(0); setup();
@@ -113,3 +114,4 @@ void run(void)
 	}
 	W(0x1fc) = 3;
 }
+#endif
