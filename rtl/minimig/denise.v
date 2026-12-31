@@ -110,6 +110,12 @@ always @(posedge clk)
 
 // sprite display enable signal - sprites are visible after the first write to the BPL1DAT register in a scanline
 
+// The picture opens one colour clock after that write (close-up photo of vAmigaTS brdcop, G04 L7).
+reg [1:0] bpl1_del;
+always @(posedge clk)
+  if (clk7_en)
+    bpl1_del <= {bpl1_del[0], reg_address_in[8:1]==BPL1DAT[8:1]};
+
 // AMR - the delayed blank signal was causing this to be cleared again after the first write to BPL1DAT had set it.
 reg blank_d;
 always @(posedge clk)
@@ -117,7 +123,7 @@ always @(posedge clk)
     blank_d<=blank;
     if (reset || (blank & !blank_d)) // rising edge of blank
       display_ena <= 0;
-    else if (reg_address_in[8:1]==BPL1DAT[8:1])
+    else if (bpl1_del[1])
       display_ena <= 1;
   end
 
