@@ -269,7 +269,7 @@ static bool scr_look() {
 	if ((must & 3) == 1 ? old != 0 : old < n - n / 8) { fail("test %02x, picture %d: %s", peek(0x400), scr_done, (must & 3) == 1 ? "not in DDR3 as drawn" : "pushed for nothing"); return false; }
 	return true;
 }
-void kick_scr() { scr_at = cyc + 256; }
+void kick_scr() { scr_at = cyc + (peek(0x450) & 0x200 ? 60000 : 256); }       // (0x200: 0.53 ms, less than from the start of the blank to where EAGA takes the address)
 // earegs.c: between COLOR00 = $C01 and $C00 every line of a picture must hold the note's long word (0: no picture), the pointer be of its colour and where it says
 static u32 vid_n, vid_bad, vid_at, vid_got, ptr_n, ptr_rgb, ptr_row, ptr_clk; static bool ptr_two;
 static void see_start() { vid_n = vid_bad = ptr_n = 0; ptr_two = false; ptr_row = ptr_clk = ~0u; }

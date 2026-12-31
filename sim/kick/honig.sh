@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# honig.sh [plain|coh|teeth|cohteeth|eaga|eagateeth|earegs|earegsteeth]...: the span unit in the whole machine (honig.c, README.md).  JOBS_T legs at a time (default 4).
+# honig.sh [plain|coh|teeth|cohteeth|eaga|eagateeth|earegs|earegsteeth|map|mapteeth]...: the span unit in the whole machine (honig.c, README.md).  JOBS_T legs at a time (default 4).
 # coh legs need a core with EXT_WRITER: CORE080=<folder> in the environment, or lib/AP68080.
-# eaga legs: the CPU's cache and a picture for the screen unit (eaga.c); earegs legs: that unit's registers, pointer and resets (earegs.c); a core with EXT_SCREEN.  Logs: build/kick/mg_*.log.
+# eaga legs: the CPU's cache and a picture for the screen unit (eaga.c); earegs legs: that unit's registers, pointer and resets (earegs.c); a core with EXT_SCREEN.  map legs: honig.c and eaga.c, a core with EXT_MAP.  Logs: build/kick/mg_*.log.
 set -uo pipefail
 cd "$(dirname "$0")"
 L=../../build/kick; mkdir -p "$L"; rm -f "$L"/mg_*.res
@@ -29,6 +29,13 @@ eagateeth)
 	leg x_scrany  "test 10"  HONIG=1 COH=1 ECOH=1 ROM=eaga FAULT=scrany & free         # any value does
 	leg x_scrlow  "test 15"  HONIG=1 COH=1 ECOH=1 ROM=eaga FAULT=scrlow & free         # the address never counts
 	leg x_scrhold "test 12"  HONIG=1 COH=1 ECOH=1 ROM=eaga FAULT=scrhold & free ;;     # write-through ends 1.2 ms after the name
+map)
+	leg map  PASS HONIG=1 COH=1 ECOH=1 CMAP=1 ROM=eaga & free
+	leg mapc PASS HONIG=1 COH=1 ECOH=1 CMAP=1 ROM=honig_coh & free ;;
+mapteeth)
+	leg x_mapoff "test 19"  HONIG=1 COH=1 ECOH=1 CMAP=1 ROM=eaga FAULT=mapoff & free        # every store goes through
+	leg x_allow  "test 1[1-8]"  HONIG=1 COH=1 ECOH=1 CMAP=1 ROM=eaga FAULT=allow & free     # a length that is not known, a picture of the Copper's
+	leg x_mark   "test 1|simulation stopped"  HONIG=1 COH=1 ECOH=1 CMAP=1 ROM=eaga FAULT=mark & free ;;        # no block is ever marked (the core itself says so and stops)
 earegs) leg earegs PASS HONIG=1 COH=1 ECOH=1 ROM=earegs & free ;;
 earegsteeth)                                                                         # a wire each in minimig_virtual_top.v
 	w() { leg x_$1 "test $2" HONIG=1 COH=1 ECOH=1 ROM=earegs FAULT=$1 & free; }

@@ -99,7 +99,10 @@ A stereo sound of AHI needs 0.18 MB/s. If the chipset takes every slot, the port
 ### Fast RAM and the copyback cache
 
 On a V4 the data cache writes through, so its programs do not flush: ApolloLib, rtsigh, vcmi and ScummVM fill buffers and play them. vcmi even refills a buffer that plays, without a register write.
-On our core such data can stay in the cache, and Natty then plays what was there before. **Until H01 is built: samples in Fast RAM must be flushed first (`CacheClearU`, `CachePreDMA`); Chip RAM is right.**
+On our core such data can stay in the cache, and Natty then plays what was there before. **Until Natty asks the core (below): samples in Fast RAM must be flushed first (`CacheClearU`, `CachePreDMA`); Chip RAM is right.**
+
+**H01 has built the core's side, nothing is marked** (`NATTY_COH`, the core's `EXT_SOUND`; ports `snd_req`, `snd_ln`, `snd_ok` of `TG68K.vhd`, tied off in `minimig_virtual_top.v`): the unit holds `snd_req` with the address of the 64 bytes until `snd_ok`; the core has then
+written that line back if it was changed, 2 clocks, or about 15 and the writes. Still to do in `natty_mem`: ask before every read of Fast RAM, and send the read to the DDR3 behind the posted writes (`ddr3_wr_idle`, as Honig's jobs). Other stores pay nothing. What was asked for:
 
 **What Natty needs from H01** (AP68080 T086, "write through only the blocks a unit uses"), as its second user beside Honig and the screen:
 

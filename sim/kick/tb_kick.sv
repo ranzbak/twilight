@@ -234,7 +234,6 @@ always_ff @(posedge clk_114) if (sh_on) begin
 	sh_cur <= vt.eaga_cur; sh_ena <= vt.rtg_ena;
 	if (sh_cur != vt.eaga_cur || sh_ena != vt.rtg_ena) kick_screen({27'd0, vt.eaga_cur}, vt.rtg_ena);
 end
-
 // +bus=1: a sum over the chipset's bus, its picture and the SDRAM's pins, every 2**20 clocks, to compare two builds clock for clock
 bit          bus = 1'b0;
 int          bus_n = 0;
