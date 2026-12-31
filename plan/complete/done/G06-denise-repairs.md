@@ -61,3 +61,5 @@ Nexus 7, the "Shade Cluster" part, no white lines, also not in the left border (
     No other program decides between the two, so nothing is built for it.  A program would have to look at the playfield bit alone, with a match on 0.
 - `unit.sv`: 131 checks right; `agnus_ab`: PASS, the 4 faults for L5 found, with the critic's rule; `denise_ab`: classes 0, 1 and 3 with 900 scenes each, no dot without a repair that explains it, 10 of 10 faults found.
   The 116 runs of the window, BPLAM and collision programs: every picture as before this round.
+
+**Merged 2026-12-31 (0c98a271).**  Whole machine with it (18:10, `~/.cache/i01/g06chk.log`): Kickstart 3.1 to its first disk access, `honig.sh` plain, coh, eaga, map, earegs, and `natty.sh`: all pass.  Next: an image together with S09 and G07; board programs: Rotor, Archon, Hybris, Lemmings, Shadow of the Beast, Nexus 7, SWIV.

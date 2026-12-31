@@ -38,7 +38,10 @@ static void work(u32 a)                         // 8 KB stored, 8 KB read, chang
 	}
 }
 
-void run(void)
+#ifndef EAGA_RUN                                // (nattyco.c uses the functions above)
+#define EAGA_RUN run
+#endif
+void EAGA_RUN(void)
 {
 	stage(0); config();
 	__asm__ volatile("movec %0,%%dtt0" :: "d"(0x00ffc020));      // copyback everywhere, as SetPatch has it (honig_start.S leaves write-through)

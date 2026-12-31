@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The Copper above $DFF1FF (S09, plan/complete/S09-design.md) changes nothing when it is off.  yosys and ghdl.
-#   ./cop_same.sh [commit]    against that commit (3e41a5d8, the last without it); BASEDIR=<folder> with rtl/.. of it where there is no git
+#   ./cop_same.sh [commit]    against that commit (2e0c831b, core-complete, the last without it); BASEDIR=<folder> with rtl/.. of it where there is no git
 # 1  EAGA = 0: agnus_copper is the commit's, every register and output (yosys equiv).  agnus.v only has lines more.  minimig.v, minimig_virtual_top.v and TG68K.vhd by themselves,
 #    their instances left as they are, have the commit's netlist: the new switch is 0 and the new pins are tied to 0 or go nowhere (../natty/netcmp.py)
 #    What is in akiko, eaga_tap and denise: ./regs.sh same (EAGA = 0) and ./regs.sh quiet (EAGA = 1, bit 4 off; denise with pl_we at 0, as EAGA = 0 has it)
@@ -10,7 +10,7 @@
 # Then a fault in each must show.
 cd "$(dirname "$0")"; B=build/cop; mkdir -p $B
 S=$HOME/.cache/simslot.sh; [ ! -x "$S" ] || [ -n "$INSLOT" ] || INSLOT=1 exec "$S" "$PWD/${0##*/}" "$@"
-BASE=${1:-3e41a5d8}; R=../../rtl; rc=0
+BASE=${1:-2e0c831b}; R=../../rtl; rc=0
 base() { if [ -n "$BASEDIR" ]; then cat "$BASEDIR/$1"; else git show "$BASE:$1"; fi; }
 say() { if [ "$1" = 0 ]; then echo "same:  $2"; else echo "FAIL:  $2"; rc=1; fi; }
 hit() { if [ $2 != 0 ] && grep -q "$4" $3; then echo "found: $1"; else echo "MISSED $1"; rc=1; fi; }      # name, result, log, what it must say
