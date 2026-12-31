@@ -270,13 +270,13 @@ Calculated from step 1's measurements, not simulated with the RTL: B alone Masag
 **Tests** (simulated; the tree is the merge with core-complete 11759cbe unless said otherwise)
 - Both switches off: the netlist is core-complete's, cell by cell (`sim/eaga/whole.sh`, `EAGA=1`): `TG68K` 8,408, `minimig_virtual_top` 3,339, `ddr3_fastram` 830, `ddr3_sched` 2,681, `ddr3_top` 857 cells proven, none open.
   The core with `LONG_LINE=0` is core main (`ap68080_biu`, 292 of 292 cells).
-- `sim/ap080_port` (`LEGS=post`): the port's own programs, random stores and reads in three boards, resets in the middle of a line, a screen and a unit beside it; the rules of `tg68k_rules.sv` and `store_rules.sv` at every clock.
-- `sim/kick`: the whole machine with `POST=1 LINE64=1`: Honig, EAGA, their coherence, the picture map, Natty, the RTG blitter's fence, memory test.
+- `sim/ap080_port` (`LEGS=post`; all of it with 3 seeds and the planted faults on c85d3259, before the merge, and once more with one seed after it): the port's own programs, random stores and reads in three boards, resets in the middle of a line, a screen and a unit beside it; the rules of `tg68k_rules.sv` and `store_rules.sv` at every clock.
+- `sim/kick`: the whole machine with `POST=1` (blitter's fence, coherence, map, Natty) and with `POST=1 LINE64=1`: Honig, EAGA, their coherence, the picture map, Natty, the RTG blitter's fence, memory test.
 - `sim/natty/post.sh`, `fence.sh`, `coh.sh`, `push.sh`; `sim/ddr3_burst`; `sim/rtg_ddr3` `720p32`, with `MUT=nofence` found.
 - The core: its tests and the coherence test of H01 with `LONG_LINE=1`.
 
-**Planted faults of B, in the port bench, all found:** 64 bytes for every read of 16 (`lall`), a long word shown a clock too early (`learly`), a single read marked as a burst (`lburst`), the blocks in the wrong order (`lorder`), the answers under way not counted (`lfly`) and an old answer taken for the new line (`lstale`), both with a reset in the middle, no end to the wait beside a unit without a pause (`lage`), the other ports' turn ignored (`lturn`).
+**Planted faults of B, in the port bench, all found:** 64 bytes for every read of 16 (`lall`), a long word shown a clock too early (`learly`), a single read marked as a burst (`lburst`), the blocks in the wrong order (`lorder`), the answers under way not counted (`lfly`) and an old answer taken for the new line (`lstale`), both with a reset in the middle, no end to the wait beside a unit without a pause (`lage`), the other ports' turn ignored (`lturn`; only just: the screen's longest wait is 96 clocks, the limit 95, right is 91).
 
 **One condition** (written in `TG68K.vhd`): behind a line `x_req` must be low for two clocks, else a sequencer sees a request in its first clock.  The core takes three with `LONG_LINE`; without it 16-byte requests follow each other after one, and `tg68k_rules.sv` stops the simulation.  So `DDR3_LINE64=1` with a core that does not ask for whole lines is refused by the build script and by `sim/kick/run.sh`.
 
-**Not done:** no board run, no timing; Masagin, Garden and RiVA with B are calculated, not simulated.  6235551b (the blitter's fence) was simulated together with B only; alone it has the netlist proof.
+**Not done:** no board run, no timing; Natty's `fill` and `wait` (`sim/kick/natty.sh`, with `POST` and `LINE64` in the environment) need a core with T089 and wait for its last form; Masagin, Garden and RiVA with B are calculated, not simulated.  6235551b (the blitter's fence) was simulated together with B only; alone it has the netlist proof.
