@@ -31,8 +31,8 @@ always @(posedge clk) cnt_wr <= count && wr && !sel && (tlo|tme|thi);
 always @(negedge clk) if (!reset) begin
   nio = nio + io; nin = nin + in; nmi = nmi + mi; ncar = ncar + mm;
   if (mode == 0 && (io !== in || qo !== qn)) begin bad = bad + 1; if (bad < 6) $display("DIFF old/new %0t irq %b %b data %02x %02x tod %06x %06x alarm %06x", $time, io, in, qo, qn, o.tod, n.tod, n.alarm); end
-  if (mode == 1 && (mi !== in || tod !== n.tod || alm !== n.alarm)) begin if (cnt_wr) wrcount = wrcount + 1; else bad = bad + 1;
-    if (bad < 6 && !cnt_wr || wrcount < 2 && cnt_wr) $display("DIFF new/model %0t irq %b, must be %b; tod %06x %06x alarm %06x %06x%s", $time, in, mi, n.tod, tod, n.alarm, alm, cnt_wr ? "  (a count and a write to the clock in one clock)" : ""); end
+  if (mode == 1 && (mi !== in || tod !== n.tod || alm !== n.alarm)) begin bad = bad + 1; wrcount = wrcount + cnt_wr;
+    if (bad < 6) $display("DIFF new/model %0t irq %b, must be %b; tod %06x %06x alarm %06x %06x%s", $time, in, mi, n.tod, tod, n.alarm, alm, cnt_wr ? "  (a count and a write to the clock in one clock)" : ""); end
 end
 task idle(input integer c); begin repeat (c) @(posedge clk); #1; end endtask
 task w(input [1:0] r, input [7:0] v8, input integer l); begin wr = 1; d = v8; {tcr,thi,tme,tlo} = 4'd1 << r; idle(l); wr = 0; {tcr,thi,tme,tlo} = 0; idle(1 + $random(seed) % 2 * 0); end endtask
@@ -60,7 +60,7 @@ initial begin
     else if (x == 14 && $urandom(seed) % 8 == 0) begin v = {tod[23:12], 12'd0}; w(3, 8'h80, 1); w(0, 8'h00, 1); w(1, v[15:8], 1); w(2, v[23:16], 1); w(3, 8'h00, 1); w(1, {v[15:12], 4'hf}, 1); w(0, 8'hff, 1); count = 1; wr = 1; tme = 1; d = 5; idle(1); count = 0; wr = 0; tme = 0; idle(3); end   // a write in the clock of the count
     else cn(1 + $urandom(seed) % 4);
   end
-  $display("mode %0d seed %0d: %0d different clocks, and %0d where a count met a write to the clock (known, not counted as a failure); alarms old %0d new %0d model %0d (slow carry %0d)", mode, seed, bad, wrcount, nio, nin, nmi, ncar);
+  $display("mode %0d seed %0d: %0d different clocks, %0d of them where a count met a write to the clock; alarms old %0d new %0d model %0d (slow carry %0d)", mode, seed, bad, wrcount, nio, nin, nmi, ncar);
   if (bad) $display("TB: FAIL"); else $display("TB: PASS"); $finish;
 end
 endmodule
