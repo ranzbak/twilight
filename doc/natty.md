@@ -148,7 +148,7 @@ They are Paula's voices with a second set of registers. Paula's and Agnus's sour
 - **Classic registers last**: Natty does nothing; Paula plays with the Agnus's DMA, as before. This is the state after reset.
 - **`$DFF4nx` last, when DMACON starts the channel**: Natty plays it. A filter in front of Paula's register inputs hides that DMACON set bit from Paula, which would else play from `AUDxLC` and
   raise its own requests. The Agnus sees the write, so DMACONR reads right.
-- **Interrupt**: the one Paula has for that voice, INTREQ bits 7-10, level 4 (driver, official). Natty sets it with a write to INTREQ on Paula's inputs in a clock when the chip bus is idle.
+- **Interrupt**: the one Paula has for that voice, INTREQ bits 7-10, level 4 (driver, official). Natty sets it with a write to INTREQ on Paula's inputs in a cycle that holds no register of hers. Paula answers such a write with `$FFFF`; `minimig.v` keeps that off the bus, where a read or a blitter word may be on its way.
 - **Once**: at the end DMACONR shows the bit as 0 through a mask on the read; the Agnus's own bit stays until the next DMACON write. Without a request from Paula it moves nothing.
 - Not done: a voice that plays through the classic registers and is taken over without a stop. Then both play until the bit goes off. The official page says not to use both sets at once.
 
