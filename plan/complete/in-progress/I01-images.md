@@ -105,6 +105,9 @@ The SD card has the new firmware and HRTmon 2.39 since 10:55, EagaTest and Natty
 
 **Natty on the board, i4a, 2026-12-31** (Paul): `arne.audio` of SAGADriver 3.4 through AHI, 16 bit, in Eagle Player: sounds good.  Not reported yet: Paula and AHI together, channels 4 to 15 from a program, an hour of playing.
 
+**Bad Apple on the board, i4a, 2026-12-31** (from its session; Paul: "Sound and images perfect"): Natty's channel 4 from Fast RAM, one block of 38.7 MB, 16 bit stereo, once, period 80, `CacheClearU` once before the start. 219.4 s of film in 218.320 s, as 44,336 Hz gives.
+640x480 with Honig: 49.6 fps, slowest picture 35.2 ms; engine 2.6 ms and lists 9.3 ms a picture; the sound takes 0.1 % of the CPU.  Not tried: INTREQ2/INTENA2, a second block, AGA with the OS off.
+
 **i5t, a trial with H01** (2026-12-31, i4a's state with cc-h01 in the worktree -i3, a8523a0d, core 59c18d3, CORE_MAP=1; ExtraNetDelay_high; not for the board): 50,332 LUTs (i4a + 191), 15,378 slices (97.0 %), 1,213 control sets,
 128 block RAMs (+ 0.5), WNS +0.047 ns, WHS +0.055 ns.  The worst path is Natty's read address into the SDRAM's address register; none of the 14 worst is in H01.  No undriven net and no critical warning that i4a does not have.
 
