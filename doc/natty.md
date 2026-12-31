@@ -113,7 +113,7 @@ With `NATTY_COH`, before every reading of 16 bytes of Fast RAM or of the graphic
 **When the core does not answer in time.** Natty reads a line ahead, so a question normally has 66 us (7,500 clocks) at 60 kHz in 16 bit stereo, and about 1,400 clocks for the first line of a block, whose address counts only from
 the last sample of the block before. Two limits let the line be read without an answer:
 
-- A sample is due in less than two passes (512 clocks; more with many such channels) and its line is not there: `natty.v` raises `hurry`.
+- A sample is due within a pass (256 clocks; one more while the line of another channel is read, up to eight with many such channels) and its line is not there: `natty.v` raises `hurry`.
 - One reading has waited 4,095 clocks (36 us), in `natty_mem`. This is for a channel that starts: nothing of it is due yet, so there is no `hurry`. It is late by that much at most, plus as much for each that is read before it.
 
 So a sound that plays does not stop for the cache, but a line read this way may hold what was in memory **before** the CPU's last change: up to 16 bytes, 4 frames in 16 bit stereo, a click, and one more for each line that follows
@@ -122,32 +122,36 @@ until the core answers. What was flushed, or has left the cache by itself, is ri
 `hurry` is one wire for all channels, and the lines are read one after another. So a channel that is short of a line from **Chip RAM**, which asks the cache nothing, also makes the lines of the others go without an answer.
 And at PER 32 with 16 channels in 16 bit stereo there is no time to ask for all: 1,656 of 4,249 lines were read without an answer while the CPU copied. Such a program must flush, as without the switch.
 
-Measured in the whole machine, 16 channels at 60 kHz in the DDR3 (`sim/kick/natty.sh wait`, core 59c18d3), clocks from question to answer:
+Measured in the whole machine, 16 channels at 60 kHz in the DDR3 (`sim/kick/natty.sh wait`), clocks from question to answer, with the core's task T089 (00b0c28), which lets it answer between two sets of a long push and while the
+CPU waits for a slow read, and before (1c05e8e):
 
-| The CPU | Average | Longest | Lines read without an answer |
-|---|---|---|---|
-| polls a chip register | 34 | 668 | 0 |
-| copies in Fast RAM | 241 | 516 | 0 |
-| only stores | 195 | 622 | 0 |
-| `CacheClearU` with 64 KB changed, four times | 383 | **197,054** (1.7 ms) | 1,603 of 4,323 |
-| pushes 32 KB line by line | 88 | 858 | 10 (behind the step above) |
-| reads chip RAM, 6 bitplanes | 33 | 397 | 0 |
-| ... behind a blit with BLTPRI | 1,259 | **531,821** (4.7 ms) | 1,120 of 1,552 |
-| stores into the card | 50 | 71 | 0 |
-| empties the instruction cache | 160 | 545 | 0 |
-| flips pictures of 64 KB (EAGA) | 38 | 1,708 | 0 |
-| gives jobs to the 3D engine, 64 KB changed | 68 | 9,222 | 20 of 8,336 |
-| `CPUSHP` | 100 | 8,346 | 16 of 594 |
+| The CPU | Average | Longest | Longest before T089 | Lines without an answer before T089 |
+|---|---|---|---|---|
+| polls a chip register | 6 | 7 | 668 | 0 |
+| copies in Fast RAM | 129 | 364 | 516 | 0 |
+| only stores | 99 | 214 | 622 | 0 |
+| `CacheClearU` with 64 KB changed, four times | 95 | 214 | **197,054** (1.7 ms) | 1,605 of 4,324 |
+| pushes 32 KB line by line | 84 | 222 | 858 | 7 (behind the step above) |
+| reads chip RAM, 6 bitplanes | 7 | 682 | 397 | 0 |
+| ... behind a blit with BLTPRI | 7 | 810 | **531,821** (4.7 ms) | 1,120 of 1,552 |
+| stores into the card | 53 | 71 | 71 | 0 |
+| empties the instruction cache | 2 | 2 | 545 | 0 |
+| flips pictures of 64 KB (EAGA) | 21 | 556 | 1,708 | 0 |
+| gives jobs to the 3D engine, 64 KB changed | 30 | 608 | 8,702 | 20 of 8,336 |
+| STOP and an interrupt | 11 | 11 | 1,146 | 0 |
+| `CPUSHP` | 14 | 170 | 8,854 | 15 of 595 |
+| stores into one longword of the SDRAM without a pause (one channel, from the SDRAM) | 90 | 113 | 268 | 0 |
 
-So with this core **a `CacheClearU` while sound plays can still give old samples**, if they were not flushed. Task T089 lets the core answer between two sets of a long push, and while the CPU waits for a read from chip RAM.
+With T089 no line was read without an answer in any of these. **With a core that lacks it, a `CacheClearU` while sound plays can still give old samples**, if they were not flushed.
 
 Limits that stay with it:
 
 - A line that is **changed** in the cache cannot come out while the CPU waits for such a read: the core has one way to memory. Behind a long blit with BLTPRI samples that nobody flushed can be old.
 - Data written less than about two lines (32 bytes) ahead of the play position can be too late, as on any machine that reads ahead.
-- When several channels begin a new block at 60 kHz within the same sample, and the CPU stores without a pause, there is not time for a question each; the last ones read without. `fill` shows it: 0 to 2 lines in 10,000 beside copies and stores.
+- When several channels begin a new block at 60 kHz within the same sample, there is little time for a question each. `fill` (15 rings and one long stream, 400,000 samples that the CPU changes while they play,
+  with `CacheClearU` in half of the steps) reads no line without an answer and no old sample with T089. At PER 32 there is no such promise, see above.
 
-**What it costs the CPU**, 16 channels at 60 kHz, with and without `NATTY_COH`: stores 3.3 % slower, copies 3.4 %, the 3D engine's jobs 3.3 %, `CacheClearU` 1.6 %, the other steps 0 to 2.2 %. One stereo channel asks a sixteenth as often.
+**What it costs the CPU**, 16 channels at 60 kHz, with and without `NATTY_COH`, measured before T089: stores 3.3 % slower, copies 3.4 %, the 3D engine's jobs 3.3 %, `CacheClearU` 1.6 %, the other steps 0 to 2.2 %. One stereo channel asks a sixteenth as often.
 
 ## Channels 0-3 and Paula
 
@@ -228,7 +232,7 @@ yosys (`./size.sh`), the way `sim/eaga/size.sh` counts; Vivado will say somethin
 | `natty_paula` | 53 | 54 | |
 | **together** | **701** | **554** | |
 
-`NATTY_COH` adds 5 to 15 LUTs and 44 flip-flops here (`COH=1 ./size.sh`; yosys 0.52, which gives a few LUTs more or less for the same logic), one input each in `cpu_cache_new` and `ddr3_fastram`, and what `EXT_SOUND` adds in the core.
+`NATTY_COH` adds 5 to 25 LUTs and 44 flip-flops here (`COH=1 ./size.sh`; yosys 0.52, which gives a few LUTs more or less for the same logic), one input each in `cpu_cache_new` and `ddr3_fastram`, and what `EXT_SOUND` adds in the core.
 The interrupt by vector 20 adds 3 LUTs and 5 flip-flops: 2 and 4 in the core, 1 and 1 in its wrapper.
 Not in this sum: Natty's registers on `honig_port`'s side, and the SDRAM controller's `rtg` port with its address multiplexer, which is optimised away without Natty.
 

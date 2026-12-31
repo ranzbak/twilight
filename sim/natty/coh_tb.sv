@@ -85,6 +85,6 @@ module coh_tb;
     lng = 0; a = 12'h296 >> 1; d = 32'h8000 | (32'h0FFF & ((32'd1 << (nch - 4)) - 1)); we = 1; @(negedge clk); we = 0;
     #(us * 1000);
     $display("%0d lines of Fast RAM, %0d questions; longest reading %0d clocks; %0d lines with hurry up, %0d of them old; hurry because of a channel in Chip RAM %0d, in Fast RAM %0d; %0d samples late", n_line, n_ask, w_max, n_un, n_old, c_chip, c_fast, n_late);
-    if (n_line < 100) bad("nothing done"); $display("TB: %s (%0d errors)", errors == 0 ? "PASS" : "FAIL", errors); $finish;
+    if (n_line < 100) bad("nothing done"); if (n_late > 50) bad("the sound waits for the cache"); $display("TB: %s (%0d errors)", errors == 0 ? "PASS" : "FAIL", errors); $finish;
   end
 endmodule

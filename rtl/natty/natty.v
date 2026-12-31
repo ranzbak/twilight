@@ -139,12 +139,12 @@ module natty (
   wire        going = run[ch] && !new_blk && !fin;
   wire        here  = lo[4] ? full[1] : full[0];
   wire        askc  = lo[4] ? ask[1] : ask[0];
-  // hurry: two passes (512 clocks) before a sample is due whose line is missing, up to eight with many such channels, as they are
-  // read one after another.  Not for a channel's first sample ever: that one can wait, as long as natty_mem lets it
+  // hurry: a pass (256 clocks) before a sample is due whose line is missing; one more when another channel's line is being read, up to eight with
+  // many such channels, as they are read one after another.  Not for a channel's first sample ever: that one can wait, as long as natty_mem lets it
   reg  [4:0]  lack, lacks;         // such channels in this pass, in the last
   reg         soon;
   wire        gap   = going && !here && have;
-  wire        close = gap && (!age[16] || (&age[16:6] && {1'b0, ~age[5:3]} <= 4'd1 + {1'b0, lacks[4:2]} + {2'd0, lacks[4:3]}));
+  wire        close = gap && (!age[16] || (&age[16:6] && {1'b0, ~age[5:3]} <= {3'd0, rd_req && r_ch != ch} + {1'b0, lacks[4:2]} + {2'd0, lacks[4:3]}));
 
   // CUR + a sample or a line, REM - 1; PTR and LEN pass
   reg  [31:0] s;

@@ -15,6 +15,7 @@ declare -A M=(   # on natty_mem.v
   [swap]="s/wr_took\[at\[0\]\]/wr_took[!at[0]]/;s/wr_sent\[at\[0\]\]/wr_sent[!at[0]]/"
   [back]="s/if (snd_ok) snd_req <= 1'b0;/if (snd_ok || !go) snd_req <= 1'b0;/"      # the question is taken back
   [push]="s/wr_push <= out\[0\] \&\& !free/wr_push <= 1'b0/"                          # a line that the CPU stores into without a pause stays there
+  [nohurry]="s/if (hurry || /if (/"                                              # a sample that is due waits for the core
   [endless]="s/ || (\&held)//"                                             # a channel that starts waits as long as the core likes
   [short]="s/reg  \[11:0\] held  = 12'd0/reg  [8:0] held  = 9'd0/"                # ... and hardly at all
   [sticky]="s/if (!go || f_last) begin mineq <= 1'b0; out <= 2'd0; free <= 1'b0; end/if (!go || f_last) mineq <= 1'b0;/"
