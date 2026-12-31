@@ -451,7 +451,8 @@ denise_colortable clut0
 
 // instantiate HAM (hold and modify) module
 wire ham8 = ham && (l_bpu == 4'd8);
-wire ham_sel = ham;// && ((l_bpu == 4'd6) || (l_bpu == 4'd8));
+// a real A1200 shows no HAM with fewer than 6 planes or with two playfields (vAmigaTS invprio2 and 3, G04 L10)
+wire ham_sel = ham && !(aga && (dpf || l_bpu < 4'd6));
 
 denise_hamgenerator ham0
 (
