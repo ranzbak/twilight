@@ -1,6 +1,6 @@
 // The critic's part of S09 step 3: Honig by the Copper where programs and resets are rude (run.sh COH=1 ECOH=1 NATTY=1 [CMAP=1] ROM=cophcrit, README.md).  Some steps only say what happens, by their number.
 //   10 a list that keeps the engine busy: does a program that waits for the blitter's bit in $DFF002 (WaitBlit()) ever go on?  11 yes, 12 not within some 3 pictures; 13 the Copper is off, and it does
-//   2n the same stores, their time in the log: 20 no picture; 21 one in Fast RAM that the CPU has named; 22, 23 after one word of the Copper's for Honig, 24 after the CPU's next flip; 25 no picture, 26 after a word
+//   2n the same stores, their time in the log: 20 no picture; 21 one in Fast RAM that the CPU has named; 22, 23 after one word of the Copper's for Honig, 24 after the CPU's next flip, 27, 28 after a word again; 25 no picture, 26 after a word
 //   3n rubbish by the Copper for 64 of its lists, with interrupts from it, 31 with a picture that the CPU flips, 32 the CPU writes rubbish as well: no store of the CPU's to Fast RAM is lost, and the next job is right
 //   4n mixes that doc/honig.md calls unsafe, the even number: nothing went wrong.  40/41 the target by the Copper, 1.5 ms later the start by the CPU, 42/43 the step, 44/45 a job of the CPU's that continues the Copper's,
 //      46/47 a job of the CPU's behind one of the Copper's: are the lines that it drew dropped?
@@ -56,6 +56,7 @@ void run(void)
 	stage(0x02); W(0x1f4) = 0x0402; L(0x1ec) = FAST + 0x600000; pause(18000); L(0x1ec) = FAST + 0x600000; lapse(); lapse(); stage(0x21); stores();
 	stage(0x02); one_word(); stage(0x22); stores(); stage(0x02); pause(40000); stage(0x23); stores();
 	stage(0x02); L(0x1ec) = FAST + 0x600000; lapse(); lapse(); stage(0x24); stores();
+	stage(0x02); one_word(); stage(0x27); stores(); stage(0x02); pause(40000); stage(0x28); stores();      // (24 is quick, as every block that the picture has is known; these are not, until the next flip)
 	stage(0x02); W(0x1f4) = 0; L(0x1ec) = 0; lapse(); lapse(); stage(0x25); stores();
 	stage(0x02); one_word(); stage(0x26); stores(); stage(0x02);
 
