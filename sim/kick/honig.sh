@@ -70,5 +70,6 @@ cophonigteeth)
 *) echo "honig.sh: $a?"; exit 2 ;;
 esac; done
 wait
-cat "$L"/mg_*.res | grep -q "^BAD" && { echo "=== HONIG FAILED"; exit 1; }
+! grep -q "^BAD" "$L"/mg_*.res || {      # (not cat | grep -q: with pipefail a BAD could get lost)
+  echo "=== HONIG FAILED"; exit 1; }
 echo "=== HONIG OK"
