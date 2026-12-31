@@ -46,3 +46,11 @@ Then: reset with the network running, Offline and Online, the PC program stopped
 
 CTRL_SET=8 stays.  Block RAM (read from the reports by the space session): 5.5 more than n1b through MAX_BRAM=300: crt_post's tables 3 (saves 756 LUTs, keep), `rtg_sprite` m0 to m3 2 (73 LUTs: back
 into LUTs, S05 does it), VexOsd's cache tags 0.5 (82 LUTs: `ram_style` in a generated file, only if block RAM runs out).
+
+## Board test of the first image with Natty (NATTY=1)
+| What | Right when |
+|-|-|
+| Paula as before: a MOD player, a game, a demo, CD audio, Toccata | no difference |
+| `arne.audio` of SAGADriver 3.4 with AHI, a file in 16 bit stereo | clean sound, right pitch, no stop after minutes |
+| A MOD and an AHI player one after the other, and both together on other voices | each voice starts, none is lost |
+| A program on channels 4 to 15 (polling), two sounds at once | both heard |
