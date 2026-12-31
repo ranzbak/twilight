@@ -318,6 +318,8 @@ void mm_step_chip(unsigned char arg, int dir)
     unsigned char n = mm_chip8m && (config.chipset & CONFIG_AGA) ? 5 : 4;
     unsigned char v = (mm_get_chip(arg) + n + dir) % n;
     config.autofire = (config.autofire & ~CONFIG_CHIP8M) | (v == 4 ? CONFIG_CHIP8M : 0);
+    if (v == 4)
+        config.memory |= 0x30; // Fast RAM maximum: with less there would be no board at all, no RTG either
     mm_set_field(MMF_CHIP, v == 4 ? 3 : v);
 }
 

@@ -714,6 +714,23 @@ int main(int argc, char **argv)
 	NEW_BEGIN(KEY_F1); go("Reboot"); NEWK(KEY_ENTER, KEY_ENTER); NEW_END();
 	CASE("Reboot");
 
+	/* 8 MB of chip RAM (not in the classic menu: no record): the memory frame's second byte, bit 1 */
+	base.chipset = CONFIG_AGA | CONFIG_ECS;
+	base.memory = 0x23;
+	start(1);
+	mm_chip8m = 1;
+	mm_step_chip(0, 1);
+	finish(&e_new);
+	if (!check("8 MB: 2 MB, Fast RAM maximum, bit 1 of the second byte reach the core", strstr(e_new.spi, "24 33 02") != 0, 1))
+		printf("     %s\n", e_new.spi);
+	start(1);
+	config.autofire |= CONFIG_CHIP8M;
+	mm_chip8m = 1;
+	mm_step_chip(0, 1);
+	finish(&e_new);
+	if (!check("0.5 MB after it: bit 1 gone", strstr(e_new.spi, "24 20 00") != 0, 1))
+		printf("     %s\n", e_new.spi);
+
 	if (gold_out) {
 		fclose(gold_out);
 		printf("migrate_test: the new menu's effects written to %s\n", getenv("MIGRATE_GOLD_WRITE"));
