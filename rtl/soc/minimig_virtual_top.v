@@ -1553,7 +1553,7 @@ TG68K #(
     .mg_ext_addr(mg_ext_addr),
     .eaga_scr(eaga_scr),
     .mg_ext_card(mg_ext_card),
-    .eaga_n(eaga_n),
+    .eaga_n({eaga_n[6:1], eaga_all ? eaga_hold : eaga_n[0]}),    // (if it does not count: is it a picture that keeps mg_ext_busy high, or a job?)
     .eaga_all(eaga_all),
     .snd_req(1'b0),
     .snd_ln(26'd0),

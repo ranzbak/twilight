@@ -93,13 +93,13 @@ slower, and a buffer that is refilled behind the play position is right at the n
 
 Built in AP68080 (`EXT_MAP`, `EXT_SOUND`; branch cc-h01) and wired here (`CORE_MAP=1`, needs `HONIG_COH=1`; `NATTY_COH` for the sound unit). Both off: S04, clock for clock. Details, tables and planted faults: `plan/planned/T086-write-through-by-block.md` in the core.
 
-**Gain**, simulated. The whole machine (`sim/kick`, `ROM=eaga`, steps 50 to 58), clk_114 clocks for 8 KB stored and 8 KB read, changed and stored, twice, in fast RAM that no unit uses:
+**Gain**, simulated. The whole machine (`sim/kick`, `ROM=eaga`, steps 50 to 58), clk_114 clocks for 8 KB stored and 8 KB read, changed and stored, twice, in fast RAM that no unit uses (31 Dec, with EAGA's real `eaga_n` and `eaga_all`):
 
 | | S04 | H01 |
 |---|---|---|
-| a picture in fast RAM is on | 98,592 | 45,504 |
-| behind a job into fast RAM | 99,072 | 45,920 |
-| behind a job into the card | 98,592 | 45,952 |
+| a picture in fast RAM is on | 98,560 | 45,984 |
+| behind a job into fast RAM | 98,560 | 45,536 |
+| behind a job into the card | 98,592 | 45,984 |
 | `honig_coh` as a whole (CPU and engine on the same data, nothing to gain) | 29,494,292 | 29,497,236 |
 
 The core alone, near the board's memory times: a loop over 4 KB of work data beside a job 205,476 -> 41,593 clocks (41,815 with nothing in use); ten pictures with three targets in turn 3.19 -> 0.65 million.
@@ -115,6 +115,9 @@ The core alone, near the board's memory times: a loop over 4 KB of work data bes
 - Natty asks for each 64 bytes, nothing is marked. **What Natty must do**: hold `snd_req` with the line until `snd_ok`, and only then send the read to DDR3; the read must go behind the posted writes of `ddr3_fastram` (behind its `wr_idle`, as the engine's jobs).
 
 **S05 gives** `eaga_n` and `eaga_all` since `core-complete` 975f23a4 (`eaga.md` section 4); `sim/kick` has no stand-in for them any more.
+
+**`eaga_hold` goes in bit 0 of the core's length while `eaga_all` is high** (`minimig_virtual_top.v`). The core pushes by itself when somebody else than the CPU has named a picture. `eaga_all` is high all day with Workbench's screen too, and `ext_busy` for every job of Honig: together that made everything
+write-through from the first job on, no gain at all. The stand-in signals did not show it, the real ones did (`eaga.c` step 19). `eaga.c` now waits for the raster behind a new size, and its pictures lie further apart than the mode is long.
 
 **Limit: a picture named once.** `eaga_all` is still high when the CPU's first address after the Copper, the driver, a reset or a new size leaves, so not that store but the next flip ends write-through. A program that names its picture once and never
 flips stays at S04's speed. Not repaired, on purpose: a program that sets up its first picture with the CPU and then flips with the Copper looks the same until the Copper's first flip, and would have dirty lines there (`eaga.c` step 16): slow, not wrong.

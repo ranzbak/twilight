@@ -14,7 +14,7 @@
 #undef run
 enum { MODE = 0x0402, SIZE = 0x4000, CARD = RTG + 0x300000, ALL = 1, NONE = 2 };
 static u32 serial, seed, first;
-static u32 pic(int n) { return FAST + 0x400000 + 0x14000 * n; }
+static u32 pic(int n) { return FAST + 0x400000 + 0xb4000 * n; }      // (further apart than the mode is long: the core marks what the registers name)
 static void pause(int n) { while (n--) (void)W(6); }           // 32 clocks and more each
 static void lapse(void) { pause(1500); }                       // more than the 2**17 clocks until stores are copyback again
 // (first: what the picture's first long word is more than drawn)
@@ -22,6 +22,7 @@ static void note(u32 must, u32 a, u32 bytes) { LOW(0x454) = first; LOW(0x444) = 
 static void draw(u32 a, u32 bytes) { seed = seed * 0x9e3779b1 + 0x1234567; for (u32 i = 0; i < bytes; i += 4) put(a + i, seed + i * 0x10001); }
 static void drawn(u32 must, u32 a) { draw(a, SIZE); note(must, a, SIZE); }
 static void now(void) { pause(20); W(0x180) = 0xb00; pause(20); }
+static void taken(void) { pause(18000); }                        // a picture (20 ms) and a line: the raster has a new size, and eaga_all may fall
 static void off(void) { W(0x1f4) = 0; L(0x1ec) = 0; lapse(); }
 
 volatile u32 irqs, irq_a;
@@ -130,7 +131,7 @@ void run(void)
 		drawn(NONE, pic(6)); now(); idle(); same(expect[0], test_sum(FAST + AREA), FAST + AREA);
 		test_draw(0, FAST + AREA, FAST + TEX); idle();                 // (again: the marks go 1.2 ms after a job)
 		drawn(ALL, FAST + AREA); now();
-		lapse(); W(0x1f4) = MODE; L(0x1ec) = pic(0); pause(100);
+		lapse(); W(0x1f4) = MODE; L(0x1ec) = pic(0); taken();
 		for (int i = 0; i < 6; i++) {
 			drawn(ALL, pic(~i & 1)); L(0x1ec) = pic(~i & 1); pause(20);
 			drawn(NONE, pic(4)); L(0x1ec) = pic(i & 1); W(0x1f4) = MODE; pause(20);
@@ -152,7 +153,7 @@ void run(void)
 	off(); (void)rd(FAST + TEX);
 	stage(0x50); work(pic(4));                      // no unit at work
 	stage(0x51); pause(20);
-	W(0x1f4) = MODE; L(0x1ec) = pic(0); pause(200); L(0x1ec) = pic(1); pause(200);         // (with EXT_MAP everything goes through until the CPU flips)
+	W(0x1f4) = MODE; L(0x1ec) = pic(0); if (*(const u32 *)0xf80008 & 2) taken(); else pause(200); L(0x1ec) = pic(1); pause(200);         // (with EXT_MAP everything goes through until the CPU flips)
 	stage(0x52); work(pic(4));                      // a picture in Fast RAM is on
 	stage(0x53); pause(20);
 	off(); test_draw(0, FAST + AREA, FAST + TEX); idle();
