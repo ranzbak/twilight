@@ -64,13 +64,9 @@ wire    [1:0] sprdat5;      // data sprite 5
 wire    [1:0] sprdat6;      // data sprite 6
 wire    [1:0] sprdat7;      // data sprite 7
 
-wire    attach0;        // attach sprite 0,1
 wire    attach1;        // attach sprite 0,1
-wire    attach2;        // attach sprite 2,3
 wire    attach3;        // attach sprite 2,3
-wire    attach4;        // attach sprite 4,5
 wire    attach5;        // attach sprite 4,5
-wire    attach6;        // attach sprite 6,7
 wire    attach7;        // attach sprite 6,7
 
 //--------------------------------------------------------------------------------------
@@ -129,7 +125,7 @@ denise_sprites_shifter sps0
   .chip48(chip48),
   .data_in(data_in),
   .sprdata(sprdat0),
-  .attach(attach0)
+  .attach()
 );
 
 // instantiate sprite 1
@@ -163,7 +159,7 @@ denise_sprites_shifter sps2
   .chip48(chip48),
   .data_in(data_in),
   .sprdata(sprdat2),
-  .attach(attach2)
+  .attach()
 );
 
 // instantiate sprite 3
@@ -197,7 +193,7 @@ denise_sprites_shifter sps4
   .chip48(chip48),
   .data_in(data_in),
   .sprdata(sprdat4),
-  .attach(attach4)
+  .attach()
 );
 
 // instantiate sprite 5
@@ -231,7 +227,7 @@ denise_sprites_shifter sps6
   .chip48(chip48),
   .data_in(data_in),
   .sprdata(sprdat6),
-  .attach(attach6)
+  .attach()
 );
 
 // instantiate sprite 7
@@ -270,7 +266,7 @@ always @(*)
 begin
   if (nsprite[1:0]!=2'b00) // sprites 0,1 non transparant ?
   begin
-    if (attach1 || (!aga && attach0)) // sprites are attached -> 15 colors + transparant
+    if (attach1) // sprites are attached -> 15 colors + transparant
       sprdata[7:0] = {osprm,sprdat1[1:0],sprdat0[1:0]};
        else if (nsprite[0]) // output lowered number sprite
       sprdata[7:0] = {esprm,2'b00,sprdat0[1:0]};
@@ -279,7 +275,7 @@ begin
   end
   else if (nsprite[3:2]!=2'b00) // sprites 2,3 non transparant ?
   begin
-    if (attach3 || (!aga && attach2)) // sprites are attached -> 15 colors + transparant
+    if (attach3) // sprites are attached -> 15 colors + transparant
       sprdata[7:0] = {osprm,sprdat3[1:0],sprdat2[1:0]};
        else if (nsprite[2]) // output lowered number sprite
       sprdata[7:0] = {esprm,2'b01,sprdat2[1:0]};
@@ -288,7 +284,7 @@ begin
   end
   else if (nsprite[5:4]!=2'b00) // sprites 4,5 non transparant ?
   begin
-    if (attach5 || (!aga && attach4)) // sprites are attached -> 15 colors + transparant
+    if (attach5) // sprites are attached -> 15 colors + transparant
       sprdata[7:0] = {osprm,sprdat5[1:0],sprdat4[1:0]};
        else if (nsprite[4]) // output lowered number sprite
       sprdata[7:0] = {esprm,2'b10,sprdat4[1:0]};
@@ -297,7 +293,7 @@ begin
   end
   else if (nsprite[7:6]!=2'b00) // sprites 6,7 non transparant ?
   begin
-    if (attach7 || (!aga && attach6)) // sprites are attached -> 15 colors + transparant
+    if (attach7) // sprites are attached -> 15 colors + transparant
       sprdata[7:0] = {osprm,sprdat7[1:0],sprdat6[1:0]};
        else if (nsprite[6]) // output lowered number sprite
       sprdata[7:0] = {esprm,2'b11,sprdat6[1:0]};
