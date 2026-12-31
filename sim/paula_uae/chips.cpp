@@ -23,7 +23,15 @@ static void tick() {
 	half++;
 	a.addr = 0x1FE; a.cia = -1;
 }
-static void step(int cck) { while (half < 2L * cck) tick(); }
+static int cia(int cck, int num, int r, int data, int write, int drv);
+static void step(int cck) {
+	static int first = cck;
+	if (cck > first + 1) {                                        // UAE has put its CIAs' state into ours (cia_g05_replay): a clock written equal to its alarm there is no interrupt
+		first = 0x7FFFFFF0;
+		for (int n = 0; n < 2; n++) cia(cck - 1, n, 13, 0, 0, 15);
+	}
+	while (half < 2L * cck) tick();
+}
 static void start(int ecs, int cck) {
 	v = new Vchips; v->ecs = ecs; v->reset = 1; v->rga = 0xFF; half = 2L * cck;
 	for (int i = 0; i < 64; i++) tick();
