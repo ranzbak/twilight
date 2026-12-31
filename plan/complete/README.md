@@ -28,7 +28,7 @@ Start: image m6a, 48,479 LUTs, 121 of 135 block RAMs, 93.3 % of the slices, WNS 
 | S09 | The Copper to `$DFF4FF`, 16 and 32 bit (FMODE bit 4), and the colour ports it is for; design done (S09-design.md); all four steps (Copper and colour ports, Natty, Honig, pointers) merged 2026-12-31 after their critics, on the board in i10a; done, final figures in `done/S09-copper-to-4ff.md`; whole description in `S09-design.md` | S05, G03, H01, A03 | 172 built (yosys) | 0 |
 | A01 | Natty: audio compatible with Apollo's Arne | S01 (memory port) | 500-1,000 | 1-2 |
 | A02 | Interrupt vector 20 for Natty's channels 4-15 (AP68080) | A01, S04 | 5 | 0 |
-| A03 | Natty in step with the CPU's cache: samples in Fast RAM without a flush; merged 2026-12-31 (eef92bb4), on (`NATTY_COH=1`) from image i11a: T089 is in the core since 2027-01-01 (27b32bb), its critic found no fault | A01, H01 (its branch), T089 | 50-150 (guess) | 0 |
+| A03 | Natty in step with the CPU's cache: samples in Fast RAM without a flush; merged 2026-12-31 (eef92bb4), on the board in i11a since 2027-01-01 (`NATTY_COH=1`): T089 is in the core since 2027-01-01 (27b32bb), its critic found no fault | A01, H01 (its branch), T089 | 50-150 (guess) | 0 |
 | G01 | Test suite for the unchanged Agnus | - | - | - |
 | G02 | 8 MB chip RAM (design: `chip8m.md`); its tasks 1-5 leave Agnus alone | task 7: A01 | 100-130 | 0 |
 | G03 | Repairs in Agnus: D1, D4, D5 with D6 (list in `done/G01-agnus-suite.md`) | G02 task 6 | small | 0 |

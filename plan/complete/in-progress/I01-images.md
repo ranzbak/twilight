@@ -175,3 +175,5 @@ i8a (20:10, spare, not loaded): WNS +0.072, WHS +0.024, 15,387 slices (97.1 %); 
 **i10a's processor check is complete (2026-12-31 23:57)**: 724 of 732 right, `t_map` and `t_screen` (4 each) wrong as expected with `EXT_IDLE=17`, the 100 random programs right.  i10a is the fallback from here, i8b the one before.
 
 **i11a, being built since 23:57 on Paul's PC**: core-complete 3ea4b67c ($DFF3A0) with core cc-t089m 27b32bb (T089, LONG_LINE), i10a's switches and `NATTY_COH=1`; to be loaded only after T089's critic, the whole machine and Natty's fill and wait legs.
+
+**i11a is on the board since 2027-01-01 00:32**, boots at the first load (disk 18 s after the load), network answers: T089 (the sound unit's questions are answered while the CPU's cache is pushed), `NATTY_COH=1` (Natty plays from Fast RAM without a flush), `$DFF3A0`.  WNS +0.059 (after post-route physical optimization, -0.082 before), WHS +0.041, 50,588 LUTs, 15,596 slices (98.4 %), 128 block RAM; undriven nets as i10a less `snd_ln`, which is used now; COR0 02003ee5; md5 3e0bf0f3b5c7fee7d05b90a1bfd762b4.  The whole machine passed in simulation with this source and core.  Its processor check runs.
