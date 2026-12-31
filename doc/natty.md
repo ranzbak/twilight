@@ -152,11 +152,14 @@ Nothing in Paula's INTREQ or INTENA shows it. **The vector**: `ap68080_minimig.s
 | The request goes away before it is taken (INTREQ2, INTENA2 or INTENA written) | no interrupt, and never another vector |
 | A handler that writes INTREQ2 and returns at once | one interrupt a request |
 
-**Who can see it**: only a program that has set a bit in INTENA2. After a reset INTENA2 is 0, and neither Paula nor Agnus nor a program that leaves Natty alone can set it. With `NATTY=0` the pin is a constant 0.
+**Who can see it**: only a machine in which a program has set a bit in INTENA2 since the last reset. A reset clears INTENA2, and neither Paula nor Agnus nor a program that leaves Natty alone can set it. With `NATTY=0` the pin is a constant 0.
 
 **INTENA2 set, but nothing in vector 20**: Kickstart 3.1 (40.68) has its general exception entry there (`$F80AF2`), as for any vector that nobody uses. It takes the interrupt for an exception of the running program:
 if that was in supervisor mode, an Alert with number `$14` (20) at once; if it was in user mode, the task's `tc_TrapCode` with trap number 20, by default a "Software Failure" of that task. INTREQ2 is not cleared.
 So a program sets the vector first and INTENA2 last, and clears INTENA2 before it gives the vector back. Exec has no interrupt server for it.
+
+**A program or driver must clear INTENA2 at its end** (`$DFF29A = $0FFF`), then INTREQ2 (`$DFF29C = $0FFF`). Nothing else does it: not the end of the program, not the system, only a reset.
+If it leaves a bit on, a request that waits or comes later (a channel that still plays) goes to whatever runs next in the same boot, also to software that knows nothing of Natty, as soon as that has INTENA's master enable on and the mask below 4.
 
 The core needs the input `ipl_v20` (lib/AP68080 from task A02 on). `build_ap040.tcl` and the benches connect it if the core has it (`AP080_V20`). With an older core channels 4-15 can only be polled.
 **The plain level 4 autovector must not be the stand-in**: the system's level 4 code looks only at Paula's INTREQ, finds nothing, returns, and is called again for ever.

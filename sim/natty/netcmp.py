@@ -18,8 +18,8 @@ def wrong(mod):
         for p, bits in c["connections"].items():
             if NEW_IN.match(p) and set(bits) != {"0"}: bad.append(f"{name}.{p} is not 0")
             if NEW_OUT.match(p) and any(uses[b] != 1 for b in bits): bad.append(f"{name}.{p} goes somewhere")
-    for n, p in mod["ports"].items():         # the module's own: its new outputs are 0 (its new inputs drive nothing: a cell that used one would differ)
-        if NEW_OUT.match(n) and n != "rst_out" and set(p["bits"]) != {"0"}: bad.append(f"output {n} is not 0")
+    for n, p in mod["ports"].items():         # the module's own: its new outputs are 0 (its new inputs drive nothing: a cell that used one would differ), but nt_a, which says nothing without nt_we
+        if NEW_OUT.match(n) and n not in ("rst_out", "nt_a") and set(p["bits"]) != {"0"}: bad.append(f"output {n} is not 0")
     return bad
 H = lambda *a: hashlib.md5(repr(a).encode()).hexdigest()
 def colours(path):

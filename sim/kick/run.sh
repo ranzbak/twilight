@@ -53,6 +53,7 @@ if [ "$AP080" = 1 ]; then
 	nosnoop)  plant W -e "s/^\t\.snoop_stb .*/\t.snoop_stb(1'b0),/" ;;
 	ntv20)    plant W -e "s/^\t\.ipl_v20 .*/\t.ipl_v20(1'b0),/" ;;
 	ntfirst)  plant W -e 's/irq_v20 \&\& ipl_n\[2\]/irq_v20/' ;;
+	nthide6)  plant W -e "s/irq_v20 \&\& ipl_n\[2\]/irq_v20 \&\& (ipl_n[2] || ipl_n == 3'b001)/" ;;
 	noack)    plant W -e "s/^\t\.rst_ack .*/\t.rst_ack(),/" ;;
 	scroff)   plant W -e "s/^\t\.EXT_SCREEN .*//" ;;
 	scrany)   D=$B/ap68080_dcache.sv; sed "s/^\t\t\t\tnames = /&1'b1 || /" "$C/rtl/ap68080_dcache.sv" > "$D"; cmp -s "$D" "$C/rtl/ap68080_dcache.sv" && exit 1 ;;
@@ -81,7 +82,7 @@ ntaddr)  plant TOP -e 's/(rtg_addr_mangled | nt_sd_addr)/(rtg_addr_mangled)/' ;;
 mgfence) plant TOP -e 's/\.mg_wr_idle(ddr3_wr_idle)/.mg_wr_idle(1'"'b1"')/' ;;
 scrlow)  plant TOP -e "s/\.eaga_scr(eaga_scr)/.eaga_scr(1'b0)/" ;;
 scrhold) plant TOP -e "s/ | eaga_hold)/)/" ;;
-""|norstreq|nosnoop|noack|scroff|scrany|ntv20|ntfirst) ;;
+""|norstreq|nosnoop|noack|scroff|scrany|ntv20|ntfirst|nthide6) ;;
 *) echo "run.sh: unknown FAULT=$FAULT"; exit 2 ;;
 esac
 ghdl --synth --std=08 -fsynopsys --out=verilog -gap040_free_core=1 -ghavertg=$([ $HONIG = 1 ] && echo true || echo false) -ghonig=$HONIG -gnatty=$NATTY -ghaveaudio=false -ghavec2p=false $G \

@@ -189,5 +189,5 @@ Core 5e2e655: all milestones, Kickstart 3.1 goes on to the insert-disk screen. F
 
 `natty.c`, built like `honig.c`: the CPU writes a short sample into every memory that the machine has, and Natty (`doc/natty.md`) plays it from there, on channels 15 down
 and on channel 0 with Paula's DMACON and INTREQ. `./natty.sh` compares what goes to the mixer, sample by sample; `./natty.sh teeth` plants faults that must be found (`FAULT=ntaddr`:
-the address of the SDRAM's `rtg` port not connected; `ntv20`: the core never hears of vector 20; `ntfirst`: Natty's request hides Paula's).
+the address of the SDRAM's `rtg` port not connected; `ntv20`: the core never hears of vector 20; `ntfirst`: Natty's request hides Paula's; `nthide6`: it hides level 6 only).
 Then the interrupts of channels 4 to 15 (vector 20, level 4) beside Paula's level 4: this part needs a core with the input `ipl_v20`.

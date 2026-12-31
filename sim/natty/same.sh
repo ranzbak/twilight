@@ -4,7 +4,8 @@
 #                          was compared with the tree before it, 38f33598; since those merges that commit differs, NATTY or not)
 # 1  minimig.v and minimig_virtual_top.v with NATTY = 0: the netlist of each module by itself, its instances left as they are, is the
 #    one of the commit, up to the names of wires; the new inputs and switches are 0, the new outputs go nowhere (netcmp.py)
-#    The core's wrapper with irq_v20 = 0: the same (the core with ipl_v20 = 0: tb/run_same.sh there)
+#    The core's wrapper with irq_v20 = 0: the same (the core with ipl_v20 = 0: tb/run_same.sh there); so TG68K.vhd (GHDL's Verilog) with
+#    natty = 0 and nothing given for nt_irq
 # 2  honig_port (TG68K.vhd) with natty = 0, and natty_mix with zeros beside AudioMix.vhd: proven by induction
 cd "$(dirname "$0")"; mkdir -p build
 S=$HOME/.cache/simslot.sh; [ ! -x $S ] || [ -n "$INSLOT" ] || INSLOT=1 exec $S "$PWD/${0##*/}" "$@"
@@ -25,6 +26,12 @@ netsame minimig minimig
 V20="; proc; opt_expr; opt_dff"               # (the constant register goes)
 wrap() { sed 's/= irq_v20 /= 1'"'"'b0 /' $R/soc/ap68080_minimig.sv | sed "${1:-}" | sed '1i `define AP080_V20' > build/wrap.sv; net build/wrap.sv ap68080_minimig build/wrap.json "$V20" && python3 -I netcmp.py build/base_wrap.json build/wrap.json; }
 base rtl/soc/ap68080_minimig.sv > build/base_wrap.sv; net build/base_wrap.sv ap68080_minimig build/base_wrap.json "$V20" && wrap; say $? "ap68080_minimig, irq_v20 = 0"
+# nt_irq, which the commit may not have, becomes a constant with the value the port has when nothing is connected
+tg() { # name, honig; TG68K.vhd on stdin, or of the commit
+  rm -rf build/w_$1; mkdir -p build/w_$1; sed '/^\t\tnt_irq /{h;d}; /^ARCHITECTURE logic OF TG68K IS/{G;s/\n\t\tnt_irq *: in /\nconstant nt_irq : /}' > build/w_$1/TG68K.vhd
+  ghdl --synth --std=08 -fsynopsys --workdir=build/w_$1 --out=verilog -gap040_free_core=1 -gap040_has_mmu=0 -gcpu_clk_ratio=1 -gap080=1 -ghonig=$2 -gnatty=0 -ghavertg=true -ghaveaudio=false -ghavec2p=false \
+    $R/soc/ap040_ram_seq.vhd $R/akiko/cornerturn.vhd $R/akiko/akiko.vhd build/w_$1/TG68K.vhd -e TG68K > build/$1.v 2> build/$1.ghdl && net build/$1.v TG68K build/$1.json "; flatten; proc; opt"; }
+for h in 0 1; do base rtl/soc/TG68K.vhd | tg tg_a$h $h && tg tg_b$h $h < $R/soc/TG68K.vhd && python3 -I netcmp.py build/tg_a$h.json build/tg_b$h.json; say $? "TG68K, natty = 0, honig = $h"; done
 port() { sed -n '/^-- BEGIN honig_port/,/^-- END honig_port/p' > build/$1.vhd; ghdl --synth --std=08 --out=verilog build/$1.vhd -e honig_port 2> build/$1.ghdl | sed "s/\bhonig_port\b/$1/" > build/$1.v; }
 base rtl/soc/TG68K.vhd | port port_a; port port_b < $R/soc/TG68K.vhd
 # (the state's wires become ports, so that the induction may use that they are equal; -gnatty: nothing given, 0)
@@ -51,18 +58,23 @@ prove() { yosys -q -p "read_verilog -sv -formal $2; proc; expose $3; read_verilo
 ST="w:st w:p w:left w:wsh w:rsh w:wr w:done_r w:we_r"
 prove port "build/port_a.v build/port_b.v" "$ST"; say $? "honig_port, natty = 0"
 prove mix "build/AudioMix.v $R/natty/natty_mix.v" w:toggle; say $? "the mixer with Natty silent"
-# ... and a fault in each must show.  First a pin or a switch of Natty that is not off
+# ... and a fault in each must show: compared and different, not a file that does not compile.  First a pin or a switch of Natty that is not off
+hit() { if [ $2 != 0 ] && grep -q "that differ$\|proof did fail" $3; then echo "found: $1"; else echo "MISSED $1"; rc=1; fi; } # name, result, log
 fault() { sed "$2" $R/soc/minimig_virtual_top.v > build/bad.v; cmp -s build/bad.v $R/soc/minimig_virtual_top.v && { echo "MISSED $1: changes nothing"; rc=1; return; }
-  net build/bad.v minimig_virtual_top build/bad.json || { rc=1; return; }
-  if python3 -I netcmp.py build/base_minimig_virtual_top.json build/bad.json > build/bad_$1.log; then echo "MISSED $1"; rc=1; else echo "found: $1:$(head -1 build/bad_$1.log | tr -s ' ')"; fi; }
+  { net build/bad.v minimig_virtual_top build/bad.json && python3 -I netcmp.py build/base_minimig_virtual_top.json build/bad.json; } > build/bad.log; r=$?; hit "$1:$(head -1 build/bad.log | tr -s ' ')" $r build/bad.log; }
 fault NATTY1   "s/\.NATTY(NATTY)/.NATTY(1)/"
 fault natty1   "s/\.natty(NATTY)/.natty(1)/"
 fault nt_busy  "s/\.nt_busy(nt_busy)/.nt_busy(1'b1)/"
 fault rst_out  "s/\.rst_out      (chipset_reset/.rst_out      (reset_out/"
 fault clk_114  "s/^    \.clk_114 *(CLK_114 *)/    .clk_114(CLK_l14)/"
 fault nt_irq   "s/\.nt_irq(nt_irq)/.nt_irq(tg68_IPL[2])/"
-wrap "s/ipl_r <= v20 ?/ipl_r <= !v20 ?/" > build/bad.log && { echo "MISSED wrapper"; rc=1; }; wrap "s/begin v20_r <= v20/begin v20_r <= ipl_n[0]/" > build/bad.log && { echo "MISSED wrapper pin"; rc=1; }
-sed 's/paula_data_in     = custom_data_in;/paula_data_in     = paula_q;/' $R/minimig/minimig.v > build/bad.v; net build/bad.v minimig build/bad.json; python3 -I netcmp.py build/base_minimig.json build/bad.json > build/bad.log && { echo "MISSED minimig"; rc=1; }
-sed 's/== old\[15\] ?/== old[14] ?/' $R/natty/natty_mix.v > build/bad.v; prove mix "build/AudioMix.v build/bad.v" w:toggle && { echo "MISSED mixer"; rc=1; }
-sed 's/== 2.b00/== 2'"'"'b01/;s/16.h0264/16'"'"'h0266/' build/port_b.v > build/bad.v; cmp -s build/bad.v build/port_b.v && sed "0,/n[0-9]*_o = ~/s//&~/" build/port_b.v > build/bad.v; prove port "build/port_a.v build/bad.v" "$ST" && { echo "MISSED port"; rc=1; }
+wrap "s/ipl_r <= v20 ?/ipl_r <= !v20 ?/" > build/bad.log; hit wrapper $? build/bad.log
+wrap "s/begin v20_r <= v20/begin v20_r <= ipl_n[0]/" > build/bad.log; hit "wrapper's pin" $? build/bad.log
+tgbad() { { sed "$2" $R/soc/TG68K.vhd | tg tg_bad 1 && python3 -I netcmp.py build/tg_a1.json build/tg_bad.json; } > build/bad.log; hit "TG68K, $1" $? build/bad.log; }
+tgbad irq_v20 "s/irq_v20 *=> nt_irq/irq_v20 => cpuIPL(2)/"
+tgbad "nt_irq's default" "/^\t\tnt_irq /s/'0'/'1'/"
+sed 's/paula_data_in     = custom_data_in;/paula_data_in     = paula_q;/' $R/minimig/minimig.v > build/bad.v
+{ net build/bad.v minimig build/bad.json && python3 -I netcmp.py build/base_minimig.json build/bad.json; } > build/bad.log; hit minimig $? build/bad.log
+sed 's/== old\[15\] ?/== old[14] ?/' $R/natty/natty_mix.v > build/bad.v; prove mix "build/AudioMix.v build/bad.v" w:toggle; hit mixer $? build/sat_mix.log
+sed 's/== 2.b00/== 2'"'"'b01/;s/16.h0264/16'"'"'h0266/' build/port_b.v > build/bad.v; cmp -s build/bad.v build/port_b.v && sed "0,/n[0-9]*_o = ~/s//&~/" build/port_b.v > build/bad.v; prove port "build/port_a.v build/bad.v" "$ST"; hit port $? build/sat_port.log
 exit $rc
