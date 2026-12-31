@@ -244,7 +244,7 @@ way, so it does not come from the 8 MB, and nothing was changed for it; Paula's 
 182,209 and 74,689 slots, sound included. The disk is not in that program: above 2 MB its pointer is checked in `sim/agnus_ab` only.
 
 **What the user must know** (in `amiga_sw/Chip8M/README.md` and the OSD help):
-- Fast RAM must be on `maximum`. With less, today's list has only the Zorro II board, which the option takes away: no Fast RAM, no RTG, no network card. The menu sets `maximum` together with 8.0 MB.
+- Fast RAM must be on `maximum`. With less, today's list has only the Zorro II board, which the option takes away: no Fast RAM, no RTG, no network card. So the firmware sends `maximum` while 8.0 MB is on (`ConfigMemory`); the user's own value stays in the configuration and comes back with any other size.
 - HRTmon has the chip RAM size from its upload; after a change it takes a Reboot, not a Reset.
 - Programs that may fail: "the address is below $200000" as the test for chip RAM, rubbish in the upper pointer bits, `ExecBase->MaxLocMem` (stays 2 MB).
 - An MMU library on the AP68040 maps what it finds when it starts; memory added after SetPatch may be missing there. Not tried.

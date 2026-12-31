@@ -313,13 +313,17 @@ unsigned char mm_get_chip(unsigned char arg)
     return mm_chip8m && CONFIG_CHIP8M_ON ? 4 : config.memory & 3;
 }
 
+// with 8 MB of chip RAM the core has it on maximum (ConfigMemory), and the item is grey
+unsigned char mm_get_fast(unsigned char arg)
+{
+    return mm_get_chip(arg) == 4 ? 3 : mm_get_field(MMF_FAST);
+}
+
 void mm_step_chip(unsigned char arg, int dir)
 {
     unsigned char n = mm_chip8m && (config.chipset & CONFIG_AGA) ? 5 : 4;
     unsigned char v = (mm_get_chip(arg) + n + dir) % n;
     config.autofire = (config.autofire & ~CONFIG_CHIP8M) | (v == 4 ? CONFIG_CHIP8M : 0);
-    if (v == 4)
-        config.memory |= 0x30; // Fast RAM maximum: with less there would be no board at all, no RTG either
     mm_set_field(MMF_CHIP, v == 4 ? 3 : v);
 }
 
@@ -342,6 +346,8 @@ void mm_set_chipset(unsigned char arg, unsigned char v)
     (void)arg;
     config.chipset = (config.chipset & 3) | chipset_bits[v & 3];
     ConfigChipset(config.chipset);
+    if (config.autofire & CONFIG_CHIP8M) // 8 MB needs AGA: Fast RAM as well (ConfigMemory)
+        ConfigMemory(config.memory, config.autofire);
 }
 
 unsigned char mm_get_volume(unsigned char arg)

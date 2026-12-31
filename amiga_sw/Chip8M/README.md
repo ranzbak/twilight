@@ -7,9 +7,8 @@ Gives AmigaOS the chip RAM from $200000 to $7FFFFF, 6 MB, of a core that is set 
 
 1. In the OSD menu, System: Chipset AGA, Chip RAM `8.0 MB`, then a reset. (The menu offers
    `8.0 MB` only if the core was built with `CHIP8M=1`.) The 8 MB Zorro II Fast RAM is gone
-   while this is on; the Zorro III boards stay, **if Fast RAM is on `maximum`**. The menu sets that
-   together with `8.0 MB`. With `none`, `2.0 MB` or `4.0 MB` the Amiga would get no board at all: no Fast
-   RAM, no RTG, no network card.
+   while this is on; the Zorro III boards stay. For them Fast RAM is on `maximum` as long as `8.0 MB`
+   is chosen (the menu shows it, in grey); your own setting comes back with any other size.
 2. In `S:Startup-Sequence`, after `SetPatch`:
 
        C:Chip8M >NIL:

@@ -307,14 +307,14 @@ static void kick_act(unsigned char arg)
 static const char *chip_help(unsigned char arg)
 {
 	(void)arg;
-	return mm_chip8m ? "8.0 MB: AGA only, no Zorro II Fast RAM; sets Fast RAM to maximum. The Amiga program Chip8M adds it. Needs a reset."
+	return mm_chip8m ? "8.0 MB: AGA only, no Zorro II Fast RAM; Fast RAM is then maximum. The Amiga program Chip8M adds it. Needs a reset."
 	                 : "Chip memory (graphics, sound, the custom chips). Memory changes need a reset: leaving System offers one.";
 }
 
-static const char *fast_help(unsigned char arg)
+/* 8.0 MB of Chip RAM: the core has Fast RAM on maximum, nothing to choose */
+static unsigned char fast_avail(unsigned char arg)
 {
-	return mm_get_chip(arg) == 4 ? "With 8.0 MB of Chip RAM only maximum gives Fast RAM and RTG. Needs a reset."
-	                             : "Fast memory for the CPU. Needs a reset.";
+	return mm_get_chip(arg) != 4;
 }
 
 static const struct ui_item system_items[] = {
@@ -327,8 +327,8 @@ static const struct ui_item system_items[] = {
 	  .values = v_chip, .get = mm_get_chip, .step = mm_step_chip, .kind = UI_CYCLE, .nvalues = 5 },
 	{ "Slow RAM", "Memory at 0xC00000 (A500 trapdoor style). Needs a reset.",
 	  .values = v_slow, .get = mm_get_field, .set = mm_set_field, .kind = UI_CYCLE, .arg = MMF_SLOW, .nvalues = 4 },
-	{ "Fast RAM", 0, .helpf = fast_help,
-	  .values = v_fast, .get = mm_get_field, .set = mm_set_field, .kind = UI_CYCLE, .arg = MMF_FAST, .nvalues = 4 },
+	{ "Fast RAM", "Fast memory for the CPU. Needs a reset.", .avail = fast_avail,
+	  .values = v_fast, .get = mm_get_fast, .set = mm_set_field, .kind = UI_CYCLE, .arg = MMF_FAST, .nvalues = 4 },
 	{ "Fast-RAM boards", "Which fast-RAM boards autoconfig offers. DDR3 only puts every fast-RAM allocation on the DDR3 board. Needs a reset.",
 	  .values = v_boards, .get = mm_get_field, .set = mm_set_field, .kind = UI_CYCLE, .arg = MMF_BOARDS, .nvalues = 2 },
 	{ "SDRAM Z3 board", "The 16 MB SDRAM Zorro III board as fast RAM or as RTG video memory. Needs Fast RAM maximum or DDR3 only, and a reset.",
