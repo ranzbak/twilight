@@ -42,7 +42,7 @@ On the simulation VM (`tools/cloud/hzsim.sh run`, which leaves out `lib/AP68040*
 | `+w_commit=<ms>`, `+w_ms=<ms>`, `+w_total=<ms>` | watchdogs: no commit (60), no milestone (1500), total (12000), Amiga time |
 | `+fast=0..3`, `+turbo=0..3`, `+ide=0\|1` | the OSD's Fast RAM, turbo and IDE settings (0, 0, 1) |
 | `+slow=0..3` | the OSD's slow RAM setting (0) |
-| `+bus=1` | a sum over the chipset's bus, its picture and the SDRAM's pins every 2^20 clocks: two builds that print the same lines are the same clock for clock |
+| `+bus=1` | a sum over the chipset's bus, its picture and the SDRAM's pins every 2^20 clocks: two builds that print other lines differ. The same lines do not prove that no access of the CPU moved: compare the clocks of the core's `tb/asm` for that |
 | `+fault=rom\|vec\|vbl\|dtack +fault_at=<n>` | planted fault, from the n-th milestone on |
 
 A trace line is `pc opcode sr registers-written @cycle`. The SR is the one before the instruction, or before the pair when two complete together, so it depends on
