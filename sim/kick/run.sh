@@ -103,6 +103,7 @@ enpwe)   plant TOP -e "s/\.np_we(eg_np_we)/.np_we(1'b0)/" ;;
 enpwin)  plant TOP -e "s/\.np_win(eg_np_win)/.np_win(1'b0)/" ;;
 enpa)    plant TOP -e "s/eg_np_a = {nt_a, mg_a}/eg_np_a = {5'd0, mg_a}/" ;;
 ehalf)   plant TOP -e "s/\.half(spr_half)/.half()/;s/^wire        spr_half; /wire        spr_half = 1'b0; /" ;;
+enpend)  plant TG  -e 's/16#3A8# TO 16#3AC#/16#3A8# TO 16#3AA#/' ;;
 eprst)   plant TOP -e "s/prog_n <= tg68_rst_114 \&\& !chipset_reset;/prog_n <= 1'b1;/" ;;
 erst)    plant TOP -e "s/prog_n <= tg68_rst_114 \&\& !chipset_reset;/prog_n <= tg68_rst_114;/" ;;
 edbr)    MOD=$R/rtl/minimig/minimig.v; plant MOD -e "s/\.dbr(dbr), \.reg_address(reg_address), \.reg_data(custom_data_in), \.tgl/.dbr(1'b1), .reg_address(reg_address), .reg_data(custom_data_in), .tgl/" ;;

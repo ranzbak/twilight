@@ -87,6 +87,7 @@ void run(void)
 		drv(0x178, 0); raster(15, 7, 1023, 1000);
 		u32 was = L(0x204) >> 8, top = 0;
 		for (int i = 0; i < 60000; i++) {
+			for (int k = i % 7; k; k--) __asm__ volatile("nop");      // (or the reads keep in step with the lines of 16 clocks)
 			const u32 v = L(0x204), n = v >> 8;
 			if (v & 0xfff000ff) bad(0, v, 0xdff204);
 			if (((n - was) & 1023) > 200) bad(was, n, 0xdff204);

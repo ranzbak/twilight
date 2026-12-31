@@ -128,7 +128,7 @@ function int m_owner(logic [31:0] a, bit w);
 	if (a[31:12] == 20'h00DFD) return a[11:0] < 'h800 ? 1 : 0;
 	if (a[31:12] == 20'h00DFE) return a[11:0] >= 'h1C0 && a[11:0] < 'h200 && !w ? 1 : 0;
 	if (a[31:12] != 20'h00DFF) return 0;
-	if (a[11:0] inside {['h204:'h207], ['h390:'h397], ['h3A8:'h3AB]}) return 1;
+	if (a[11:0] inside {['h204:'h207], ['h390:'h397], ['h3A8:'h3AD]}) return 1;
 	if (a[11:0] inside {['h388:'h38B], ['h3A2:'h3A7], ['h800:'h83F]}) return 2;
 	return 0;
 endfunction
@@ -381,6 +381,7 @@ task t_rows();
 	// the new pointer, as ApolloLib writes it, now and before (it copies longs to $DFD000)
 	for (int i = 0; i < 256; i++) begin ww(32'hDFF3A8, 16'(i)); wl(32'hDFF3AA, 32'($urandom_range(32'hFFFFFF))); end
 	pointer("its palette"); ww(32'hDFF390, 0); for (int i = 0; i < 512; i++) wl(32'hDFF394, $urandom); pointer("its image"); if (spr.np !== 1) bad("the new pointer is not shown");
+	ww(32'hDFF3A8, 16'd77); ww(32'hDFF3AA, 16'h00A1); ww(32'hDFF3AC, 16'hB2C3); pointer("a colour in two words");
 	ww(32'hDFF390, 510); for (int i = 0; i < 4; i++) wl(32'hDFF394, $urandom); pointer("over its end");
 	drvw('h300, 1); pointer("P96's again"); if (spr.np !== 0) bad("P96's image does not take over");
 	for (int i = 0; i < 512; i++) wl(32'hDFD000 + 4 * i, $urandom); pointer("$DFD000"); if (spr.np !== 1) bad("$DFD000 does not take over");

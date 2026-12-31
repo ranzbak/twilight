@@ -21,7 +21,7 @@ What, test and gate: `plan/complete/eaga.md` section 7, row S07. What Apollo's d
 
 - **Pixel path, longer by one adder of 8 bits (2 CARRY4) and a LUT:** palette output of Akiko, or the FIFO's word, or the sprite's colour, to `red_reg`, `green_reg`, `blue_reg`. It is the one place where the picture's colour is known. Everything of the pointer in front of it is registered (`non`, `nhalf`, `nrgb`).
 - In the sprite: the column counter's next value (`rx_d`) is also the address of the row buffer, one LUT RAM deep, then a register.
-- `honig_port`: one more strobe. Nothing on the CPU's or the chipset's side.
+- `honig_port`: one address compare wider, one more strobe. Nothing on the CPU's or the chipset's side.
 - Control sets: about 6 more (three single flip-flops with an enable or a reset, the colour's number, the row buffer's write, the colour's reset).
 
 ## Tests

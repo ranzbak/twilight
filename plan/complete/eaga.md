@@ -87,7 +87,7 @@ What Apollo says (`ApolloKnowledgeBase/core/saga-registers/pointer.md`, `ApolloL
 | Hot spot | Not in hardware: `ApolloLib` has the fields and does not use them; a program subtracts it from the place |
 
 - Image and colours count at once, from the next line on; the place at the next picture. Writing 512 longs takes longer than a blank, so a new image can be seen half done for one picture, as on Apollo's card.
-- The port takes a long at `$DFF3AA` whole, with its second word. A single word written to `$DFF3AC` goes to the chipset, as before; Apollo knows the register as a long only.
+- `$DFF3AC` is the port's too: a long at `$DFF3AA` is not a multiple of four, and with the 16-bit chipset bus the core's adapter sends it as two words (`sim/ap080_port`, legs `eaga`, `eaga16`). Before S07 the second one reached the chipset, as a mirror of `$DFF1AC`, a colour of AGA's. This is the one difference on the bus with EAGA on.
 - Over a black picture (a format or address not supported) and over the chipset's own screen there is no pointer, as with the old one.
 - P96's image and colours stay untouched, so ours is right again as soon as the driver writes its image.
 
