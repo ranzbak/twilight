@@ -118,13 +118,13 @@ function void m_eg(int o, logic [15:0] v);    // a word to $DFF000 + o, off the 
 	if (o == 'h388) begin m_no = v[15:8]; m_red = v[7:0]; end
 	if (o == 'h38A) m_pal[m_no] = {m_red, v};
 	if (o inside {'h3A2, 'h3A4, 'h3A6}) m_c[(o - 'h3A0) / 2] = {{2{v[11:8]}}, {2{v[7:4]}}, {2{v[3:0]}}};
-	if (o >= 'h800 && o < 'h840 || o inside {['h3A0:'h3A7]}) m_np = 0;
+	if (o >= 'h800 && o < 'h840 || o inside {['h3A2:'h3A7]}) m_np = 0;
 	if (o >= 'h800 && o < 'h840) m_img[(o & 2) != 0 ? 2 : 0][(o >> 2) & 15] = v;
 endfunction
 function void m_copfar(int o, logic [15:0] v);        // a word to $DFF000 + o by the Copper, o above $1FF: $388 with a high half of its own, and the pointers', which it shares with the CPU
 	if ((o & 2) == 0) m_far = v;
 	if (o == 'h38A) m_pal[m_far[15:8]] = {m_far[7:0], v};
-	if (o inside {['h3A0:'h3A7]}) m_eg(o, v);
+	if (o inside {['h3A2:'h3A7]}) m_eg(o, v);
 	if (o inside {['h390:'h397], ['h3A8:'h3AD]}) m_newp(0, o, v);
 endfunction
 function logic [15:0] m_read(int n);          // $DFE1C0 + 2 n
@@ -677,6 +677,7 @@ task t_ptr();
 	automatic logic [1:0] was, own_p, own_c; automatic int n = 0;
 	for (int i = 0; i < 256; i++) begin cw('h3A8, 16'(i)); cl('h3AA, $urandom); end
 	cw('h390, 0); for (int i = 0; i < 512; i++) cl('h394, $urandom); pointer("the Copper's new pointer");
+	cw('h3A0, 16'h0F0); pointer("$DFF3A0, no register");
 	for (int i = 1; i < 4; i++) cw('h3A0 + 2 * i, 16'($urandom)); pointer("the Copper's colours of the old one");
 	cw('h390, 16'hFE07); cw('h396, 16'h12FF); cw('h396, 16'h3400); cw('h394, 16'h56FF); pointer("half longs");
 	cw('h390, 511); cl('h394, 32'h11FF2200); cl('h394, 32'h33FF4400); pointer("round the end");
@@ -745,12 +746,9 @@ end
 int far_in = 0;
 task t_crit();
 	automatic bit stop = 0; automatic int n = 0;
-	// $DFF3A0: no register of the pointer's in eaga.md; what does the Copper's word there do, and the CPU's?
 	ww(32'hDFF390, 0); wl(32'hDFF394, 32'h42FF42FF); repeat (8) @(posedge clk);
 	$display("CRIT new pointer written: old %b new %b", spr.ap, spr.np);
 	cw('h3AE, 16'h1234); cw('h392, 16'h1234); cw('h398, 16'h1234); cw('h3B0, 1); cw('h380, 1); $display("CRIT after $3AE, $392, $398, $3B0, $380 by the Copper: old %b new %b", spr.ap, spr.np);
-	ww(32'hDFF3A0, 16'h0F0); repeat (8) @(posedge clk); $display("CRIT after $DFF3A0 by the CPU:    old %b new %b", spr.ap, spr.np);
-	cw('h3A0, 16'h0F0); $display("CRIT after $DFF3A0 by the Copper: old %b new %b", spr.ap, spr.np);
 	s_on = 1; serial = 0;
 	fork
 		begin

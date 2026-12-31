@@ -223,7 +223,7 @@ static void t_late(int lat) {
 // ---- 3: all channels, anything
 static void random_ch(int i, bool fast) {
   int per = fast ? 59 + rnd(40) : rnd(8) ? 59 + rnd(600) : rnd(3) ? 32 + rnd(3000) : rnd(40);
-  if ((lat_max > 60 || coppers) && per < 59) per = 59;      // (below the documented minimum a sample may be late behind a start: with slow memory, and now and then with fast)
+  if ((lat_max > 60 || coppers) && per < 59) per = 59;      // (below the documented minimum a sample may be late behind a start, with slow memory and with fast: seen up to PER 37, with the Copper and without)
   int len = rnd(6) ? 1 + rnd(200) : rnd(4);
   setup(i, BASE + rnd(0xF0000), len, rnd(65536), rnd(8) | rnd(2) * rnd(65536) << 3, per);
 }

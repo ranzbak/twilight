@@ -139,6 +139,7 @@ declare -A M=(   # test file sed-expression
   [qreg]="ptr rtg_sprite.v s/ \&\& !reg_we_r \&\& !col/ \&\& !col/"                              # ... the driver's colours
   [qcol]="ptr rtg_sprite.v s/ \&\& !col_we_r//"
   [qimg]="ptr rtg_sprite.v s/ \&\& !pimg_we_r;/;/"                                             # neither of the two is shown
+  [q3a0]="ptr rtg_sprite.v s/ \&\& x_a\[2:1\] != 2'd0//"                                         # \$DFF3A0 brings the old pointer back
   [zlost]="crit rtg_sprite.v s/x_due \&\& !x_go;/1'b0;/"
   [znp]="crit rtg_sprite.v s/x_due \&\& !np_we/x_due/"
   [ztwice]="crit rtg_sprite.v s/x_due \&\& !x_go;/x_due;/"

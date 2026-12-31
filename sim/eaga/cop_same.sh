@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The Copper above $DFF1FF (S09, plan/complete/S09-design.md) changes nothing when it is off.  yosys and ghdl.
-#   ./cop_same.sh [commit]    against that commit (2e0c831b, core-complete, the last without it); later merges need a base of their own: this tree without the S09 commits, in BASEDIR=<folder> with rtl/.. of it where there is no git
+#   ./cop_same.sh                  against this tree without S09, made out of git's history (mkbase)
+#   ./cop_same.sh base <folder>    (its whole path) only makes that; then BASEDIR=<folder> ./cop_same.sh where there is no git
 # 1  EAGA = 0: agnus_copper is the commit's, every register and output (yosys equiv).  agnus.v only has lines more.  minimig.v, minimig_virtual_top.v and TG68K.vhd by themselves,
 #    their instances left as they are, have the commit's netlist: the new switch is 0 and the new pins are tied to 0 or go nowhere (../natty/netcmp.py)
 #    What is in akiko, eaga_tap and denise: ./regs.sh same (EAGA = 0) and ./regs.sh quiet (EAGA = 1, bit 4 off; denise with pl_we at 0, as EAGA = 0 has it)
@@ -13,8 +14,20 @@
 # Then a fault in each must show.
 cd "$(dirname "$0")"; B=build/cop; mkdir -p $B
 S=$HOME/.cache/simslot.sh; [ ! -x "$S" ] || [ -n "$INSLOT" ] || INSLOT=1 exec "$S" "$PWD/${0##*/}" "$@"
-BASE=${1:-2e0c831b}; R=../../rtl; rc=0
-base() { if [ -n "$BASEDIR" ]; then cat "$BASEDIR/$1"; else git show "$BASE:$1"; fi; }
+R=../../rtl; rc=0
+# S09 went in by 371c8c53 (step 1) and, behind ff1e02e8, by steps 2 to 4 up to 30767f5e.  So: ff1e02e8 with step 1's merge taken back, and on it what has come since 30767f5e, by whomever.
+# A later change to S09's own lines is a conflict here: then the last commit moves on to that change.
+mkbase() { # folder
+  local f r t=$B/mk; mkdir -p $t
+  for f in akiko/akiko.vhd honig/honig_regs.v minimig/agnus.v minimig/agnus_copper.v minimig/minimig.v natty/natty.v rtg/rtg_sprite.v soc/TG68K.vhd soc/minimig_virtual_top.v; do
+    git show ff1e02e8:rtl/$f > $t/a && git show 371c8c53:rtl/$f > $t/b && git show 371c8c53^1:rtl/$f > $t/c && git show 30767f5e:rtl/$f > $t/s09 || exit 2
+    git merge-file -p -q $t/a $t/b $t/c > $t/o; r=$?       # a conflict in two files: S09's pins (they go) beside ddr3_cal (it stays)
+    [ $r = 0 ] || { [ $r = 1 ] && grep -q ddr3_cal $t/o && sed -i '/^<<<<<<< /,/^>>>>>>> /{/ddr3_cal/!d}' $t/o; } || { echo "FAIL:  no base for $f"; exit 2; }
+    mkdir -p "$1/rtl/${f%/*}"; git merge-file -p -q $t/o $t/s09 $R/$f > "$1/rtl/$f" || { echo "FAIL:  no base for $f: S09's lines have changed since 30767f5e"; exit 2; }
+  done; }
+[ "$1" != base ] || { mkbase "${2:?folder}"; exit; }
+[ -n "$BASEDIR" ] || { BASEDIR=$B/base; mkbase $BASEDIR; }
+base() { cat "$BASEDIR/$1"; }
 say() { if [ "$1" = 0 ]; then echo "same:  $2"; else echo "FAIL:  $2"; rc=1; fi; }
 hit() { if [ $2 != 0 ] && grep -q "$4" $3; then echo "found: $1"; else echo "MISSED $1"; rc=1; fi; }      # name, result, log, what it must say
 mkdir -p $B/old $B/new; base rtl/minimig/agnus_copper.v > $B/old/agnus_copper.v

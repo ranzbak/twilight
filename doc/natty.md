@@ -62,7 +62,7 @@ clocks long, while its next word is 64 clocks away at the earliest: none is lost
   (A word by the CPU changes its own half only.)
 - **After a start, wait 16 colour clocks before PTR or LEN of the next block for the same channel.** The CPU's write is held back until the start has taken the old ones, the Copper's is not. Other channels and registers need no wait,
   and a start may follow the last register of its channel directly. A start is DMACON2, or DMACON for channels 0-3.
-- CPU and Copper may write at the same time. Both writing the same register of a channel: the later one stays, except behind a start of that channel, where the CPU's word may still be waiting: it lands last, up to 2.4 us after it was written.
+- CPU and Copper may write at the same time. Both writing the same register of a channel: the later one stays if it comes more than 24 clocks (0.2 us) after the other; closer together the Copper's word may go in first and the CPU's stay. Behind a start of that channel the CPU's word may wait longer: it lands last, up to 2.4 us after it was written.
   In the same clock (`$DFF296`, `29A`, `29C`) the CPU's goes first, and both count.
 - **Samples in Fast RAM.** The CPU's own start waits until its stores are with the DDR3 controller; a Copper's start waits for nothing. With `NATTY_COH=1` that makes no difference: Natty asks the cache and waits for the
   stores under way before every line she reads, whoever started the channel (see below). With `NATTY_COH=0` it is the program's part: `CacheClearU()` after the last store, before the list can reach the start.
