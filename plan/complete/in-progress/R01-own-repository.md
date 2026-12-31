@@ -33,3 +33,5 @@ A fresh clone with `--recurse-submodules` on another folder builds the same firm
 - A fresh clone (7 s) is complete; it builds i4c's image on the rented machine now.
 Next: cc-r01 into core-complete when the running branches are merged or can follow; then the work goes to `twilight` too (`main` = newest state that ran on the board).
 Paul: public or not (licence of the core first: GPL-2.0-only does not go with the system's GPL 3).
+
+**A fresh clone of twilight builds i4c** (2026-12-31 18:15, rented machine): the bit file is the same in all 3,825,740 bytes behind the header (only the time in the header differs), port bench OK.  The script ended with an error code in its last step, after the image (r01all had that too; it was missed then): repaired on cc-r01, tried in the cloned project, not pushed yet.
