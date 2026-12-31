@@ -75,21 +75,36 @@ logic d4_line = 1'b0;
 always_ff @(posedge clk) if (clk7_en) d4_line <= !d4_wr && (d4_line || r.bl1.line && !r.bl1.blt_state[4]);
 assign g03_hit[3:2] = {2{r.bl1.store_result && d4_b != r.bl1.bltbhold}} & {d4_line, !d4_line};
 
-// D5, D6 (ECS, AGA): d5_want is set by DDFSTRT, cleared by DDFSTOP, and stays over the end of the line; d5_go is the fetch.  A start while a stopped fetch still runs sets d5_want only
+// D5, D6 (ECS, AGA): d5_want is set by DDFSTRT, cleared by DDFSTOP, and stays over the end of the line; d5_go is the fetch.  A start while a stopped fetch still
+// runs sets d5_want only, unless two colour clocks or more would be free between its first slot and that fetch: then it is a fetch of its own.  (One free colour clock comes only
+// from an odd line length or a moved beam; WinUAE 5.1 is nearer to "lost" there.)
+// The rule counts the slots itself and does not look at the DDF state of either copy: a first version asked "does it still run", as rtl/minimig did, and missed starts lost there
 logic d5_want = 1'b0, d5_go = 1'b0, d5_twice = 1'b0;
+wire  d5_ena = r.bpd1.ecs ? d5_go : r.bpd1.softena;
 wire  d5_start = r.bpd1.soft_start && !r.bpd1.ddfstrt_sel, d5_open = r.bpd1.hardena || r.bpd1.harddis;
+logic       d5_run = 1'b0, d5_last = 1'b0;                               // slots run; in the last unit
+logic [1:0] d5_way = '0;                                                 // d5_ena on its way to the slots
+logic [4:0] d5_n = '0;                                                   // number of this slot
+wire  [4:0] d5_len = !r.bpd1.shres && !r.bpd1.hires ? (d1_fm == 2'd3 ? 5'd31 : d1_fm != 2'd0 ? 5'd15 : 5'd7) : !r.bpd1.shres && d1_fm == 2'd3 ? 5'd15 : 5'd7;
+wire        d5_8th = (d5_n & d5_len) == 5'd7;                            // the fetch can end behind this slot
+wire  [4:0] d5_togo = !d5_run ? 5'd0 : !d5_last ? 5'd8 : 5'd7 - 5'(d5_n[2:0]);   // slots still to come after this one (8: 8 or more), FMODE 0
+localparam logic [4:0] D5_FIRST = 5'd4;                                  // from the match of DDFSTRT to its first slot
 always_ff @(posedge clk) if (clk7_en && r.hpos[0]) begin
 	automatic logic want = d5_start || (d5_want && !r.bpd1.soft_stop);
 	d5_want <= want;
 	case ({d5_open, d5_go, d5_start, r.bpd1.soft_stop}) inside
 		4'b0???: d5_go <= want;                                                  // before $18 and after $D8
 		4'b11?1: d5_go <= 1'b0;                                                  // a stop, also in the same place as a start
-		4'b101?: if (!r.bpd1.ddfrun || r.bpd1.fmode[1:0] != 2'd0) d5_go <= 1'b1;
+		4'b101?: if (D5_FIRST > d5_togo + 5'd2 || d1_fm != 2'd0) d5_go <= 1'b1;
 		default: ;
 	endcase
 	if (d5_start) d5_twice <= r.bpd1.soft_stop;                              // for the counting only
+	d5_way <= {d5_way[0], d5_open && d5_ena};
+	d5_n   <= d5_run ? d5_n + 5'd1 : '0;
+	if (d5_way[1] && r.bpd1.vdiwena && r.bpd1.dmaena_delayed[0] && !r.hpos[1]) d5_run <= 1'b1;
+	else if (d5_8th && (d5_last || !r.bpd1.vdiwena)) d5_run <= 1'b0;
+	if (d5_8th && d5_last) d5_last <= 1'b0; else if (d5_n[2:0] == 3'd7 && !d5_way[1]) d5_last <= 1'b1;
 end
-wire d5_ena = r.bpd1.ecs ? d5_go : r.bpd1.softena;
 assign g03_hit[5:4] = {2{d5_open && r.hpos[0] && d5_ena != r.bpd1.softena}} & {!d5_twice, d5_twice};
 
 // G02 widens address_out to [22:1] and adds an option input.  The reference has no bits 22 and 21, so they are checked by a rule: a pointer gets them from

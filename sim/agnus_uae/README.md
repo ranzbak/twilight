@@ -58,7 +58,7 @@ iverilog -g2012 -o build/vhposr vhposr.sv ../../rtl/minimig/agnus_beamcounter.v 
 ## The repairs of 2026-12-31
 
 `repairs.sv` runs the whole Agnus alone and checks what the photos show for D1, D4, D5 and D6 of the list, and what the two demos need that brought the old lines in
-(Contraz "Domination": a read of BLTCON1 between BLTBDAT and the blit, and inside a blit; Sanity's "Roots 2.0": DDFSTRT = DDFSTOP = $28 in every line). It says `PASS`, or `FAIL` with each
+(Contraz "Domination" on a 68000: a read of BLTCON1 between BLTBDAT and the blit, and inside a blit, which our 68040 and 68080 do not do for CLR.W; Sanity's "Roots 2.0": DDFSTRT = DDFSTOP = $28 in every line). It says `PASS`, or `FAIL` with each
 wrong value. Two minutes, nearly all of it the build:
 
 ```

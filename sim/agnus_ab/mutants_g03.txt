@@ -14,9 +14,12 @@ agnus_blitter s/bltbhold\[15:0\] <= {16{shiftbout\[0\]}};/bltbhold[15:0] <= {16{
 # D5 and D6
 agnus_bitplanedma s/else if (soft_stop || !ecs && hard_stop)/else if (soft_stop || hard_stop)/
 agnus_bitplanedma s/softrun <= #1 !soft_stop;/softrun <= #1 !soft_stop || soft_start;/
-agnus_bitplanedma s/!(ddf_open && ddfrun && bp_fmode0)/!(ddf_open \&\& ddfrun)/
-agnus_bitplanedma s/!(ddf_open && ddfrun && bp_fmode0)/1'b1/
-agnus_bitplanedma s/!(ddf_open && ddfrun && bp_fmode0)/!(ddf_open \&\& ddfena \&\& bp_fmode0)/
+agnus_bitplanedma s/ && !(ddfend && &ddfseq\[2:1\])//
+agnus_bitplanedma s/!(ddfend && &ddfseq\[2:1\])/!(ddfend \&\& ddfseq[2])/
+agnus_bitplanedma s/!(ddfend && &ddfseq\[2:1\])/!(\&ddfseq[2:1])/
+agnus_bitplanedma s/&ddfseq\[2:1\]) && bp_fmode0)/\&ddfseq[2:1]))/
+agnus_bitplanedma s/!(ddf_open && ddfrun && .* && bp_fmode0)/1'b1/
+agnus_bitplanedma s/(ddf_open && ddfrun && /(ddf_open \&\& ddfena \&\& /
 agnus_bitplanedma s/softrun <= #1 softena && !soft_stop;/softrun <= #1 1'b0;/
 agnus_bitplanedma s/softrun <= #1 softena && !soft_stop;/softrun <= #1 softena;/
 agnus_bitplanedma s/(ecs ? softrun : softena)/softrun/

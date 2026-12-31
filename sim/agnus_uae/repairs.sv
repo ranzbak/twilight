@@ -21,7 +21,7 @@ agnus agnus(.clk(clk), .clk7_en(clk7_en), .cck(cck), .reset(reset), .aen(aen), .
 reg  [15:0] mem [0:65535];                     // 128 KB of chip RAM
 reg [255:0] slots;                             // the colour clocks of this line with a bitplane fetch
 reg  [15:0] last;                              // the last word the blitter wrote
-integer     nwr, nbad, bad = 0, checks = 0, i, k;
+integer     nwr, nbad, bad = 0, checks = 0, i, k, len = 227;      // len: colour clocks in a line
 reg  [15:0] want;
 wire  [7:0] cc = agnus.hpos[8:1];
 
@@ -33,7 +33,7 @@ task slot;
 		if (p == 3) begin
 			#1 if (dbr) data_in = mem[address_out[16:1]];
 			#1 if (dbwe) begin mem[address_out[16:1]] = data_out; last = data_out; nwr = nwr + 1; if (data_out !== want) nbad = nbad + 1; end
-			if (dbr && agnus.dma_bpl) slots[cc >= 5 ? cc - 5 : 222 + cc] = 1'b1;
+			if (dbr && agnus.dma_bpl) slots[cc >= 5 ? cc - 5 : len - 5 + cc] = 1'b1;
 		end
 		#1 clk = 1; #1 clk = 0;
 	end
@@ -101,12 +101,13 @@ initial begin
 	poke(9'h042, 16'h8000); blit(16'h01CC, 16'h0044); done; check("D4: another shift, same value", last, nbad, 0);
 	poke(9'h042, 16'h4002); poke(9'h072, 16'h0F0F); poke(9'h042, 16'h0000); want = 16'hF0F0; blit(16'h01CC, 16'h0044); done; check("D4: descending", last, nbad, 0);
 
-	// Contraz "Domination": CLR.W BLTCON1 on a 68000 reads first, and the read writes $FFFF for a moment.  The pattern has to live through it,
-	// between BLTBDAT and the blit, and inside a blit
+	// A read of BLTCON1 writes $FFFF there for a moment (gary.v).  On a 68000 CLR.W BLTCON1 reads first, which is what broke Contraz "Domination" there;
+	// our 68040 and 68080 do not read for CLR.W, so on our board only a program that reads on purpose does this.  The pattern has to live through the
+	// read, between BLTBDAT and the blit, and inside a blit
 	poke(9'h042, 16'h0000); want = 16'h1234; poke(9'h072, 16'h1234); peek(9'h042); poke(9'h042, 16'h0000); blit(16'h01CC, 16'h0044); done;
-	check("Domination: CLR before the blit", last, nbad, 0);
+	check("D4: BLTCON1 read before the blit", last, nbad, 0);
 	blit(16'h01CC, 16'h0410); for (i = 0; i < 12; i = i + 1) begin run(7 + i); peek(9'h042); run(i); poke(9'h042, 16'h0000); end done;
-	check("Domination: CLR inside the blit, words", 0, nwr, 256); check("Domination: CLR inside the blit", last, nbad, 0);
+	check("D4: BLTCON1 read inside the blit, words", 0, nwr, 256); check("D4: BLTCON1 read inside the blit", last, nbad, 0);
 
 	// D5: start = stop = S: the first line from S to $D8, the lines after it from $18 to S (single1, hwstop1)
 	for (k = 'h20; k <= 'hD0; k = k + 8) begin
@@ -126,6 +127,27 @@ initial begin
 		clean; window(k + 8, k); lines(3); check("D6: start 8 after the stop", k, slots, units('h18, k));
 		clean; window(k + 16, k); lines(3); check("start 16 after the stop", k, slots, units('h18, k) | units(k + 16, 'hD8));
 	end
+
+	// a start right after the last slot (above) is lost, one that leaves a gap of two colour clocks is not ($2A/$1A, $82/$78, $A2/$94; as WinUAE 5.1, which
+	// ends the line a unit earlier, at $D9)
+	for (k = 'h1A; k <= 'hA0; k = k + 2) begin
+		i = ((k + 7) & ~7) + 7; clean; window(i + 3, k); lines(3);
+		check("start with a gap after the stopped fetch", k, slots & ((256'd1 << 'hDA) - 1), units('h18, i - 7) | units(i + 3, 'hD2));
+		clean; window(i + 1, k); lines(3); check("D6: start right behind the stopped fetch", k, slots, units('h18, i - 7));
+		clean; window(i - 5, k); lines(3); check("D6: start in the last unit", k, slots, units('h18, i - 7));
+	end
+
+	// a programmable line of 114 colour clocks without the hard limits: the fetch ends right before the next line's start, which counts in every line
+	poke(9'h1C0, 16'd113); poke(9'h1C8, 16'd312); poke(9'h1CC, 16'd312); poke(9'h1CE, 16'd25); poke(9'h1DC, 16'h50A0); len = 114;
+	for (k = 'h60; k <= 'h68; k = k + 2) begin
+		visible; window(0, k); lines(4);
+		for (i = 0; i < 4; i = i + 1) begin lines(1); check("line of 114, start 0, stop", k, slots, units(0, k > 'h60 ? 'h68 : 'h60)); end
+	end
+	for (k = 'h6A; k <= 'h70; k = k + 2) begin
+		visible; window(8, k); lines(4);
+		for (i = 0; i < 4; i = i + 1) begin lines(1); check("line of 114, start 8, stop", k, slots, units(8, 'h68) | 256'd1 << 5); end
+	end
+	poke(9'h1DC, 16'h0020); len = 227; lines(2);
 
 	// Roots 2.0, sprites over a Copper picture: one plane, start = stop = $28 in all lines, modulos -4, FMODE $C, DIWSTRT $81.  Each line needs a fetch,
 	// which opens Denise's window for the sprites, and all it fetches has to be left of the window: a word of slot s is at the pixels 2 s + $13 on

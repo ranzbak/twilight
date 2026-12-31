@@ -358,9 +358,10 @@ end
 //
 // ECS and AGA have two states (photos of vAmigaTS single1, single2, single4, hwstop1, reenable1).  softena is a latch: DDFSTRT sets it, DDFSTOP clears it,
 // and it stays over the end of the line.  softrun is the fetch itself: it begins at $18 when the latch is set, or with DDFSTRT, and ends with DDFSTOP.
-// While a stopped fetch still runs, DDFSTRT sets the latch only.  So DDFSTRT = DDFSTOP = S fetches from S to $D8 in the first line and from $18 to S in
-// every line after it; Sanity's "Roots 2.0" has S = $28 and hides all of that behind the left border (MiSTer #184 let it fetch two units at S).
-// shortcut: with FMODE 1 to 3 a start inside a stopped fetch is taken as before, until there is a photo of it.
+// While a stopped fetch still runs, DDFSTRT sets the latch only; in its last two slots it is a new start again, with a gap between the two fetches.
+// So DDFSTRT = DDFSTOP = S fetches from S to $D8 in the first line and from $18 to S in every line after it; Sanity's "Roots 2.0" has S = $28 and
+// hides all of that behind the left border (MiSTer #184 let it fetch two units at S).
+// shortcut: with FMODE 1 to 3 a start inside a stopped fetch is taken as before; WinUAE 5.1 loses it there too, but no photo shows it.  Change it when one does.
 assign ddf_open = hardena || harddis;
 
 always @ (posedge clk) begin
@@ -374,7 +375,7 @@ always @ (posedge clk) begin
       if (ddf_open && softrun)
         softrun <= #1 !soft_stop;
       else if (soft_start && !ddfstrt_sel)
-        softrun <= #1 !(ddf_open && ddfrun && bp_fmode0);
+        softrun <= #1 !(ddf_open && ddfrun && !(ddfend && &ddfseq[2:1]) && bp_fmode0);
       else if (!ddf_open)
         softrun <= #1 softena && !soft_stop;
     end
