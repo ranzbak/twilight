@@ -149,7 +149,7 @@ Limits that stay with it:
 - A line that is **changed** in the cache cannot come out while the CPU waits for such a read: the core has one way to memory. Behind a long blit with BLTPRI samples that nobody flushed can be old.
 - Data written less than about two lines (32 bytes) ahead of the play position can be too late, as on any machine that reads ahead.
 - When several channels begin a new block at 60 kHz within the same sample, there is little time for a question each. `fill` (15 rings and one long stream, 400,000 samples that the CPU changes while they play,
-  with `CacheClearU` in half of the steps) reads no line without an answer and no old sample with T089. At PER 32 there is no such promise, see above.
+  with `CacheClearU` in five of its twelve steps) reads no line without an answer and no old sample with T089. At PER 32 there is no such promise, see above.
 
 **What it costs the CPU**, 16 channels at 60 kHz, with and without `NATTY_COH`, measured before T089: stores 3.3 % slower, copies 3.4 %, the 3D engine's jobs 3.3 %, `CacheClearU` 1.6 %, the other steps 0 to 2.2 %. One stereo channel asks a sixteenth as often.
 
