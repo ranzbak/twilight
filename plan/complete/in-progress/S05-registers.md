@@ -62,7 +62,7 @@ Not in it: the pointer's images in LUT RAM (about 73 in Vivado) and S03's +171.
 | `run.sh same driver strobe decode pixel raster` | pass; all 14 legs of `raster` with this wiring |
 | `sim/rtg_sprite`, `sim/honig/port`, `sim/ap080_port` | pass, their faults found |
 | `sim/kick/honig.sh eaga`, `natty.sh` | pass, core `4909797` |
-| Kickstart 3.1 to the first disk access, `EAGA=1` against 0 | 88,092,765 clocks each, every bus sum the same (before the merge of `ef5f6621`) |
+| Kickstart 3.1 to the first disk access, `EAGA=1` against 0 | 88,092,765 clocks each, every bus sum the same (before the merge of `ef5f6621`; after it to milestone 4, 73,035,776 clocks each, 69 of 69 sums the same) |
 
 Not checked: Vivado (fit, timing), the board.
 
