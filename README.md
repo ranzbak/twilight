@@ -7,8 +7,12 @@ core board, which eBay and AliExpress sell.
 
 **Experimental.** It boots and runs real software on one board. See [Status](#status).
 
-It grew out of [MinimigAGA_TC64](https://github.com/ranzbak/MinimigAGA_TC64), where the version with a 68040 stays;
-the whole history came along. This project has no relation to the Apollo team and is not endorsed by them. "Apollo",
+It grew out of [MinimigAGA_TC64](https://github.com/ranzbak/MinimigAGA_TC64), and the whole history came along.
+Minimig is made to be a classic Amiga, and the version with a 68040 stays there. Twilight follows the Vampire instead:
+a 68080, a new screen, new sound and a 3D engine, which no classic Amiga had. That is why it has a repository of its
+own. Original Amiga games and demos should still run: with the new parts unused, the chipset is meant to behave as before.
+
+This project has no relation to the Apollo team and is not endorsed by them. "Apollo",
 "Vampire", "SAGA", "Maggie" and "Arne" are used here only to say what a part tries to be compatible with; please
 do not ask them about it.
 
