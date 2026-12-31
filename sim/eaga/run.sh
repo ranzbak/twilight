@@ -274,10 +274,11 @@ t_show()   { show_path; vl show_tb show_tb.sv vid_mem.sv $B/path.v $RTG $SRC; }
 t_ends()   { ARGS=+test=ends t_show; }
 t_ptr()    { ARGS=+test=ptr t_show; }
 t_storm()  {   # two of the sizes made small, never in step with the chipset: 300 pictures in minutes
-  show_path
+  show_path; cp $B/eaga_raster.v $B/whole_raster
   sed -i -E "s/row\( 320,  200, 16, 10208,  222\)/row( 320, 20, 2, 800, 48)/; s/row\( 320,  240, 16,  8784,  258\)/row( 320, 24, 2, 800, 52)/
     s/wire        fits  = .*/wire        fits  = 1'b0;/; s/wire        lock  = .*/wire        lock  = 1'b0;/" $B/eaga_raster.v
-  ARGS=+test=storm vl show_tb show_tb.sv vid_mem.sv $B/path.v $RTG $SRC; }
+  ARGS=+test=storm vl show_tb show_tb.sv vid_mem.sv $B/path.v $RTG $SRC;
+  cp $B/whole_raster $B/eaga_raster.v; }                         # (the tests after this one want the real sizes)
 t_pixel()  { vl pixel_tb pixel_tb.sv vid_mem.sv $SRC; }
 new_path() {   # show_path with the pointers' doors as ports, for newptr_tb
   show_path
