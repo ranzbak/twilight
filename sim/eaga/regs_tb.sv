@@ -19,7 +19,8 @@ logic req = 0, cwe = 0; logic [1:0] csize = 0; logic [31:0] caddr = 0, cdata = 0
 wire sel, sel_ak, done, rd_stb, eg_we, eg_hold, reg_we, reg_long; wire [5:1] reg_a; wire [31:0] reg_d; wire [6:1] eg_ra; wire [15:0] eg_q;
 honig_port port (.clk, .reset(rst), .req, .we(cwe), .size(csize), .addr(caddr), .wdata(cdata), .sel, .done, .rd_stb, .rdata(prd), .wr_idle(1'b1),
 	.reg_we, .reg_long, .reg_a, .reg_d, .reg_busy(1'b0), .reg_q(16'hBAD0), .sel_ak, .eg_we, .eg_ra, .eg_hold, .eg_q,
-	.nt_we, .nt_a(), .nt_busy(1'b0), .nt_q(16'hBAD1));
+	.np_we, .np_win, .nt_we, .nt_a, .nt_busy(1'b0), .nt_q(16'hBAD1));
+wire np_we, np_win; wire [10:6] nt_a;
 wire nt_we; always @(posedge clk) if (nt_we) bad("a write reaches Natty");        // (its own registers are not written here)
 
 logic dbr = 0; logic [8:1] ra = 8'hFF; logic [15:0] rd = 0;
@@ -47,7 +48,7 @@ eaga_pixel pix (.clk, .reset_n(!take), .z3_base(32'h1E1C1810), .z3_ena(4'hF), .c
 	.vreq(), .vaddr(), .vaccept(1'b0), .vvalid(1'b0), .vdata(128'd0), .low(), .aux_req(1'b0), .aux_addr(24'd0), .aux_accept(), .aux_valid(), .adv(1'b0), .line_end(1'b0), .rgb(), .black());
 
 rtg_sprite #(.EAGA(1)) spr (.clk, .reset_n(rst), .reg_we(spr_we[0]), .img_we(spr_we[1]), .a(ak_a[7:1]), .d(ak_d), .col_we(eg_spr[0]), .pimg_we(eg_spr[1]), .pos_we(ptr_we), .pos_y(ptr_y), .pos_d(ptr_d),
-	.app(1'b0), .pix_adv(1'b0), .blank(1'b1), .vblank(1'b1), .clut(1'b0), .on(), .rgb());
+	.app(1'b0), .rep(1'b0), .np_we, .np_win, .np_a({nt_a, reg_a}), .np_d(reg_d[15:0]), .pix_adv(1'b0), .blank(1'b1), .vblank(1'b1), .clut(1'b0), .on(), .half(), .rgb());
 
 // ---------------------------------------------------------------- the model: what has been written, word by word
 typedef struct {int size, fmt; bit listed;} mode_t;           // fmt 7: listed, shown black
@@ -58,8 +59,16 @@ bit          m_on, m_drv_on, m_mm = 0; logic [23:0] m_start; logic [15:0] m_ctl,
 bit          mode_wr, addr_wr;                                // a program has written its mode, its address, since the driver took the screen
 logic [31:0] m_addr;
 logic [15:0] m_img [0:3][0:31]; logic [23:0] m_c [1:3]; logic [13:0] m_x, m_y;
+logic [8:0] m_new [0:1023]; logic [23:0] m_npal [0:255]; logic [8:0] m_at = 0; logic [7:0] m_nno = 0; bit m_np = 0;      // the new pointer: pixels {solid, colour}, colours; it is the one shown
+initial begin foreach (m_new[i]) m_new[i] = 0; foreach (m_npal[i]) m_npal[i] = 0; end
+function void m_newp(bit win, int o, logic [15:0] v);      // a word to $DFD000 + o (win), $DFF000 + o
+	if (win) m_new[o[10:1]] = {v[7], v[15:8]};
+	else case (o) 'h390: m_at = v[8:0]; 'h394: m_new[{m_at, 1'b0}] = {v[7], v[15:8]}; 'h396: begin m_new[{m_at, 1'b1}] = {v[7], v[15:8]}; m_at++; end
+		'h3A8: m_nno = v[7:0]; 'h3AA: m_npal[m_nno][23:16] = v[7:0]; 'h3AC: m_npal[m_nno][15:0] = v; default: ; endcase
+	if (win || o == 'h394 || o == 'h396) m_np = 1;
+endfunction
 bit m_half = 0;                                // the address's high word is written, the low word not
-function void m_reset(); m_half = 0; mode_wr = 0; addr_wr = 0; m_drv_on = 0; m_on = m_mm; m_ctl2[2] = 0; endfunction
+function void m_reset(); m_half = 0; m_np = 0; mode_wr = 0; addr_wr = 0; m_drv_on = 0; m_on = m_mm; m_ctl2[2] = 0; endfunction
 function mode_t parse(logic [15:0] v);        // eaga.md section 1: size 0 to 21, a format of Apollo's list, else 0
 	mode_t m; m.size = v >> 8; m.fmt = v & 255; m.listed = m.size <= 21 && (m.fmt inside {1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 14});
 	if (!m.listed) begin m.size = 0; m.fmt = 0; end
@@ -96,7 +105,7 @@ function void m_drv(int o, logic [15:0] v);   // a word to $B80000 + o
 	if (o == 'h104) m_ctl = v;
 	if (o == 'h106) m_ctl2 = v;
 	if (o == 'h178) begin m_drv_on = v[0]; m_on = m_drv_on || m_mm; if (v[0]) m_take(); end
-	if (o >= 'h300 && o < 'h400) m_img[(o >> 1) & 3][(o >> 3) & 31] = v;
+	if (o >= 'h300 && o < 'h400) begin m_img[(o >> 1) & 3][(o >> 3) & 31] = v; m_np = 0; end
 	if (o == 'h188 || o == 'h18C || o == 'h190) m_c[1 + (o - 'h188) / 4][23:16] = v[7:0];
 	if (o == 'h18A || o == 'h18E || o == 'h192) m_c[1 + (o - 'h18A) / 4][15:0] = v;
 	if (o >= 'h400 && (o & 2) != 0) m_pal[(o >> 2) & 255] = {m_red, v};
@@ -106,6 +115,7 @@ function void m_eg(int o, logic [15:0] v);    // a word to $DFF000 + o, off the 
 	if (o == 'h388) begin m_no = v[15:8]; m_red = v[7:0]; end
 	if (o == 'h38A) m_pal[m_no] = {m_red, v};
 	if (o inside {'h3A2, 'h3A4, 'h3A6}) m_c[(o - 'h3A0) / 2] = {{2{v[11:8]}}, {2{v[7:4]}}, {2{v[3:0]}}};
+	if (o >= 'h800 && o < 'h840 || o inside {['h3A0:'h3A7]}) m_np = 0;
 	if (o >= 'h800 && o < 'h840) m_img[(o & 2) != 0 ? 2 : 0][(o >> 2) & 15] = v;
 endfunction
 function logic [15:0] m_read(int n);          // $DFE1C0 + 2 n
@@ -118,7 +128,7 @@ function int m_owner(logic [31:0] a, bit w);
 	if (a[31:12] == 20'h00DFD) return a[11:0] < 'h800 ? 1 : 0;
 	if (a[31:12] == 20'h00DFE) return a[11:0] >= 'h1C0 && a[11:0] < 'h200 && !w ? 1 : 0;
 	if (a[31:12] != 20'h00DFF) return 0;
-	if (a[11:0] inside {['h204:'h207], ['h390:'h397], ['h3A8:'h3AB]}) return 1;
+	if (a[11:0] inside {['h204:'h207], ['h390:'h397], ['h3A8:'h3AD]}) return 1;
 	if (a[11:0] inside {['h388:'h38B], ['h3A2:'h3A7], ['h800:'h83F]}) return 2;
 	return 0;
 endfunction
@@ -167,6 +177,7 @@ task cpu_body(logic [31:0] a, int n, bit w, logic [31:0] v);
 		automatic int k = !p[0] && left >= 2 ? 2 : 1, o = p[11:0] & 'hFFE; automatic logic [15:0] x = k == 2 ? sh[31:16] : {2{sh[31:24]}}, r = 0;
 		if (own == 0 && w && a[31:12] == 20'h00DFF && a[11:0] >= 'h1C0 && a[11:0] < 'h200 && o < 'h200) m_prog((o - 'h1C0) / 2, x);
 		if (own == 2 && w) m_eg(o, x);
+		if (own == 1 && w) m_newp(a[31:12] == 20'h00DFD, o, x);
 		if (own == 1 && a[31:12] == 20'h00DFE && o < 'h200) r = m_read((o - 'h1C0) / 2);
 		if (own == 1 && a[31:12] == 20'h00DFF && o == 'h204) r = 16'(line >> 8);
 		if (own == 1 && a[31:12] == 20'h00DFF && o == 'h206) r = {line[7:0], 8'd0};
@@ -236,6 +247,10 @@ task pointer(string s);
 	for (int i = 0; i < 32; i++) if (spr.m0[i] != m_img[0][i] || spr.m1[i] != m_img[1][i] || spr.m2[i] != m_img[2][i] || spr.m3[i] != m_img[3][i]) begin bad($sformatf("%s: pointer image, row %0d", s, i)); break; end
 	if (spr.c1 != m_c[1] || spr.c2 != m_c[2] || spr.c3 != m_c[3]) bad({s, ": pointer colours"});
 	if (spr.ax != m_x[11:0] || spr.ay != m_y[11:0]) bad({s, ": pointer place"});
+	for (int i = 0; i < 1024; i++) if (spr.g_new.mem[i / 4][9 * (i % 4) +: 9] != m_new[i]) begin bad($sformatf("%s: new pointer, pixel %0d: %h, must be %h", s, i, spr.g_new.mem[i / 4][9 * (i % 4) +: 9], m_new[i])); break; end
+	for (int i = 0; i < 256; i++) begin automatic logic [35:0] c = spr.g_new.mem[256 + i];
+		if ({c[7:0], c[16:9], c[25:18]} != m_npal[i]) begin bad($sformatf("%s: new pointer, colour %0d: %h, must be %h", s, i, {c[7:0], c[16:9], c[25:18]}, m_npal[i])); break; end end
+	if (spr.np != m_np) bad({s, ": the new pointer is or is not the one shown"});
 endtask
 task palette(string s);
 	for (int i = 0; i < 256; i++) begin
@@ -352,7 +367,8 @@ task t_rows();
 	if (spr.ap !== 1 || spr.hid !== 0) bad("its pointer");
 	asm_begin(F1); want("a program over it", PROGRAM, 11, 5, F1, 16'h0010); asm_end(); want("and its end", PROGRAM, 5, 2, F0, 16'h0010);
 	ww(32'hDFF1D0, 16383); ww(32'hDFF1D2, 16383); repeat (4) @(posedge clk); if (spr.hid !== 1) bad("16383 hides the pointer");
-	card_ptr(10, 5); if (spr.hid !== 0) bad("shown again"); pointer("moved"); card_ptr(4096, 5); ww(32'hDFF1D0, 16'h1010); repeat (4) @(posedge clk); if (spr.hid !== 0) bad("hidden without bit 13");
+	card_ptr(10, 5); if (spr.hid !== 0) bad("shown again"); pointer("moved"); card_ptr(-20, -30); repeat (4) @(posedge clk); if (spr.hid !== 0) bad("hidden at the left and the top"); pointer("half outside");
+	for (int i = 0; i < 65536; i += 97) begin ww(32'hDFF1D0 + 2 * (i % 2), 16'(i)); if (spr.hid !== !(i < 2048 || i >= 65536 - 2048)) begin bad($sformatf("hidden or not at %h", i)); break; end end
 	for (int i = 0; i < 256; i++) wl(32'hDFF388, {8'(i), 24'($urandom)}); palette("$DFF388");
 	for (int i = 0; i < 256; i++) drvl('h400 + 4 * i, {8'd0, 24'($urandom)}); palette("the driver's palette");
 	ww(32'hDFF388, 16'h2A11); ww(32'hDFF38A, 16'h2233); palette("half a palette entry at a time");
@@ -362,7 +378,14 @@ task t_rows();
 	for (int i = 0; i < 6; i++) drvw('h188 + 2 * i, 16'($urandom));
 	pointer("the driver's pointer"); if (spr.ap !== 0) bad("the driver's pointer is not back");
 	ww(32'hDFF1D0, 16383); repeat (4) @(posedge clk); if (spr.hid !== 1) bad("the driver's hidden too"); drvw('h180, 5); repeat (3) @(posedge clk); if (spr.hid !== 0) bad("and back with its next place");
-	// swallowed: the new pointer
+	// the new pointer, as ApolloLib writes it, now and before (it copies longs to $DFD000)
+	for (int i = 0; i < 256; i++) begin ww(32'hDFF3A8, 16'(i)); wl(32'hDFF3AA, 32'($urandom_range(32'hFFFFFF))); end
+	pointer("its palette"); ww(32'hDFF390, 0); for (int i = 0; i < 512; i++) wl(32'hDFF394, $urandom); pointer("its image"); if (spr.np !== 1) bad("the new pointer is not shown");
+	ww(32'hDFF390, 510); for (int i = 0; i < 4; i++) wl(32'hDFF394, $urandom); pointer("over its end");
+	drvw('h300, 1); pointer("P96's again"); if (spr.np !== 0) bad("P96's image does not take over");
+	for (int i = 0; i < 512; i++) wl(32'hDFD000 + 4 * i, $urandom); pointer("$DFD000"); if (spr.np !== 1) bad("$DFD000 does not take over");
+	ww(32'hDFF3A2, 5); if (spr.np !== 0) bad("Apollo's old pointer does not take over");
+	// none of it reaches the chipset or the other registers
 	for (int i = 0; i < 8; i++) wl(32'hDFD000 + 256 * i, $urandom);
 	ww(32'hDFF390, 0); wl(32'hDFF394, 1); ww(32'hDFF3A8, 0); wl(32'hDFF3AA, 5); pointer("swallowed"); want("swallowed", CHIPSET);
 	flip(F0); for (int i = 0; i < 64; i++) begin wl(32'hDFD1C0 + i, 32'h0B050B05); cpu(32'hDFD1C0 + i, 1, 1, 5); end want("$DFD1F4 is not $DFF1F4", CHIPSET);
@@ -469,7 +492,7 @@ endfunction
 function logic [31:0] any_or(); return rnd(9) == 0 ? m_daddr() : any_addr(); endfunction      // the driver's own too
 task t_random(int n);
 	for (int i = 0; i < n && errors < 12; i++) begin
-		automatic int k = rnd(24); automatic logic [31:0] a;
+		automatic int k = rnd(25); automatic logic [31:0] a;
 		case (k)
 			0, 1: ww(32'hDFF1F4, any_mode());
 			2, 3: flip(any_or());
@@ -488,6 +511,7 @@ task t_random(int n);
 			19: begin line <= 12'($urandom); repeat (4) @(posedge clk); cpu(32'hDFF204 + rnd(3), 1 << rnd(2), 0); end
 			20: dma(8'(rnd(8'hDF)), 16'($urandom));
 			21: begin wl(32'hDFF388, $urandom); if (rnd(1) != 0) drvl('h400 + 4 * rnd(255), $urandom); end
+			24: case (rnd(3)) 0: ww(32'hDFF390, 16'($urandom)); 1: repeat (rnd(5)) wl(32'hDFF394, $urandom); 2: wl(32'hDFD000 + 4 * rnd(511), $urandom); default: begin ww(32'hDFF3A8, 16'($urandom)); wl(32'hDFF3AA, $urandom); end endcase
 			22: if (rnd(1) != 0) wl(32'hDFF800 + rnd(60), $urandom); else drvw('h180 + 2 * rnd(9), 16'($urandom));
 			23: if (rnd(4) == 0) mm(1'(rnd(1))); else if (rnd(4) == 0) chip_reset();
 			default: if (rnd(20) == 0) begin rst <= 0; m_reset(); repeat (3) @(posedge clk); rst <= 1; end

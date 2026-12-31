@@ -66,6 +66,15 @@ declare -A M=(   # test file sed-expression
   [plane]="rows rtg_sprite.v s/pimg_we_r && !a_r\[1\]/pimg_we_r \&\& a_r[1]/"
   [col12]="rows rtg_sprite.v s/\{2\{d_r\[11:8\]\}\}/d_r[11:8], 4'd0/"
   [bit13]="rows rtg_sprite.v s/pos_d\[13\]/pos_d[12]/"
+  [neg]="rows eaga_prog.v s/ && w_d\[15:11\] != 5'h1F//"                                    # hidden as soon as it stands out at the left or the top
+  # the new pointer
+  [npend]="rows honig_port.vhd s/16#3A8# TO 16#3AC#/16#3A8# TO 16#3AA#/"                     # a word to \$DFF3AC goes to the chipset
+  [npwin]="rows honig_port.vhd s/np_win <= NOT addr\(13\)/np_win <= addr(13)/"
+  [np1f4]="rows honig_port.vhd s/np_r <= eg AND NOT quiet/np_r <= eg/"                       # the chipset's registers write into it
+  [npinc]="rows rtg_sprite.v s/np_a\[5:1\] == 5'h0B\}/np_a[5:1] == 5'h0A}/"                  # the place goes on behind the first word
+  [npkeep]="rows rtg_sprite.v s/reset_n \|\| img_we_r \|\| col_we_r/reset_n || col_we_r/"      # P96's image does not take over
+  [npreg]="random rtg_sprite.v s/reg_w \&\& np_a\[5:1\] == 5'h14/np_we \&\& np_a[5:1] == 5'h14/"   # \$DFD0A8 taken as \$DFF3A8
+  [npgb]="rows rtg_sprite.v s/np_img \? np_d\[15:8\] : np_d\[7:0\]/np_d[15:8]/"
   [back]="rows rtg_sprite.v s/reg_we_r \|\| img_we_r\) ap /1'b0) ap /"
 )
 if [ "$1" = mutants ]; then

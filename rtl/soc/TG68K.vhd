@@ -119,7 +119,8 @@ end rtl;
 --   writes at $DFF1C0-$DFF1FF   go to the chipset as before, sel stays 0; the words are shown on eg_we beside it
 --   reads  at $DFE1C0-$DFE1FF, $DFF204-$DFF207   answered with eg_q
 --   $DFF388-$DFF38B (palette), $DFF3A2-$DFF3A7, $DFF800-$DFF83F (old pointer)   sel and sel_ak: Akiko's sequencer answers
---   $DFF390-$DFF397, $DFF3A8-$DFF3AB, $DFD000-$DFD7FF (new pointer, S07)   answered, dropped, read as 0
+--   $DFF390-$DFF397, $DFF3A8-$DFF3AD, $DFD000-$DFD7FF (new pointer)   answered, read as 0; a word written is shown on np_we
+--   and np_win, nt_a, reg_a, reg_d(15:0).  (So are writes to $DFF204-$DFF207: rtg_sprite takes its own out.)
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -155,6 +156,8 @@ entity honig_port is
 		eg_ra    : out std_logic_vector(6 downto 1);
 		eg_hold  : out std_logic;
 		eg_q     : in  std_logic_vector(15 downto 0) := (others => '0');
+		np_we    : out std_logic;                     -- a word for the new pointer, at nt_a & reg_a of the page:
+		np_win   : out std_logic;                     -- $DFD000 (its image), else $DFF000
 		-- natty: its strobe, the address bits above reg_a, its busy and answer (reg_long, reg_a and reg_d are both units')
 		nt_we    : out std_logic;
 		nt_a     : out std_logic_vector(10 downto 6);
@@ -179,7 +182,7 @@ architecture rtl of honig_port is
 	SIGNAL e_sel, e_ak, e_listen : std_logic;              -- EAGA's: answered here, by Akiko's sequencer, only listened to
 	SIGNAL eg     : std_logic := '0';                      -- this access is EAGA's; it is only listened to
 	SIGNAL quiet  : std_logic := '0';
-	SIGNAL eg_we_r : std_logic := '0';
+	SIGNAL eg_we_r, np_r : std_logic := '0';
 	SIGNAL eg_in  : std_logic;                             -- p is in $1C0-$1FF
 	SIGNAL eg_rd  : std_logic;                             -- p reads as eg_q
 	SIGNAL in_nt, in_nq, nt_r : std_logic;                 -- the same for natty; nt_r: its strobe
@@ -196,7 +199,7 @@ begin
 				WHEN X"00DFF" =>
 					CASE w IS
 						WHEN 16#1C0# TO 16#1FE#                                   => e_listen <= we;
-						WHEN 16#204# TO 16#206# | 16#390# TO 16#396# | 16#3A8# TO 16#3AA# => e_sel <= '1';
+						WHEN 16#204# TO 16#206# | 16#390# TO 16#396# | 16#3A8# TO 16#3AC# => e_sel <= '1';
 						WHEN 16#388# TO 16#38A# | 16#3A2# TO 16#3A6# | 16#800# TO 16#83E# => e_ak <= '1';
 						WHEN OTHERS                                               => NULL;
 					END CASE;
@@ -252,17 +255,19 @@ begin
 		IF rising_edge(clk) THEN
 			we_r <= '0';
 			eg_we_r <= '0';
+			np_r <= '0';
 			nt_r <= '0';
 			IF whole = '1' AND wr = '1' THEN n := "100"; ELSIF two = '1' THEN n := "010"; ELSE n := "001"; END IF;
 			CASE st IS
 				WHEN S_IDLE =>
 					p    <= unsigned(addr(10 DOWNTO 0));
-					IF natty = 0 THEN p(10) <= '0'; END IF;
+					IF natty = 0 AND eaga = 0 THEN p(10) <= '0'; END IF;
 					wr   <= we;
 					rsh  <= (OTHERS => '0');
 					IF eaga /= 0 THEN
 						eg    <= NOT hit;
 						quiet <= e_listen;
+						np_win <= NOT addr(13);
 					END IF;
 					CASE size IS
 						WHEN "00"   => left <= "001"; wsh <= wdata(7 DOWNTO 0) & X"000000";
@@ -288,6 +293,7 @@ begin
 					      (in_nt = '0' OR (nt_busy = '0' AND wr_idle = '1')) THEN
 						we_r <= in_reg;
 						eg_we_r <= quiet AND eg_in;
+						np_r <= eg AND NOT quiet;
 						nt_r <= in_nt;
 						p    <= p + n;
 						left <= left - n;
@@ -323,6 +329,7 @@ begin
 				done_r <= '0';
 				we_r   <= '0';
 				eg_we_r <= '0';
+				np_r   <= '0';
 				nt_r   <= '0';
 			END IF;
 		END IF;
@@ -330,6 +337,7 @@ begin
 	reg_we <= we_r;
 	nt_we  <= nt_r;
 	eg_we  <= eg_we_r;
+	np_we  <= np_r;
 	eg_ra  <= std_logic_vector(p(6 DOWNTO 1));
 	eg_hold <= '0' WHEN st = S_IDLE ELSE '1';
 	done   <= done_r AND NOT quiet;                          -- (only listened to: the chipset answers)
@@ -719,6 +727,8 @@ entity TG68K is
 		eg_hold         : out    std_logic;
 		eg_q            : in     std_logic_vector(15 downto 0) := (others => '0');
 		eg_spr_we       : out    std_logic_vector(1 downto 0);
+		eg_np_we        : out    std_logic;
+		eg_np_win       : out    std_logic;
 		eaga_scr        : in     std_logic                     := '0'; -- a mode of the screen unit is on (EAGA_COH)
 		-- Audio interface
 		audio_buf       : in     std_logic;
@@ -1542,6 +1552,8 @@ BEGIN
 				eg_ra    => eg_ra,
 				eg_hold  => eg_hold,
 				eg_q     => eg_q,
+				np_we    => eg_np_we,
+				np_win   => eg_np_win,
 				nt_we    => nt_we,
 				nt_a     => nt_a,
 				nt_busy  => nt_busy,
@@ -1574,6 +1586,8 @@ BEGIN
 		eg_we    <= '0';
 		eg_ra    <= (OTHERS => '0');
 		eg_hold  <= '0';
+		eg_np_we  <= '0';
+		eg_np_win <= '0';
 	END GENERATE;
 	-- (x_a16 says '1' here too, clkena_r runs on and q_req with it never stands: so x_req, as the port does)
 	x_eak_r <= x_req AND x_eak WHEN rising_edge(clk);

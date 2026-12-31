@@ -5,7 +5,7 @@
 //   $DFF1EC L  the picture's address, taken with its low word
 //   $DFF1E6 W  bytes to skip after a row
 //   $DFF1F4 W  mode: size, format.  Not in Apollo's list: counts as 0
-//   $DFF1D0/2  the old pointer's place, for rtg_sprite
+//   $DFF1D0/2  the pointer's place, for rtg_sprite
 //   $DFE1C0-1FE read: the last value written; $DFE1EC and $DFE1F4 show the driver's
 //              screen while it is on and no program has changed them
 //   $DFF204 L  read: the raster's line, bits 19-8
@@ -55,7 +55,7 @@ module eaga_prog (
   // the CPU's data cache (S04)
   output wire        scr,          // a mode or the driver's screen is on, as written
   output wire        hold,         // ... and names a picture outside the card, or half of an address is written
-  // rtg_sprite: the old pointer's place
+  // rtg_sprite: the pointer's place, 12 bits with sign; bit 13: outside of these, hidden (drivers write 16383)
   output wire        ptr_we,
   output wire        ptr_y,
   output wire [13:0] ptr_d
@@ -157,6 +157,6 @@ module eaga_prog (
 
   assign ptr_we = w_we && w_a[5:2] == PTR[5:2];
   assign ptr_y  = w_a[1];
-  assign ptr_d  = w_d[13:0];
+  assign ptr_d  = {w_d[15:11] != 5'd0 && w_d[15:11] != 5'h1F, w_d[12:0]};
 endmodule
 `default_nettype wire
