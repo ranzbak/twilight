@@ -8,7 +8,7 @@ bad=0
 while IFS='|' read -r n m p f; do
 	n=${n// /} m=${m// /} p=${p// /} f=$(echo "$f" | sed 's/^ *//')
 	if [ "$1" = build ]; then FAULT=$f BIN=build/f_$n ./run.sh build || { echo "$n: no build"; bad=1; }; continue; fi
-	o=$OUT/$m/$p; [ -s "$o.uae" ] && [ -s "$o.pic" ] || { echo "$n: $p has not been run on $m"; bad=1; continue; }
+	o=$OUT/$m/$p; [ -s "$o.uae" ] && [ -s "$o.pic" ] && [ -e "$o.clx" ] || { echo "$n: $p has not been run on $m"; bad=1; continue; }
 	build/f_$n "$o" build/fault "$m" > build/fault.clx
 	if cmp -s build/fault.pic "$o.pic" && cmp -s build/fault.clx "$o.clx"; then echo "$n: NOT FOUND by $p"; bad=1; else echo "$n: found by $p"; fi
 done < <(command grep -v '^#' faults.txt)

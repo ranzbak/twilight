@@ -65,7 +65,7 @@ D1 of G01 (too many bitplanes) was seen again in many programs, and it is now **
 
 - `hilo` (the Copper switches between hires and lores inside a line): a few dots around each switch; vAmiga is as ours, there is only a photo of an OCS machine.
 - `minmax`: a strip of 2 to 7 dots at the far right, outside the glass of the photographed screen, where ours shows picture and UAE does not.
-- `sprbpu1`: sprites near a change of the number of planes, 8 dots; the photo was made under another Kickstart and cannot be compared there.
+- `sprbpu1`: the rest is L7, but in one line (289) ours is black for 8 dots where UAE shows the picture; the photo was made under another Kickstart and cannot be compared there.
 - `rulevern2` on AGA: 3 dots at the left edge in 24 lines; no photo of it exists.
 - `agascroll0` to `14`: 126 dots in 8 lines (232 to 239) stay different also with the repair of L2; one line's moment of BPLCON1.
 - `ham8hires_b`: the photo is garbled in its upper part, ours and UAE are clean; most likely what the Kickstart left in the registers.
