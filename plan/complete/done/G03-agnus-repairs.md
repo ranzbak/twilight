@@ -93,3 +93,7 @@ which would take sprites 1 to 7 away there. Roots 2.0 has its sprite DMA on only
   slots and picture as before this round, all 41. Roots 2.0: the same in every dot.
 
 **Not checked**: the board; a build (timing); the photos of an A500 for D5 and D6 one by one; FMODE 1 to 3 with D6; a real machine with a line of 114.
+
+## Merged (2026-12-31)
+cc-g03 71747ec0, merge ea067c85.  Checked on the merged tree: 185 of 185 planted faults found (133, 28, 24), `agnus_ab` with and without 8 MB and three long seeds, Kickstart 3.1 to the first disk access in the same 88,092,765 clocks as before.
+On the board, with the image that has it: Sanity "Roots 2.0" 2 to 3 minutes in (D5), vAmigaTS `undocumented1` (D4), and a few games and demos as before.
