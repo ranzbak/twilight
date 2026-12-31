@@ -37,6 +37,13 @@ module natty (
   input  wire [31:0]  d,
   output wire         busy,
   output wire [15:0]  q,
+  // the Copper's words (rtl/eaga/eaga_tap.v): x_tgl changes with each, x_hit: [1] a channel's register, [0] $290-$29F, at x_a; x_hi: a long's high word.
+  // They stand until the next one, 64 clocks at least.  PTR and LEN are written with their low word, both halves
+  input  wire         x_tgl,
+  input  wire [1:0]   x_hit,
+  input  wire [7:1]   x_a,
+  input  wire [15:0]  x_d,
+  input  wire [15:0]  x_hi,
   // channels 0-3, which DMACON and Paula's INTREQ serve (natty_paula)
   input  wire [3:0]   c_set,
   input  wire [3:0]   c_clr,
@@ -70,39 +77,50 @@ module natty (
   reg  [15:0] dma, run;            // run: started and not stopped since
   reg  [15:4] ena, req;
   wire        w_ch  = we && a[10:8] == 3'b100;
-  wire        w_dma = we && a == 10'h14B;         // $296
-  wire        w_ena = we && a == 10'h14D;         // $29A
-  wire        w_req = we && a == 10'h14E;         // $29C
-  wire [15:0] set   = {{12{w_dma &&  d[15]}} & d[11:0], c_set};
-  wire [15:0] clr   = {{12{w_dma && !d[15]}} & d[11:0], c_clr};
+  reg         x_seen = 1'b0, x_due = 1'b0;        // the Copper's word: in at most 36 clocks, whatever the CPU does
+  wire        x_new = x_tgl != x_seen;
+  wire        x_reg = x_due && x_hit[0] && !we;   // (the CPU's strobe is one clock)
+  wire        x_ch;
+  wire [2:0]  g_a   = x_reg ? x_a[3:1] : a[3:1];
+  wire [15:0] g_d   = x_reg ? x_d : d[15:0];
+  wire        g_we  = x_reg || (we && a[10:4] == 7'h29);
+  wire        w_dma = g_we && g_a == 3'd3;        // $296
+  wire        w_ena = g_we && g_a == 3'd5;        // $29A
+  wire        w_req = g_we && g_a == 3'd6;        // $29C
+  wire [15:0] set   = {{12{w_dma &&  g_d[15]}} & g_d[11:0], c_set};
+  wire [15:0] clr   = {{12{w_dma && !g_d[15]}} & g_d[11:0], c_clr};
   reg         ev_req, ev_end;
   wire [15:0] me    = 16'd1 << ch;
   reg         start;
   assign q     = {4'd0, !a[4] ? dma[15:4] : a[1] ? req : ena};       // $202, $21C, $21E
-  assign c_new = {4{w_ch && a[7:6] == 2'b00}} & (4'd1 << a[5:4]);
+  assign c_new = ({4{w_ch && a[7:6] == 2'b00}} & (4'd1 << a[5:4])) | ({4{x_ch && x_a[7:6] == 2'b00}} & (4'd1 << x_a[5:4]));
   assign c_req = {4{ev_req}} & me[3:0];
   assign c_end = {4{ev_end}} & me[3:0];
   always @(posedge clk) begin
+    x_seen <= x_tgl;
+    x_due  <= reset_n && (x_new ? x_hit[0] || (x_hit[1] && (x_a[3] || x_a[1])) : x_due && !x_reg && !x_ch);
     dma <= (dma | set) & ~clr & ~({16{ev_end}} & me);
     run <= (run | ({16{start && t == 4'd3}} & me)) & ~clr & ~({16{ev_end}} & me);
-    if (w_ena) ena <= d[15] ? ena | d[11:0] : ena & ~d[11:0];
-    req <= (w_req ? (d[15] ? req | d[11:0] : req & ~d[11:0]) : req) | ({12{ev_req}} & me[15:4]);
+    if (w_ena) ena <= g_d[15] ? ena | g_d[11:0] : ena & ~g_d[11:0];
+    req <= (w_req ? (g_d[15] ? req | g_d[11:0] : req & ~g_d[11:0]) : req) | ({12{ev_req}} & me[15:4]);
     irq <= inten && |(req & ena);
     if (!reset_n) begin dma <= 16'd0; run <= 16'd0; ena <= 12'd0; req <= 12'd0; irq <= 1'b0; end
   end
 
   // ---- the CPU's side of the RAM.  A write to a channel waits while the engine
   // is at it, and after a DMA start until every channel has had its turn: the
-  // start takes PTR and LEN as they were.
+  // start takes PTR and LEN as they were.  The Copper cannot wait: its word only keeps clear of the engine and of the memory's words, and goes before the CPU's.
   reg         pend, tag_we, r_line;
   reg  [3:0]  p_ch, r_ch;
   reg  [1:0]  p_wd, p_be, hold, r_seq;
   reg  [31:0] p_d;
   assign busy = we || pend;
-  wire        p_go  = pend && hold == 2'd0 && !f_we && !tag_we && p_ch != ch;
-  wire [8:0]  aa    = p_go ? {p_ch, 3'd0, p_wd} : tag_we ? {r_ch, W_TAG} : {r_ch, 2'b01, r_line, f_idx[2:1]};
-  wire [31:0] da    = p_go ? p_d : tag_we ? {2{14'd0, r_seq}} : {2{f_d}};
-  wire [1:0]  wa    = p_go ? p_be : tag_we ? {!r_line, r_line} : {f_we && !f_idx[0], f_we && f_idx[0]};
+  wire        x_at  = x_due && x_hit[1] && !f_we && !tag_we;
+  assign      x_ch  = x_at && x_a[7:4] != ch;
+  wire        p_go  = pend && hold == 2'd0 && !f_we && !tag_we && p_ch != ch && !x_at;
+  wire [8:0]  aa    = x_at ? {x_a[7:4], 3'd0, x_a[3:2]} : p_go ? {p_ch, 3'd0, p_wd} : tag_we ? {r_ch, W_TAG} : {r_ch, 2'b01, r_line, f_idx[2:1]};
+  wire [31:0] da    = x_at ? {x_a[3] ? x_d : x_hi, x_d} : p_go ? p_d : tag_we ? {2{14'd0, r_seq}} : {2{f_d}};
+  wire [1:0]  wa    = x_at ? {2{x_ch}} & {!(x_a[3] && x_a[1]), x_a[1]} : p_go ? p_be : tag_we ? {!r_line, r_line} : {f_we && !f_idx[0], f_we && f_idx[0]};
   always @(posedge clk) begin
     if (w_ch) begin
       p_ch <= a[7:4]; p_wd <= a[3:2]; p_be <= {lng || !a[1], lng || a[1]};

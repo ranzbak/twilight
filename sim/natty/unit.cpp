@@ -35,6 +35,23 @@ static void mem_step() {
   }
 }
 
+// ---- the Copper: its words go in whatever else happens, 64 clocks after the one before at the earliest.  Words for other units among them
+struct Word { int a, v; };
+static std::vector<Word> cop;
+static size_t cop_at;
+static int cop_gap, news;                          // news: the channels 0-3 that natty_paula has heard of
+static bool coppers;                               // reg, dma_on and dma_off by the Copper as well
+static long started = -10000;                      // the last DMA start
+static void cop_step() {
+  if (cop_gap) { cop_gap--; return; }
+  if (cop_at == cop.size() || (cyc & 255) > 240) return;
+  int a = cop[cop_at].a, v = cop[cop_at].v; cop_at++;
+  if (!(a & 2)) d->x_hi = v;
+  d->x_a = a >> 1 & 127; d->x_d = v; d->x_hit = a >> 8 == 4 ? 2 : a >> 4 == 0x29; d->x_tgl = !d->x_tgl;
+  cop_gap = 63 + (rnd(3) ? 0 : rnd(100));
+}
+static void cop_word(int a, u32 v, bool l = false) { if (l) { cop.push_back({a, (int)(v >> 16)}); a += 2; } cop.push_back({a, (int)(v & 0xFFFF)}); }
+
 // ---- the model
 struct Ch {
   u32 ptr, len; int vol, ctrl, per;                // as written
@@ -89,9 +106,9 @@ static void (*hook)(int req);
 static bool writing_soft;
 static std::vector<int> trace_l;                   // elastic: every pass's left sum
 static int dbg_req;
-static void edge() { d->clk = 0; d->eval(); d->clk = 1; d->eval(); cyc++; }
+static void edge() { d->clk = 0; d->eval(); news |= d->c_new; d->clk = 1; d->eval(); cyc++; }
 static void tick() {
-  int c = cyc & 255; mem_step();
+  int c = cyc & 255; mem_step(); cop_step();
   if (writing_soft) fuzzy = true;
   if (c == 6 && (cyc >> 8) > 0) {
     int l = (int)(d->left << 12) >> 12, r = (int)(d->right << 12) >> 12;
@@ -119,11 +136,19 @@ static void wr(int a, u32 v, bool l = false) {
   d->a = a >> 1; d->d = l ? v : (v & 0xFFFF) | rnd(65536) << 16; d->lng = l; d->we = 1; tick();
 }
 static void settle() { while (d->busy) tick(); }
+static void cop_out() { while (cop_at < cop.size() || cop_gap) tick(); cop.clear(); cop_at = 0; }      // every word is out, and the last for 64 clocks
+static bool by_cop() { return coppers && rnd(2); }
 // one register of a channel, by a long or by words
 static void reg(int i, int off, u32 v) {
   bool l = off < 8;
   writing_soft = off == 8;
-  if (l && rnd(4)) wr(0x400 + 16 * i + off, v, true);
+  if (by_cop()) {
+    while (cyc - started < 512) tick();            // (doc/natty.md: 16 colour clocks after a start)
+    if (!rnd(4)) cop_word(rnd(2) ? 0x250 + 2 * rnd(32) : 0x380 + 2 * rnd(8), rnd(65536));
+    cop_word(0x400 + 16 * i + off, v, l);
+    if (l && rnd(4)) { bool c = coppers; coppers = false; do { int j = rnd(16); if (j != i) reg(j, 8, rnd(65536)); } while ((cop_at < cop.size() || cop_gap > 50) && rnd(50)); coppers = c; }      // the CPU meanwhile
+    cop_out();
+  } else if (l && rnd(4)) wr(0x400 + 16 * i + off, v, true);
   else if (l) { wr(0x400 + 16 * i + off, v >> 16); wr(0x402 + 16 * i + off, v); }
   else wr(0x400 + 16 * i + off, v);
   settle(); writing_soft = false;
@@ -134,17 +159,24 @@ static void reg(int i, int off, u32 v) {
 static void setup(int i, u32 ptr, u32 len, int vol, int ctrl, int per) {
   reg(i, 0, ptr); reg(i, 4, len); reg(i, 8, vol); reg(i, 10, ctrl); reg(i, 12, per);
 }
+static void dma_wr(int v) {
+  if (!by_cop()) { wr(0x296, v); return; }
+  cop_word(0x296, v); while (cop_at < cop.size()) tick();
+  tick(); tick(); tick();                          // (not more: the same pass)
+}
 static void dma_on(int bits) {
-  if (bits >> 4) wr(0x296, 0x8000 | bits >> 4);
+  for (int i = 0; i < 16; i++) if (m[i].fin) bits &= ~(1 << i);      // (it may be over in this very pass)
+  if (bits >> 4) dma_wr(0x8000 | bits >> 4);
   if (bits & 15) { d->c_set = bits & 15; tick(); d->c_set = 0; }
   for (int i = 0; i < 16; i++) if (bits >> i & 1 && !m[i].dma) {
     Ch &c = m[i]; take(c); c.dma = c.wait = true; c.play = c.newblk = c.fin = false; c.since = cyc >> 8;
   }
+  started = cyc;
 }
 static void dma_off(int bits) {
   while ((cyc & 255) > 248) tick();
   fuzzy = true;
-  if (bits >> 4) wr(0x296, bits >> 4);
+  if (bits >> 4) dma_wr(bits >> 4);
   if (bits & 15) { d->c_clr = bits & 15; tick(); d->c_clr = 0; }
   fuzzy = true;
   for (int i = 0; i < 16; i++) if (bits >> i & 1) m[i].dma = m[i].play = m[i].wait = m[i].newblk = m[i].fin = false;
@@ -152,7 +184,7 @@ static void dma_off(int bits) {
 static void reset() {
   d->reset_n = 0; d->we = 0; d->c_set = d->c_clr = 0; m_wait = -1; d->f_we = d->f_last = 0; d->inten = 1;
   for (int i = 0; i < 5; i++) edge();
-  d->reset_n = 1; cyc = 0; cmp = false; fuzzy = elastic = false; c_req = c_end = 0; hook = 0;
+  d->reset_n = 1; cyc = 0; started = -10000; coppers = false; cop.clear(); cop_at = cop_gap = 0; cmp = false; fuzzy = elastic = false; c_req = c_end = 0; hook = 0;
   for (Ch &c : m) { c.dma = c.wait = c.play = c.newblk = c.fin = false; }
 }
 static void start(const char *n, int lo = 20, int hi = 60) { leg = n; reset(); lat_min = lo; lat_max = hi; maxstart = 64; }
@@ -195,7 +227,7 @@ static void random_ch(int i, bool fast) {
   setup(i, BASE + rnd(0xF0000), len, rnd(65536), rnd(8) | rnd(2) * rnd(65536) << 3, per);
 }
 static void t_random(const char *n, u32 seed, int lo, int hi, long len) {
-  start(n, lo, hi); rs = seed * 2654435761u | 1; maxstart = 200;
+  start(n, lo, hi); rs = seed * 2654435761u | 1; maxstart = 200; coppers = seed > 7;
   for (int i = 0; i < 16; i++) random_ch(i, false);
   for (long e = (cyc >> 8) + len; (cyc >> 8) < e && !fails; ) {
     int i = rnd(16); Ch &c = m[i];
@@ -244,6 +276,24 @@ static void t_wide() {
   if (events != 2) FAIL("%d requests, not 2", events);
   for (int per : {65535, 40000, 32769, 32767}) { start("slow"); setup(6, BASE + 0x2000, 2, 0x8040, 1, per); dma_on(1 << 6); passes(50000); }
 }
+// a channel set up by the Copper while the CPU starts another one again and again: that would keep a write of the CPU's out for ever (hold).
+// Then the first high word of a long that never gets its low one, and the start
+static void t_cop() {
+  for (int k = 0; k < 200 && !fails; k++) {
+    int i = k & 15, j = (i + 1 + rnd(15)) & 15; u32 p = BASE + rnd(0xF0000);
+    start("copper", 0, k & 16 ? 8 : 60);
+    setup(j, BASE + 0x100, 500, 0x4040, 1, 60); setup(i, BASE + rnd(0xF0000), 9, 0x1111, 4, 90); dma_on(1 << j); passes(10);
+    int len = 1 + rnd(60), vol = rnd(65536), ct = rnd(8), per = 59 + rnd(100), a = 0x400 + 16 * i;
+    cop_word(a, p, true); cop_word(a + 4, len, true); cop_word(a + 8, vol); cop_word(a + 10, ct); cop_word(a + 12, per);
+    if (k & 32) cop_word(rnd(2) ? a : a + 4, rnd(65536));
+    news = 0;
+    while (cop_at < cop.size()) { if (j > 3) wr(0x296, 0x8000 | 1 << (j - 4)); else { d->c_set = 1 << j; tick(); d->c_set = 0; } for (int n = rnd(120); n--; ) tick(); }
+    cop_out();
+    if (news != (i < 4 ? 1 << i : 0)) FAIL("channel %d is written, and Paula hears of %x", i, news);
+    Ch &c = m[i]; c.ptr = p; c.len = len; c.vol = vol; c.ctrl = ct; c.per = per;
+    coppers = true; dma_on(1 << i); passes(300);
+  }
+}
 // ---- 5: DMACON2, INTENA2, INTREQ2 and the interrupt
 static int rd(int a) { d->a = a >> 1; d->eval(); return d->q; }
 static void t_regs() {
@@ -259,6 +309,20 @@ static void t_regs() {
     if (rd(0x21E) != rq) FAIL("INTREQ2 %04x, expected %04x", d->q, rq);
     if (d->irq != (d->inten && en & rq)) FAIL("the interrupt line is %d", d->irq);
   }
+  // the same by the CPU and the Copper in every order, the same clock too: the CPU's goes first then
+  for (int k = 0; k < 2000; k++) {
+    passes(1); d->a = 0x21E >> 1; d->eval(); rq = d->q; d->a = 0x21C >> 1; d->eval(); en = d->q;
+    int v[2] = {(int)rnd(65536), (int)rnd(65536)}, r[2] = {(int)rnd(2), (int)rnd(2)}, at = rnd(8); cop.clear(); cop_at = cop_gap = 0;
+    cop_word(r[1] ? 0x29A : 0x29C, v[1]);
+    for (int t = 0; t < 12; t++) { if (t == at) { d->we = 1; d->lng = 0; d->a = (r[0] ? 0x29A : 0x29C) >> 1; d->d = v[0]; } tick(); }
+    for (int n = 0; n < 2; n++) {
+      int w = at <= 1 ? n : !n, x = v[w] & 0xFFF, on = v[w] >> 15 & 1;         // (the Copper's word is taken in the second clock after its toggle)
+      if (r[w]) en = on ? en | x : en & ~x; else rq = on ? rq | x : rq & ~x;
+    }
+    checks++;
+    if (rd(0x21C) != en) FAIL("INTENA2 %04x, expected %04x, the CPU in clock %d", d->q, en, at);
+    if (rd(0x21E) != rq) FAIL("INTREQ2 %04x, expected %04x, the CPU in clock %d", d->q, rq, at);
+  }
   d->inten = 1; elastic = false; reset();
   // a request sets its bit with INTENA2 off, and the line is on with it
   leg = "irq"; setup(15, BASE, 40, 0x8080, 1, 100); wr(0x29A, 0x8800); dma_on(1 << 15);
@@ -269,7 +333,7 @@ int main(int argc, char **argv) {
   Verilated::commandArgs(argc, argv);
   int seed = argc > 1 ? atoi(argv[1]) : 0;
   d = new Vnatty; for (auto &x : mem) x = rnd(256);
-  if (seed == 7) t_wide();
+  if (seed == 7) t_wide(); else if (seed == 8) t_cop();
   else if (seed) t_random("random", seed, seed & 1 ? 20 : 40, seed & 1 ? 60 : 100, 60000);
   else {
     t_ring("ring0", 5, 0); t_ring("ring30", 5, 30); t_ring("ring2000", 5, 2000); t_ring("ring ch0", 0, 30); t_ring("ring ch15", 15, 30);

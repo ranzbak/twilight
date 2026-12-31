@@ -2,7 +2,7 @@
 // the chipset's buses beside the blitter and the CPU, which tb_kick.sv watches in every cycle of every run.
 //   1n $DFF388: 256 colours by the Copper, 11 with the CPU writing every other one at the same time; a picture of one number (0 is no picture for the bench) must have the colour in every pixel
 //   2n registers below $200 by moves of 16 and 32 bits: 20 INTENA and INTREQ, 21 the screen unit's address, 22 the Copper's own pointer and a jump, 23 behind a SKIP
-//   3n every address from $200 to $7FC but $388, $38A and Honig's $250 to $28E (cophonig.c), the blitter at work and the CPU reading and writing registers and chip RAM: none of the registers that can be read changes, nor a colour
+//   3n every address from $200 to $7FC but $388, $38A, Honig's $250 to $28E (cophonig.c) and Natty's $290 to $29E (copnatty.c), the blitter at work and the CPU reading and writing registers and chip RAM: none of the registers that can be read changes, nor a colour
 //   50 $DFF380, the chipset's own colours: 256 by the Copper, by one long and by two words, whatever BPLCON2 and 3 say, 51 by the CPU, bit 4 off and on, 52 every other one by each of them at the same time,
 //   53 the mirrors of the colour registers next to it are what they were, and $DFF380 is read as COLOR00
 //   60 a machine without AGA (+chip=8, +chip=0): bit 4 does nothing, and $DFF380 is COLOR00, which the bench sees
@@ -79,7 +79,7 @@ void run(void)
 	for (int n = 0; n < 4; n++) {
 		stage(0x30 + n);
 		salt += n; at(LIST);
-		for (u32 r = 0x200; r < 0x7fe; r += 2) if (r != 0x388 && r != 0x38a && (r < 0x24e || r > 0x28e)) { if ((r >> 1 ^ n) & 1) w32(r, r * 0x9e3779b1 + salt); else w16(r, r * 0x9e37 + salt); }
+		for (u32 r = 0x200; r < 0x7fe; r += 2) if (r != 0x388 && r != 0x38a && (r < 0x24e || r > 0x29e)) { if ((r >> 1 ^ n) & 1) w32(r, r * 0x9e3779b1 + salt); else w16(r, r * 0x9e37 + salt); }
 		done(); snap(was); blit_prepare(); go(); if (n < 3) blit_go();
 		for (u32 i = 0; busy(); i++) {
 			same(0x0024, W(0x1c), 0xdff01c);

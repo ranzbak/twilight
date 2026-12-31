@@ -36,7 +36,7 @@ On the simulation VM (`tools/cloud/hzsim.sh run`, which leaves out `lib/AP68040*
 | `EAGA=0\|1` | Apollo's screen is built in, with its registers; with `HONIG=1`. `ECOH=1` has it too |
 | `ECOH=0\|1` | the same cache knows of the screen unit too (`EAGA_COH`); with `COH=1` and a core with the parameter `EXT_SCREEN` |
 | `CMAP=0\|1` | ... and only the blocks that these units use are write-through (`CORE_MAP`); a core with the parameter `EXT_MAP`. `eaga.c` then has step 19 as well: what neither unit uses stays in the cache |
-| `ROM=<path>\|memtest\|chip8m\|honig\|honig_coh\|natty\|nattyco\|nattyfill\|eaga\|eagatest\|earegs\|copper\|cophonig`, `TAG=<name>` | the ROM, or one of the tests below; the name of the log, `build/kick/<TAG>.log` |
+| `ROM=<path>\|memtest\|chip8m\|honig\|honig_coh\|natty\|nattyco\|nattyfill\|eaga\|eagatest\|earegs\|copper\|cophonig\|copnatty`, `TAG=<name>` | the ROM, or one of the tests below; the name of the log, `build/kick/<TAG>.log` |
 | `FAULT=<name>` | a fault planted in a copy of the RTL (below) |
 | `BUILD=0`, `RUN=0`, `THREADS=n` | skip the build or the run; Verilator threads (1 is the fastest) |
 | `+stop=<n>` | pass at milestone n (8); 9 goes on to the boot screen, with `+w_ms=6000` |
@@ -251,6 +251,8 @@ and on channel 0 with Paula's DMACON and INTREQ. `./natty.sh` compares what goes
 
 **With `NCOH=1`** (`NATTY_COH`: Natty asks the CPU's data cache before it reads Fast RAM; `wait` and `fill` pass with a core that has T089, `CORE080=<folder>`):
 
+- `./natty.sh cop [<fault>]` (`copnatty.c`): Copper lists write the registers and start the channels, from chip RAM and both boards in the DDR3; the CPU meanwhile starts another channel and writes the same registers; a next block
+  behind a start. `COH=1 ./natty.sh cop`: with `NATTY_COH`, and samples that the CPU has written a moment before (a core with `EXT_SOUND`). Faults: `ntxhit`, `ntxhi`, `ntxa`, and with `COH=1` `ntask`.
 - `./natty.sh wait` (`nattyco.c`): 16 channels at 60 kHz from Fast RAM, and in each step the CPU does something else (the list is in the file's head). At the end of a step the bench prints a line
   `ASK`: the number of questions, clocks from question to answer (average, longest, how many over 750), the wait for the stores under way behind it (`FENCE`), the whole lines; `LIMIT`, lines read without an answer because a sample was due;
   `LATE`, samples that were a pass (2.2 us) late. Fails when an answer took more than 750 clocks (`MAX`; 1,000 in step 16, `MORE`), when the stores
