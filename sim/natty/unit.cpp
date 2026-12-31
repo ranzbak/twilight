@@ -265,15 +265,43 @@ static void t_regs() {
   bool seen = false; for (int i = 0; i < 2000; i++) { tick(); seen |= d->irq; }
   if (!seen) FAIL("no interrupt from channel 15");
 }
+// ---- 6: what a start keeps back.  A voice that DMACON (a Copper list) switches off and on without a pause: no write waits longer than a pass and the engine's turn.
+// And a write is taken by the start that comes behind it, whatever has started just before
+// a Copper list that starts voice 0 again and again (way 1: off and on; way 0: only on) keeps no write of the CPU's out, to that channel or another
+static void t_hold() {
+  int worst = 0;
+  for (int way : {0, 1}) for (int gap : {128, 256, 300, 384, 512, 640}) for (int ch : {0, 1, 12}) for (int ph = 0; ph < 256 && !fails; ph += 5) {
+    start("starts"); elastic = true; setup(0, BASE + 0x100, 50, 0, 1, 200); passes(3); for (int n = rnd(256); n--; ) edge();
+    int at = 20 * gap + ph, n = -1;
+    for (int k = 0; k < at + 4000 && n < 0; k++) {
+      d->c_set = k % gap == 0; d->c_clr = way && k % gap == gap / 2;
+      if (k == at) { while (cyc % 256 > 248) edge(); d->a = (0x40C + 16 * ch) >> 1; d->d = 200; d->lng = 0; d->we = 1; }
+      tick(); if (k >= at && !d->busy) n = k - at;
+    }
+    d->c_set = d->c_clr = 0; checks++;
+    if (n < 0) FAIL("a start every %d clocks keeps a write to channel %d out", gap, ch); else if (n > worst) worst = n;
+  }
+  printf("a write waits %d clocks at most\n", worst); if (worst > 300) FAIL("longer than a pass and the engine's turn");
+}
+static void t_starts() {
+  for (int k = 0; k < 600 && !fails; k += 7) {
+    start("before a start"); elastic = true; setup(0, BASE + 0x100, 50, 0, 1, 200); setup(1, BASE + 0x4000, 50, 0, 1, 200); passes(3); for (int n = k; n--; ) edge();
+    d->c_set = 1; tick(); d->c_set = 0; for (int n = rnd(30); n--; ) tick();
+    wr(0x410, BASE + 0x8000, true); for (int n = 64; n--; ) tick();
+    d->c_set = 2; tick(); d->c_set = 0; bool now = false;
+    for (int n = 0; n < 1500; n++) { tick(); if (d->rd_req) { u32 a = (u32)d->rd_addr << 4 & ~31u; now |= a == BASE + 0x8000; if (a == BASE + 0x4000) FAIL("a start takes the PTR from before the last write"); } }
+    checks++; if (!now) FAIL("the new PTR is not read");
+  }
+}
 int main(int argc, char **argv) {
   Verilated::commandArgs(argc, argv);
   int seed = argc > 1 ? atoi(argv[1]) : 0;
   d = new Vnatty; for (auto &x : mem) x = rnd(256);
-  if (seed == 7) t_wide();
+  if (seed == 7) t_wide(); else if (seed == 14) t_hold();
   else if (seed) t_random("random", seed, seed & 1 ? 20 : 40, seed & 1 ? 60 : 100, 60000);
   else {
     t_ring("ring0", 5, 0); t_ring("ring30", 5, 30); t_ring("ring2000", 5, 2000); t_ring("ring ch0", 0, 30); t_ring("ring ch15", 15, 30);
-    t_late(20000); t_ends(); t_full(20, 60); t_regs();
+    t_late(20000); t_ends(); t_full(20, 60); t_regs(); t_starts();
   }
   printf("%d checks, %d requests, %d lines read\n%s\n", checks, events, fetched, fails || !checks ? "TB: FAIL" : "TB: PASS");
   return fails != 0;
