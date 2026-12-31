@@ -56,10 +56,10 @@ module eaga_prog (
   output reg  [15:0] modulo,
   output wire        moving,       // one of these changed in the last four clocks: no picture may begin with them
   // the CPU's data cache (S04)
-  output wire        scr,          // a mode or the driver's screen is on, as written
-  output wire        hold,         // ... and names a picture outside the card, or half of an address is written
   output wire [6:0]  n,            // the length of the picture written, in blocks of 64 KB, rounded up ...
   output reg         all = 1'b1,   // ... if this is 0.  1 for longer than needed is slow, never wrong
+  output wire        scr,          // a mode or the driver's screen is on, as written
+  output wire        hold,         // ... and names a picture outside the card, or half of an address is written
   // rtg_sprite: the old pointer's place
   output wire        ptr_we,
   output wire        ptr_y,

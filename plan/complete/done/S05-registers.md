@@ -64,7 +64,7 @@ Size (yosys): `eaga_prog` 111 to 131 LUTs, **+20**, 75 flip-flops more and 2 DSP
 | the Copper's address counts only if it is another one | 34 |
 | its mode and modulo compared as values, not by the length they make | 47 |
 | both | 60 |
-| both, and a table of the sizes of its own, so that a new size counts after 5 clocks instead of at the next picture | 79 |
+| both, and a table of the sizes of its own, so that a new size counts after 5 clocks instead of at the next picture | 90 |
 
 ## Tests
 
