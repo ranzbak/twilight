@@ -2,6 +2,7 @@
 // The model gets nothing out of the unit but what a program can see: the request bits and DMACON2.  From the first request after a start
 // it knows when every later sample, request and end must come.
 #include "Vnatty.h"
+#include "Vnatty___024root.h"
 #include "verilated.h"
 #include <cstdio>
 #include <cstdlib>
@@ -12,7 +13,7 @@ static Vnatty *d;
 static int fails, checks, events;
 static long cyc;                                   // clocks since the reset; a pass is 256
 static const char *leg = "";
-#define FAIL(...) do { if (fails++ < 5) { printf("FAIL %s pass %ld: ", leg, cyc >> 8); printf(__VA_ARGS__); printf("\n"); } } while (0)
+#define FAIL(...) do { if (fails++ < 12) { printf("FAIL %s pass %ld: ", leg, cyc >> 8); printf(__VA_ARGS__); printf("\n"); } } while (0)
 static u32 rs = 1;
 static u32 rnd(u32 n) { rs ^= rs << 13; rs ^= rs >> 17; rs ^= rs << 5; return rs % n; }
 
@@ -329,11 +330,70 @@ static void t_regs() {
   bool seen = false; for (int i = 0; i < 2000; i++) { tick(); seen |= d->irq; }
   if (!seen) FAIL("no interrupt from channel 15");
 }
+// ---- the critic's (S09 step 2), leg 13 and leg 14.  13: how long a word of the Copper's waits at the worst, with every channel at work and lines without a pause; where PTR may be
+// written behind a start, by distance and by phase; a reset with a word on its way.  14: no list may keep the CPU's write out for ever
+static void t_wait() {
+  int worst = 0;
+  for (int lat : {0, 1, 3, 7, 20}) {
+    start("wait", lat, lat); elastic = true; for (int i = 0; i < 16; i++) setup(i, BASE + 0x1000 * i + 14, 400, 0x4040, 5, 32);
+    dma_on(0xFFFF);
+    for (int k = 0; k < 20000 && !fails; k++) {
+      cop.clear(); cop_at = cop_gap = 0; int i = rnd(16); cop_word(0x408 + 16 * i, k & 0xFFFF);
+      while (cop_at < cop.size()) tick();
+      int n = 0; do { tick(); n++; } while ((d->rootp->natty__DOT__x_due || d->rootp->natty__DOT__x_seen != d->x_tgl) && n < 1000);
+      if (n > worst) worst = n;
+      if ((d->rootp->natty__DOT__ram_h__DOT__mem[i * 32 + 2]) != (k & 0xFFFF)) FAIL("a word of the Copper's is not in the RAM");
+      for (int g = rnd(40); g--; ) tick();
+      checks++;
+    }
+  }
+  printf("a word of the Copper's waits %d clocks at most\n", worst); if (worst > 60) FAIL("the next one is 64 clocks away");
+  for (int dist : {128, 192, 224, 256, 264, 272, 512}) {
+    int bad = 0;
+    for (int ch : {0, 3, 4, 15}) for (int ph = 0; ph < 256; ph += 3) {
+      start("behind", 5, 5); elastic = true; setup(ch, BASE + 0x100, 50, 0x4040, 5, 100); passes(3); for (int n = 0; n < ph; n++) edge();
+      if (ch < 4) { d->c_set = 1 << ch; tick(); d->c_set = 0; } else { cop.clear(); cop_at = cop_gap = 0; cop_word(0x296, 0x8000 | 1 << (ch - 4)); tick(); }
+      int seen = 0; auto look = [&] { if (!seen && d->rd_req) seen = (u32)d->rd_addr << 4 == BASE + 0x100 ? 1 : 2; };
+      for (int n = 1; n < dist - 64; n++) { tick(); look(); }
+      cop.clear(); cop_at = cop_gap = 0; cop_word(0x400 + 16 * ch, BASE + 0x8000, true);
+      for (int n = 0; n < 1500; n++) { tick(); look(); }
+      bad += seen != 1; checks++;
+    }
+    printf("PTR's low word %3d clocks behind a start: the start takes the new one in %d of 344 phases\n", dist, bad); if (dist == 512 && bad) FAIL("16 colour clocks are too few");
+  }
+  for (int at = 0; at < 40; at++) for (int r : {0x296, 0x29A, 0x29C, 0x408}) {
+    start("reset"); elastic = true; setup(5, BASE, 9, 0x1234, 5, 100); passes(2);
+    cop.clear(); cop_at = cop_gap = 0; cop_word(r + (r == 0x408 ? 0x50 : 0), 0x8FFF);
+    for (int n = 0; n < at; n++) edge();
+    cop_step(); for (int n = 0; n < at % 5; n++) edge();
+    d->reset_n = 0; for (int n = 0; n < 30; n++) edge(); d->reset_n = 1; for (int n = 0; n < 300; n++) edge(); checks++;
+    d->a = 0x202 >> 1; d->eval(); int x = d->q; d->a = 0x21C >> 1; d->eval(); x |= d->q; d->a = 0x21E >> 1; d->eval(); x |= d->q;
+    if (x) FAIL("a word of the Copper's is written behind the reset: %x at $%x", x, r);
+  }
+}
+static void t_hold() {
+  for (int way = 0; way < 3; way++) for (int gap : {640, 384, 256, 128}) {
+    if (way && gap < 256) continue;
+    for (int ph = 0; ph < 256; ph += 37) {
+      start("hold"); elastic = true; setup(0, BASE + 0x100, 50, 0, 1, 200); setup(4, BASE + 0x100, 50, 0, 1, 200); passes(3); for (int n = 0; n < ph; n++) edge();
+      long k = 0, t = -1, e = 40 * gap + 200000; cop.clear(); cop_at = 0;
+      for (long n = 0; n < e; n++) {                                             // 0: $DFF296 with the bit set already; 1: off and on; 2: a voice by DMACON, off and on
+        d->c_set = d->c_clr = 0;
+        if (way == 2) { if (n % gap == 0) d->c_set = 1; if (n % gap == gap / 2) d->c_clr = 1; }
+        else if (n % gap == 0) cop_word(0x296, 0x8001); else if (way && n % gap == gap / 2) cop_word(0x296, 1);
+        if (n == 40 * gap) { d->a = 0x46C >> 1; d->d = 200; d->lng = 0; d->we = 1; t = cyc; }
+        tick(); k = cyc - t; if (t >= 0 && n > 40 * gap && !d->busy) break;
+      }
+      checks++; if (d->busy) { FAIL("%s every %d clocks: the CPU's write to another channel waits for ever", way == 2 ? "DMACON off and on" : way ? "$DFF296 off and on" : "$DFF296", gap); break; }
+      if (ph == 0) printf("way %d, a start every %d clocks: the CPU waits %ld clocks\n", way, gap, k);
+    }
+  }
+}
 int main(int argc, char **argv) {
   Verilated::commandArgs(argc, argv);
   int seed = argc > 1 ? atoi(argv[1]) : 0;
   d = new Vnatty; for (auto &x : mem) x = rnd(256);
-  if (seed == 7) t_wide(); else if (seed == 8) t_cop();
+  if (seed == 7) t_wide(); else if (seed == 8) t_cop(); else if (seed == 13) t_wait(); else if (seed == 14) t_hold();
   else if (seed) t_random("random", seed, seed & 1 ? 20 : 40, seed & 1 ? 60 : 100, 60000);
   else {
     t_ring("ring0", 5, 0); t_ring("ring30", 5, 30); t_ring("ring2000", 5, 2000); t_ring("ring ch0", 0, 30); t_ring("ring ch15", 15, 30);
