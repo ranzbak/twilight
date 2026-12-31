@@ -53,7 +53,7 @@ The second condition is mine: moving a hidden P96 screen must not end a program'
 | The same without a P96 screen | the chipset |
 | RiVA ends: `$0002`, buffers freed, screen closed | for a moment its freed memory as 565; then the next P96 screen's start address, or ON = 0 and the chipset (followed through driver 0.8, `SetPanning` and `SetSwitch`) |
 | Reset: Ctrl-Amiga-Amiga, the OSD's, the button | the chipset |
-| The CPU's RESET instruction (a reboot by software) | the program's mode and address go; a P96 screen stays on until the driver or one of the other resets switches it off, as before EAGA |
+| The CPU's RESET instruction (a reboot by software) | the program's mode and address go, the picture under way is shown to its end (20 ms at most); a P96 screen stays on until the driver or one of the other resets switches it off, as before EAGA |
 | P96 opens a screen on the chipset's raster (tool type NOCRTC: ON is never written) | as with ON = 1 |
 
 - With a P96 screen `$DFE1F4` reads size 0 with its format, `$DFE1EC` the true address of its picture.

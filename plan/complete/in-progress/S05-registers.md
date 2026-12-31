@@ -55,9 +55,9 @@ Both can be made in `eaga_prog` beside `hold`, from registers it has:
 | Command | Shows |
 |---|---|
 | `sim/eaga/regs.sh all` | port, tap, registers, Akiko, pointer: every row of section 2, RiVA, both writers at once, at random against a model |
-| `sim/eaga/regs.sh mutants` | 43 planted faults |
-| `sim/eaga/run.sh show` (faults: `run.sh mutants use drv ownfmt ownpal ownstb ownsplit moving cutoff nolimit`) | from the registers to the pixels, as wired: over a P96 screen, Apollo's sizes, both ways back, by CPU and Copper; writes in each clock around the end of the take; writes without a pause |
-| `BASE=<commit> [NATTY=1] sim/eaga/whole.sh` | without EAGA `TG68K.vhd`, `minimig.v` and `minimig_virtual_top.v` are what they were, whole, the modules below turned inside out; `faults`: one at an input of such a module each |
+| `sim/eaga/regs.sh mutants` | 48 planted faults |
+| `sim/eaga/run.sh show` (faults: `run.sh mutants use drv ownfmt ownpal ownstb ownsplit moving cutoff nolimit first3 nocrtc lower opened`) | from the registers to the pixels, as wired: over a P96 screen, Apollo's sizes, both ways back, by CPU and Copper; writes in each clock around the end of the take; writes without a pause |
+| `BASE=<commit> [CHIP8M=1] sim/eaga/whole.sh` | without EAGA `TG68K.vhd`, `minimig.v` and `minimig_virtual_top.v` are what they were, whole, the modules below turned inside out; `faults`: one at an input of such a module each |
 | `sim/kick/run.sh AP080=1 DDR3=1 HONIG=1 COH=1 EAGA=0\|1 +bus=1` | Kickstart, clock for clock the same with EAGA and without |
 | `sim/kick/honig.sh eaga` | S04's cache with the real registers |
 | `sim/eaga/run.sh ends ptr storm` | how a program ends, a screen's first picture, NOCRTC, the chipset's reset alone; the pointer; writes by all three without a rule (the critic's benches) |
@@ -65,26 +65,30 @@ Both can be made in `eaga_prog` beside `hold`, from registers it has:
 
 ## Result
 
-Size, counted as `eaga.md` section 8 says (yosys, not Vivado), on the merge with `ef5f6621`:
+Size, counted as `eaga.md` section 8 says (yosys, not Vivado):
 
 | Part | LUTs more |
 |---|---:|
-| `honig_port` 19, `akiko` 14, `rtg_sprite` 45, `eaga_prog` 90, `eaga_tap` 2 | 170 (gate 360) |
-| selectors and the longer take in `minimig_virtual_top.v`: the scan-out 660 to 767 (75 to 117 with other settings of yosys) | 107 (65 foreseen) |
-| together | **277** (gate 425) |
+| `honig_port` 19, `akiko` 14, `rtg_sprite` 45, `eaga_prog` 113, `eaga_tap` 2 | 193 (gate 360) |
+| selectors, the longer take and the first picture in `minimig_virtual_top.v`: the scan-out 637 to 758 (59 to 121 with other settings of yosys) | 121 (65 foreseen) |
+| together | **314** (gate 425); 37 of it are the repairs after the critic |
 
 Not in it: the pointer's images in LUT RAM (about 73 in Vivado) and S03's +171.
 
+On the merge with `core-complete` `6d79ea05` and the repairs, core `efe262e`:
+
 | Check | Result |
 |---|---|
-| off = as in `ef5f6621`, `whole.sh` | without Natty 8,295 / 1,142 / 2,605 compared points, with it 8,298 / 1,188 / 2,818, all proven; 9 of 9 faults found. `zero`: 376 of 376 |
-| `regs.sh all` | pass; the port is the old one with `eaga = 0` |
-| `run.sh show` | 34 pictures, 4,254,720 pixels, 0 errors; no mixed picture |
-| `run.sh same driver strobe decode pixel raster` | pass; all 14 legs of `raster` with this wiring |
+| off = as in `6d79ea05`, `whole.sh`, the image's parameters | 8,299 / 1,367 / 2,914 compared points, with `CHIP8M=1` 1,368 / 2,914, all proven; 9 of 9 faults found. `zero`: 376 of 376 |
+| `regs.sh all`, `mutants` | pass; the port is the old one with `eaga = 0`; 48 of 48 found |
+| `run.sh show ends ptr storm` | pass; 400 pictures of `storm`, none mixed, without the critic's exception for a screen's first picture |
+| `run.sh same driver strobe decode pixel raster` | pass; all 14 legs of `raster` |
 | `sim/rtg_sprite`, `sim/honig/port`, `sim/ap080_port` | pass, their faults found |
-| `sim/kick/honig.sh eaga`, `natty.sh` | pass, core `4909797` |
-| Kickstart 3.1 to the first disk access, `EAGA=1` against 0 | 88,092,765 clocks each, every bus sum the same (before the merge of `ef5f6621`; after it to milestone 4, 73,035,776 clocks each, 69 of 69 sums the same) |
+| `sim/kick/honig.sh plain coh eaga eagateeth earegs earegsteeth`, `natty.sh` | pass, every fault found |
+| Kickstart 3.1 to the first disk access, `EAGA=1 ECOH=1` against `EAGA=0` | 107,936,541 clocks each, 102 of 102 bus sums the same |
 
-Not checked: Vivado (fit, timing), the board.
+The critic's fault "boards 2 to 4 rotated" was none: `{cpu_boards[8 +: 16], cpu_boards[0 +: 8]}` is `cpu_boards[0 +: 24]`. The one planted now (`eboards`) is, and is found.
+
+Not checked: Vivado (fit, timing) with these repairs, the board.
 
 Limits, all in `eaga.md`: an address outside the DDR3 leaves the chipset's or P96's picture until S08; writes without a pause around the end of the take give one black picture; a program's format over a P96 screen may not have more bytes a pixel than that screen.

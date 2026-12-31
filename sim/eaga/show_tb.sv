@@ -240,7 +240,7 @@ module show_tb;
   initial begin
     repeat (20) @(posedge clk); rst_n <= 1; repeat (8) @(posedge clk);
     if ($value$plusargs("test=%s", where)) begin
-      if (where == "ends") ends(); else if (where == "ptr") pointer(); else storm(300);
+      if (where == "ends") ends(); else if (where == "ptr") pointer(); else begin p96(A, 2); storm(400); end
       $display("SHOW TB: %s, %0d errors", errs == 0 ? "PASS" : "FAIL", errs); $finish;
     end
     for (int c = 0; c < 2; c++) begin

@@ -81,7 +81,7 @@ mgfence) plant TOP -e 's/\.mg_wr_idle(ddr3_wr_idle)/.mg_wr_idle(1'"'b1"')/' ;;
 scrlow)  plant TOP -e "s/\.eaga_scr(eaga_scr)/.eaga_scr(1'b0)/" ;;
 scrhold) plant TOP -e "s/ | eaga_hold)/)/" ;;
 # the wiring of EAGA's registers and pointer (earegs.c)
-eboards) plant TOP -e 's/e_z3_base <= {cpu_boards\[0 +: 24\], /e_z3_base <= {cpu_boards[8 +: 16], cpu_boards[0 +: 8], /' ;;
+eboards) plant TOP -e 's/e_z3_base <= {cpu_boards\[0 +: 24\], /e_z3_base <= {cpu_boards[0 +: 8], cpu_boards[8 +: 16], /' ;;
 ecard)   plant TOP -e "s/\(e_card *<= \)cpu_boards\[44\];/\11'b1;/" ;;
 efmt)    plant TOP -e 's/\.f16(rtg_16bit), \.fmt32(rtg_fmt32)/.f16(rtg_fmt32), .fmt32(rtg_16bit)/' ;;
 eline)   plant TOP -e "s/\.line(eaga_line), \.in_board/.line(12'd0), .in_board/" ;;

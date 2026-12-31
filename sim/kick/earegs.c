@@ -29,7 +29,11 @@ static void look(u32 v, int colour, int row, int clock, int settle, int n)
 }
 static void see(u32 v) { look(v, NONE, 0, 0, 2000, 1500); }                        // (the driver's raster is 16000 clocks)
 static void see_pointer(u32 v, int colour, int x, int y) { look(v, colour, y, 4 * x, 2000, 1500); }
-static void see_size1(u32 v, int colour, int x, int y) { look(v, colour, y, 16 * x, 8000, 8000); }   // 320 x 200 begins after 230000 clocks, 10208 a row
+static void see_size1(u32 v, int colour, int x, int y)                             // 320 x 200: 10208 clocks a row, 22 of them before the picture
+{
+	pause(1000); while (L(0x204) >> 8 > 4) ;        // from the raster's start on, or the pointer's rows have gone by
+	look(v, colour, y, 16 * x, 100, 8000);
+}
 static void old_place(int x, int y) { W(0x1d0) = x + 16; W(0x1d2) = y + 8; }
 static void old_pointer(int colour) { for (int i = 0; i < 16; i++) L(0x800 + 4 * i) = 0xffff0000; W(0x3a2) = colour; W(0x3a4) = 0; W(0x3a6) = 0; }
 static void reads(u32 a, u32 want) { same(want, a & 2 ? *(volatile u16 *)a : a == 0xdfe1f4 ? *(volatile u16 *)a : LOW(a), a); }
@@ -101,8 +105,8 @@ void run(void)
 			W(0x9a) = 0x7fff; W(0x9c) = 0x7fff; W(0x96) = 0x7fff;
 			if (n == 2) { L(0x1ec) = OTHER; see(0xca4d0001); }                      // the driver's own needs no autoconfig
 			setup();
-			// (the raster ends the program's 20 ms before it is the driver's again)
-			look(n == 0 ? NOTHING : n == 1 ? 0xca4d0001 : 0xca4d0002, NONE, 0, 0, n == 1 ? 24000 : 9000, 1500);
+			// (the picture under way is shown to its end, 20 ms at most)
+			look(n == 0 ? NOTHING : n == 1 ? 0xca4d0001 : 0xca4d0002, NONE, 0, 0, n < 2 ? 24000 : 9000, 1500);
 			W(0x1f4) = 0;
 		}
 	}

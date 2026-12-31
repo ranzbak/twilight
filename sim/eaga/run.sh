@@ -110,9 +110,9 @@ declare -A M=(   # test file sed-expression
   [cutoff]="show path s/eaga_cutoff ? 3'd7 : eaga_fmt/eaga_fmt/"                 # after 16 clocks of writes a picture of whatever is there
   [nolimit]="show path s/ \&\& !eaga_late\[4\]//"                                     # as long as the writes go on
   [first3]="ends path s/wire        eaga_first = .*/wire        eaga_first = 1'b0;/"      # an ended program's format in the first picture of a new screen
-  [nocrtc]="ends path s/\.ena_mm(rtg_ena_mm)/.ena_mm(1'b0)/"                          # its address under a screen on the chipset's raster
+  [nocrtc]="ends eaga_prog s/{mm, ena_mm}/{mm, 1'b0}/"                          # its address under a screen on the chipset's raster
   [lower]="ends eaga_prog s/ \&\& !(on \&\& same)//"                               # the split line lost after its end
-  [takes]="storm path s/(eaga_moving || eaga_cutoff)/1'b0/"
+  [opened]="storm path s/wire        eaga_first = .*/wire        eaga_first = 1'b0;/"
   # in the cut of minimig_virtual_top.v (t_strobe)
   [early]="strobe path s/(rtg_pal ? rtg_clut_stb : rtg_pixel_d)/(rtg_pixel_d | (rtg_clut_pixel \& rtg_half))/"                                                             # the 256 colours' strobe as in 16 bit
   [sprite]="strobe path s/\.pix_adv(rtg_pixel_d | (rtg_clut_pixel & rtg_half))/.pix_adv(VGA_PIXEL)/"                                                            # the sprite counts with the late strobe
