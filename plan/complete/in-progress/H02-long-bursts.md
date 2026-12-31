@@ -188,3 +188,5 @@ Tight places: `mem_wdata` gets one more source in the bus unit; `line_ack` to th
 - **Cost (guessed):** 16 LUTs of LUTRAM or 128 flip-flops for the data, 16 + 28 flip-flops for bytes and address, about 60-100 LUTs with compare, timer and rules; the write in beats is the port above, so on top of the write side of H02 it is cheap, alone it needs that port first.
 
 Coordinator, 2026-12-31: "with Honig in use the write side gives nothing" holds for the core of today, where every store is written through then.  H01 limits that to the blocks that Honig uses; the write side has to be judged again with it.
+
+**Paul's yes to step 2, the contract between core and controller, 2026-12-31 ("go 1,2,3").** RTL only after image i5a shows the space, and after Paul has seen the design's size.
