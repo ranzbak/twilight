@@ -23,7 +23,7 @@ Channel n (0-15) at `$DFF400 + n * $10`. Write only. All values big endian.
 | +4 L | LEN | length in **pairs** of samples: 2 bytes (8 bit), 4 (16 bit mono), 8 (16 bit stereo). 0 counts as 1 | official; 0: guess |
 | +8 W | VOL | 15-8 left, 7-0 right. `$80` = as loud as a Paula voice at volume 64, `$FF` nearly twice that | official; the scale: guess. `arne.audio`, The Arniex and ScummVM use `$80` as "full, no change" |
 | +A W | CTRL | bit 0: 16 bit; bit 1: play once; bit 2: stereo, left first. The rest ignored | official |
-| +C W | PER | colour clocks per sample, as Paula (3,546,895 Hz PAL; 80 = 44.1 kHz). Documented minimum 65, about 60 kHz; vcmi uses 59. Below 32 counts as 32 | official; 32: guess |
+| +C W | PER | colour clocks per sample, as Paula (3,546,895 Hz PAL; 80 = 44.1 kHz). Documented minimum 65; about 60 kHz (59) is the highest rate a V4 has, more gains nothing there; vcmi uses 59. Ours goes on to 32, 111 kHz. Below 32 counts as 32 | official; 32: guess |
 | +E W | - | ignored | official: not used |
 
 | Address | Name | Bits | From |
@@ -43,7 +43,7 @@ format, so **bit 2 alone means 16 bit stereo** here (guess), and both work. The 
 1. **Start**: DMA off to on. The channel takes PTR and LEN, sets its request bit when the first sample goes out, and plays. Setting a bit that is already set does nothing (`arne.audio` does that at every buffer).
 2. **Next block**: PTR and LEN may be written at any time; they are taken when the **last sample** of the block starts, so that the next block's first samples are here in time. The request bit is set when the
    new block's first sample goes out. The request at the start of every block, with INTENA2 off too, is **V4** (ApolloRadio, rtsigh, ArneSonda); the moment within the last sample is a guess, and Paula's way.
-3. **Once** (CTRL bit 1): at the end the channel clears its own DMA bit (official, V4), sets the request bit (guess) and gives 0.
+3. **Once** (CTRL bit 1): at the end the channel clears its own DMA bit (official, V4), sets the request bit (guess; the INTREQ2 page calls the bits "block finished", which fits) and gives 0.
 4. **Stop**: DMA off silences at once (guess). A new start begins with the new block. (vcmi found that a V4 goes on with the old block when it is restarted within about 4 samples; not copied.)
 5. VOL applies at once (V4); PER and CTRL from the next sample and the next block (guess).
 6. Channels 4-15 do not look at DMAEN, bit 9 of DMACON (guess; programs set it, so it makes no difference to them). Channels 0-3 do.
@@ -62,7 +62,7 @@ One clock domain (`clk_114`), one unit that does the channels one after another.
 - **State in one block RAM**, 32 words of 32 bits per channel: 4 for the registers as written, 4 for the running state, 8 for two lines of 16 bytes of samples, one that says which reading each line holds.
 - **Memory**: one read of 16 bytes at a time. 16 stereo channels at 60 kHz need 3.8 MB/s, one line per 4.2 us; a line lasts a channel 66 us or more. A channel without the line it plays from goes before
   one that only reads ahead. Limit: when all 16 loop in the same moment at 60 kHz, and memory needs more than about 100 clocks a line, a sample may be one pass (2.2 us) late.
-- A CPU write to PTR or LEN waits (2.2 us at most) while a start of that channel has not taken them yet: a program may set DMA and write the next block at once (mpega_Rudi does).
+- A CPU write to PTR or LEN waits (4.5 us at most) while a start of that channel has not taken them yet: a program may set DMA and write the next block at once (mpega_Rudi does).
 
 ## Memory
 
@@ -74,7 +74,8 @@ The Agnus and its DMA slots are not used.
 | Fast RAM in SDRAM: Zorro II, the 16 MB Zorro III board | the SDRAM controller's `rtg` port, free since the graphics card moved to the DDR3 | flush first, see below |
 | Fast RAM in DDR3 | the second reader of `rtl/eaga/eaga_fetch.v` (`aux_*`). Needs `EAGA=1`; with `EAGA=0` it sounds as 0 | flush first, see below |
 | The graphics card's memory | as DDR3 | written through: right as it is |
-| Nothing there | not read, sounds as 0 | |
+| Nothing there, from `$01000000` on | not read, sounds as 0 | |
+| Nothing there, below `$01000000` (`$A00000`, the custom registers, ..) | the SDRAM, which has a word for every such address: Kickstart, the CD buffer or old data sound | |
 
 The choice is made for every 16 bytes anew, so a block may cross from one kind into another. The `rtg` port must never open an SDRAM bank that the chipset uses, today bank 0: Chip RAM always goes through the sound
 port. When Chip RAM grows to 8 MB, `$200000`-`$7FFFFF` has to go there too; the choice stands in one place, "where it is" in `natty_mem.v`.
@@ -99,6 +100,8 @@ On our core such data can stay in the cache, and Natty then plays what was there
 
 - `nt_blk_valid`, `nt_blk[31:6]` in `minimig_virtual_top.v` say "Natty reads this 64-byte block" while a line of it is being read. Nothing is connected to them yet.
 - The block has to be marked, and pushed if it is already changed in the cache, **before** the read: Natty must then wait for a "ready" that does not exist yet. A mark that comes with the read is too late for the first round.
+- There is time for it: the first line of a block is read a pass (256 clocks) after its start at the earliest. And the CPU names the block itself, with PTR and LEN through `honig_port`, before it starts it: these
+  could mark, as Honig's `tex` and `dst` do in H01's plan. (Copper writes do not reach Natty.) Which of the two is better is H01's choice; a block may be long (LEN has 32 bits), Natty reads it line by line.
 - From then on stores to marked blocks write through. All other stores stay as fast as they are: music plays all the time, so a rule for every store while a sound plays (as with Honig today, 7.4 instead of 0.8
   clocks per pixel) is not good enough.
 - A mark may be dropped when Natty has not read the block for a while, not before the channel has stopped: a looping buffer is refilled behind the play position.
@@ -114,6 +117,8 @@ They are Paula's voices with a second set of registers. Paula's and Agnus's sour
 - **Interrupt**: the one Paula has for that voice, INTREQ bits 7-10, level 4 (driver, official). Natty sets it with a write to INTREQ on Paula's inputs in a clock when the chip bus is idle.
 - **Once**: at the end DMACONR shows the bit as 0 through a mask on the read; the Agnus's own bit stays until the next DMACON write. Without a request from Paula it moves nothing.
 - Not done: a voice that plays through the classic registers and is taken over without a stop. Then both play until the bit goes off. The official page says not to use both sets at once.
+
+`AUDxDAT` does not count as a write of either: the Agnus writes it all the time while Paula plays. A program that writes it itself plays without DMA, so nothing is started, and Paula gets the write in any case.
 
 What happens when an old player or `audio.device` comes to a voice that Natty plays (tested):
 
@@ -172,15 +177,20 @@ In `sim/natty`; Verilator 5, Icarus Verilog, yosys and GHDL. Each takes about a 
 
 | Run | Checks |
 |---|---|
-| `./run.sh`, `./run.sh mutants` | the unit alone, sample for sample against a model in C++ written from this page: a ring of buffers renewed at every request with memory that answers after 0, 30 and 2,000 clocks; late memory; once, length 1, restarts, short stops; 16 channels at 60 kHz; the registers; then random formats, periods, volumes, starts and stops on all 16 |
-| `./paula.sh`, `./paula.sh mutants` | channels 0-3 beside the real Paula and Agnus, wired as in `minimig.v`: the order in which `arne.audio` writes, one interrupt a buffer, Paula silent; once; all four with the CPU on the bus without a pause; the table above; DMAEN, INTENA, chip ID, reset |
+| `./run.sh`, `./run.sh mutants` | the unit alone, sample for sample against a model in C++ written from this page: a ring of buffers renewed at every request with memory that answers after 0, 30 and 2,000 clocks; late memory; once, length 1, restarts, short stops; 16 channels at 60 kHz; the registers; then random formats, periods, volumes, starts and stops on all 16; a block of 65,537 pairs, periods up to 65,535 |
+| `./paula.sh`, `./paula.sh mutants` | channels 0-3 beside the real Paula and Agnus, wired as in `minimig.v`: the order in which `arne.audio` writes, one interrupt a buffer, Paula silent; once; all four with the CPU on the bus without a pause; the table above; a voice that Paula was playing goes over to Natty, the registers written before or after the stop; DMAEN, INTENA, chip ID, reset |
 | `./port.sh`, `./port.sh mutants` | the memory: the real SDRAM controller and the vendor's SDRAM with chipset, CPU and OSD CPU busy, CD audio on the same port, the DDR3 through the real `eaga_fetch` beside a picture. Every word is right, no sample and no word of the CD is late |
-| `./same.sh` | `NATTY=0` leaves the netlists of `minimig.v` and `minimig_virtual_top.v` as they were; `honig_port` and the mixer proven equal |
+| `./same.sh` | `NATTY=0` leaves the netlists of `minimig.v` and `minimig_virtual_top.v` as they were, with the board's parameters too; every new input and switch is 0, every new output goes nowhere; `honig_port` and the mixer proven equal |
 | `./size.sh` | the size with yosys |
 | `sim/kick/natty.sh`, `teeth` | the whole machine: the CPU writes a sample into every memory it has and Natty plays it, down to the mixer |
 | `sim/honig/port/run.sh` | the CPU's side: `honig_port` with and without Natty's registers |
 
-Not done: `arne.audio` itself with a small caller; data still in the cache, with the core; an image; a board.
+## Missing beside a V4
+
+- **The Copper** writes every SAGA register up to `$DFF4FF` there when FMODE bit 4 is set, also as longs (official). Here only the CPU reaches Natty.
+- **`AUDxLC`** and the other old pointer registers have 32 bits on SAGA and reach all memory (official). Here Paula's voices stay in Chip RAM; `$DFF4nx` reaches everything.
+
+Not tested: `arne.audio` itself with a small caller; data still in the cache, with the core; an image; a board.
 
 ## Answered questions
 

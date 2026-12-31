@@ -105,8 +105,11 @@ end rtl;
 -- as the unit's reg_q; writes to the last two do nothing.
 --
 -- natty = 1: the same for the audio unit's registers (rtl/natty, doc/natty.md): $DFF400-$DFF4FF, $DFF202, $DFF21C-F,
--- $DFF294-F.  Only the channels ($4xx) take a long whole.  All its writes wait for earlier CPU writes to be in memory:
--- what a program has put into a buffer before it says "play" is there.
+-- $DFF294-F.  Only the channels ($4xx) take a long whole.  All its writes wait for wr_idle as well: what a program has
+-- put into a buffer in the DDR3 before it says "play" is there.  wr_idle knows nothing of the SDRAM.  There a store can
+-- still stand in sdram_ctrl: one in its write buffer (Chip RAM), or a line of 16 bytes that closes 32 clocks after the last
+-- store to it (fast RAM).  Natty reads the first line a pass (256 clocks) after the start at the earliest, so they are
+-- normally out long before; only an SDRAM without a free turn in all that time could still let an old word be heard.
 --
 -- The write that starts a job ($DFF25E) waits until all earlier CPU writes are in the DDR3 controller (wr_idle).
 -- Everything here is behind one register: strobe and done rise two clocks after req.
