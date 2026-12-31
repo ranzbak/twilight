@@ -111,13 +111,14 @@ always @(posedge clk)
 // sprite display enable signal - sprites are visible after the first write to the BPL1DAT register in a scanline
 
 // The picture opens one colour clock after that write (close-up photo of vAmigaTS brdcop, G04 L7).
+// One that is still on its way when the line ends must not open the next line (AGA hires, FMODE 3, DDFSTOP $D8).
 reg [1:0] bpl1_del;
+reg blank_d;
 always @(posedge clk)
   if (clk7_en)
-    bpl1_del <= {bpl1_del[0], reg_address_in[8:1]==BPL1DAT[8:1]};
+    bpl1_del <= blank & !blank_d ? 2'b00 : {bpl1_del[0], reg_address_in[8:1]==BPL1DAT[8:1]};
 
 // AMR - the delayed blank signal was causing this to be cleared again after the first write to BPL1DAT had set it.
-reg blank_d;
 always @(posedge clk)
   if (clk7_en) begin
     blank_d<=blank;
@@ -211,7 +212,8 @@ wire  [24-1:0] rd_rgb;      // the colour register the CPU reads
 
 assign rdram = bplcon2[8] & aga;
 // The HAM table is a second copy of the colours: the CPU reads that one, so the picture stays
-// whole while RDRAM is set (vAmigaTS rdram, G04 L6).  Only a HAM picture misses it for the time of the read.
+// whole while RDRAM is set (vAmigaTS rdram, G04 L6).  A HAM picture misses it
+// for the time of the read, and then holds the wrong colour until its next one from the table.
 wire           rdreg = (reg_address_in[8:6] == COLORBASE[8:6]) && rdram;
 assign rgb_out = rdreg
                    ? {4'b0000, loct ? {rd_rgb[19:16], rd_rgb[11:8], rd_rgb[3:0]}
