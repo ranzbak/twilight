@@ -279,7 +279,7 @@ always @(posedge clk)
 
 always @(posedge clk)
   if (clk7_en) begin
-    if (reg_address_in[8:1]==DIWSTRT[8:1])
+    if (reg_address_in[8:1]==DIWSTRT[8:1] || reg_address_in[8:1]==DIWSTOP[8:1]) // either ends DIWHIGH (G04 L5)
       hdiwstrt[8] <= 1'b0; // diwstop H9 = 0
     else if (reg_address_in[8:1]==DIWHIGH[8:1] && ecs)
       hdiwstrt[8] <= data_in[5];
@@ -294,7 +294,7 @@ always @(posedge clk)
 
 always @(posedge clk)
   if (clk7_en) begin
-    if (reg_address_in[8:1]==DIWSTOP[8:1])
+    if (reg_address_in[8:1]==DIWSTRT[8:1] || reg_address_in[8:1]==DIWSTOP[8:1])
       hdiwstop[8] <= 1'b1; // diwstop H8 = 1
     else if (reg_address_in[8:1]==DIWHIGH[8:1] && ecs)
       hdiwstop[8] <= data_in[13];
