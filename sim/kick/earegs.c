@@ -127,7 +127,9 @@ void run(void)
 			if (n == 2) { L(0x1ec) = OTHER; see(0xca4d0001); }                      // the driver's own needs no autoconfig
 			setup();
 			// (the picture under way is shown to its end, 20 ms at most)
-			look(n == 0 ? NOTHING : n == 1 ? 0xca4d0001 : 0xca4d0002, NONE, 0, 0, n < 2 ? 24000 : 9000, 1500);
+			// (the P96 screen has its own pointer back, with the colour and place written last, though the program had hidden its own)
+			look(n == 0 ? NOTHING : n == 1 ? 0xca4d0001 : 0xca4d0002, n == 1 ? 0x0000ff : NONE, 5, 4 * 5, n < 2 ? 24000 : 9000, 1500);
+			drv(0x184, n == 0);
 			W(0x1f4) = 0;
 		}
 	}

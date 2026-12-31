@@ -104,7 +104,7 @@ declare -A M=(   # test file sed-expression
   [npgb]="rows rtg_sprite.v s/np_img \? np_d\[15:8\] : np_d\[7:0\]/np_d[15:8]/"
   [nv_place]="never rtg_sprite.v s/ap \|\| \(pa && app\)/ap || pa/"
   [nv_zoom]="never rtg_sprite.v s/zoom && !ap && !np/zoom \&\& !np/"
-  [back]="rows rtg_sprite.v s/reg_we_r \|\| img_we_r\) ap /1'b0) ap /"
+  [back]="rows rtg_sprite.v s/\(reg_we_r && !app\) \|\| img_we_r \|\| np_img\) ap /np_img) ap /"
 )
 if [ "$1" = mutants ]; then
   shift; [ $# -gt 0 ] || set -- "${!M[@]}"; mkdir -p build
