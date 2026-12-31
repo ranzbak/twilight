@@ -101,7 +101,7 @@ By eye all correct but one thing: under the two flips in the driver's raster (RI
 | RIVA FAST RAM, $0006 | 1.3 ms | 22.6 ms | 12.2 ms |
 | RIVA CARD, $0006 | 1.1 ms | 12.2 ms | 12.2 ms |
 
-The SD card has the new firmware and HRTmon 2.39 since 10:55, EagaTest and Natty's AHI driver since 10:58; what was there before is kept as RV32OSDB.D22 and HRTMON.235.
+The SD card has the new firmware and HRTmon 2.39 since 10:55, EagaTest and Natty's AHI driver since 10:58; what was there before is kept as RV32OSDB.D22 and HRTMON.235.  i4a loaded again at 11:52: the firmware says 2026-12-31-6-22 and starts.
 
 **Natty on the board, i4a, 2026-12-31** (Paul): `arne.audio` of SAGADriver 3.4 through AHI, 16 bit, in Eagle Player: sounds good.  Not reported yet: Paula and AHI together, channels 4 to 15 from a program, an hour of playing.
 
