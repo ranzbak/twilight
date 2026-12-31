@@ -35,9 +35,21 @@ Then the wiring, after merging `cc-s03` again: whole TG68K, `sim/kick` twice.
 |---|---|
 | `sim/eaga/regs.sh all` | port, tap, registers, Akiko, pointer: every row of section 2, RiVA, both writers at once, at random against a model |
 | `sim/eaga/regs.sh mutants` | 41 planted faults |
-| `sim/eaga/run.sh show` | from the registers to the pixels, as wired: over a P96 screen, Apollo's sizes, both ways back, by CPU and Copper; writes in each clock around the end of the take; writes without a pause |
+| `sim/eaga/run.sh show` (faults: `run.sh mutants use drv ownfmt ownpal ownstb ownsplit moving cutoff nolimit`) | from the registers to the pixels, as wired: over a P96 screen, Apollo's sizes, both ways back, by CPU and Copper; writes in each clock around the end of the take; writes without a pause |
 | `BASE=<commit> sim/eaga/whole.sh` | without EAGA `TG68K.vhd`, `minimig.v` and `minimig_virtual_top.v` are what they were, whole, the modules below turned inside out; `faults`: one at an input of such a module each |
 | `sim/kick/run.sh AP080=1 DDR3=1 HONIG=1 COH=1 EAGA=0\|1 +bus=1` | Kickstart, clock for clock the same with EAGA and without |
 | `sim/kick/honig.sh eaga` | S04's cache with the real registers |
 
 ## Result
+
+Size, counted as `eaga.md` section 8 says (yosys, not Vivado):
+
+| Part | LUTs more |
+|---|---|
+| `honig_port` 32, `akiko` 14, `rtg_sprite` 45, `eaga_prog` 88, `eaga_tap` 2 | 181 (gate 360) |
+| selectors and the longer take in `minimig_virtual_top.v`: the scan-out 669 to 740 | 71 (65 foreseen) |
+| together | **252** (gate 425) |
+
+Not in it: the pointer's images in LUT RAM (about 73 in Vivado) and S03's table of the 21 rasters.
+
+Limits, all in `eaga.md`: an address outside the DDR3 leaves the chipset's or P96's picture until S08; writes without a pause around the end of the take give one black picture; a program's format over a P96 screen may not have more bytes a pixel than that screen.

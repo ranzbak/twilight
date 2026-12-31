@@ -85,7 +85,9 @@ declare -A M=(   # test file sed-expression
   [ownpal]="show path s/rtg_pal  = eaga_own/rtg_pal  = eaga_app/"
   [ownstb]="show path s/(rtg_half || !eaga_own)/1'b1/"          # two samples of each 8-bit pixel over a 16-bit screen
   [ownsplit]="show path s/eaga_app || eaga_use_q/eaga_app/"                         # the driver's lower half under a program's picture
-  [moving]="show path s/eaga_wait \&\& eaga_moving/1'b0/"                          # a picture begun in the clock of a write
+  [moving]="show path s/(eaga_moving || eaga_cutoff)/1'b0/"                          # a picture begun in the clock of a write
+  [cutoff]="show path s/eaga_cutoff ? 3'd7 : eaga_fmt/eaga_fmt/"                 # after 16 clocks of writes a picture of whatever is there
+  [nolimit]="show path s/ \&\& !eaga_late\[4\]//"                                     # as long as the writes go on
   # in the cut of minimig_virtual_top.v (t_strobe)
   [early]="strobe path s/(rtg_pal ? rtg_clut_stb : rtg_pixel_d)/(rtg_pixel_d | (rtg_clut_pixel \& rtg_half))/"                                                             # the 256 colours' strobe as in 16 bit
   [sprite]="strobe path s/\.pix_adv(rtg_pixel_d | (rtg_clut_pixel & rtg_half))/.pix_adv(VGA_PIXEL)/"                                                            # the sprite counts with the late strobe
