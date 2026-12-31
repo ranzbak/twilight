@@ -987,6 +987,9 @@ wire         chipset_reset;
 // a write of it that the DDR3 controller has taken, a clock late; ext_busy stays until the last one is out
 reg          mg_ext_stb = 1'b0, mg_ext_busy = 1'b0;
 reg  [21:6]  mg_ext_addr = 16'd0;
+// EAGA's screen, for the same cache (EAGA_COH; S05 drives them, plan/complete/in-progress/S04-cache.md): a mode or a P96 screen is on; its registers
+// name a picture outside of the card.  Both as written, by the CPU or by the Copper, not as shown
+wire         eaga_scr = 1'b0, eaga_hold = 1'b0;
 generate
 if (BLIT != 0 && BLIT2 != 0 && RTG_DDR3 && havertg) begin : g_blit2
     // (sdram_ctrl's bl_* port is tied off below: its BLIT is 0)
@@ -1457,8 +1460,9 @@ TG68K #(
     .nt_q(nt_q),
     .mg_wr_idle(ddr3_wr_idle),
     .mg_ext_stb(mg_ext_stb),
-    .mg_ext_busy(mg_ext_busy),
+    .mg_ext_busy(mg_ext_busy | eaga_hold),
     .mg_ext_addr(mg_ext_addr),
+    .eaga_scr(eaga_scr),
     .audio_buf(aud_addr[15]),
     .audio_ena(aud_ena_cpu),
     .audio_int(aud_int),

@@ -217,7 +217,7 @@ Not looked at: how a Vampire puts its larger chip RAM into the memory list, the 
 | `TG68K.vhd` (GHDL to Verilog), `chip8m` = 0 | 2,890 | the same |
 
 Blocks that stay black boxes, and the memories, are compared at their inputs too (`expose -evert`); an earlier version did not do that, and a planted fault in `TG68K.vhd` went unseen. So one input
-of each box was tied to 0 in turn: 17 of 17, 6 of 6 and 2 of 2 were found. `proof.sh cover` goes through every input bit of every box and memory (2,196, 546 and 212 bits): compared, or the same constant or input on
+of each box was tied to 0 in turn: 21 of 21, 6 of 6 and 2 of 2 were found. `proof.sh cover` goes through every input bit of every box and memory (2,196, 546 and 212 bits): compared, or the same constant or input on
 both sides; the only undefined ones are the clocks of memory reads that have no clock. Nine faults in the changed lines (Agnus's address, a modulo's sign,
 gary, autoconfig, userio, the SDRAM's bank for the chipset and for the sound port, snoop, CPU decode) were all found. With `CHIP8M` = 0 the flattened `minimig.v` has
 the same flip-flops, carry chains and multipliers as before; of its 244,000 gates before LUT mapping 5 come out otherwise (4 AND less, 1 OR more), so it is the same machine, but not letter for letter the same netlist.
