@@ -482,7 +482,7 @@ denise_collision col0
   .reg_address_in(reg_address_in),
   .data_in(data_in),
   .data_out(col_out),
-  .window(window_ena),
+  .window(window_ena & display_ena), // not in the border, nor in a line without a picture
   .dblpf(dpf),
   .bpldata(bpldata),
   .nsprite(nsprite)
