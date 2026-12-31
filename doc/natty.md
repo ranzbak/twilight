@@ -123,7 +123,7 @@ With `NATTY_COH`, before every reading of 16 bytes of Fast RAM or of the graphic
 1. `natty_mem` holds `snd_req` with the address of the 64 bytes until the core answers (`snd_ok`). The core has then written the line back if it was changed; it stays in the cache.
 2. It waits until the stores that were on their way at that moment are with the memory controller: a clock with `wr_took`, then one with `wr_sent`, from `ddr3_fastram` or `sdram_ctrl`. Not for an idle port: while the CPU
    stores without a pause that never comes (measured: 196,603 clocks). Meanwhile `wr_push` closes the 16 bytes in which each of them collects stores (`sdram_ctrl` for all its Fast RAM, `ddr3_fastram` for the graphics
-   card's memory): the CPU can store into the same 16 bytes for ever, and they would never leave. Measured: 2 clocks for the DDR3, up to 73 for the SDRAM; `fence.sh`: up to 79 for the card's memory.
+   card's memory): the CPU can store into the same 16 bytes for ever, and they would never leave. Measured: 2 to 6 clocks for the DDR3, up to 73 for the SDRAM; `fence.sh`: up to 79 for the card's memory.
 3. It reads.
 
 **When the core does not answer in time.** Natty reads a line ahead, so a question normally has 66 us (7,500 clocks) at 60 kHz in 16 bit stereo, and about 1,400 clocks for the first line of a block, whose address counts only from
@@ -138,27 +138,27 @@ until the core answers. What was flushed, or has left the cache by itself, is ri
 `hurry` is one wire for all channels, and the lines are read one after another. So a channel that is short of a line from **Chip RAM**, which asks the cache nothing, also makes the lines of the others go without an answer.
 And at PER 32 with 16 channels in 16 bit stereo there is no time to ask for all: 1,656 of 4,249 lines were read without an answer while the CPU copied. Such a program must flush, as without the switch.
 
-Measured in the whole machine, 16 channels at 60 kHz in the DDR3 (`sim/kick/natty.sh wait`), clocks from question to answer, with the core's task T089 (00b0c28), which lets it answer between two sets of a long push and while the
-CPU waits for a slow read, and before (1c05e8e):
+Measured in the whole machine, 16 channels at 60 kHz in the DDR3 (`sim/kick/natty.sh wait`), clocks from question to answer, with the core's task T089 (27b32bb, `LONG_LINE` on), which lets it answer between two sets of a long push and while the
+CPU waits for a slow read, and before (1c05e8e, no `LONG_LINE`):
 
 | The CPU | Average | Longest | Longest before T089 | Lines without an answer before T089 |
 |---|---|---|---|---|
 | polls a chip register | 6 | 7 | 668 | 0 |
-| copies in Fast RAM | 129 | 364 | 516 | 0 |
-| only stores | 99 | 214 | 622 | 0 |
-| `CacheClearU` with 64 KB changed, four times | 95 | 214 | **197,054** (1.7 ms) | 1,605 of 4,324 |
-| pushes 32 KB line by line | 84 | 222 | 858 | 7 (behind the step above) |
-| reads chip RAM, 6 bitplanes | 7 | 682 | 397 | 0 |
-| ... behind a blit with BLTPRI | 7 | 810 | **531,821** (4.7 ms) | 1,120 of 1,552 |
-| stores into the card | 53 | 71 | 71 | 0 |
-| empties the instruction cache | 2 | 2 | 545 | 0 |
-| flips pictures of 64 KB (EAGA) | 21 | 556 | 1,708 | 0 |
-| gives jobs to the 3D engine, 64 KB changed | 30 | 608 | 8,702 | 20 of 8,336 |
-| STOP and an interrupt | 11 | 11 | 1,146 | 0 |
-| `CPUSHP` | 14 | 170 | 8,854 | 15 of 595 |
-| stores into one longword of the SDRAM without a pause (one channel, from the SDRAM) | 90 | 113 | 268 | 0 |
+| copies in Fast RAM | 42 | 140 | 516 | 0 |
+| only stores | 55 | 140 | 622 | 0 |
+| `CacheClearU` with 64 KB changed, four times | 47 | 140 | **197,054** (1.7 ms) | 1,605 of 4,324 |
+| pushes 32 KB line by line | 41 | 157 | 858 | 7 (behind the step above) |
+| reads chip RAM, 6 bitplanes | 6 | 43 | 397 | 0 |
+| ... behind a blit with BLTPRI | 6 | 11 | **531,821** (4.7 ms) | 1,120 of 1,552 |
+| stores into the card | 19 | 26 | 71 | 0 |
+| empties the instruction cache | 2 | 278 | 545 | 0 |
+| flips pictures of 64 KB (EAGA) | 9 | 92 | 1,708 | 0 |
+| gives jobs to the 3D engine, 64 KB changed | 18 | 493 | 8,702 | 20 of 8,336 |
+| STOP and an interrupt | 10 | 356 | 1,146 | 0 |
+| `CPUSHP` | 13 | 112 | 8,854 | 15 of 595 |
+| stores into one longword of the SDRAM without a pause (one channel, from the SDRAM) | 15 | 26 | 268 | 0 |
 
-With T089 no line was read without an answer in any of these. **With a core that lacks it, a `CacheClearU` while sound plays can still give old samples**, if they were not flushed.
+With T089 no line was read without an answer in any of these (26,844 questions, 1 January 2027). In `fill`, below, the longest answer took 766 clocks. **With a core that lacks it, a `CacheClearU` while sound plays can still give old samples**, if they were not flushed.
 
 Limits that stay with it:
 
