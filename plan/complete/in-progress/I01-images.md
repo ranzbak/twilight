@@ -73,6 +73,9 @@ Boots as i1c did: SD card, Kickstart, hard disk.  The first load found the HDMI 
 i3a is the one to load, md5 06ae5caf19a87a9d22ec2c393b1bf1d7 (`~/.cache/ap080-images/`).  No undriven net and no critical warning that i2a does not have.  Not in them: A02 (vector 20), G03, H01, S07.
 How many slices are taken depends more on the placement than on the design: 432 between these two, so count LUTs and control sets when judging what still fits.
 
+**i3a on the board since 2026-12-31 08:56** (JTAG), in place of i2a.  Before: 100 random programs and 724 runs of the fixed set on its CPU netlist, no difference.  `t_extw`, `t_screen` and `t_scroff` fail in both, by design: they wait
+4096 clocks for the cache to become copyback again (EXT_IDLE=12), the image has 17.  Boots as i1c did, the HDMI chip answers.  The card's firmware (2026-12-22) has no menu line for the 8 MB yet.  Paul's test: `../eaga-board-test.md`, then the two tables of this file.
+
 **i4t, a trial for S07's timing** (2026-12-31, core-complete 60382252 with cc-s07 6f3ad584 before its repairs, core 6519121 with vector 20; as i3a, ExtraNetDelay_high; not for the board): 50,088 LUTs (i3a + 77), 15,336 slices (96.8 %), 1,220 control sets,
 127.5 block RAMs, WNS +0.138 ns, WHS +0.036 ns.  The longer path to the colour registers (half transparent pointer) is not among the worst.
 
