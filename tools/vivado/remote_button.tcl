@@ -5,8 +5,13 @@
 #   tools/vivado/viv -mode batch -nolog -nojournal -source tools/vivado/remote_button.tcl \
 #       -tclargs <value> [<ms> <value> ...]
 #
-# e.g. "1 300 0" a short press, "1 4000 0" a 3 s hold, "2 100 0" a hard reset.
-# The register keeps its value between runs.  The IDCODE is checked before
+# Values: 0 nothing; 1 the reset button; 2 the board's reset line (RESET_N: all of it, with the memory
+# controllers; the DDR3 is calibrated again); 3 both.
+#   "1 300 0"    short press: the firmware reboots, and the Amiga with it
+#   "1 4000 0"   3 s hold: the FPGA loads the image in its flash (not the one loaded over JTAG)
+#   "2 100 0"    hard reset, the bitstream stays
+# When to use which: doc/dead-machine.md.
+# The register keeps its value between runs, so end with 0.  The IDCODE is checked before
 # USER3 is selected: a raw IR scan with a wrong length or value can hit
 # JPROGRAM and blank the FPGA (vivado-lab-gotchas).
 
