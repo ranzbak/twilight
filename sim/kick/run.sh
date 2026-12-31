@@ -96,6 +96,7 @@ mgbusy)  plant TG  -e 's/ OR mg_dmaconr;/;/' ;;
 mgresp)  plant TOP -e 's/\.resp_rd(DDR3_RTG_RESP_RD)/.resp_rd(1'"'b1"')/' ;;
 mgstb)   plant TOP -e 's/\.mg_ext_stb(mg_ext_stb)/.mg_ext_stb(1'"'b0"')/' ;;
 ntask)   MOD=$R/rtl/natty/natty_mem.v; plant MOD -e "s/^\( *wire *may *= \).*/\11'b1;/" ;;                # reads without an answer
+nthurry) MOD=$R/rtl/natty/natty_mem.v; plant MOD -e "s/if (hurry || /if (/" ;;      # waits for an answer as long as it takes
 ntfence) MOD=$R/rtl/natty/natty_mem.v; plant MOD -e "s/wr_took\[at\[0\]\]/1'b1/;s/wr_sent\[at\[0\]\]/1'b1/" ;;      # ... with stores still on their way
 nt8)     plant TOP -e "/nt_reset_n/s/\.chip8m(chip8m)/.chip8m(1'b0)/" ;;
 ntaddr)  plant TOP -e 's/(rtg_addr_mangled | nt_sd_addr)/(rtg_addr_mangled)/' ;;

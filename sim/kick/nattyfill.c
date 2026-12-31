@@ -1,19 +1,22 @@
 // Samples in Fast RAM that are changed while they play, and never flushed (run.sh NATTY=1 NCOH=1 ROM=nattyfill; natty.sh fill): the bench (+fill)
 // compares every sample that a channel takes with the number of its frame.
-//   1n one ring in the DDR3, 2n in the SDRAM's Fast RAM: 16 channels at 60 kHz, 16 bit stereo.  15 of them loop over 6 to 13 parts of 256 frames, and nobody writes a register of
-//   theirs again; channel 15 is silent and loops over one part: its request says when the next one begins.  The CPU then fills the part behind it, and after that
-//   n = 0 waits, 1 copies and empties the instruction cache, 2 stores into the card, 3 does CacheClearU with up to 64 KB changed, 4 reads chip RAM behind a blit with BLTPRI:
-//   3 and 4 begin shortly before the new part does.
+//   1n one ring in the DDR3, 2n in the SDRAM's Fast RAM: 16 channels at 60 kHz, 16 bit stereo.  15 of them loop over 1400 to 2660 frames, never two at once, and
+//   nobody writes a register of theirs again; channel 15 is silent and loops over 256 frames: its request says that so many are over.  The CPU then writes the 256 that come 288
+//   later, and after that
+//   n = 0 waits, 1 copies and empties the instruction cache, 2 stores into the card, 3 does CacheClearU with up to 64 KB changed, 4 does CacheClearU, then reads chip RAM behind a blit with
+//   BLTPRI (what is changed in the cache then cannot come out before that read ends: doc/natty.md):
+//   3 and 4 are still at it when the first of these is due.
 //   30 one stereo channel, block after block, each in another megabyte, with CacheClearU in between
 #define EAGA_RUN eaga_run
 #include "eaga.c"
 #define CHAN(c) ((volatile u32 *)(0xdff400 + 16 * (c)))
 enum { PART = 256, MOD = 2039, ROUNDS = 11, WORK = FAST + 0x1800000 };
-#define PARTS(c) (6 + (c) % 8)                  // (not all loop at once: then 16 lines are wanted within a sample)
 #define RING(c) (at + 0x4000 * (c))
-static void fill(u32 at, u32 from)              // a part
+#define FRAMES(c) (1400 + 90 * (c))
+static void fill(u32 at, u32 size, u32 n, u32 count)       // frames n .. of a ring
 {
-	for (u32 i = 0; i < PART; i++, from = from == MOD - 1 ? 0 : from + 1) put(at + 4 * i, from << 20 | (-16 * from & 0xffff));
+	u32 i = n % size, v = n % MOD;
+	while (count--) { put(at + 4 * i, v << 20 | (-16 * v & 0xffff)); if (++i == size) i = 0; if (++v == MOD) v = 0; }
 }
 static void dirty(u32 a, u32 n) { for (u32 i = 0; i < n; i += 4) put(a + i, i); }
 static u32 line(void) { return L(4) >> 8 & 0x1ff; }
@@ -24,23 +27,24 @@ static void load(int n, u32 k, u32 t)
 	switch (n) {
 	case 1: for (u32 i = 0; i < 0x2000; i += 4) { put(WORK + 0x40000 + i, rd(WORK + (k & 7) * 0x2000 + i)); if (!(i & 63)) __asm__ volatile("cinva %%ic" ::: "memory"); } break;
 	case 2: dirty(RTG + 0x200000, 0x4000); break;
-	case 3: dirty(WORK, 0x4000 * (1 + k % 3)); lines(t, 56); __asm__ volatile("cpusha %%dc\n nop" ::: "memory"); break;
-	case 4: lines(t, 60); W(0x58) = 40 << 6 | 32; for (u32 i = 0; i < 64; i += 4) (void)LOW(0x30000 + i); break;
+	case 3: lines(t, 66); __asm__ volatile("cpusha %%dc\n nop" ::: "memory"); break;
+	case 4: __asm__ volatile("cpusha %%dc" ::: "memory"); lines(t, 60); W(0x58) = 40 << 6 | 32; for (u32 i = 0; i < 64; i += 4) (void)LOW(0x30000 + i); break;
 	}
 }
 static void rings(u32 at, int n)
 {
-	for (int c = 0; c < 16; c++) for (int p = 0; p < 2; p++) fill(RING(c) + 4 * PART * p, p * PART);
+	for (int c = 0; c < 16; c++) fill(RING(c), FRAMES(c), 0, PART + 160);
 	for (int c = 0; c < 16; c++) {
 		volatile u32 *const r = CHAN(c);
-		r[0] = RING(c); r[1] = (c == 15 ? 1 : PARTS(c)) * PART / 2; r[2] = 0x08080005; *(volatile u16 *)(r + 3) = 59;
+		r[0] = RING(c); r[1] = (c == 15 ? PART / 2 : FRAMES(c)) / 2; r[2] = 0x08080005; *(volatile u16 *)(r + 3) = 59;
 	}
 	W(0x29c) = 0x0fff; W(0x96) = 0x820f; W(0x296) = 0x8fff;
-	tick();
-	for (u32 k = 1; k < ROUNDS; k++) {                // part k - 1 plays; k is there
+	tick(); CHAN(15)[1] = PART / 2;                 // the first time only half of it
+	for (u32 k = 1; k < ROUNDS; k++) {                // frame k * 256 - 128 begins
 		const int early = tick();
 		const u32 t = line();
-		for (int c = 0; c < 15; c++) fill(RING(c) + 4 * PART * ((k + 1) % PARTS(c)), (k + 1) * PART % MOD);
+		if (n == 3 && early) dirty(WORK, 0x4000 * (1 + k % 3));      // (before: then the samples are what stays in the cache)
+		for (int c = 0; c < 15; c++) fill(RING(c), FRAMES(c), PART * k + 160, PART);
 		if (early) load(n, k, t);
 	}
 	stage(0x40); W(0x96) = 0x000f; W(0x296) = 0x0fff; pause(20);
@@ -54,13 +58,13 @@ void run(void)
 	stage(0x30);
 	volatile u32 *const r = CHAN(4);
 	u32 at = FAST + 0x2000000;
-	fill(at, 0);
+	fill(at, PART, 0, PART);
 	r[0] = at; r[1] = PART / 2; r[2] = 0x80800005; *(volatile u16 *)(r + 3) = 80;
 	W(0x29c) = 0x0fff; W(0x296) = 0x8001;
 	for (u32 k = 1; k < 30; k++) {
 		while (!(W(0x21e) & 1)) ;
 		W(0x29c) = 1;
-		at += 0x100000 + 0x440; fill(at, k * PART % MOD); r[0] = at;
+		at += 0x100000 + 0x440; for (u32 i = 0; i < PART; i++) { const u32 v = (k * PART + i) % MOD; put(at + 4 * i, v << 20 | (-16 * v & 0xffff)); } r[0] = at;
 		if (k % 3 == 0) { dirty(WORK, 0xc000); __asm__ volatile("cpusha %%dc" ::: "memory"); }
 	}
 	stage(0x40); W(0x296) = 0x0fff;

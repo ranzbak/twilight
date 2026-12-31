@@ -71,8 +71,8 @@ The Agnus and its DMA slots are not used.
 | Samples in | Read through | CPU cache |
 |---|---|---|
 | Chip RAM, slow RAM, Kickstart (SDRAM, first 8 MB) | the SDRAM's sound port that CD audio uses, shared, turn by turn. With 8 MB of Chip RAM (`plan/complete/chip8m.md`) everything below `$01000000` | not kept back: right as it is |
-| Fast RAM in SDRAM: Zorro II (not there with 8 MB of Chip RAM), the 16 MB Zorro III board | the SDRAM controller's `rtg` port, free since the graphics card moved to the DDR3 | flush first, see below |
-| Fast RAM in DDR3 | the second reader of `rtl/eaga/eaga_fetch.v` (`aux_*`). Needs `EAGA=1`; with `EAGA=0` it sounds as 0 | flush first, see below |
+| Fast RAM in SDRAM: Zorro II (not there with 8 MB of Chip RAM), the 16 MB Zorro III board | the SDRAM controller's `rtg` port, free since the graphics card moved to the DDR3 | with `NATTY_COH` Natty asks it, see below; without: flush first |
+| Fast RAM in DDR3 | the second reader of `rtl/eaga/eaga_fetch.v` (`aux_*`). Needs `EAGA=1`; with `EAGA=0` it sounds as 0 | the same |
 | The graphics card's memory | as DDR3 | written through: right as it is |
 | Nothing there, from `$01000000` on | not read, sounds as 0 | |
 | Nothing there, below `$01000000` (`$A00000`, the custom registers, ..) | the SDRAM, which has a word for every such address: Kickstart, the CD buffer or old data sound | |
@@ -99,21 +99,47 @@ A stereo sound of AHI needs 0.18 MB/s. If the chipset takes every slot, the port
 ### Fast RAM and the copyback cache
 
 On a V4 the data cache writes through, so its programs do not flush: ApolloLib, rtsigh, vcmi and ScummVM fill buffers and play them. vcmi even refills a buffer that plays, without a register write.
-On our core such data can stay in the cache, and Natty then plays what was there before. **Until Natty asks the core (below): samples in Fast RAM must be flushed first (`CacheClearU`, `CachePreDMA`); Chip RAM is right.**
+On our core such data can stay in the cache. The switch **`NATTY_COH`** (`build_ap040.tcl`, default 0; needs a core with `EXT_SOUND`) makes Natty ask for them. **Without it samples in Fast RAM must be flushed first
+(`CacheClearU`, `CachePreDMA`)**, as in all images so far. Chip RAM is right either way.
 
-**H01 has built the core's side, nothing is marked** (`NATTY_COH`, the core's `EXT_SOUND`; ports `snd_req`, `snd_ln`, `snd_ok` of `TG68K.vhd`, tied off in `minimig_virtual_top.v`): the unit holds `snd_req` with the address of the 64 bytes until `snd_ok`; the core has then
-written that line back if it was changed, 2 clocks, or about 15 and the writes. Still to do in `natty_mem`: ask before every read of Fast RAM, and send the read to the DDR3 behind the posted writes (`ddr3_wr_idle`, as Honig's jobs). Other stores pay nothing. What was asked for:
+With `NATTY_COH`, before every reading of 16 bytes of Fast RAM or of the graphics card:
 
-**What Natty needs from H01** (AP68080 T086, "write through only the blocks a unit uses"), as its second user beside Honig and the screen:
+1. `natty_mem` holds `snd_req` with the address of the 64 bytes until the core answers (`snd_ok`). The core has then written the line back if it was changed; it stays in the cache.
+2. It waits until the stores that were on their way at that moment are in memory: a clock with `wr_took`, then one with `wr_sent`, from `ddr3_fastram` or `sdram_ctrl`. Not for an idle port: while the CPU stores
+   without a pause that never comes (measured: 196,603 clocks). 2 clocks for the DDR3, up to 50 for the SDRAM.
+3. It reads.
 
-- `nt_blk_valid`, `nt_blk[31:6]` in `minimig_virtual_top.v` say "Natty reads this 64-byte block" while a line of it is being read. Nothing is connected to them yet.
-- The block has to be marked, and pushed if it is already changed in the cache, **before** the read: Natty must then wait for a "ready" that does not exist yet. A mark that comes with the read is too late for the first round.
-- There is time for it: the first line of a block is read a pass (256 clocks) after its start at the earliest. And the CPU names the block itself, with PTR and LEN through `honig_port`, before it starts it: these
-  could mark, as Honig's `tex` and `dst` do in H01's plan. (Copper writes do not reach Natty.) Which of the two is better is H01's choice; a block may be long (LEN has 32 bits), Natty reads it line by line.
-- From then on stores to marked blocks write through. All other stores stay as fast as they are: music plays all the time, so a rule for every store while a sound plays (as with Honig today, 7.4 instead of 0.8
-  clocks per pixel) is not good enough.
-- A mark may be dropped when Natty has not read the block for a while, not before the channel has stopped: a looping buffer is refilled behind the play position.
-- Limit that stays: data written less than 64 bytes ahead of the play position can be too late.
+**When the core does not answer in time.** Natty reads a line ahead, so a question normally has 66 us (7,500 clocks) at 60 kHz in 16 bit stereo, and about 1,400 clocks for the first line of a block, whose address counts only from
+the last sample of the block before. When a sample is due in less than two passes (512 clocks; more with many such channels) and its line is not there, `natty.v` raises `hurry`, and the line is read without an answer.
+The sound never stops for the cache, but such a line may hold what was in memory **before** the CPU's last change: up to 16 bytes, 4 frames in 16 bit stereo, a click, and one more for each line that follows until the core answers.
+What was flushed, or has left the cache by itself, is right even then. The benches count these lines (`LIMIT`).
+
+Measured in the whole machine, 16 channels at 60 kHz in the DDR3 (`sim/kick/natty.sh wait`, core 59c18d3), clocks from question to answer:
+
+| The CPU | Average | Longest | Lines read without an answer |
+|---|---|---|---|
+| polls a chip register | 34 | 668 | 0 |
+| copies in Fast RAM | 241 | 516 | 0 |
+| only stores | 195 | 622 | 0 |
+| `CacheClearU` with 64 KB changed, four times | 383 | **197,054** (1.7 ms) | 1,603 of 4,323 |
+| pushes 32 KB line by line | 88 | 858 | 10 (behind the step above) |
+| reads chip RAM, 6 bitplanes | 33 | 397 | 0 |
+| ... behind a blit with BLTPRI | 1,259 | **531,821** (4.7 ms) | 1,120 of 1,552 |
+| stores into the card | 50 | 71 | 0 |
+| empties the instruction cache | 160 | 545 | 0 |
+| flips pictures of 64 KB (EAGA) | 38 | 1,708 | 0 |
+| gives jobs to the 3D engine, 64 KB changed | 68 | 9,222 | 20 of 8,336 |
+| `CPUSHP` | 100 | 8,346 | 16 of 594 |
+
+So with this core **a `CacheClearU` while sound plays can still give old samples**, if they were not flushed. Task T089 lets the core answer between two sets of a long push, and while the CPU waits for a read from chip RAM.
+
+Limits that stay with it:
+
+- A line that is **changed** in the cache cannot come out while the CPU waits for such a read: the core has one way to memory. Behind a long blit with BLTPRI samples that nobody flushed can be old.
+- Data written less than about two lines (32 bytes) ahead of the play position can be too late, as on any machine that reads ahead.
+- When several channels begin a new block at 60 kHz within the same sample, and the CPU stores without a pause, there is not time for a question each; the last ones read without. Seen with three.
+
+**What it costs the CPU**, 16 channels at 60 kHz, with and without `NATTY_COH`: stores 3.3 % slower, copies 3.4 %, the 3D engine's jobs 3.3 %, `CacheClearU` 1.6 %, the other steps 0 to 2.2 %. One stereo channel asks a sixteenth as often.
 
 ## Channels 0-3 and Paula
 
@@ -194,6 +220,7 @@ yosys (`./size.sh`), the way `sim/eaga/size.sh` counts; Vivado will say somethin
 | `natty_paula` | 52 | 54 | |
 | **together** | **688** | **544** | |
 
+`NATTY_COH` adds about 15 LUTs and 41 flip-flops here (`COH=1 ./size.sh`), beside what `EXT_SOUND` adds in the core.
 The interrupt by vector 20 adds 3 LUTs and 5 flip-flops: 2 and 4 in the core, 1 and 1 in its wrapper.
 Not in this sum: Natty's registers on `honig_port`'s side, and the SDRAM controller's `rtg` port with its address multiplexer, which is optimised away without Natty.
 
@@ -209,6 +236,7 @@ In `sim/natty`; Verilator 5, Icarus Verilog, yosys and GHDL. Each takes about a 
 | `./same.sh` | `NATTY=0` leaves the netlists of `minimig.v` and `minimig_virtual_top.v` as they were, with the board's parameters too; every new input and switch is 0, every new output goes nowhere; `honig_port` and the mixer proven equal, the core's wrapper without the interrupt and `TG68K.vhd` as before |
 | `./size.sh` | the size with yosys |
 | `sim/kick/natty.sh`, `chip8m`, `teeth` | the whole machine: the CPU writes a sample into every memory it has and Natty plays it, down to the mixer; the same with 8 MB of Chip RAM; the interrupts of channels 4-15 by vector 20, beside Paula's and level 6, under masks and enables, in STOP, one entry a request |
+| `sim/kick/natty.sh wait`, `fill` | with `NATTY_COH`: how long the core's answers take; and the CPU refills 15 looping channels at 60 kHz, and one that goes from block to block over 29 MB, while they play and without a flush: each sample must be the new one |
 | `sim/honig/port/run.sh` | the CPU's side: `honig_port` with and without Natty's registers |
 
 ## Missing beside a V4
@@ -216,13 +244,13 @@ In `sim/natty`; Verilator 5, Icarus Verilog, yosys and GHDL. Each takes about a 
 - **The Copper** writes every SAGA register up to `$DFF4FF` there when FMODE bit 4 is set, also as longs (official). Here only the CPU reaches Natty.
 - **`AUDxLC`** and the other old pointer registers have 32 bits on SAGA and reach all memory (official). Here Paula's voices stay in Chip RAM; `$DFF4nx` reaches everything.
 
-Not tested: `arne.audio` itself with a small caller; data still in the cache, with the core; an image; a board.
+Not tested: `NATTY_COH` in an image.
 
 ## Answered questions
 
 | Question | Answer (2026-12-30) |
 |---|---|
-| Fast RAM and the cache | not a reader of its own in the cache, but H01's marks; until then "flush first" |
+| Fast RAM and the cache | Natty asks the cache for each line that it reads (`NATTY_COH`); no marks, no rule for the CPU's stores |
 | Interrupt of channels 4-15 | vector 20 (V4) at level 4 (a marked guess) |
 | Chip ID 1 in POTGOR | yes, with `NATTY=1`, outside Paula. Risk: an old program that compares the whole word sees another value, as it would on a V4 |
 | DDR3 samples need `EAGA=1` | accepted |

@@ -5,9 +5,9 @@
 set -uo pipefail
 cd "$(dirname "$0")"
 if [ "${1:-}" = teeth ]; then rc=0; for f in ntaddr ntv20 ntfirst nthide6 nt8; do "./${0##*/}" $f || rc=1; done; exit $rc; fi
-# wait, fill: with NATTY_COH, needs CORE080=<a core with EXT_SOUND> while lib/AP68080 has none.  wait (nattyco.c): how long the core's answers take, at most 750 clocks;
+# wait, fill: with NATTY_COH, needs CORE080=<a core with EXT_SOUND> while lib/AP68080 has none.  wait (nattyco.c): how long the core's answers take, at most 750 clocks, and no sound waits for them;
 # fill (nattyfill.c): samples in Fast RAM that change while they play, no flush: none is wrong, none read without an answer (LIMIT).  Its faults: ntask, ntfence, and
-# noask, the machine without NATTY_COH
+# noask, the machine without NATTY_COH; one of wait: nthurry
 if [ "${1:-}" = wait ] || [ "${1:-}" = fill ]; then
 	t=natty_$1${2:+_$2} n=1 f=; case ${2:-} in "") ;; noask) n=0 ;; *) f=FAULT=$2 ;; esac
 	[ $1 = wait ] && r=nattyco || r=nattyfill
@@ -15,12 +15,12 @@ if [ "${1:-}" = wait ] || [ "${1:-}" = fill ]; then
 	./run.sh AP080=1 DDR3=1 HONIG=1 COH=1 ECOH=1 CMAP=1 NATTY=1 NCOH=$n ROM=$r TAG=$t $f +fast=3 +slow=3 +turbo=3 +beat=100000 | grep "test\|KICK\|ASK\|FILL\|FAIL\|rror"
 	awk -v wait=$([ $1 = wait ]; echo $((!$?))) '
 		$1 == "KICK" && $2 == "PASS" {pass = 1}
-		$1 == "ASK" {asks += $3; if ($7 > max) max = $7; limit += $(NF - 2)}
+		$1 == "ASK" {if (asks) late += $NF; asks += $3; if ($7 > max) max = $7; limit += $(NF - 2)}      # (16 first lines at once are late)
 		$1 == "FILL" && $4 == "samples" {n += $5; bad += $7; steps++}
-		END {printf "%d questions, longest %d clocks; %d lines read without an answer; %d samples in %d steps, %d wrong\n", asks, max, limit, n, steps, bad
-			exit !(pass && (wait ? asks && max <= 750 : steps == 11 && !bad && !limit))}' "$L"
+		END {printf "%d questions, longest %d clocks; %d lines read without an answer; %d samples late by a pass; %d samples in %d steps, %d wrong\n", asks, max, limit, late, n, steps, bad
+			exit !(pass && (wait ? asks && max <= 750 && late <= 10 : steps == 11 && !bad && !limit))}' "$L"
 	r=$?
-	if [ -n "${2:-}" ]; then grep -q "^FILL.*heard" "$L" && { echo "=== NATTY OK: $2 found"; exit 0; }; echo "=== NATTY FAILED: $2"; exit 1; fi
+	if [ -n "${2:-}" ]; then { grep -q "^FILL.*heard" "$L" || [ "$(grep -c "^ASK.*LATE [1-9][0-9][0-9]" "$L")" -gt 1 ]; } && { echo "=== NATTY OK: $2 found"; exit 0; }; echo "=== NATTY FAILED: $2"; exit 1; fi
 	[ $r = 0 ] && echo "=== NATTY OK" || { echo "=== NATTY FAILED"; exit 1; }
 	exit 0
 fi

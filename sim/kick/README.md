@@ -232,9 +232,9 @@ and on channel 0 with Paula's DMACON and INTREQ. `./natty.sh` compares what goes
 
 - `./natty.sh wait` (`nattyco.c`): 16 channels at 60 kHz from Fast RAM, and in each step the CPU does something else (the list is in the file's head). At the end of a step the bench prints a line
   `ASK`: the number of questions, clocks from question to answer (average, longest, how many over 750), the fence behind it, the whole lines; `LIMIT`, lines read without an answer because a sample was due;
-  `LATE`, samples that were a pass (2.2 us) late. Fails when an answer took more than 750 clocks.
+  `LATE`, samples that were a pass (2.2 us) late. Fails when an answer took more than 750 clocks, or when more than 10 samples were late behind the first step.
 - `./natty.sh fill` (`nattyfill.c`): the CPU fills buffers while they play and never flushes them; the bench compares every sample that a channel takes. Fails on one wrong sample, and on one line read without an answer.
-  `./natty.sh fill <fault>`: `noask`, the machine without `NATTY_COH`; `ntask`, asked but not waited for; `ntfence`, not waiting for the stores that are on their way to memory.
+  `./natty.sh fill <fault>`: `noask`, the machine without `NATTY_COH`; `ntask`, asked but not waited for; `ntfence`, not waiting for the stores that are on their way to memory. `./natty.sh wait nthurry`: it waits for the core however long that takes.
 
 Both ROMs need the m68k compiler, so on a machine without it: first `./run.sh AP080=1 DDR3=1 NATTY=1 ROM=nattyco BUILD=0 RUN=0` here, then take `vm_lib/nattyco.rom` along.
 Then the interrupts of channels 4 to 15 (vector 20, level 4) beside Paula's level 4: this part needs a core with the input `ipl_v20`.
