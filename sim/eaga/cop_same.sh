@@ -8,6 +8,7 @@
 # 3  EAGA = 1: each word of a MOVE goes to the address that it was fetched with, or to the next one, on the register bus or by far_we and far_a, never by both, and far_we comes with a cycle
 #    of the Copper's own only (by induction)
 # 4  No word for Honig: with far_we at 0 eaga_tap never says hn_hit, and with x_hit at 0 honig_regs takes nothing (both by induction) and is the commit's, every register and output (yosys equiv).
+#    The same for Natty: nt_hit, and natty.v with x_hit at 0.
 #    So mg_cop stays 0 in minimig_virtual_top.v, which 1 compares without it (hn_off.sed)
 # Then a fault in each must show.
 cd "$(dirname "$0")"; B=build/cop; mkdir -p $B
@@ -99,6 +100,14 @@ honig_off() { # honig_regs.v, eaga_tap.v
   yosys -p "read_verilog -sv $B/old/honig_regs.v; prep -top honig_regs; memory_map; opt -full; rename honig_regs gold; design -stash g
     read_verilog -sv $1; prep -top honig_regs; delete -port honig_regs/i:x_* honig_regs/o:x_we; cd honig_regs; connect -set x_hit 1'b0; connect -set x_due 1'b0; cd ..; memory_map; opt -full; opt_clean -purge; rename honig_regs gate; design -stash n
     design -copy-from g -as gold gold; design -copy-from n -as gate gate; equiv_make gold gate eq; hierarchy -top eq; opt -full; equiv_simple -undef; equiv_induct -undef; equiv_status -assert" > $B/hregs.log 2>&1; }
+base rtl/natty/natty.v | sed '0,/^  output wire \[15:0\]  q,$/s//&\ninput x_tgl, input [7:1] x_a, input [15:0] x_d, x_hi,/' > $B/old/natty.v       # (the new pins, so that both have them)
+natty_off() { # natty.v, eaga_tap.v.  The RAM's pins become the module's
+  yosys -p "read_verilog -sv $1; blackbox natty_ram; prep -top natty; expose -evert c:ram_*; sat -tempinduct -seq 1 -maxsteps 8 -set x_hit 0 -prove x_due 0 -verify" > $B/ndue.log 2>&1 &&
+  yosys -p "read_verilog -sv $2; prep -top eaga_tap; opt_clean; sat -tempinduct -maxsteps 8 -set far_we 0 -prove nt_hit 0 -verify" > $B/nhit.log 2>&1 &&
+  yosys -p "read_verilog -sv $B/old/natty.v; blackbox natty_ram; prep -top natty; expose -evert c:ram_*; opt -full; rename natty gold; design -stash g
+    read_verilog -sv $1; blackbox natty_ram; prep -top natty; delete -port natty/i:x_hit; cd natty; connect -set x_hit 2'b00; connect -set x_due 1'b0; cd ..; expose -evert c:ram_*; opt -full; opt_clean -purge; rename natty gate; design -stash n
+    design -copy-from g -as gold gold; design -copy-from n -as gate gate; equiv_make gold gate eq; hierarchy -top eq; opt -full; equiv_simple -undef; equiv_induct -undef; equiv_status -assert" > $B/nregs.log 2>&1; }
+natty_off $R/natty/natty.v $R/eaga/eaga_tap.v; say $? "natty without a word of the Copper's: $(grep -o 'Found [0-9]* .equiv cells' $B/nregs.log | tail -1)"
 honig_off $R/honig/honig_regs.v $R/eaga/eaga_tap.v; say $? "honig_regs without a word of the Copper's: $(grep -o 'Found [0-9]* .equiv cells' $B/hregs.log | tail -1)"
 
 fresh "s/EAGA != 0 \&\& aga \&\& reg/reg/"; cop_off; hit "agnus_copper, EAGA not looked at" $? $B/off.log "unproven .equiv cells in 'equiv_status"
@@ -111,6 +120,11 @@ hoff() { sed "$2" $R/honig/honig_regs.v > $B/h.v; sed "$3" $R/eaga/eaga_tap.v > 
 hoff "honig_regs, x_hit not looked at" "s/x_new ? x_hit/x_new ? 1'b1/"
 hoff "honig_regs, the CPU's word" "s/in_long = reg_long \&\& !x_we/in_long = reg_long \&\& !x_new/"
 hoff "eaga_tap, the register bus" "" "s/hn_we   = far_we \&\&/hn_we   =/"
+noff() { sed "$2" $R/natty/natty.v > $B/h.v; sed "$3" $R/eaga/eaga_tap.v > $B/t.v; cmp -s $B/h.v $R/natty/natty.v && cmp -s $B/t.v $R/eaga/eaga_tap.v && { echo "MISSED $1: changes nothing"; rc=1; return; }
+  rm -f $B/{ndue,nhit,nregs}.log; natty_off $B/h.v $B/t.v; local r=$?; cat $B/{ndue,nhit,nregs}.log 2>/dev/null > $B/noff.log; hit "$1" $r $B/noff.log "proof did fail\|unproven .equiv cells in 'equiv_status"; }
+noff "natty, x_hit not looked at" "s/(x_new ? x_hit\[0\] ||/(x_new ? 1'b1 ||/"
+noff "natty, the CPU's register" "s/g_a   = x_reg ?/g_a   = x_new ?/"
+noff "eaga_tap, the register bus, for Natty" "" "s/{2{far_we}} \& //"
 fault soc minimig_virtual_top "s/\.eaga_pal(eaga_pal),/.eaga_pal(rtg_dat),/"
 fault minimig minimig "s/^agnus #(\.EAGA(EAGA)) AGNUS1/agnus #(.EAGA(1)) AGNUS1/"
 fault minimig minimig "s/^assign eaga_pal     = 32'd0;/assign eaga_pal = custom_data_in;/"

@@ -52,6 +52,18 @@ format, so **bit 2 alone means 16 bit stereo** here (guess), and both work. The 
 
 The sound, 8 bit samples times 256: `out = (sum over the channels of sample * volume) >> 8` for each side; mono goes to both. The sum is exact, it is rounded once.
 
+## The Copper
+
+With FMODE bit 4 set the Copper writes all of these registers (official), by moves of 16 or 32 bits (`plan/complete/S09-design.md`; needs `EAGA=1`). It cannot wait, so its words have a way of their own into the unit, at most 36
+clocks long, while its next word is 64 clocks away at the earliest: none is lost, whatever the CPU and DMA do. Rules for a program, all of them ours where Apollo's pages say nothing:
+
+- **PTR and LEN are written with their low word**, both halves at once: high word first, low word next, as a 32-bit move does it. A high word alone does nothing. So the unit never takes half of an address.
+- **After a start, wait 16 colour clocks before PTR or LEN of the next block for the same channel.** The CPU's write is held back until the start has taken the old ones, the Copper's is not. Other channels and registers need no wait,
+  and a start may follow the last register of its channel directly. A start is DMACON2, or DMACON for channels 0-3.
+- CPU and Copper may write at the same time. Both writing the same register: the later one stays; in the same clock (`$DFF296`, `29A`, `29C`) the CPU's goes first, and both count.
+- **Samples in Fast RAM.** The CPU's own start waits until its stores are with the DDR3 controller; a Copper's start waits for nothing. With `NATTY_COH=1` that makes no difference: Natty asks the cache and waits for the
+  stores under way before every line she reads, whoever started the channel (see below). With `NATTY_COH=0` it is the program's part: `CacheClearU()` after the last store, before the list can reach the start.
+
 ## The unit
 
 One clock domain (`clk_114`), one unit that does the channels one after another.
@@ -226,11 +238,11 @@ yosys (`./size.sh`), the way `sim/eaga/size.sh` counts; Vivado will say somethin
 
 | Block | LUTs | Flip-flops | Other |
 |---|---|---|---|
-| `natty` | 437 | 321 | 1 block RAM (2 halves), 2 DSP |
+| `natty` | 453 | 323 | 1 block RAM (2 halves), 2 DSP |
 | `natty_mem` | 114 | 146 | |
 | `natty_mix`, which replaces `AudioMix` | 97 | 33 | |
 | `natty_paula` | 53 | 54 | |
-| **together** | **701** | **554** | |
+| **together** | **717** | **556** | |
 
 `NATTY_COH` adds 5 to 25 LUTs and 44 flip-flops here (`COH=1 ./size.sh`; yosys 0.52, which gives a few LUTs more or less for the same logic), one input each in `cpu_cache_new` and `ddr3_fastram`, and what `EXT_SOUND` adds in the core.
 The interrupt by vector 20 adds 3 LUTs and 5 flip-flops: 2 and 4 in the core, 1 and 1 in its wrapper.
@@ -242,7 +254,7 @@ In `sim/natty`; Verilator 5, Icarus Verilog, yosys and GHDL. Each takes about a 
 
 | Run | Checks |
 |---|---|
-| `./run.sh`, `./run.sh mutants` | the unit alone, sample for sample against a model in C++ written from this page: a ring of buffers renewed at every request with memory that answers after 0, 30 and 2,000 clocks; late memory; once, length 1, restarts, short stops; 16 channels at 60 kHz; the registers; then random formats, periods, volumes, starts and stops on all 16; a block of 65,537 pairs, periods up to 65,535 |
+| `./run.sh`, `./run.sh mutants` | (8 to 12: with the Copper's words, 64 clocks apart, while the CPU writes and starts channels) the unit alone, sample for sample against a model in C++ written from this page: a ring of buffers renewed at every request with memory that answers after 0, 30 and 2,000 clocks; late memory; once, length 1, restarts, short stops; 16 channels at 60 kHz; the registers; then random formats, periods, volumes, starts and stops on all 16; a block of 65,537 pairs, periods up to 65,535 |
 | `./paula.sh`, `./paula.sh mutants` | channels 0-3 beside the real Paula and Agnus, wired as in `minimig.v`: the order in which `arne.audio` writes, one interrupt a buffer, Paula silent; once; all four with the CPU on the bus without a pause; the table above; a voice that Paula was playing goes over to Natty, the registers written before or after the stop; DMAEN, INTENA, chip ID, reset |
 | `./port.sh`, `./port.sh mutants` | the memory: the real SDRAM controller and the vendor's SDRAM with chipset, CPU and OSD CPU busy, CD audio on the same port, the DDR3 through the real `eaga_fetch` beside a picture. Every word is right, no sample and no word of the CD is late; also with 8 MB of Chip RAM, the chipset in both banks and in half of its slots (see "Memory"). The two slots of the SDRAM controller never have the same bank |
 | `./twin.sh`, `./twin.sh mutants` | the chipset's whole bus with Natty beside the same chipset without her, clock for clock |
@@ -251,12 +263,12 @@ In `sim/natty`; Verilator 5, Icarus Verilog, yosys and GHDL. Each takes about a 
 | `./same.sh` | `NATTY=0` leaves the netlists of `minimig.v` and `minimig_virtual_top.v` as they were, with the board's parameters too; every new input and switch is 0, every new output goes nowhere; `honig_port` and the mixer proven equal, the core's wrapper without the interrupt and `TG68K.vhd` as before |
 | `./size.sh` | the size with yosys |
 | `sim/kick/natty.sh`, `chip8m`, `teeth` | the whole machine: the CPU writes a sample into every memory it has and Natty plays it, down to the mixer; the same with 8 MB of Chip RAM; the interrupts of channels 4-15 by vector 20, beside Paula's and level 6, under masks and enables, in STOP, one entry a request |
+| `sim/kick/natty.sh cop [fault]`, also with `COH=1` | the Copper writes the registers and starts the channels, in the whole machine; the CPU busy with the same registers; with `COH=1` samples written a moment before, no flush |
 | `sim/kick/natty.sh wait`, `fill` | with `NATTY_COH`: how long the core's answers take; and the CPU refills 15 looping channels at 60 kHz, and one that goes from block to block over 29 MB, while they play and without a flush: each sample must be the new one |
 | `sim/honig/port/run.sh` | the CPU's side: `honig_port` with and without Natty's registers |
 
 ## Missing beside a V4
 
-- **The Copper** writes every SAGA register up to `$DFF4FF` there when FMODE bit 4 is set, also as longs (official). Here only the CPU reaches Natty.
 - **`AUDxLC`** and the other old pointer registers have 32 bits on SAGA and reach all memory (official). Here Paula's voices stay in Chip RAM; `$DFF4nx` reaches everything.
 
 Not tested: `NATTY_COH` in an image.

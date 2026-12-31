@@ -51,7 +51,7 @@ module twin_tb;
   machine #(0) a (.*, .cpu_q(q0), .taken(tk0), .natty_new(4'd0), .natty_req(4'd0), .natty_end(4'd0), .natty_set(), .natty_clr(), .natty_inten());
   machine #(1) b (.*, .cpu_q(q1), .taken(tk1), .natty_new(n_new), .natty_req(n_req), .natty_end(n_end), .natty_set(n_set), .natty_clr(n_clr), .natty_inten(n_inten));
   logic n_we = 0; logic [10:1] n_a = 0; logic [31:0] n_d = 0; wire n_busy, rd_req; logic f_we = 0; logic [2:0] f_idx = 0;
-  natty dut (.clk(clk_114), .reset_n(!reset), .we(n_we), .lng(1'b1), .a(n_a), .d(n_d), .busy(n_busy), .q(), .c_set(n_set), .c_clr(n_clr), .c_new(n_new), .c_req(n_req), .c_end(n_end),
+  natty dut (.x_tgl(1'b0), .x_hit(2'b00), .x_a(7'd0), .x_d(16'd0), .x_hi(16'd0), .clk(clk_114), .reset_n(!reset), .we(n_we), .lng(1'b1), .a(n_a), .d(n_d), .busy(n_busy), .q(), .c_set(n_set), .c_clr(n_clr), .c_new(n_new), .c_req(n_req), .c_end(n_end),
     .inten(n_inten), .irq(), .rd_req, .rd_addr(), .hurry(), .f_we, .f_idx, .f_d(16'h1234), .f_last(f_we && f_idx == 7), .left(), .right());
   always @(posedge clk_114) begin f_we <= rd_req && !(f_we && f_idx == 7); if (f_we) f_idx <= f_idx + 1; end
 

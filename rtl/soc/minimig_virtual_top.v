@@ -1052,6 +1052,8 @@ reg  [21:6]  mg_ext_addr = 16'd0;
 // the Copper's words for the unit, and: it has written since the unit was idle.  The core cannot know which memory they name, so until the unit is
 // idle it drops no line for it (a changed one of another address could be among them) and writes everything through, as for a picture of the Copper's
 wire         eaga_hn_tgl, eaga_hn_hit;
+wire [1:0]   eaga_nt_hit;               // ... and for Natty
+wire [7:6]   eaga_nt_a;
 reg          mg_cop = 1'b0;
 // EAGA's screen, for the same cache (EAGA_COH, plan/complete/in-progress/S04-cache.md): a mode or a P96 screen is on; its registers
 // name a picture outside of the card.  Both as written, by the CPU or by the Copper, not as shown
@@ -2259,6 +2261,8 @@ minimig #(
     .eaga_pal     (eaga_pal         ),
     .eaga_hn_tgl  (eaga_hn_tgl      ),
     .eaga_hn_hit  (eaga_hn_hit      ),
+    .eaga_nt_hit  (eaga_nt_hit      ),
+    .eaga_nt_a    (eaga_nt_a        ),
     .rtg_crtc_on  (crtc_on          ), // RTG on by its own raster: the OSD's status bit too
     .ext_int2     (crtc_irq         ), // the RTG raster's vertical blank (R9)
     .ext_int6     (aud_int          ),
@@ -2465,6 +2469,7 @@ always @(posedge CLK_114) begin
 end
 natty mynatty (
     .clk(CLK_114), .reset_n(nt_reset_n), .we(nt_we), .lng(mg_long), .a({nt_a, mg_a}), .d(mg_d), .busy(nt_busy), .q(nt_q),
+    .x_tgl(eaga_hn_tgl), .x_hit(eaga_nt_hit), .x_a({eaga_nt_a, eaga_t_a}), .x_d(eaga_t_d), .x_hi(eaga_pal[31:16]),
     .c_set(nt_set), .c_clr(nt_clr), .c_new(nt_new), .c_req(nt_req), .c_end(nt_end), .inten(nt_inten),
     .irq(nt_irq),           // to the core: level 4 by vector 20 (doc/natty.md)
     .rd_req(rd_req), .rd_addr(rd_addr), .hurry(hurry), .f_we(f_we), .f_idx(f_idx), .f_d(f_d), .f_last(f_last),

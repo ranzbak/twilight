@@ -11,6 +11,8 @@
 // CPU's come too (cpu_we, cpu_lo: the low word), with a high half of their own.
 // $DFF250-$28F, Honig: hn_tgl changes with each word of the Copper's that is in a
 // and d, hn_hit: it is Honig's.  It stands until the next one, for whichever unit.
+// Natty: the same toggle; nt_hit[1]: $DFF400-$4FF, then nt_a and a are the address
+// there and pal[31:16] is a long's high word; nt_hit[0]: $DFF290-$29F.
 `default_nettype none
 module eaga_tap (
   input  wire        clk,          // CLK_28
@@ -29,6 +31,8 @@ module eaga_tap (
   output wire [31:0] pal,          // the number, red, green, blue
   output reg         hn_tgl = 1'b0,
   output reg         hn_hit = 1'b0,
+  output reg  [1:0]  nt_hit = 2'b00,
+  output reg  [7:6]  nt_a,
   output wire        pl_we,
   output wire [31:0] pl            // the same
 );
@@ -47,6 +51,8 @@ module eaga_tap (
       d      <= reg_data;
       hn_tgl <= !hn_tgl;
       hn_hit <= hn_we;
+      nt_hit <= {2{far_we}} & {far_a[10:8] == 3'b100, far_a[10:4] == 7'h29};
+      nt_a   <= far_a[7:6];
     end
     if (pal_we) pal_tgl <= !pal_tgl;
     if (far_we && !far_a[1]) hi <= reg_data;

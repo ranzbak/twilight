@@ -4,7 +4,7 @@ out of the second, but only after this: switches and inputs are 0, and an output
 import hashlib, json, re, sys
 from collections import Counter
 NEW_IN = re.compile(r"(natty_new|natty_req|natty_end|nt_busy|nt_q|nt_irq|irq_v20|ipl_v20|wr_push|NATTY|natty|EAGA|pal_tgl|pal|pl_we|pl)$")      # pins and switches of minimig and TG68K, the fence's of sdram_ctrl and ddr3_fastram; from EAGA on S09's (sim/eaga/cop_same.sh)
-NEW_OUT = re.compile(r"(natty_set|natty_clr|natty_inten|nt_we|nt_a|rst_out|aux_accept|aux_valid|wr_took|wr_sent|far_we|far_a|eaga_pal_tgl|eaga_pal|eaga_hn_tgl|eaga_hn_hit)$")   # .., eaga_pixel's, and the fence of sdram_ctrl and ddr3_fastram; rst_out, aux_* and S09's (from far_we on) stood open before
+NEW_OUT = re.compile(r"(natty_set|natty_clr|natty_inten|nt_we|nt_a|rst_out|aux_accept|aux_valid|wr_took|wr_sent|far_we|far_a|eaga_pal_tgl|eaga_pal|eaga_hn_tgl|eaga_hn_hit|eaga_nt_hit|eaga_nt_a)$")   # .., eaga_pixel's, and the fence of sdram_ctrl and ddr3_fastram; rst_out, aux_* and S09's (from far_we on) stood open before
 top = lambda path: next(m for m in json.load(open(path))["modules"].values() if not int(m["attributes"].get("blackbox", "0"), 2))
 first = top(sys.argv[1])
 known = set(first["ports"]).union(*(set(c["parameters"]) | set(c["connections"]) for n, c in first["cells"].items() if not n.startswith("$")))
