@@ -1,10 +1,29 @@
 #!/usr/bin/env bash
-# natty.sh [chip8m|<fault>|teeth]: the audio unit in the whole machine (natty.c, README.md): every sample of every memory comes out, in order, and its interrupts
+# natty.sh [chip8m|wait|fill [<fault>]|<fault>|teeth]: the audio unit in the whole machine (natty.c, README.md): every sample of every memory comes out, in order, and its interrupts
 # chip8m: with 8 MB of chip RAM and a sample above 2 MB there; <fault>: must be found; teeth: every fault.  nt8: natty_mem.v does not know of the 8 MB, so two
 # slots of the SDRAM get one bank
 set -uo pipefail
 cd "$(dirname "$0")"
 if [ "${1:-}" = teeth ]; then rc=0; for f in ntaddr ntv20 ntfirst nthide6 nt8; do "./${0##*/}" $f || rc=1; done; exit $rc; fi
+# wait, fill: with NATTY_COH, needs CORE080=<a core with EXT_SOUND> while lib/AP68080 has none.  wait (nattyco.c): how long the core's answers take, at most 750 clocks;
+# fill (nattyfill.c): samples in Fast RAM that change while they play, no flush: none is wrong, none read without an answer (LIMIT).  Its faults: ntask, ntfence, and
+# noask, the machine without NATTY_COH
+if [ "${1:-}" = wait ] || [ "${1:-}" = fill ]; then
+	t=natty_$1${2:+_$2} n=1 f=; case ${2:-} in "") ;; noask) n=0 ;; *) f=FAULT=$2 ;; esac
+	[ $1 = wait ] && r=nattyco || r=nattyfill
+	L=../../build/kick/$t.log; rm -f "$L"
+	./run.sh AP080=1 DDR3=1 HONIG=1 COH=1 ECOH=1 CMAP=1 NATTY=1 NCOH=$n ROM=$r TAG=$t $f +fast=3 +slow=3 +turbo=3 +beat=100000 | grep "test\|KICK\|ASK\|FILL\|FAIL\|rror"
+	awk -v wait=$([ $1 = wait ]; echo $((!$?))) '
+		$1 == "KICK" && $2 == "PASS" {pass = 1}
+		$1 == "ASK" {asks += $3; if ($7 > max) max = $7; limit += $(NF - 2)}
+		$1 == "FILL" && $4 == "samples" {n += $5; bad += $7; steps++}
+		END {printf "%d questions, longest %d clocks; %d lines read without an answer; %d samples in %d steps, %d wrong\n", asks, max, limit, n, steps, bad
+			exit !(pass && (wait ? asks && max <= 750 : steps == 11 && !bad && !limit))}' "$L"
+	r=$?
+	if [ -n "${2:-}" ]; then grep -q "^FILL.*heard" "$L" && { echo "=== NATTY OK: $2 found"; exit 0; }; echo "=== NATTY FAILED: $2"; exit 1; fi
+	[ $r = 0 ] && echo "=== NATTY OK" || { echo "=== NATTY FAILED"; exit 1; }
+	exit 0
+fi
 t=natty${1:+_$1} f=${1:+FAULT=$1}
 case ${1:-} in chip8m) f="CHIP8M=1 +chip8m=1" ;; nt8) f+=" CHIP8M=1 +chip8m=1" ;; esac
 L=../../build/kick/$t.log; rm -f "$L"
