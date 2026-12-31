@@ -40,7 +40,7 @@ wire [15:0] dq = oe_d ? out_d : 16'bz; reg [15:0] in_d = 16'bz; always @(dq) in_
 assign sdq = oe ? 16'bz : in_d;
 sdr16mx16 chip (.Dq(dq), .Addr(pa), .Ba(pba), .Clk(pin_clk), .Cke(1'b1), .Cs_n(pcs), .Ras_n(pras), .Cas_n(pcas), .We_n(pwe), .LDQM(pdqm[0]), .UDQM(pdqm[1]));
 
-initial begin force chip.Debug = 1'b0; u_sdram.writebuffer_hold = 0; end       // (a register without a reset)
+initial begin force chip.Debug = 1'b0; u_sdram.writebuffer_hold = 0; #1 mem.n = 3'd5; end       // (registers without a reset; n must come right by itself)
 
 // ---- the other users: chipset (reads only), CPU (reads and writes at $100000 and in Zorro II RAM), OSD CPU
 reg [4:0] c16 = 0; wire clk7_en = c16[3:0] < 4; reg chip_dma = 1; reg [23:1] chipAddr = 0;

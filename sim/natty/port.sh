@@ -18,6 +18,7 @@ if [ "$1" = mutants ]; then
   n=0; mut() { mut1 "$@" & n=$((n + 1)); [ $n -lt 2 ] || wait -n || rc=1; }           # two at a time
   mut noturn  "s/aud_fill ? n == 3'd7 : /aud_fill ? 1'b0 : /"          # the port only changes hands when its owner is silent
   mut early   "s/n == 3'd7/n == 3'd5/"                                 # before its burst is over
+  mut count   "s/else if (&idle) n <= 3'd0;/ /"                         # a wrong count stays
   mut owner   "s/aud_fill \&\& !mine/aud_fill/"
   mut far     "s/low \&\& !bank ? CHIP/low ? CHIP/"
   mut edge    "s/low \&\& !bank ? CHIP/low \&\& !bank \&\& !rd_addr[20] ? CHIP/"    # Chip RAM through the rtg port

@@ -105,6 +105,7 @@ module natty_mem #(
   assign cd_fill  = aud_fill && !mine;
   always @(posedge clk) begin
     if (aud_fill) n <= n + 3'd1;
+    else if (&idle) n <= 3'd0;              // (nothing under way: right again, whatever has been)
     idle <= ask || aud_fill ? 5'd0 : idle + {4'd0, !(&idle)};
     if (want && (aud_fill ? n == 3'd7 : &idle && !ask)) mine <= !mine;
   end
