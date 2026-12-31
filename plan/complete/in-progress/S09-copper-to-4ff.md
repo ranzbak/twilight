@@ -31,3 +31,31 @@ Size: with the colour ports 200 to 400 LUTs (estimate of 2026-12-24, not measure
 
 **Paul, 2026-12-31, on Honig:** "If a programmer uses copper and Honig at the same time, they should be able to take that risk, so why block it in hardware?" So the Copper reaches Honig as well, as it reaches the blitter: a write at a wrong moment may spoil the picture, never hang the machine. Step 3 in the design.
 **Paul, 2026-12-31, on the CPU's `$DFF380`:** "follow the appolo card": it works without FMODE bit 4.
+
+## Built, step 1, first half (2026-12-31): the Copper to `$DFF7FE` with 32-bit moves, and `$DFF388`
+
+`agnus_copper.v` (`saga`, `third`, `far`, state FETCH3), `eaga_tap.v` (`hi`, `pal_tgl`), `akiko.vhd` (the palette's write port waits for the CPU's word). Switch: `EAGA`, as for the other EAGA parts.
+Size (yosys, LCs without wide multiplexers, `EAGA=1`, before and after): whole Agnus 1,073 to 1,110, tap 2 to 9, `akiko` 77 to 98: **+65 LUTs, +20 flip-flops** (the design said 59 and 20). No block RAM.
+
+| What | Bench |
+|---|---|
+| Switch off: the same netlist; bit 4 off: the same Copper, tap and palette, for every program (proofs) | `sim/eaga/cop_same.sh`, `regs.sh same`, `regs.sh quiet` |
+| Every rule of the design's section 1 beside a model, on every clock; bit 4 off beside the old Copper | `sim/agnus_ab/run.sh`, `mutants_s09.txt` (54 faults) |
+| `$DFF388` by the Copper and a CPU that never pauses | `sim/eaga/regs.sh pal` |
+| The whole machine, with a watch on the register and data bus in every cycle of every run | `sim/kick`, `copper.c` |
+
+After the critic (same day): from the Copper's state to the chip RAM there are 17.6 ns, not 35. So the adder for the second word and the compare for "above `$1FF`" work a clock or more before the slot
+(`fetched`, `high`): levels of logic from the Copper to `dbr` 7, `reg_address_out` 10, `address_out` 14 (before S09: 7, 9, 14; first version: 14, 15, 20). `pl_adr` in `minimig.v` does the same for the CPU's
+`$DFF380`. Three flip-flops more, the same behaviour in every clock.
+
+## Built, step 1, second half (2026-12-31): `$DFF380`, 24 bits for a colour of the chipset's
+
+By the Copper with bit 4, and by the CPU always (AGA only). `eaga_tap.v` puts the two words together, a high half for each of the two writers; `denise.v` writes both its tables in the cycle of the low word,
+whatever RDRAM, LOCT and the bank say; `minimig.v` lets the register bus rest while the CPU writes there, so COLOR00 and 01 are not touched. Switch: `EAGA`.
+Size (as above): tap 9 to 27, `denise` 1,004 to 1,002, the address in `minimig.v` 6: **+22 LUTs, +16 flip-flops** (the design said 54 and 16). No block RAM.
+
+| What | Bench |
+|---|---|
+| Switch off: the same netlist; no write to `$DFF380`: the same Denise and tap (proofs) | `sim/eaga/cop_same.sh`, `regs.sh quiet` |
+| Both tables beside a model in every clock, Copper, CPU and registers in any order | `sim/eaga/regs.sh table` (15 faults) |
+| The whole machine: 256 colours each way and both at the same time, the mirrors, ECS, OCS | `sim/kick`, `copper.c` stages 50 to 60 |

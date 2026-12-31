@@ -1062,6 +1062,8 @@ wire [15:0]  eg_q;
 wire         eaga_t_tgl;
 wire [5:1]   eaga_t_a;
 wire [15:0]  eaga_t_d;
+wire         eaga_pal_tgl;
+wire [31:0]  eaga_pal;
 assign       eg_np_a = {nt_a, mg_a};
 assign       eg_np_d = mg_d[15:0];
 generate if (EAGA != 0) begin : g_eaga_prog
@@ -1577,6 +1579,8 @@ TG68K #(
     .mg_ext_card(mg_ext_card),
     .eaga_n({eaga_n[6:1], eaga_all ? eaga_hold : eaga_n[0]}),    // (if it does not count: is it a picture that keeps mg_ext_busy high, or a job?)
     .eaga_all(eaga_all),
+    .eaga_pal_tgl(eaga_pal_tgl),
+    .eaga_pal(eaga_pal),
     .snd_req(snd_req),
     .snd_ln(snd_ln),
     .snd_ok(snd_ok),
@@ -2244,6 +2248,8 @@ minimig #(
     .eaga_tgl     (eaga_t_tgl       ),
     .eaga_a       (eaga_t_a         ),
     .eaga_d       (eaga_t_d         ),
+    .eaga_pal_tgl (eaga_pal_tgl     ),
+    .eaga_pal     (eaga_pal         ),
     .rtg_crtc_on  (crtc_on          ), // RTG on by its own raster: the OSD's status bit too
     .ext_int2     (crtc_irq         ), // the RTG raster's vertical blank (R9)
     .ext_int6     (aud_int          ),

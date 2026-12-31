@@ -226,12 +226,15 @@ static int own_end = 0; static u64 own_end_at = 0;   // the verdict: read what t
 static bool scr_look();
 static void see_start(), see();
 // eagatest.c: whole pictures of the screen unit as files, shot_<number>_<i>.ppm in +shots=<folder>
+static u32 pix_n = 0, pix_bad = 0, pix_got = 0; static bool pix_on = false;      // +pix=1, copper.c: every pixel between $C01 and $C00 has the colour of the note
 static std::vector<uint8_t> pic_now; static int pic_w = 0, pic_n = 0, shots = 0, shot_i = 0; static bool pic_skip = true;
 void kick_pix(int rgb, svBit row) {
 	if (row && !pic_w) pic_w = pic_n;                    // the first row's end
 	pic_n++;
+	if (pix_on) { pix_n++; if ((u32)rgb != peek(0x45C) && !pix_bad++) pix_got = rgb; }
 	if (shots) { pic_now.push_back(rgb >> 16); pic_now.push_back(rgb >> 8); pic_now.push_back(rgb); }
 }
+int kick_chip(int a) { return peekw(a); }
 void kick_picture() {                                        // a new one begins
 	if (shots && !pic_skip && pic_n) {
 		const std::string f = arg("shots", ".") + "/shot_" + std::to_string(peek(0x458)) + "_" + std::to_string(shot_i++) + ".ppm";
@@ -250,8 +253,12 @@ static void own_color(int d) {
 	else if (d >> 8 == 0xA) { own_reset = d & 0xFF; own_at = cyc + 500 + rand() % 3000; }
 	else if (d == 0xB00) scr_look();
 	else if (d >> 8 == 0xC && !arg("shots", "").empty()) { shots = d & 0xFF; shot_i = 0; pic_skip = true; }      // eagatest.c; earegs.c has two of these colours for itself
-	else if (d == 0xC01) see_start();
-	else if (d == 0xC00) see();
+	else if (d == 0xC01) { see_start(); pix_on = num("pix", 0); pix_n = pix_bad = 0; }
+	else if (d == 0xC00) {
+		see();
+		if (pix_on) { say("%d pixels, %d not %06x", pix_n, pix_bad, peek(0x45C)); if (pix_n < 1000 || pix_bad) fail("test %02x: a colour, %06x and not %06x", peek(0x400), pix_got, peek(0x45C)); }
+		pix_on = false;
+	}
 	else if (!own_end) { say("test %02x", d); if (d > 0x10) { if (d != own_phase) own_seen += d < 0x19; own_phase = d; } }
 }
 // eaga.c: the picture in the note must be in DDR3 (1), or next to nothing of it (2; a store or two may have gone past the cache), 256 clocks after the last change of the screen's registers

@@ -36,7 +36,7 @@ On the simulation VM (`tools/cloud/hzsim.sh run`, which leaves out `lib/AP68040*
 | `EAGA=0\|1` | Apollo's screen is built in, with its registers; with `HONIG=1`. `ECOH=1` has it too |
 | `ECOH=0\|1` | the same cache knows of the screen unit too (`EAGA_COH`); with `COH=1` and a core with the parameter `EXT_SCREEN` |
 | `CMAP=0\|1` | ... and only the blocks that these units use are write-through (`CORE_MAP`); a core with the parameter `EXT_MAP`. `eaga.c` then has step 19 as well: what neither unit uses stays in the cache |
-| `ROM=<path>\|memtest\|chip8m\|honig\|honig_coh\|natty\|nattyco\|nattyfill\|eaga\|eagatest\|earegs`, `TAG=<name>` | the ROM, or one of the tests below; the name of the log, `build/kick/<TAG>.log` |
+| `ROM=<path>\|memtest\|chip8m\|honig\|honig_coh\|natty\|nattyco\|nattyfill\|eaga\|eagatest\|earegs\|copper`, `TAG=<name>` | the ROM, or one of the tests below; the name of the log, `build/kick/<TAG>.log` |
 | `FAULT=<name>` | a fault planted in a copy of the RTL (below) |
 | `BUILD=0`, `RUN=0`, `THREADS=n` | skip the build or the run; Verilator threads (1 is the fastest) |
 | `+stop=<n>` | pass at milestone n (8); 9 goes on to the boot screen, with `+w_ms=6000` |
@@ -139,6 +139,19 @@ CORE080=<core with EXT_SCREEN> bash sim/kick/honig.sh earegs earegsteeth
 ```
 
 It does not look at the pixels: `sim/eaga/run.sh show` does.
+
+## The Copper above $1FF and the chipset's buses
+
+`copper.c`: Copper lists with bit 4 of FMODE on (`plan/complete/S09-design.md`): the RTG palette by the Copper, alone and with the CPU writing it at the same time (every pixel of a picture must have the
+colour), moves of 32 bits to registers of the chipset, every other address up to `$7FC` beside the blitter and the CPU, and the bit off; the chipset's own colours at `$380` by the Copper and by the CPU,
+read back one by one, and the mirrors around that address. Without AGA (`+chip=8`, `+chip=0`) only that nothing of it is there. The head of the file lists the steps.
+
+```
+CORE080=<core with EXT_SCREEN> bash sim/kick/honig.sh copper copperteeth
+```
+
+In every run, whatever the ROM, the bench looks at the chipset's buses in each cycle: with the register bus at rest (`$1FE`) no unit may drive the data bus; beside a word that the blitter or the disk writes
+no other unit may; at a word of the Copper's above `$1FF` the register bus must be at rest, and the word be the one in chip RAM; at a word of the CPU's to `$DFF380` it must be at rest too. A unit that answers in somebody else's cycle stops the run (`FAULT=cbus`).
 
 ## The test pictures, pixel by pixel
 

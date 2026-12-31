@@ -51,7 +51,7 @@
 //
 
 
-module agnus
+module agnus #(parameter EAGA = 0)
 (
   input clk,            // clock
   input  clk7_en,            // 28MHz clock
@@ -97,7 +97,9 @@ module agnus
   input  floppy_speed,        // allocates refresh slots for disk DMA
   input  turbo,            // alows blitter to take extra DMA slots
   output rtg_ena,
-  output hblank_out
+  output hblank_out,
+  output far_we,          // EAGA: the Copper's words to $DFF200-$DFF7FE (agnus_copper.v)
+  output [10:1] far_a
 );
 
 //register names and adresses
@@ -405,12 +407,15 @@ agnus_spritedma spr1
 //--------------------------------------------------------------------------------------
 
 //instantiate copper
-agnus_copper cp1
+agnus_copper #(.EAGA(EAGA)) cp1
 (
   .clk(clk),
   .clk7_en(clk7_en),
   .reset(reset),
   .ecs(ecs),
+  .aga(aga),
+  .far_we(far_we),
+  .far_a(far_a),
   .reqdma(req_cop),
   .ackdma(ack_cop),
   .enadma(ena_cop),

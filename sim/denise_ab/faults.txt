@@ -1,7 +1,7 @@
 # name | class | file and sed command
 bplxor  | 0 | denise s/display_ena \|\| bpl1_del\[1\] \? bplcon4\[15:8\]/display_ena || bpl1_del[1] ? 8'd1/
-hampal  | 1 | denise s/clk7_en \&\& !rdram\)/clk7_en)/
-hambank | 1 | denise_hamgenerator s/rdreg \? wr_adr/rdreg ? {3'd0, wr_adr[4:0]}/
+hampal  | 1 | denise /^denise_hamgenerator/,/;/s/\.wr_en\(clut_we\)/.wr_en(clut_reg)/
+hambank | 1 | denise_hamgenerator s/rdreg \? cpu_adr/rdreg ? {3'd0, cpu_adr[4:0]}/
 aga15   | 1 | denise_playfields s/wire pf2bad = !aga \&\&/wire pf2bad =/
 sprlate | 0 | denise_sprites_shifter s/= dly\[7:6\]/= dly[5:4]/
 prio    | 0 | denise_spritepriority s/sprcode = 3'd3/sprcode = 3'd4/

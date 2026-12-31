@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# run.sh [AP080=0|1] [ROM=<path>|memtest|chipspd|chip8m|honig|natty|nattyco|nattyfill|eaga|eagatest|earegs] [DDR3=0|1] [HONIG=0|1 [EAGA=0|1] [COH=0|1 [ECOH=0|1: with EAGA [CMAP=0|1]]] [NATTY=0|1: with EAGA [NCOH=0|1]]] [L2=0|1: SDRAM_L2] [WC=0|1: SDRAM_WCOMB] [CHIP8M=0|1] [THREADS=n] [BUILD=0|1] [RUN=0|1] [TAG=name] [+plusarg...]
+# run.sh [AP080=0|1] [ROM=<path>|memtest|chipspd|chip8m|honig|natty|nattyco|nattyfill|eaga|eagatest|earegs|copper] [DDR3=0|1] [HONIG=0|1 [EAGA=0|1] [COH=0|1 [ECOH=0|1: with EAGA [CMAP=0|1]]] [NATTY=0|1: with EAGA [NCOH=0|1]]] [L2=0|1: SDRAM_L2] [WC=0|1: SDRAM_WCOMB] [CHIP8M=0|1] [THREADS=n] [BUILD=0|1] [RUN=0|1] [TAG=name] [+plusarg...]
 # Kickstart from reset to the first disk access; the last lines say KICK PASS or KICK FAIL (README.md).
 # Log: build/kick/<TAG>.log. In the environment: JOBS=n compile jobs (3), CORE080=<folder> another AP68080 (COH=1 needs one with EXT_WRITER, ECOH=1 one with EXT_SCREEN, CMAP=1 one with EXT_MAP, NCOH=1 one with EXT_SOUND),
 # EXTRA=<files> more sources (sim/agnus_uae/tap.sv).
@@ -36,10 +36,11 @@ if [ "$ROM" = memtest ] || [ "$ROM" = chipspd ] || [ "$ROM" = chip8m ]; then
 	[ "$RUN" = 0 ] || "${VASM:-/opt/vbcc/bin/vasmm68k_mot}" -quiet -Fbin -m68040 -no-opt -DM080="$AP080" $D -L "$B/$(basename "$S").lst" -o "$ROM" $S.s
 	PLUS=(+own=1 "${PLUS[@]}")
 fi
-if [ "$ROM" = honig ] || [ "$ROM" = honig_coh ] || [ "$ROM" = natty ] || [ "$ROM" = nattyco ] || [ "$ROM" = nattyfill ] || [ "$ROM" = eaga ] || [ "$ROM" = earegs ] || [ "$ROM" = eagatest ]; then            # honig_coh, eaga, earegs: without a cache push around the jobs
+if [ "$ROM" = honig ] || [ "$ROM" = honig_coh ] || [ "$ROM" = natty ] || [ "$ROM" = nattyco ] || [ "$ROM" = nattyfill ] || [ "$ROM" = eaga ] || [ "$ROM" = earegs ] || [ "$ROM" = eagatest ] || [ "$ROM" = copper ]; then            # honig_coh, eaga, earegs, copper: without a cache push around the jobs
 	[ $ROM != nattyco ] || PLUS=(+pictures=4 "${PLUS[@]}")
 	[ $ROM != nattyfill ] || PLUS=(+fill "${PLUS[@]}")
 	[ $ROM != eaga ] || PLUS=(+pictures=$([ $CMAP = 0 ] && echo 66 || echo 83) "${PLUS[@]}")
+	[ $ROM != copper ] || PLUS=(+pix=1 "${PLUS[@]}")
 	# honig.c needs the m68k compiler of amiga_sw/HonigFlag/Makefile; without it (the VM) the image of an earlier run
 	D=$([ $ROM != honig_coh ] || echo -DCOH) S=${ROM%_coh}.c
 	T=$R/amiga_sw/HonigFlag/flag.c; [ $ROM != eagatest ] || T="$R/amiga_sw/EagaTest/pic.c $R/amiga_sw/EagaTest/saga.c"
@@ -81,7 +82,7 @@ fi
 [ "$DDR3" = 1 ] && G="$G -ghaveddr3=true -gz3ram3_size_log2=27 -gddr3_extra_boards=3 -grtg_ddr3=1 -gz3ram_stripe=0" \
 	|| G="$G -ghaveddr3=false -gz3ram3_size_log2=24 -gz3ram_stripe=8"
 # TG68K.vhd, its generics fixed here
-SEQ=$R/rtl/soc/ap040_ram_seq.vhd TG=$R/rtl/soc/TG68K.vhd TOP=$R/rtl/soc/minimig_virtual_top.v MOD=
+SEQ=$R/rtl/soc/ap040_ram_seq.vhd TG=$R/rtl/soc/TG68K.vhd TOP=$R/rtl/soc/minimig_virtual_top.v AK=$R/rtl/akiko/akiko.vhd MOD= CP=()
 case $FAULT in
 decode) plant TG  -e 's/^\(\t*a16_req <= x_req\) AND x_req_q/\1/' ;;
 bytes)  plant SEQ -e 's/^\(\t*u_bs_r   <= bs_v\);/\1 OR "0001";/' ;;
@@ -122,11 +123,25 @@ enpend)  plant TG  -e 's/THEN e_sel <= we; END IF;/THEN NULL; END IF;/' ;;
 eprst)   plant TOP -e "s/prog_n <= tg68_rst_114 \&\& !chipset_reset;/prog_n <= 1'b1;/" ;;
 erst)    plant TOP -e "s/prog_n <= tg68_rst_114 \&\& !chipset_reset;/prog_n <= tg68_rst_114;/" ;;
 edbr)    MOD=$R/rtl/minimig/minimig.v; plant MOD -e "s/\.dbr(dbr), \.reg_address(reg_address), \.reg_data(custom_data_in), \.tgl/.dbr(1'b1), .reg_address(reg_address), .reg_data(custom_data_in), .tgl/" ;;
+# the Copper above $1FF (copper.c; the palette port's wait is ../eaga/regs.sh's pwait: here the CPU would have to meet it in one clock); cbus: a unit that drives the data bus while no register is named
+cfar)    CP=(-e 's/\(enable & selreg & ~far\)/(enable \& selreg)/') ;;
+cbits)   CP=(-e "s/data_in\[13:4\]==10'h001/data_in[4]/") ;;
+clong)   CP=(-e 's/long  = saga & ir2\[15\]/& \& |ir2[14:9]/') ;;
+ctap)    MOD=$R/rtl/minimig/minimig.v; plant MOD -e "s/\.far_we(far_we), \.far_a(far_a), \.pal/.far_we(1'b0), .far_a(far_a), .pal/" ;;
+cbus)    MOD=$R/rtl/minimig/minimig.v; plant MOD -e "s/{14'd0, reg_address == 8'h0B, 1'b0}/{14'd0, reg_address == 8'hFF, 1'b0}/" ;;
+cpal)    plant TOP -e "s/\.eaga_pal(eaga_pal),/.eaga_pal({eaga_pal[31:8], eaga_pal[15:8]}),/" ;;
+cpl)     MOD=$R/rtl/minimig/minimig.v; plant MOD -e "s/  \.pl_we(pl_we),$/  .pl_we(1'b0),/" ;;
+cbit4)   MOD=$R/rtl/minimig/minimig.v; plant MOD -e "/ pl_adr <= /s/ && sel_reg/ \&\& AGNUS1.bpd1.fmode[4]&/" ;;      # the CPU's only with bit 4
+crest)   MOD=$R/rtl/minimig/minimig.v; plant MOD -e 's/\.aen(sel_reg && !pl_cpu)/.aen(sel_reg)/' ;;                             # COLOR00 and 01 as well
+cmirror) MOD=$R/rtl/minimig/minimig.v; plant MOD -e "s/{cpu_address_out\[15:2\], 2'b00} == 16'hF380/cpu_address_out[9:2] == 8'hE0/" ;;
+cnext)   MOD=$R/rtl/minimig/minimig.v; plant MOD -e "s/{cpu_address_out\[15:2\], 2'b00} == 16'hF380/{cpu_address_out[15:3], 3'd0} == 16'hF380/" ;;
+cread)   MOD=$R/rtl/minimig/minimig.v; plant MOD -e '/^wire         pl_cpu/s/ && (cpu_hwr || cpu_lwr)//' ;;
+cecs)    MOD=$R/rtl/minimig/minimig.v; plant MOD -e '/ pl_adr <= /s/chipset_config\[4\] && //' ;;
 ""|norstreq|nosnoop|snoop8|noack|scroff|scrany|mapoff|mark|ntv20|ntfirst|nthide6) ;;
 *) echo "run.sh: unknown FAULT=$FAULT"; exit 2 ;;
 esac
 ghdl --synth --std=08 -fsynopsys --out=verilog -gap040_free_core=1 -ghavertg=$([ $HONIG = 1 ] && echo true || echo false) -ghonig=$HONIG -geaga=$EAGA -gnatty=$NATTY -ghaveaudio=false -ghavec2p=false $G \
-	"$SEQ" "$R/rtl/akiko/cornerturn.vhd" "$R/rtl/akiko/akiko.vhd" "$TG" -e TG68K \
+	"$SEQ" "$R/rtl/akiko/cornerturn.vhd" "$AK" "$TG" -e TG68K \
 	> "$B/tg68k.v" 2> "$B/ghdl.log" || { tail "$B/ghdl.log"; exit 1; }
 # the top, in a copy: no generics on TG68K (they are fixed above), the two hooks for the planted faults
 sed -e '/^TG68K #($/,/^) tg68k (/c TG68K tg68k (' \
@@ -134,7 +149,9 @@ sed -e '/^TG68K #($/,/^) tg68k (/c TG68K tg68k (' \
 	-e 's/^    \.dtack        (tg68_dtack & /    .dtack        ((tg68_dtack | tb_kick.f_dtack) \& /' "$TOP" > "$B/top.v.new"; mv "$B/top.v.new" "$B/top.v"
 [ "$(diff "$TOP" "$B/top.v" | grep -c '^>')" = 3 ] || { echo "run.sh: the edit of minimig_virtual_top.v failed"; exit 1; }
 # two files write flip-flops with "=" that other clocked blocks read on the same edge: hardware sees "<=", Verilator loses the copper's restart
-sed -E 's/^(\s+(copjmp1|copjmp2|strobe1|strobe2|strobe)) = /\1 <= /' "$R/rtl/minimig/agnus_copper.v" > "$B/agnus_copper.v"
+cop() { sed -E -e 's/^(\s+(copjmp1|copjmp2|strobe1|strobe2|strobe)) = /\1 <= /' "$@" "$R/rtl/minimig/agnus_copper.v"; }
+cop "${CP[@]}" > "$B/agnus_copper.v"
+[ ${#CP[@]} = 0 ] || ! cmp -s <(cop) "$B/agnus_copper.v" || { echo "run.sh: the edit of FAULT=$FAULT found nothing"; exit 1; }
 sed -E 's/^(\s+out)=mem/\1<=mem/' "$R/rtl/minimig/paula_floppy_fifo.v" > "$B/paula_floppy_fifo.v"
 [ "$(cat "$B/agnus_copper.v" "$B/paula_floppy_fifo.v" | grep -cE '^\s+(copjmp[12]|strobe[12]?|out) ?<= ?')" = 10 ] || { echo "run.sh: the edit of agnus_copper.v or paula_floppy_fifo.v failed"; exit 1; }
 verilator --cc --exe --build -j "${JOBS:-3}" --threads "$THREADS" -O3 --x-assign fast --x-initial fast --no-timing \

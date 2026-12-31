@@ -202,6 +202,32 @@ always_ff @(posedge clk_28) if (vt.clk7_en) begin
 	end
 end
 
+// The chipset's buses in every cycle of clk7_en.  The data bus is an OR of all units: with the register bus at rest ($1FE) nobody may drive it, and beside a word that the
+// blitter or the disk writes nobody else.  At a word that the Copper has for $DFF200-7FE (S09) the register bus rests, so that no unit takes it for its own, and the word is the list's
+import "DPI-C" function int kick_chip(input int addr);         // the word that the SDRAM has there
+wire [15:0] cb_or  = vt.minimig.custom_data_out;
+wire        cb_far = vt.minimig.far_we;
+logic [1:0] cb_bad;
+int         n_far = 0;
+always_comb begin
+	cb_bad = 2'd0;
+	if (cb_far && (ra != 9'h1FE || !vt.minimig.dbr || vt.minimig.dbwe)) cb_bad = 2'd1;
+	if (vt.minimig.pl_cpu && !vt.minimig.dbr && ra != 9'h1FE) cb_bad = 2'd1;       // the CPU's to $DFF380
+	if (ra == 9'h1FE && cb_or != 16'd0) cb_bad = 2'd2;
+	if (vt.minimig.dbr && vt.minimig.dbwe && cb_or != (ra == 9'h008 ? vt.minimig.paula_data_out : vt.minimig.agnus_data_out)) cb_bad = 2'd3;
+end
+always @(posedge clk_28) if (vt.clk7_en && locked) begin
+	n_far <= n_far + 32'(cb_far);
+	if (cb_bad != 2'd0 || (cb_far && 16'(kick_chip({8'd0, vt.minimig.ram_address_out, 1'b0})) != vt.minimig.custom_data_in)) begin
+		$display("KICK FAIL: %s: register $%h, bus %h: Agnus %h Paula %h Denise %h userio %h, in %h",
+			cb_bad == 0 ? "not the list's word" : cb_bad == 1 ? "a word above $1FF is not alone" :
+			cb_bad == 2 ? "somebody drives the data bus while no register is named" : "somebody drives the data bus beside a word for the chip RAM",
+			ra, cb_or, vt.minimig.agnus_data_out, vt.minimig.paula_data_out, vt.minimig.denise_data_out, vt.minimig.user_data_out, vt.minimig.custom_data_in);
+		$fatal(1);
+	end
+end
+final if (n_far != 0) $display("%0d words of the Copper's above $1FF", n_far);
+
 // The SDRAM controller's slot 1 opens a bank (ph1) while slot 2 still has one: never the same (sim/natty/port_tb.sv)
 always @(posedge clk_114) if (vt.sdram.sdram_state == vt.sdram.ph2 && vt.sdram.slot1_type != vt.sdram.IDLE && vt.sdram.slot1_type != vt.sdram.REFRESH &&
 		vt.sdram.slot2_type != vt.sdram.IDLE && vt.sdram.slot1_bank == vt.sdram.slot2_bank) begin
@@ -233,7 +259,7 @@ bit         sh_on = 1'b0;
 logic       sh_q = 1'b0, sh_gap = 1'b0, sh_any = 1'b0, sh_ena = 1'b0, sh_b = 1'b0;
 logic [4:0] sh_cur = '0;
 logic [7:0] sh_f = '1;
-initial sh_on = $test$plusargs("shots");
+initial sh_on = $test$plusargs("shots") || $test$plusargs("pix");
 always_ff @(posedge clk_114) if (sh_on) begin
 	sh_q <= vt.rtg_ena && vt.VGA_PIXEL && (vt.eaga_cur != 0 || !vt.rtg_blank_d2);     // (the driver's rtg_ext gives one strobe behind a row)
 	sh_b <= vt.rtg_blank; if (sh_b && !vt.rtg_blank) sh_gap <= 1'b1;        // (not _d2: the first strobe comes before that falls)

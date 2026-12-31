@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # NATTY = 0 changes nothing, and Natty silent changes no sound.  yosys and ghdl, about two minutes.
-#   ./same.sh [commit [commit]]   against that commit (default: core-complete, the last without NATTY_COH; it must have all other changes to these files,
+#   ./same.sh [commit [commit]]   against that commit (default: core-complete, the last without NATTY_COH and S09; it must have all other changes to these files,
 #                          so give a newer one after the next merge), and natty_mem.v against the second (the last without the bit for 8 MB of Chip RAM)
 # 1  minimig.v and minimig_virtual_top.v with NATTY = 0: the netlist of each module by itself, its instances left as they are, is the
 #    one of the commit, up to the names of wires; the new inputs and switches are 0, the new outputs go nowhere (netcmp.py)

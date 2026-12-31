@@ -13,7 +13,7 @@ reg  [15:0] d = 0;
 wire [15:0] q;
 wire  [7:0] r, g, b;
 denise dut(.clk(clk), .clk7_en(clk7_en), .c1(c1), .c3(c3), .cck(1'b0), .reset(reset), .strhor(strhor), .reg_address_in(ra), .data_in(d), .chip48(48'd0),
-	.data_out(q), .blank(1'b0), .red(r), .green(g), .blue(b), .a1k(1'b0), .ecs(1'b1), .aga(aga), .hires(), .shres_out());
+	.data_out(q), .pl_we(1'b0), .pl(32'd0), .blank(1'b0), .red(r), .green(g), .blue(b), .a1k(1'b0), .ecs(1'b1), .aga(aga), .hires(), .shres_out());
 
 integer     bad = 0, checks = 0, i, j, x = 0;
 reg  [23:0] seen [0:511];                     // the picture of this line, by our horizontal counter
