@@ -169,6 +169,25 @@ config:	lea	(RTAB).w,a1
 	clr.l	(a1)+
 	clr.l	(a1)+
 	addq.l	#1,(NREG).w
+	move.l	(PARAM).l,d0
+	btst	#2,d0
+	bne	.next			; the rest only without resets: the Zorro II board leaves nothing in its middle
+	lea	($780100).l,a0		; without the bank bit this would be the ROM's $F80100
+	move.l	#$5A5A1234,(a0)
+	cpusha	bc
+	move.l	#$46FC2700,d0		; "start", its first instruction
+	move.l	($F80100).l,d1
+	cmp.l	d0,d1
+	bne	bad
+	move.l	#$200000,(a1)+		; $200000-$3FFFFF
+	move.l	#$200000,(a1)+
+	clr.l	(a1)+
+	clr.l	(a1)+
+	move.l	#$700000,(a1)+		; and the top megabyte once more
+	move.l	#$100000,(a1)+
+	clr.l	(a1)+
+	clr.l	(a1)+
+	addq.l	#2,(NREG).w
 .next:	moveq	#4,d2			; er_Manufacturer, inverted: 0 or $FFFF: no board
 	bsr	erb
 	tst.b	d0

@@ -165,24 +165,26 @@ import "DPI-C" function void kick_ovl(input bit ovl);
 import "DPI-C" function void kick_int(input int intena, input int intreq);
 import "DPI-C" function void kick_prb(input int prb);                      // CIA-B port B: {/MTR, /SEL3-0, SIDE, DIR, /STEP}
 import "DPI-C" function void kick_ide(input int addr);                     // the CPU reads Gayle's task file, $DA0000-$DA3FFF
-import "DPI-C" function void kick_hi(input int addr, input int wr);        // the CPU in chip RAM above 2 MB
+import "DPI-C" function void kick_hi(input int addr, input int wr);        // the CPU in chip RAM above 2 MB; wr 2: a long word written in one cycle
 import "DPI-C" function void kick_reg(input int r, input int d);           // COLOR00, COP1LCH/L, BPLCON0 written
 import "DPI-C" function void kick_frame(input int bpl, input int cop, input int dmacon);  // DMA cycles in the frame
 logic [14:0] intena_q = '0, intreq_q = '0;
 logic  [7:0] prb_q = 8'hFF;
-logic        ovl_q = 1'b0, ide_q = 1'b0, hi_q = 1'b0;
+logic        ovl_q = 1'b0, ide_q = 1'b0, hi_q = 1'b0, hi32_q = 1'b0;
 int          nbpl = 0, ncop = 0;
 wire   [7:0] prb = {vt.minimig._motor, vt.minimig._sel3, vt.minimig._sel2, vt.minimig._sel1, vt.minimig._sel0, vt.minimig.side,
                     vt.minimig.direc, vt.minimig._step};
 wire  [23:1] ca  = vt.minimig.cpu_address_out;
 wire         ide = vt.minimig.cpu_rd && ca[23:16] == 8'hDA && ca[15:14] == 2'b00;   // the task file only: $DA8000 up are Gayle's own registers
 wire         hi  = vt.chip8m && !ca[23] && ca[22:21] != 2'b00 && (vt.minimig.cpu_rd || vt.minimig.cpu_hwr || vt.minimig.cpu_lwr);
+wire         hi32 = hi && vt.minimig.cpu_hwr2 && vt.minimig.cpu_lwr && vt.minimig.cpu_lwr2 && vt.minimig.cpu_hwr;
 wire   [8:0] ra  = {vt.minimig.reg_address, 1'b0};
 always_ff @(posedge clk_28) if (vt.clk7_en) begin
 	ovl_q <= vt.minimig.ovl;                   if (ovl_q != vt.minimig.ovl) kick_ovl(vt.minimig.ovl);
 	prb_q <= prb;                              if (prb_q != prb) kick_prb({24'd0, prb});
 	ide_q <= ide;                              if (ide && !ide_q) kick_ide({8'd0, ca, 1'b0});
 	hi_q  <= hi;                               if (hi && !hi_q) kick_hi({8'd0, ca, 1'b0}, {31'd0, !vt.minimig.cpu_rd});
+	hi32_q <= hi32;                            if (hi32 && !hi32_q) kick_hi({8'd0, ca, 1'b0}, 32'd2);
 	intena_q <= vt.minimig.PAULA1.pi1.intena;  intreq_q <= vt.minimig.PAULA1.pi1.intreq;
 	if (intena_q != vt.minimig.PAULA1.pi1.intena || intreq_q != vt.minimig.PAULA1.pi1.intreq)
 		kick_int({17'd0, vt.minimig.PAULA1.pi1.intena}, {17'd0, vt.minimig.PAULA1.pi1.intreq});

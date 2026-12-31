@@ -170,7 +170,7 @@ sdram_ctrl #(.WCOMB(`WCOMB), .BLIT(`BLIT), .WAYS(`WAYS)) dut (
   .chipRW(chipRW), .chip_dma(chip_dma), .chipWR(chipWR), .chipWR2(chipWR2),
   .chipRD(chipRD), .chip48(chip48),
   .rtgAddr(26'd0), .rtgce(1'b0), .rtgfill(), .rtgRd(),
-  .audAddr(23'd0), .audce(1'b0), .audfill(), .audRd(),
+  .audAddr(24'd0), .audce(1'b0), .audfill(), .audRd(),
   .cpu_req(cpu_req), .cpu_we(cpu_we), .cpu_ir(cpu_ir), .cpu_wadr(cpuAddr),
   .cpu_bs(cpu_bs), .cpu_wdat(cpu_wdat), .cpu_rdat(cpu_rdat),
   .enaWRreg(), .ena7RDreg(), .ena7WRreg(), .cpu_ack(cpu_ack), .cpu_hit(),

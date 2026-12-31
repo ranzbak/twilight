@@ -14,6 +14,8 @@
 #            code on the SDRAM and on the 7 MHz bus:              must PASS
 #   hi32, hi16, hi_sd   t_chip8m: $200000-$7FFFFF as chip RAM (chip8m), code
 #            on the chipset bus and on the SDRAM:                 must PASS
+#   code32, code16, code_sd   t_c8code: code in that memory, over the
+#            2 MB borders, written over by the CPU:                must PASS
 #   mut_hi   TG68K.vhd's sel_chip without it (hi32: no long word
 #            goes out in one cycle):                              MUST FAIL
 #   mut_mg, mut_dma   its accesses on the chipset too, and its busy not in
@@ -38,7 +40,7 @@ LIB040=${LIB040:-$R/lib/AP68040/rtl}
 [ -f "$LIB040/ap040_bus16_adapter.v" ] || LIB040=$R/project_1/vm_lib/AP68040/rtl
 [ -f "$LIB040/ap040_bus16_adapter.v" ] || LIB040=$R/vm_lib/AP68040/rtl
 mkdir -p build
-for t in "$C/tb/asm/t_skel.s" asm/t_port.s asm/t_honig.s asm/t_chip8m.s; do
+for t in "$C/tb/asm/t_skel.s" asm/t_port.s asm/t_honig.s asm/t_chip8m.s asm/t_c8code.s; do
 	b=build/$(basename "$t" .s)
 	"$VASM" -quiet -Fbin -m68040 -no-opt -L "$b.lst" -o "$b.bin" "$t"
 	python3 "$C/tb/bin2hex.py" "$b.bin" "$b.hex"
@@ -77,6 +79,9 @@ leg mixed  pass PASS +prog=build/t_port.hex +turbo=0 +aga=0 +minline=100
 leg hi32   pass PASS +prog=build/t_chip8m.hex +chip8m +turbo=0 +aga=1 +minhi=400
 leg hi16   pass PASS +prog=build/t_chip8m.hex +chip8m +turbo=0 +aga=0
 leg hi_sd  pass PASS +prog=build/t_chip8m.hex +chip8m +turbo=1 +aga=1 +minhi=400
+leg code32 pass PASS +prog=build/t_c8code.hex +chip8m +turbo=0 +aga=1
+leg code16 pass PASS +prog=build/t_c8code.hex +chip8m +turbo=0 +aga=0
+leg code_sd pass PASS +prog=build/t_c8code.hex +chip8m +turbo=1 +aga=1
 fi
 # LEGS=honig in the environment: only these
 synth "$R/rtl/soc/TG68K.vhd" build/tg68k_mg.v -ghonig=1

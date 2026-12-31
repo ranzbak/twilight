@@ -80,7 +80,7 @@ TG68K dut (
 	.dbg_pc, .dbg_fault_addr(), .dbg_ir(), .dbg_sr(), .dbg_exc_vec(), .dbg_flags(), .dbg_phist(), .dbg_rtg(), .sel_eth(), .cache_inhibit(), .cacheline_clr(),
 	.nResetOut(), .skipFetch(), .CACR_out(), .VBR_out(), .rtg_addr(), .rtg_vbend(), .rtg_ext(), .rtg_pixelclock(), .rtg_clut(), .rtg_16bit(),
 	.rtg_clut_r(), .rtg_clut_g(), .rtg_clut_b(), .rtg_spr_we(), .rtg_blt_we(), .rtg_blt_we32(), .rtg_blt_a32(), .rtg_blt_d32(), .rtg_crtc_we(),
-	.audio_ena(), .audio_int(), .rst_req(1'b0), .rst_ack(), .host_req(), .host_addr(), .host_d(), .host_wr()
+	.audio_ena(), .audio_int(), .nt_we(), .nt_a(), .nt_busy(1'b0), .nt_q(16'd0), .rst_req(1'b0), .rst_ack(), .host_req(), .host_addr(), .host_d(), .host_wr()
 );
 
 int result = 0, nline = 0, nram = 0, nchip = 0, nc32 = 0, nhi = 0, errors = 0;

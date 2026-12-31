@@ -303,7 +303,7 @@ sdram_ctrl sdc (
   .chipRW(_ram_we), .chip_dma(_ram_oe), .chipWR(ram_data), .chipWR2(dw2),
   .chipRD(chipRD), .chip48(chip48),
   .rtgAddr(26'd0), .rtgce(1'b0), .rtgfill(), .rtgRd(),
-  .audAddr(23'd0), .audce(1'b0), .audfill(), .audRd(),
+  .audAddr(24'd0), .audce(1'b0), .audfill(), .audRd(),
   .cpu_req(1'b0), .cpu_we(1'b0), .cpu_ir(1'b0), .cpu_wadr(25'd0), .cpu_bs(4'b0000),
   .cpu_wdat(32'd0), .cpu_rdat(), .enaWRreg(), .ena7RDreg(ena7RD), .ena7WRreg(ena7WR),
   .cpu_ack(), .cpu_hit()

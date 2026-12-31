@@ -9,7 +9,7 @@ sdram_ctrl #(.WCOMB(0), .BLIT(0), .WAYS(0)) dut (
   .sysclk(clk), .clk7_en(c16[3:0] < 4), .reset_in(rst), .cache_rst(rst), .cache_inhibit(1'b0), .cacheline_clr(1'b0), .cpu_cache_ctrl(4'b0011), .reset_out(rdy), .sdata(dq),
   .hostWR(32'd0), .hostAddr(22'd0), .hostce(1'b0), .hostwe(1'b0), .hostbytesel(4'd0),
   .chipAddr(23'd0), .chipL(1'b0), .chipU(1'b0), .chipL2(1'b0), .chipU2(1'b0), .chipRW(1'b1), .chip_dma(!(chip && c16[5:4] != 0)), .chipWR(16'd0), .chipWR2(16'd0),
-  .rtgAddr(26'd0), .rtgce(1'b0), .audAddr(23'd0), .audce(1'b0),
+  .rtgAddr(26'd0), .rtgce(1'b0), .audAddr(24'd0), .audce(1'b0),
   .cpu_req(req), .cpu_we(wr), .cpu_ir(1'b0), .cpu_wadr(a), .cpu_bs(4'b1111), .cpu_wdat(32'd0), .cpu_ack(ack),
   .bl_rd_req(1'b0), .bl_rd_adr(22'd0), .bl_wr_req(1'b0), .bl_wr_adr(22'd0), .bl_wr_dat(128'd0), .bl_wr_dqm(16'hFFFF), .bl_fence(1'b0));
 initial begin dut.writebuffer_hold = 0; dut.slot2_bank = 0; dut.slot1_bank = 0; end      // (as an FPGA starts)
