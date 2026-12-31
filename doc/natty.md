@@ -62,7 +62,8 @@ One clock domain (`clk_114`), one unit that does the channels one after another.
 - **State in one block RAM**, 32 words of 32 bits per channel: 4 for the registers as written, 4 for the running state, 8 for two lines of 16 bytes of samples, one that says which reading each line holds.
 - **Memory**: one read of 16 bytes at a time. 16 stereo channels at 60 kHz need 3.8 MB/s, one line per 4.2 us; a line lasts a channel 66 us or more. A channel without the line it plays from goes before
   one that only reads ahead. Limit: when all 16 loop in the same moment at 60 kHz, and memory needs more than about 100 clocks a line, a sample may be one pass (2.2 us) late.
-- A CPU write to PTR or LEN waits (4.5 us at most) while a start of that channel has not taken them yet: a program may set DMA and write the next block at once (mpega_Rudi does).
+- A CPU write to a channel waits (2.4 us at most) while a start of that channel has not taken PTR and LEN yet: a program may set DMA and write the next block at once (mpega_Rudi does). Starts of other channels keep nothing back, and no Copper list can hold a write longer.
+  (Images up to i8b: every start kept every channel's writes back for up to 4.5 us and began that wait anew, so a write stood, and the CPU with it, for as long as a list switched a voice off and on every 256 clocks.)
 
 ## Memory
 
