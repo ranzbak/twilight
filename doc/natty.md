@@ -222,13 +222,13 @@ yosys (`./size.sh`), the way `sim/eaga/size.sh` counts; Vivado will say somethin
 
 | Block | LUTs | Flip-flops | Other |
 |---|---|---|---|
-| `natty` | 422 | 311 | 1 block RAM (2 halves), 2 DSP |
-| `natty_mem` | 117 | 146 | |
+| `natty` | 437 | 321 | 1 block RAM (2 halves), 2 DSP |
+| `natty_mem` | 114 | 146 | |
 | `natty_mix`, which replaces `AudioMix` | 97 | 33 | |
-| `natty_paula` | 52 | 54 | |
-| **together** | **688** | **544** | |
+| `natty_paula` | 53 | 54 | |
+| **together** | **701** | **554** | |
 
-`NATTY_COH` adds about 15 LUTs and 41 flip-flops here (`COH=1 ./size.sh`), beside what `EXT_SOUND` adds in the core.
+`NATTY_COH` adds 5 to 15 LUTs and 44 flip-flops here (`COH=1 ./size.sh`; yosys 0.52, which gives a few LUTs more or less for the same logic), one input each in `cpu_cache_new` and `ddr3_fastram`, and what `EXT_SOUND` adds in the core.
 The interrupt by vector 20 adds 3 LUTs and 5 flip-flops: 2 and 4 in the core, 1 and 1 in its wrapper.
 Not in this sum: Natty's registers on `honig_port`'s side, and the SDRAM controller's `rtg` port with its address multiplexer, which is optimised away without Natty.
 

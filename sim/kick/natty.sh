@@ -5,19 +5,20 @@
 set -uo pipefail
 cd "$(dirname "$0")"
 if [ "${1:-}" = teeth ]; then rc=0; for f in ntaddr ntv20 ntfirst nthide6 nt8; do "./${0##*/}" $f || rc=1; done; exit $rc; fi
-# wait, fill: with NATTY_COH; CORE080=<folder> for another core.  wait (nattyco.c): how long the core's answers take, at most MAX clocks (MAXLONG while the 3D engine
-# draws and in STOP), how long the stores under way then need, and no sound waits for them; its faults: ntpush, nthurry
+# wait, fill: with NATTY_COH; CORE080=<folder> for another core.  wait (nattyco.c): how long the core's answers take, at most MAX clocks (MORE: the steps that may
+# take longer, the 3D engine's jobs and STOP), how long the stores under way then need, and no sound waits for them; its faults: ntpush, nthurry
 # fill (nattyfill.c): samples in Fast RAM that change while they play, no flush: none is wrong, none read without an answer (LIMIT).  Its faults: ntask, ntfence, and
 # noask, the machine without NATTY_COH.  Found is a fault only in a step that has more wrong samples than its lines without an answer explain, 4 each: no
 # healthy run has that, whatever its LIMIT.  ./natty.sh judge fill|wait <log> [<fault>]: only the verdict
-MAX=${MAX:-750} MAXLONG=${MAXLONG:-1500} MAXFENCE=150
-judge() { awk -v wait=$([ $1 = wait ]; echo $((!$?))) -v fault="${3:-}" -v m=$MAX -v ml=$MAXLONG -v mf=$MAXFENCE '
+MAX=${MAX:-750} MORE=${MORE-1a=1500 1b=1500} MAXFENCE=150
+judge() { awk -v wait=$([ $1 = wait ]; echo $((!$?))) -v fault="${3:-}" -v m=$MAX -v more="$MORE" -v mf=$MAXFENCE '
+	BEGIN {split(more, l, " "); for (i in l) {split(l[i], x, "="); own[x[1]] = x[2]}}
 	$1 == "KICK" && $2 ~ /^PASS/ {pass = 1}
 	/ test [0-9a-f]+$/ {step = $NF}
 	$1 == "ASK" {
 		if (asks) late += $NF
 		asks += $3; lim = $(NF - 2); limit += lim; if ($7 > max) max = $7                                # (16 first lines at once are late)
-		if ($7 > (step == "1a" || step == "1b" ? ml : m)) {slow = 1; if (wait) print "step " step ": an answer after " $7 " clocks"}
+		if ($7 > (step in own ? own[step] : m)) {slow = 1; if (wait) print "step " step ": an answer after " $7 " clocks"}
 		if ($12 > mf) {stuck = 1; print "step " step ": the stores under way took " $12 " clocks"}
 		if ($NF > 99 && asks > $3) stop = 1}
 	$1 == "FILL" && $4 == "samples" {
