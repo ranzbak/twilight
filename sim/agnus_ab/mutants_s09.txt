@@ -43,3 +43,15 @@ agnus_copper s/if (reset || clk_ena && strobe)/if ((reset \&\& !third) || clk_en
 agnus_copper s/if (~far & (/if ((/
 agnus_copper s/if (~far & (/if (~saga \& (/
 agnus_copper s/if (~far & (/if (~long \& (/
+# the critic's: the bit lost, the slot, the pointer
+agnus_copper s/assign far_we = dma_ack & /assign far_we = (ackdma \& bus_ena \& clk_ena) \& /
+agnus_copper s/else if (EAGA != 0 && aga && reg_address_in/else if (strobe1) saga <= 0; else if (EAGA != 0 \&\& aga \&\& reg_address_in/
+agnus_copper s/EAGA != 0 && aga && reg_address_in/EAGA != 0 \&\& aga \&\& !dma_ack \&\& reg_address_in/
+agnus_copper s/EAGA != 0 && aga && reg_address_in/EAGA != 0 \&\& aga \&\& dma_ack \&\& reg_address_in/
+agnus_copper s/else if (EAGA != 0 && aga && reg_address_in/else if (sof) saga <= 0; else if (EAGA != 0 \&\& aga \&\& reg_address_in/
+agnus_copper s/(dma_ack && (selins || selreg))/(dma_ack \&\& (selins || selreg) \&\& !(third \&\& skip_flag))/
+agnus_copper s/data_in\[13:4\]==10'h001/data_in[15:4]==12'h001/
+agnus_copper s/long  = saga & ir2\[15\]/long  = saga \& ir2[15] \& ~\&ir2[8:1]/
+agnus_copper s/long  = saga & ir2\[15\]/long  = saga \& ir2[15] \& ~bus_blk \& ~blit_busy/
+agnus_copper s/if (~far & (ir2/if (~far \& ~skip_flag \& (ir2/
+agnus_copper s/!ir2\[0\] && skip_flag) \/\/ skip/!ir2[0] \&\& skip_flag \&\& !(far \&\& !long)) \/\/ skip/

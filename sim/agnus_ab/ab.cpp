@@ -591,6 +591,14 @@ static void d_far() {
 		switch (what) { case 0: poke(FMODE, i & 1 ? 0 : 0x0110); break; case 1: poke(COPJMP2, 0); break; case 3: reset(1 + i % 5); poke(DMACON, 0x8280); start(0x5000); break; case 4: poke(DMACON, 0x80); run(i); poke(DMACON, 0x8080); break; }
 		lines(2);
 	}
+	for (int k = 0; k < 64; k++) for (int r : {0x086, 0x088, 0x08A, 0x08C, 0x08E - 4, 0x1FA, 0x1FC, 0x096, 0x094, 0x02C, 0x02E, 0x07E, 0x080, 0x082, 0x084}) {
+		power(k & 1, AGA, 0, 0); poke(DMACON, 0x8280); poke(FMODE, 0x10); poke(COPCON, k & 32 ? 0 : 2);
+		Cop a(0x4000); a.junk = false; a.move32(r, r == 0x096 ? 0x02800000 : r == 0x084 || r == 0x080 ? 0x5000 : r == 0x082 ? 0x50000000 : r == 0x086 ? 0x50000000 : 0x00100010); a.move32(0x380, 0x01020304); a.move(BPL1MOD, 1); a.end();
+		Cop b(0x5000); b.junk = false; b.move(BPL2MOD, 7); b.move32(0x408, 0x01000102); b.end();
+		pokel(COP2LCH, 0x5000); pokel(COP1LCH, 0x4000);
+		poke(BPLCON0, k & 2 ? 0x6000 : 0x0010); poke(DDFSTRT, 0x38); poke(DDFSTOP, 0xD0); poke(DIWSTRT, 0x3081); poke(DIWSTOP, 0xF0C1); if (k & 4) poke(DMACON, 0x8100);
+		beam(0x50, 0x30); poke(COPJMP1, 0); run(k); if (k & 8) poke(DMACON, 0x8280); lines(1); poke(DMACON, 0x8280); lines(1);
+	}
 	for (int k = 0; k < 24; k++) {                        // beside bitplanes, sprites, a blit and the CPU
 		power(k >> 3 & 1, AGA, 0, 0); cpu_load = k & 1 ? 100 : 30;
 		Cop a(0x4000); a.junk = false; a.move(FMODE, 0x10 | (k % 4 == 3 ? 3 : 0));
@@ -852,7 +860,7 @@ static void rlist(u32 at) {
 	c.junk = !far_on;
 	for (int i = 0; i < n; i++) {
 		const int k = rnd(100);
-		if (far_on && pct(35)) { const int r = pct(70) ? 0x200 + 2 * (int)rnd(0x300) : pct(70) ? rreg() : 2 * (int)rnd(0x4000); if (r == COPJMP1 || r == COPJMP2) continue; if (pct(60)) c.move32(r, r64()); else c.move(r, rnd(65536)); }
+		if (far_on && pct(35)) { const int r = pct(70) ? 0x200 + 2 * (int)rnd(0x300) : pct(70) ? rreg() : 2 * (int)rnd(0x4000); if (pct(60)) c.move32(r, r64()); else c.move(r, rnd(65536)); }
 		else if (k < 65) { int r = rreg(); if (r == COPJMP1 && pct(80)) r = BPL1MOD; c.move(r, rval(r)); }
 		else if (k < 90) { h += in(4, 0x80); if (h > 0xE2) { h -= 0xE2; v++; } c.wait(v, h, pct(85) ? 0xFFFE : pct(50) ? 0x7FFE : (int)rnd(65536) & ~1); }
 		else if (k < 97) c.skip(v, h + in(-20, 40), pct(85) ? 0xFFFE : (int)rnd(65536));
@@ -876,6 +884,7 @@ static void random_test() {
 		run(pct(70) ? in(1, 60) : in(60, 3000));
 		const int k = rnd(100);
 		if (k < 60) for (int n = in(1, 6); n--;) { const int r = rreg(); poke(r, rval(r), pct(95) ? 3 : in(1, 2)); }
+		else if (k < 65) { if (far_on) for (int n = in(1, 12); n--;) { const int w = rnd(6); poke(w == 0 ? COPJMP1 : w == 1 ? COPJMP2 : w == 2 ? 0x08C : FMODE, w > 2 ? (int)(rnd(2) << 4) : (int)rnd(65536)); run(rnd(9)); } else peek(pick(reads)); }
 		else if (k < 67) peek(pick(reads));
 		else if (k < 69) peek(rnd(256) * 2);
 		else if (k < 70) poke(rnd(256) * 2, rnd(65536), in(1, 3));
