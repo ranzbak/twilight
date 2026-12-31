@@ -28,4 +28,5 @@ L16      | A500+ | killehb   | denise s/\(aga \| ehb_en\)/1'b1/
 L7       | A1200 | newclip1  | denise s/else if \(bpl1_del\[1\]\)/else if (reg_address_in[8:1]==BPL1DAT[8:1])/
 L8       | A1200 | bplam1    | denise s/display_ena \|\| bpl1_del\[1\] \? bplcon4\[15:8\] : 8'd0/hpos[8:0]==hdiwstop[8:0] ? 8'd0 : display_ena ? bplcon4[15:8] : bplxor/
 L9       | A1200 | sprcollbrd1 | denise_collision s/else if \(window\)/else/
+L9line   | A1200 | sprcollbrd2 | denise s/window_ena \& display_ena/window_ena/
 L10      | A1200 | invprio2  | denise s/ham \&\& !\(aga.*;/ham;/
