@@ -235,13 +235,18 @@ Agnus alone, with its input at 0, has the same number of gates of every kind. `m
 | `sim/kick/memtest.sh` (`c8_*`) | the whole system with the AP68080: every memory, interrupts, 8 kinds of reset, and the option switched on at a reset with dirty Zorro II lines | 4 legs pass; found: dropping the Zorro II board too early (test 12), the top megabyte over the Kickstart, and the CPU without the option (right data, but 16-bit cycles) |
 | `sim/agnus_ab` | Agnus against the one before, clock by clock, option off and on, seeds 1, 201-203; the new bits by a rule for each of the 26 pointers | no difference in 45.4 million clocks each, all 2,407 coverage points; 28 of 28 planted faults in the new bits found |
 | `sim/agnus_uae/chip8m.sh` | the whole chipset against UAE with 8 MB: 16 kinds of blits, Copper lists, bitplanes, sprites, sound over every 2 MB border, FMODE 0 and 3 | bitplanes, sprites, Copper and all 17,950 blitter slots the same; two planted faults found. Sound: see below |
-| `sim/natty/port.sh` | Natty and CD audio on the sound port, the chipset in both banks, samples over $400000 and $800000; the two slots never have the same bank | 5 legs pass; the 6 new faults and the 13 old ones found |
-| `sim/kick/natty.sh chip8m` | the whole system: the CPU writes a sample over $400000, Natty plays it | 360 samples, none wrong; without the option as before |
+| `sim/natty/port.sh` | Natty and CD audio on the sound port, the chipset in both banks, samples over $400000 and $800000; the two slots never have the same bank. All samples below $01000000 share the one sound port then, so the 8 MB legs have the chipset in half of its slots (`doc/natty.md`) | 5 legs pass; the 6 new faults and the 13 old ones found |
+| `sim/kick/natty.sh chip8m` | the whole system: the CPU writes a sample over $400000, Natty plays it | 360 samples, none wrong; without the option as before; `teeth8`: `natty_mem.v` without the option is found, because two slots of the SDRAM open one bank |
 | `amiga_sw/Chip8M/test.sh` | FS-UAE, 6 legs each on Kickstart 3.1, 3.1.4, 3.2.2 and 3.2.3 | pass |
 
 **Sound against UAE.** Where the Copper switches a channel off and on in every frame, ours is one word further than UAE (332 slots a frame on both sides, 71 lines differ). The same program below 2 MB differs in the same
 way, so it does not come from the 8 MB, and nothing was changed for it; Paula's repairs should look at it (it may be UAE's timing of DMACON, U8 in G01's list). Our own two records, above and below 2 MB, are alike in all
 182,209 and 74,689 slots, sound included. The disk is not in that program: above 2 MB its pointer is checked in `sim/agnus_ab` only.
+
+**Late writes of the SDRAM port** (`sim/sdram_coherency`): only Turbo chip RAM can show them, which no image has. AGA with 0.5 MB of chip and 0.5 MB of slow RAM does not reach them either: `gary.v` selects slow RAM
+for DMA at $080000 there, but chip RAM as well, and in `minimig_sram_bridge.v` that wins, so the chipset reads the low 512 KB again (`slowcells.v`, every 4 KB of DMA addresses with every memory setting).
+Another failure there is no Turbo matter: without write combining, as in the image, a CPU reset right behind a write to SDRAM drops it (F5, older than G02, known since C01). `memtest` with the image's
+`L2=0 WC=0` did not lose a byte in 18 legs with resets.
 
 **What the user must know** (in `amiga_sw/Chip8M/README.md` and the OSD help):
 - Fast RAM must be on `maximum`. With less, today's list has only the Zorro II board, which the option takes away: no Fast RAM, no RTG, no network card. So the firmware sends `maximum` while 8.0 MB is on (`ConfigMemory`); the user's own value stays in the configuration and comes back with any other size.
