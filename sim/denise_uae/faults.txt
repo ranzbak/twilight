@@ -8,10 +8,10 @@ pf2of    | A1200 | dualpf9   | denise_playfields s/3'd3 : pf2of_val = 8'd8/3'd3 
 scroll   | A500+ | simple2   | denise_bitplanes s/pf1h_del <= pf1h \+ extra_delay_r/pf1h_del <= pf1h + extra_delay_r + 8'd4/
 diw      | A500+ | diwtim2   | denise s/\(hpos\[8:0\]==hdiwstrt\[8:0\]\)/(hpos[8:0]==hdiwstrt[8:0]+9'd1)/
 hstart   | A500+ | sprites1  | denise_sprites_shifter s/hpos\[7:0\] == hstart\[7:0\]/hpos[7:0] == hstart[7:0]+8'd1/
-attach   | A1200 | attached5 | denise_sprites s/if \(attach1 \|\|/if (attach0 ||/
+attach   | A1200 | attached5 | denise_sprites s/if \(attach1\)/if (sps0.attach)/
 sprwide  | A1200 | simple1   | denise_sprites_shifter s/spr_fmode_dat = \{data_in, chip48\[47:0\]\}/spr_fmode_dat = {chip48[47:0], data_in}/
 collide  | A500+ | sprcoll1  | denise_collision s/cl\[9\]  = sprmatch\[0\] \& sprmatch\[1\]/cl[9]  = sprmatch[0] | sprmatch[1]/
-bplam    | A1200 | bplam1    | denise s/plfdata \^ bplxor/plfdata/
+bplam    | A1200 | bplam1    | denise s/\} \^ bplxor;/};/
 ehb      | A500+ | killehb   | denise s/!killehb \&\& //
 brdblnk  | A1200 | brdrblnk1 | denise s/brdrblnk = bplcon3\[5\]/brdrblnk = bplcon3[4]/
 shres    | A500+ | shpattern1 | denise_bitplane_shifter s/aga \? 3'b110 : 3'b011/aga ? 3'b110 : 3'b010/
@@ -23,4 +23,9 @@ L5       | A1200 | diwswitch1 | denise s/DIWSTRT\[8:1\] \|\| reg_address_in\[8:1
 L6       | A1200 | rdram     | denise_colortable s/rd_adr = ehb_en/rd_adr = rdram ? wr_adr : ehb_en/
 L15      | A500+ | dualpf11  | denise_playfields s/bplcon2\[2:0\] > 3'd4/1'b0/
 L15half  | A500+ | invprio0  | denise_playfields s/\{2'b00,bpldata\[6\],5'b10000\}/8'b00010000/
+L15five  | A500+ | sprites5  | denise_playfields s/pf2bad \&\& bpldata/pf2p > 5 \&\& !aga \&\& bpldata/
 L16      | A500+ | killehb   | denise s/\(aga \| ehb_en\)/1'b1/
+L7       | A1200 | newclip1  | denise s/else if \(bpl1_del\[1\]\)/else if (reg_address_in[8:1]==BPL1DAT[8:1])/
+L8       | A1200 | bplam1    | denise s/display_ena \|\| bpl1_del\[1\] \? bplcon4\[15:8\] : 8'd0/hpos[8:0]==hdiwstop[8:0] ? 8'd0 : display_ena ? bplcon4[15:8] : bplxor/
+L9       | A1200 | sprcollbrd1 | denise_collision s/else if \(window\)/else/
+L10      | A1200 | invprio2  | denise s/ham \&\& !\(aga.*;/ham;/
