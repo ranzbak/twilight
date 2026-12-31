@@ -91,7 +91,8 @@ module same_tb;
   endtask
   task event_(input int e);
     case (e)
-      0: begin place; wr(8'h00, start[23:16]); wr(8'h02, start[15:0]); end
+      0: begin place; if (!dual && leg % 3 == 0) @(posedge p[0].u.crtc_vblank) repeat (rnd(1, htot * 4)) @(posedge clk);   // in the blank too
+           nblk += p[0].u.crtc_vblank; wr(8'h00, start[23:16]); wr(8'h02, start[15:0]); end
       1: begin wr(8'h7A, 0); repeat (rnd(1, htot * 3)) @(posedge clk); wr(8'h7A, 1); end
       2: begin wr(8'h78, 0); repeat (rnd(1, htot * vtot)) @(posedge clk); on = 0; wr(8'h78, 1); end
       3: begin on = 0; stride = 2 * rnd(0, 32767); wr(8'h08, stride); end
@@ -108,7 +109,7 @@ module same_tb;
     if (!on) frames(1);
     all = fmt != 3; on = 1; nev[e]++;
   endtask
-  int nev [0:5], npast = 0, nfresh = 0, nbig = 0, nlong = 0, nrows = 0, fresh, e;
+  int nev [0:5], nblk = 0, npast = 0, nfresh = 0, nbig = 0, nlong = 0, nrows = 0, fresh, e;
   int fmt, cpp, w, words, start, sbase, stride, split, hb, dual, legs, n8 = 0, n15 = 0, n16 = 0, n32 = 0, nst = 0, ndual = 0, nsplit = 0;
   initial begin
     if (!$value$plusargs("legs=%d", legs)) legs = 200;
@@ -163,9 +164,10 @@ module same_tb;
     end
     $display("SAME: %0d pictures (8 bit %0d, 15 %0d, 16 %0d, 32 %0d; %0d without words, %0d split, %0d on the chipset's raster), %0d pixels, %0d changes of colour, %0d clocks, %0d errors",
              leg, n8, n15, n16, n32, nst, nsplit, ndual, pixels, colours, clocks, errs);
-    $display("SAME: strides from 32 KB %0d, rows over 1 KB %0d, over 256 rows %0d, near the card's end %0d, split as reset leaves it %0d; events: start %0d, DISP %0d, ON %0d, stride %0d, split %0d, mode %0d",
-             nbig, nlong, nrows, npast, nfresh, nev[0], nev[1], nev[2], nev[3], nev[4], nev[5]);
+    $display("SAME: strides from 32 KB %0d, rows over 1 KB %0d, over 256 rows %0d, near the card's end %0d, split as reset leaves it %0d; events: start %0d (%0d in the blank), DISP %0d, ON %0d, stride %0d, split %0d, mode %0d",
+             nbig, nlong, nrows, npast, nfresh, nev[0], nblk, nev[1], nev[2], nev[3], nev[4], nev[5]);
     for (int i = 0; i < 6; i++) if (nev[i] < legs / 20) bad("too few events of a kind");
+    if (nblk < legs / 20) bad("too few starts in the blank");
     $display("SAME TB: %s", errs == 0 && pixels > 1000 * legs && colours > pixels / 2 ? "PASS" : "FAIL");
     $finish;
   end

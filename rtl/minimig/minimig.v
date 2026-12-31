@@ -148,6 +148,7 @@
 
 module minimig #(
   parameter NTSC = 1'b0, //Agnus type (PAL/NTSC)
+  parameter NATTY = 0, // 1: the audio unit Natty stands beside Paula (rtl/natty/natty_paula.v)
   // Offer the third Zorro-III RAM board in the autoconfig chain.  0 only when
   // nothing answers at that board's address; see rtl/minimig/minimig_autoconfig.v.
   parameter Z3RAM3 = 1'b1,
@@ -165,6 +166,8 @@ module minimig #(
   parameter NET_A2065 = 1'b0,
   // 1: the OSD can switch on 8 MB of chip RAM (plan/complete/chip8m.md)
   parameter [0:0] CHIP8M = 1'b0,
+  // the Copper's writes to EAGA's registers (rtl/eaga/eaga_tap.v), the eaga_* ports
+  parameter EAGA = 1'b0,
   // Which CPU core the SoC around this instance is built with, for the OSD to
   // read back: bit 0 AP68040 fitted, bit 1 selectable, bit 2 FPU, bit 3 MMU.
   parameter [7:0] CORE_CAPS = 8'h00,
@@ -215,6 +218,13 @@ module minimig #(
   input c1, // clock enable signal
   input c3, // clock enable signal
   input cck, // colour clock enable
+  // Natty (clk_114): channels 0-3 are Paula's voices
+  input  [3:0] natty_new,
+  output [3:0] natty_set,
+  output [3:0] natty_clr,
+  input  [3:0] natty_req,
+  input  [3:0] natty_end,
+  output natty_inten,
   input [9:0] eclk, // ECLK enable (1/10th of CLK)
   //rs232 pins
   input rxd, //rs232 receive
@@ -316,6 +326,9 @@ module minimig #(
   output  vid_hires,     // Denise BPLCON0 HIRES / SHRES (HDMI CRT emulation; carried with the picture)
   output  vid_shres,
   output  rtg_ena,
+  output  eaga_tgl, // EAGA: changes with each word the Copper writes to $DFF1C0-1FC
+  output  [5:1] eaga_a,
+  output  [15:0] eaga_d,
   input   rtg_crtc_on,   // RTG on by its own raster (rtl/rtg/rtg_crtc.v, R9), not by DUAL: for the OSD status
   output reg ntsc = NTSC, //PAL/NTSC video mode selection
   input   ext_int2, // External interrupt for Akiko
@@ -701,6 +714,30 @@ agnus AGNUS1
   .hblank_out(hblank_out)
 );
 
+// what Paula's register inputs see, and what of her and Agnus's answers reaches the bus
+wire [8:1]  paula_reg_address;
+wire [15:0] paula_data_in, paula_q;
+wire [15:0] natty_agnus_mask, natty_user_or;
+generate if (NATTY != 0) begin : g_natty
+  wire [3:0] gone;
+  natty_paula mynatty_paula (
+    .clk(clk), .clk7_en(clk7_en), .reset(reset), .ra(reg_address), .d(custom_data_in),
+    .p_ra(paula_reg_address), .p_d(paula_data_in), .gone(gone), .inten(natty_inten),
+    .clk_114(clk_114), .c_new(natty_new), .c_set(natty_set), .c_clr(natty_clr), .c_req(natty_req), .c_end(natty_end));
+  assign paula_data_out   = paula_q;
+  assign natty_agnus_mask = {12'd0, gone & {4{reg_address == 8'h01}}};     // DMACONR
+  assign natty_user_or    = {14'd0, reg_address == 8'h0B, 1'b0};           // POTGOR: chip ID 1, Paula's is 0
+end else begin : g_no_natty
+  assign paula_reg_address = reg_address;
+  assign paula_data_in     = custom_data_in;
+  assign paula_data_out    = paula_q;
+  assign natty_agnus_mask  = 16'd0;
+  assign natty_user_or     = 16'd0;
+  assign natty_set         = 4'd0;
+  assign natty_clr         = 4'd0;
+  assign natty_inten       = 1'b0;
+end endgenerate
+
 //instantiate paula
 paula PAULA1
 (
@@ -709,9 +746,9 @@ paula PAULA1
   .clk7n_en (clk7n_en),
   .cck(cck),
   .reset(reset),
-  .reg_address_in(reg_address),
-  .data_in(custom_data_in),
-  .data_out(paula_data_out),
+  .reg_address_in(paula_reg_address),
+  .data_in(paula_data_in),
+  .data_out(paula_q),
   .txd(txd),
   .rxd(rxd),
   .ntsc(ntsc),
@@ -1475,7 +1512,8 @@ assign cpu_data_in[15:0] = gary_data_out[15:0]
   | net_data_out
   | autoconfig_data_out;
 
-assign custom_data_out[15:0] = agnus_data_out[15:0]
+assign custom_data_out[15:0] = (agnus_data_out[15:0] & ~natty_agnus_mask)
+  | natty_user_or
   | paula_data_out[15:0]
   | denise_data_out[15:0]
   | user_data_out[15:0];
@@ -1510,6 +1548,15 @@ assign _cpu_reset = ~(cpurst || sys_reset); //~(reset || cpurst);
 
 // minimig reset status
 assign rst_out = reset;
+
+// EAGA only looks at the register bus
+generate if (EAGA) begin : g_eaga_tap
+eaga_tap myeagatap (.clk(clk), .clk7_en(clk7_en), .dbr(dbr), .reg_address(reg_address), .reg_data(custom_data_in), .tgl(eaga_tgl), .a(eaga_a), .d(eaga_d));
+end else begin : g_no_eaga_tap
+assign eaga_tgl = 1'b0;
+assign eaga_a   = 5'd0;
+assign eaga_d   = 16'd0;
+end endgenerate
 
 
 endmodule

@@ -127,19 +127,19 @@ result is given.
 | `sim/autoconfig` | iverilog | `sim/autoconfig/run.sh` (`-v` for register dumps) | which boards the autoconfig chain offers for every OSD memory setting, and where the OS puts the third Zorro III board | prints a table; the 8 rows marked FAIL are 64 MB platforms (`ram_64meg=1`), not this board |
 | `sim/toccata` | Verilator | `sim/toccata/run.sh` (add `old` for the teeth check) | the Toccata sound card against UAE's behaviour and the AD1848 data sheet: registers, interrupts, sample order and rates, volume, dummy recording | PASS, 30 cases; the card of a4961d8b fails 22 of them (as wanted) |
 | `sim/ddr3` | iverilog | `cd sim/ddr3 && ./run.sh [seed]` | the DDR3 fast RAM's cache backend and clock crossing, against a behavioural memory | `DDR3 FASTRAM TB: 9 passed, 0 failed` |
-| `sim/sdram_coherency` | iverilog | `cd sim/sdram_coherency && ./run.sh fast sg7 +nobg +rounds=50` | CPU and chipset sharing chip RAM through the real `sdram_ctrl` | fails by design on two known controller defects; see below |
+| `sim/sdram_coherency` | iverilog | `cd sim/sdram_coherency && ./run.sh fast sg7 +nobg +rounds=50` | CPU and chipset sharing chip RAM through the real `sdram_ctrl` | PASS; known defects are counted apart, see below |
 | `sim/sdram_timing` | iverilog | `cd sim/sdram_timing && ./run.sh fast sg7` | on which clock edge SDRAM read data arrives, per process corner | **doesn't build on this branch** (the bench's port list is older than `sdram_ctrl`) |
 | `sim/ram_seq` | xsim | `sim/ram_seq/run.sh` | `ap040_ram_seq`, the unit splitter between the CPU and the RAM ports; open, gated and mutant legs | not run for this document |
 | `sim/ddr3_full` | xsim | `cd sim/ddr3_full && ./run.sh [seed]` | the Zorro III fast RAM with the DDR3 controller and the Micron DDR3 model | not run; overwrites the tracked `xsim_run.log` |
 | `sim/ddr3_island` | xsim | `cd sim/ddr3_island && ./run.sh [skew_ps ...]` | the DDR3 controller island at several clock skews (runs them in parallel) | not run; overwrites tracked logs |
 
 **`sim/sdram_coherency`:** always pass `+rounds=50`; without it a leg runs well
-over 15 minutes. Two known `sdram_ctrl` defects make it fail on unmodified
-RTL. The runbook's reference is 52 errors for `+nobg` (commit 85cac1b); on
-this branch on 2026-09-25 `+nobg +rounds=50` gave **57 errors** (50 in the
-"C2P line buffer primed" check, 6 late P2C writes, 1 P2C longword write) in
-about 9 minutes. Whether the extra 5 are a regression or a changed bench is
-unverified. Drop `+nobg` to add background chipset load.
+over 15 minutes. Two defects that only Turbo chip RAM can show (writes that
+reach the chipset late; with `+nobg` the line buffer that is not told of the
+chipset's writes) are counted as "expected failures": no image has Turbo chip
+RAM. `slowcells.v` shows that the chipset cannot read slow RAM, the other memory
+that AGA gives the CPU through that port. With `WCOMB=0`, as in the image, the
+writes lost at a CPU reset (F5) are counted apart too. All else fails the leg.
 
 **Without a runner script:** `sim/rtc_spi_clock`, the older waveform
 benches in `sim/toccata` (`toccata_*top_tb.sv`),

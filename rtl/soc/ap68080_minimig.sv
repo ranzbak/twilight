@@ -37,6 +37,7 @@ module ap68080_minimig (
 	input  wire   [7:0] z3ram_base2,
 	input  wire         z3ram_ena2,
 	input  wire         ichip_ena,
+	input  wire         chip8m,         // code from chip RAM up to $7FFFFF may be cached: used only with AP080_CHIP8M defined (a core with that port)
 	input  wire   [1:0] slow_cfg,
 	input  wire         z3ram_rtg,
 
@@ -48,6 +49,8 @@ module ap68080_minimig (
 	input  wire         ext_stb,
 	input  wire         ext_busy,
 	input  wire  [21:6] ext_addr,
+	// the screen unit (EAGA), used only with EAGA_COH defined as well: a mode is on.  While its registers name a picture outside of the card, ext_busy is high too
+	input  wire         ext_scr,
 
 	// TG68K.vhd's m_* channel
 	output wire         mem_req,
@@ -63,6 +66,7 @@ module ap68080_minimig (
 	input  wire  [31:0] mem_rdata,
 
 	input  wire   [2:0] ipl_n,          // active low, as the pins are
+	input  wire         irq_v20,        // a second level 4, by vector 20 (Natty, doc/natty.md); on clk, 0 without it.  Used only with AP080_V20 defined (a core with ipl_v20)
 	output wire         nresetout,
 	output wire  [31:0] vbr_out,
 	output wire         cache_maint,
@@ -71,9 +75,16 @@ module ap68080_minimig (
 );
 
 // ipl_n comes from the chipset's logic on dll_28: one register, so its route
-// is not part of a path in the core.
+// is not part of a path in the core.  irq_v20 shows while the chipset asks for
+// less than level 4: its autovector comes first.  Level and vector change together.
 logic [2:0] ipl_r;
+`ifdef AP080_V20
+logic       v20_r;
+wire        v20 = irq_v20 && ipl_n[2];
+always_ff @(posedge clk) begin v20_r <= v20; ipl_r <= v20 ? 3'b011 : ipl_n; end
+`else
 always_ff @(posedge clk) ipl_r <= ipl_n;
+`endif
 
 // The core keeps its border in the image, through placing and routing too: then its own circuit can be taken out of the final
 // checkpoint and compared with the RTL (tools/vivado/core_netlist.tcl, the core's syn/netlist_regress.sh NET=).
@@ -81,6 +92,9 @@ always_ff @(posedge clk) ipl_r <= ipl_n;
 (* dont_touch = "yes" *) ap68080 #(
 `ifdef HONIG_COH
 	.EXT_WRITER   (1),
+`endif
+`ifdef EAGA_COH
+	.EXT_SCREEN   (1),
 `endif
 `ifdef AP080_FPU_BANK
 	.FPU_BANK     (`AP080_FPU_BANK),     // FPU registers 8 to 31 and three operands, for maggie.library (a core with T082)
@@ -91,6 +105,12 @@ always_ff @(posedge clk) ipl_r <= ipl_n;
 	.ext_stb      (ext_stb),
 	.ext_busy     (ext_busy),
 	.ext_addr     (ext_addr),
+`endif
+`ifdef EAGA_COH
+	.ext_scr      (ext_scr),
+`endif
+`ifdef AP080_CHIP8M
+	.chip8m       (chip8m),
 `endif
 	.clk          (clk),
 	.rst_n        (nreset),
@@ -121,6 +141,9 @@ always_ff @(posedge clk) ipl_r <= ipl_n;
 	.snoop_stb    (snoop_stb),
 	.snoop_addr   (snoop_addr),
 	.ipl_n        (ipl_r),
+`ifdef AP080_V20
+	.ipl_v20      (v20_r),
+`endif
 	.cacr_out     (),
 	.vbr_out      (vbr_out),
 	.nresetout    (nresetout),

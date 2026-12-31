@@ -1,0 +1,138 @@
+// natty_mem: one line of 16 bytes for Natty (natty.v rd_*, f_*) from where its
+// Amiga address lies.  Clock: clk_114.
+//
+//   Chip RAM, slow RAM   the SDRAM's sound port (sdram_ctrl aud*), shared with
+//                        CD audio.  A reading there is a burst of eight words
+//                        that says nothing of whose it is, so the port changes
+//                        hands only at the end of a burst, or 32 clocks after
+//                        its owner has stopped asking (CD audio switched off:
+//                        what it asked last may still be answered).  With both
+//                        waiting they take turns.
+//   Fast RAM in SDRAM    sdram_ctrl's rtg* port, free since the graphics card is
+//                        in the DDR3: Zorro II RAM and the SDRAM Zorro III board
+//   DDR3 = 1             the DDR3 fast RAM boards and the card, by EAGA's second
+//                        reader (eaga_fetch aux_*)
+//   nothing there        zeros
+//
+// The choice of the way stands in one place, "where it is" below.  The rtg port
+// (slot 2 of the controller) must never open a bank that the chipset uses:
+// bank 0, so Chip RAM always goes through the sound port (slot 1).  With 8 MB of
+// Chip RAM (chip8m) it uses bank 1 as well: then all of the first 16 MB goes there.
+//
+// SDRAM addresses as TG68K.vhd makes them (ramaddr).  The sound port reaches
+// the first 8 MB, which hold Chip RAM, slow RAM and Kickstart, and with chip8m 8 more.  DDR3 addresses
+// as eaga_pixel and honig_mem make them.
+`default_nettype none
+module natty_mem #(
+  parameter DDR3 = 0,
+  parameter integer SIZE_LOG2 = 24,         // the DDR3 fast RAM boards, as eaga_pixel
+  parameter integer EXTRA     = 0
+) (
+  input  wire         clk,
+  input  wire         reset_n,
+  input  wire         chip8m,               // $200000-$7FFFFF is Chip RAM; changes only under reset
+  // natty
+  input  wire         rd_req,
+  input  wire [31:4]  rd_addr,
+  output wire         f_we,
+  output reg  [2:0]   f_idx,
+  output wire [15:0]  f_d,
+  output wire         f_last,
+  // CD audio, as it stood on the port itself
+  input  wire         cd_req,
+  input  wire [22:0]  cd_addr,
+  output wire         cd_fill,
+  // sdram_ctrl aud*
+  output wire         aud_req,
+  output wire [23:0]  aud_addr,
+  input  wire         aud_fill,
+  input  wire [15:0]  aud_d,
+  // sdram_ctrl rtg*, and the SDRAM Zorro III board
+  output wire         sd_req,
+  output wire [25:0]  sd_addr,
+  input  wire         sd_fill,
+  input  wire [15:0]  sd_d,
+  input  wire [7:0]   sd_base,
+  input  wire         sd_ena,
+  // eaga_fetch aux_*, and the boards in the DDR3
+  output wire         x_req,
+  output wire [27:4]  x_addr,
+  input  wire         x_accept,
+  input  wire         x_valid,
+  input  wire [127:0] x_data,
+  input  wire [31:0]  z3_base,
+  input  wire [3:0]   z3_ena,
+  input  wire         card_ena
+);
+  // ---- where it is; known one clock after the request
+  localparam [1:0] NONE = 2'd0, CHIP = 2'd1, SDR = 2'd2, DDR = 2'd3;
+  wire [3:0]  hit;
+  wire [3:0]  hi [0:3];                     // DDR3 address bits 27:24 in each board
+  genvar g;
+  generate for (g = 0; g < 4; g = g + 1) begin : g_board
+    if (DDR3 != 0 && g <= EXTRA) begin : g_on
+      localparam LK = SIZE_LOG2 - g;
+      localparam [5:0] OFF = (6'd1 << (SIZE_LOG2 - 23)) - (6'd1 << (LK - 23));   // the boards before it, in 16 MB
+      localparam [4:0] LOW = (5'd1 << (LK - 24)) - 5'd1;
+      assign hit[g] = z3_ena[g] && ((rd_addr[31:24] ^ z3_base[8 * g +: 8]) & ~{3'd0, LOW}) == 8'd0;
+      assign hi[g]  = OFF[3:0] | (rd_addr[27:24] & LOW[3:0]);
+    end else begin : g_off
+      assign hit[g] = 1'b0;
+      assign hi[g]  = 4'd0;
+    end
+  end endgenerate
+  wire        card = DDR3 != 0 && card_ena && rd_addr[31:30] == 2'b01 && rd_addr[26:24] == 3'b000;
+  wire        low  = rd_addr[31:24] == 8'd0;
+  wire        sz3  = sd_ena && rd_addr[31:24] == sd_base;
+  wire        bank = rd_addr[23] ^ (rd_addr[22] | rd_addr[21]);
+  reg         go = 1'b0;                    // rises a clock after rd_req, falls with it
+  reg  [1:0]  at = NONE;
+  reg  [3:0]  top;
+  always @(posedge clk) begin
+    go  <= rd_req && !f_last;
+    at  <= hit != 4'd0 || card ? DDR : low && (!bank || chip8m) ? CHIP : low || sz3 ? SDR : NONE;
+    top <= hit[0] ? hi[0] : hit[1] ? hi[1] : hit[2] ? hi[2] : hit[3] ? hi[3] : 4'hF;
+  end
+
+  // ---- the sound port
+  reg         mine = 1'b0;                  // Natty has it
+  reg  [2:0]  n    = 3'd0;                  // words of this burst
+  reg  [4:0]  idle = 5'd0;
+  wire        chip = go && at == CHIP;
+  wire        ask  = mine ? chip : cd_req;
+  wire        want = mine ? cd_req : chip;
+  assign aud_req  = ask;
+  assign aud_addr = mine ? {bank && chip8m, rd_addr[22:4], 4'd0} : {1'b0, cd_addr};
+  assign cd_fill  = aud_fill && !mine;
+  always @(posedge clk) begin
+    if (aud_fill) n <= n + 3'd1;
+    else if (&idle) n <= 3'd0;              // (nothing under way: right again, whatever has been)
+    idle <= ask || aud_fill ? 5'd0 : idle + {4'd0, !(&idle)};
+    if (want && (aud_fill ? n == 3'd7 : &idle && !ask)) mine <= !mine;
+  end
+
+  // ---- the rtg port
+  assign sd_req  = go && at == SDR;
+  assign sd_addr = {1'b0, !low, bank, rd_addr[22:4], 4'd0} & {26{sd_req}};
+
+  // ---- the DDR3: a line at once.  Its data change on the falling edge, so nothing stands before this register
+  reg         asked = 1'b0, got = 1'b0;
+  reg  [127:0] line;
+  assign x_req  = DDR3 != 0 && go && at == DDR && !asked;
+  assign x_addr = {top, rd_addr[23:4]};
+  always @(posedge clk) begin
+    if (x_valid) line <= x_data;
+    asked <= go && (asked || (x_req && x_accept));
+    got   <= go && !f_last && (got || (asked && x_valid));
+  end
+
+  // ---- the answer
+  assign f_we   = go && (at == NONE || (at == CHIP && aud_fill && mine) || (at == SDR && sd_fill) || (at == DDR && got));
+  assign f_d    = at == CHIP ? aud_d : at == SDR ? sd_d : at == DDR && DDR3 != 0 ? line[{f_idx, 4'd0} +: 16] : 16'd0;
+  assign f_last = f_we && f_idx == 3'd7;
+  always @(posedge clk) begin
+    if (f_we) f_idx <= f_idx + 3'd1;
+    if (!reset_n) f_idx <= 3'd0;
+  end
+endmodule
+`default_nettype wire

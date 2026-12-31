@@ -216,30 +216,97 @@ void kick_prb(int p) {
 	prb_q = p;
 }
 static int nide = 0;
-static int nhi = 0;
-void kick_hi(int a, int wr) { if (nhi++ < 8 && !own) say("the CPU %s chip RAM above 2 MB, %06x", wr ? "writes" : "reads", a); }
+static int nhi = 0, nhi32 = 0;
+void kick_hi(int a, int wr) { if (wr == 2) nhi32++; else if (nhi++ < 8 && !own) say("the CPU %s chip RAM above 2 MB, %06x", wr ? "writes" : "reads", a); }
 void kick_ide(int a) { if (nide++ == 0) reach(M_DISK, "read of Gayle's IDE task file, %06x", a); }
 // memtest.s: COLOR00 is its display, and asks for resets
 static int own_reset = 0, own_seen = 0, own_flushes = 0; static u64 own_at = 0;
 static std::vector<int> spi;                         // SPI frames to send
 static int own_end = 0; static u64 own_end_at = 0;   // the verdict: read what the program left a little later, the controller may still hold it
+static bool scr_look();
+static void see_start(), see();
+// eagatest.c: whole pictures of the screen unit as files, shot_<number>_<i>.ppm in +shots=<folder>
+static std::vector<uint8_t> pic_now; static int pic_w = 0, pic_n = 0, shots = 0, shot_i = 0; static bool pic_skip = true;
+void kick_pix(int rgb, svBit row) {
+	if (row && !pic_w) pic_w = pic_n;                    // the first row's end
+	pic_n++;
+	if (shots) { pic_now.push_back(rgb >> 16); pic_now.push_back(rgb >> 8); pic_now.push_back(rgb); }
+}
+void kick_picture() {                                        // a new one begins
+	if (shots && !pic_skip && pic_n) {
+		const std::string f = arg("shots", ".") + "/shot_" + std::to_string(peek(0x458)) + "_" + std::to_string(shot_i++) + ".ppm";
+		FILE *o = fopen(f.c_str(), "wb");
+		if (!o) { fail("cannot write %s", f.c_str()); return; }
+		const int w = pic_w ? pic_w : pic_n;
+		fprintf(o, "P6\n%d %d\n255\n", w, pic_n / w); fwrite(pic_now.data(), 1, pic_now.size(), o); fclose(o);
+		say("%s: %d x %d, %d pixels left over", f.c_str(), w, pic_n / w, pic_n % w);
+		sdram[0x466 / 2] = --shots;                          // the program waits for it
+	}
+	pic_skip = false; pic_now.clear(); pic_n = pic_w = 0;
+}
+void kick_screen(int cur, svBit on) { if (own) say("screen: %s, size %d", on ? "the screen unit's" : "the chipset's", cur); }
 static void own_color(int d) {
 	if ((d == 0x0F0 || d == 0xF00) && !own_end) { own_end = d; own_end_at = cyc + 3000; }
 	else if (d >> 8 == 0xA) { own_reset = d & 0xFF; own_at = cyc + 500 + rand() % 3000; }
+	else if (d == 0xB00) scr_look();
+	else if (d >> 8 == 0xC && !arg("shots", "").empty()) { shots = d & 0xFF; shot_i = 0; pic_skip = true; }      // eagatest.c; earegs.c has two of these colours for itself
+	else if (d == 0xC01) see_start();
+	else if (d == 0xC00) see();
 	else if (!own_end) { say("test %02x", d); if (d > 0x10) { if (d != own_phase) own_seen += d < 0x19; own_phase = d; } }
+}
+// eaga.c: the picture in the note must be in DDR3 (1), or next to nothing of it (2; a store or two may have gone past the cache), 256 clocks after the last change of the screen's registers
+static int scr_done = 0; static u64 scr_at = 0;
+static bool scr_look() {
+	const u32 a = peek(0x444), n = peek(0x448), seed = peek(0x44C), must = peek(0x450), first = peek(0x454);
+	if (peek(0x440) == (u32)scr_done) return true;       // no new note
+	scr_done++;
+	u32 old = 0;
+	for (u32 i = 0; i < n; i++) {
+		const u32 want = seed + 4 * i * 0x10001 + (i ? 0 : first), got = peek(a + 4 * i);
+		old += got != want && !(i == 0 && (must & 0x100) && got == want + 1);
+	}
+	say("picture %d at %08x: %d of %d long words are not in DDR3", scr_done, a, old, n);
+	if ((must & 3) == 1 ? old != 0 : old < n - n / 8) { fail("test %02x, picture %d: %s", peek(0x400), scr_done, (must & 3) == 1 ? "not in DDR3 as drawn" : "pushed for nothing"); return false; }
+	return true;
+}
+void kick_scr() { scr_at = cyc + 256; }
+// earegs.c: between COLOR00 = $C01 and $C00 every line of a picture must hold the note's long word (0: no picture), the pointer be of its colour and where it says
+static u32 vid_n, vid_bad, vid_at, vid_got, ptr_n, ptr_rgb, ptr_row, ptr_clk; static bool ptr_two;
+static void see_start() { vid_n = vid_bad = ptr_n = 0; ptr_two = false; ptr_row = ptr_clk = ~0u; }
+void kick_vid(int a) {
+	const u32 *l = (const u32 *)(ddr + (a & 0x0FFFFFF0)), w = peek(0x458);
+	vid_n++;
+	for (int i = 0; i < 4; i++) if ((l[i] << 16 | l[i] >> 16) != w && !vid_bad++) { vid_at = a; vid_got = l[i] << 16 | l[i] >> 16; }
+}
+void kick_ptr(int row, int clock, int rgb) {
+	if (ptr_n++ && (u32)rgb != ptr_rgb) ptr_two = true;
+	ptr_rgb = rgb;
+	if ((u32)row < ptr_row) ptr_row = row;
+	if ((u32)clock < ptr_clk) ptr_clk = clock;
+}
+static void see() {
+	const u32 w = peek(0x458), c = peek(0x460), row = peek(0x464), clk = peek(0x468) + 1;
+	say("picture %08x: %d lines read; pointer: %d clocks, %06x, row %d, clock %d", w, vid_n, ptr_n, ptr_n ? ptr_rgb : 0, (int)ptr_row, (int)ptr_clk);
+	if (vid_bad) fail("test %02x: %d long words of %d lines are not %08x, the first %08x at %08x of the DDR3", peek(0x400), vid_bad, vid_n, w, vid_got, vid_at);
+	else if (!vid_n != !w) fail("test %02x: %s", peek(0x400), w ? "no picture" : "a picture that nobody asked for");
+	else if (c == ~0u ? ptr_n != 0 : !ptr_n || ptr_two || ptr_rgb != c || ptr_row != row || ptr_clk != clk) fail("test %02x: the pointer", peek(0x400));
 }
 static int own_fmode = 0;
 static void own_verdict(int d) {
 	static const char *mode[] = {"caches off", "write-through", "copyback", "data not cached"};
 	if (d == 0x0F0 && num("fmode", 0) && own_fmode != (int)num("fmode", 0)) { fail("FMODE holds %04x", own_fmode); return; }
+	if (d == 0x0F0 && nhi32 < num("minhi", 0)) { fail("%d long words written above 2 MB in one cycle, not %d", nhi32, (int)num("minhi", 0)); return; }
 	if (d == 0x0F0) {
+		const bool resets = (num("param", 7) & 4) && arg("shots", "").empty();       // (eagatest.c's param is another)
 		char t[600]; int l = 0; const u32 n = peek(0x428), want = num("boards", 0);
 		for (u32 i = 0; i < n && i < 12; i++) l += snprintf(t + l, sizeof t - l, " %08x+%x", peek(0x480 + 16 * i), peek(0x484 + 16 * i));
 		say("%d memories:%s", n, t);
+		if (nhi32) say("%d long words written above 2 MB in one cycle", nhi32);
 		if (want && n != want) { fail("%d memories, not %d", n, want); return; }
-		if ((num("param", 7) & 4) && own_seen != 8) { fail("%d resets, not 8", own_seen); return; }
-		if (AP080 && (num("param", 7) & 4) && !own_halted) { fail("the CPU did not halt before reset 17"); return; }
-	if (AP080 && (num("param", 7) & 4) && own_flushes != 6) { fail("%d resets waited for the dirty lines, not 6", own_flushes); return; }
+		if (resets && own_seen != 8) { fail("%d resets, not 8", own_seen); return; }
+		if (AP080 && resets && !own_halted) { fail("the CPU did not halt before reset 17"); return; }
+	if (AP080 && resets && own_flushes != 6) { fail("%d resets waited for the dirty lines, not 6", own_flushes); return; }
+		if (num("pictures", 0) != (u64)scr_done) { fail("%d pictures looked at", scr_done); return; }
 		done = passed = true;
 	}
 	else fail("test %02x, %s, at %08x: expected %08x, read %08x", peek(0x400), mode[peek(0x404) & 3], peek(0x410), peek(0x408), peek(0x40C));
@@ -267,7 +334,7 @@ void kick_frame(int bpl, int cop, int dmacon) {
 // the configuration bytes the firmware sends (fw/ctrl/osd.h), then the release of the CPU
 int kick_cfg(int i) {
 	static const int fast = num("fast", 0), turbo = num("turbo", 0), ide = num("ide", 1);
-	static const int slow = num("slow", 0), mem = 0x2403 | slow << 2 | fast << 4, mem8 = 0x1000002 | mem << 8;    // mem8: with 8 MB of chip RAM
+	static const int slow = num("slow", 0), mem = 0x2400 | num("chipmem", 3) | slow << 2 | fast << 4, mem8 = 0x1000002 | mem << 8;    // mem8: with 8 MB of chip RAM
 	const int f[] = {0x0400 | (int)num("chip", 0x18), 0x1403 | turbo << 2, num("chip8m", 0) == 1 ? mem8 : mem, 0x4400, 0x5400 | ide, 0x0800};
 	if (own && i >= 6) {
 		if (spi.size() == 2 && num("chip8m", 0) == 2) { static bool sent; if (!sent) { sent = true; say("with 8 MB of chip RAM from this reset on"); return mem8; } }
@@ -355,6 +422,7 @@ int main(int argc, char **argv) {
 		if (AP080) t->clk_cpu = 0;
 		t->eval();
 		cyc++;
+		if (scr_at && cyc >= scr_at) { scr_at = 0; scr_look(); }
 		if (own_end && cyc >= own_end_at) own_verdict(own_end);
 		if (own_reset && cyc >= own_at) {
 			const u64 n = cyc - own_at;

@@ -41,7 +41,7 @@ Without `vampire.resource` it leaves drawing to Picasso96's CPU routines. Old an
 ## 2. Who is shown
 
 **A program takes the screen** with a write of `$DFF1F4` with size not 0, or, over a P96 screen, with `$1EE` (its address in the driver's raster). **The driver takes it** with a write of ON = 1, or with the low word of its start address while ON is 1.
-The second condition is mine: moving a hidden P96 screen must not end a program's picture. **Size 0 gives it back**: to the P96 screen if ON is 1, else to the chipset. A program's picture needs a valid mode **and** an address, not 0, that EAGA can show.
+The second condition is mine: moving a hidden P96 screen must not end a program's picture. **Size 0 gives it back**: to the P96 screen if ON is 1, else to the chipset. A program's picture needs a valid mode **and** an address, not 0, that EAGA can show. A picture at the driver's own address is the driver's, split line and all: so a program that writes back what it had read leaves nothing behind.
 
 | Event | Shown |
 |---|---|
@@ -52,35 +52,55 @@ The second condition is mine: moving a hidden P96 screen must not end a program'
 | Size 0 with a valid format over a P96 screen (`$0006`: RiVA on a screen 500 or wider) | the P96 raster and row step, that format, the program's address |
 | The same without a P96 screen | the chipset |
 | RiVA ends: `$0002`, buffers freed, screen closed | for a moment its freed memory as 565; then the next P96 screen's start address, or ON = 0 and the chipset (followed through driver 0.8, `SetPanning` and `SetSwitch`) |
-| Reset | the chipset |
+| Reset: Ctrl-Amiga-Amiga, the OSD's, the button | the chipset |
+| The CPU's RESET instruction (a reboot by software) | the program's mode and address go, the picture under way is shown to its end (20 ms at most); a P96 screen stays on until the driver or one of the other resets switches it off, as before EAGA |
+| P96 opens a screen on the chipset's raster (tool type NOCRTC: ON is never written) | as with ON = 1 |
 
 - With a P96 screen `$DFE1F4` reads size 0 with its format, `$DFE1EC` the true address of its picture.
+- **Limits, accepted:** a player that ends with `$0002` on a P96 screen that stays open leaves its last address shown until the driver's next panning (the same on Apollo's card). RiVA closes its screen at once. A player that sets a size but never writes `$DFF1E6`, as RiVA does with `$0106` and `$0306`, gets the modulo the program before it left.
+- **Also accepted (S05):** a program's format of size 0 over a P96 screen may not have more bytes a pixel than that screen: the driver's row length is what is read, so the right part of each row would be missing. An address outside the card and the DDR3 boards (chip RAM, the SDRAM board) leaves the P96 screen or the chipset's picture on until S08.
+- **More limits (critic of S05), accepted:**
+  - An address stays valid after its program has ended, as in Apollo's register: programs may switch the mode off and on again without writing it, and `StaticCube` writes the old one back after the mode. So a mode written alone over AGA later shows that memory; of the 65,536 values of `$DFF1F4` 231 are valid modes with a size.
+  - `$0001` to `$0006` and the other formats alone at `$DFF1F4` change the format of a P96 screen until the driver's next panning. RiVA needs it so.
+  - One register for the CPU and the Copper: if a Copper writes `$1EC` or `$1EE` between the two halves of the CPU's address, the address is a mix of both, until the next write. On Apollo's card, as far as I know, no better.
+  - The hold (section 4) stays on after a high word alone until the low word, a mode of size 0 without a format, or the driver comes.
+  - Old pointer: in 640x200 (size 16, rows shown twice) it counts the raster's 400 lines, not the picture's rows: it stands at half its height and is half as high. A place above the picture by more than 8 rows is a negative number with bit 13 set, which hides it: a pointer whose hotspot lies below its eighth row disappears that much too early at the top edge.
+    It has the image and the colours of the P96 pointer: after a program wrote them, ours is wrong until the driver sets its image again (Picasso96 does so when the pointer changes). Only Apollo's own P96 driver is known to use it, and that one never runs beside ours.
+- **A picture never begins with half of a write.** The raster's "address may change" time is lengthened while a register has just changed, at most 16 clocks (0.14 us); writes without any pause after that give that one picture black.
 - **RiVA on a 320x240 P96 screen** writes `$0306` (320x256): 16 rows too many, the next buffer's memory at the bottom. A V4 does the same, since 320x240 is size 2 there too. Good enough; screens of 640 and more are right.
 - The driver's own copies: start address, control, format, stride, words, split line and address, the eight raster values, ON, DISP, IE. Its registers stay and a selector chooses, so **driver 0.8 works unchanged, its pointer too**.
 - An 8-bit program leaves its colours in the palette, so an 8-bit P96 screen has wrong colours after it. Accepted.
 
 ## 3. Raster, flips, HDMI
 
-**In Apollo's modes the raster follows the chipset's vertical blank.** Programs time themselves with that interrupt; a raster beside it would tear a two-buffer program every few seconds. The table's rasters are as long as 312 chipset lines (2,266,368 clocks of clk_114, within 400), and the pulse sets the raster
+**In Apollo's modes the raster follows the chipset's vertical blank.** Programs time themselves with that interrupt; a raster beside it would tear a two-buffer program every few seconds. The table's rasters are as long as 312 chipset lines (2,266,368 clocks of clk_114, or up to 1,400 less), and the pulse sets the raster
 back to the start of its blank.
 
-**When it follows: if the last two chipset pictures took 2,260,992 to 2,277,375 clocks**, one compare of the counter's upper bits. That holds 312 and 313 lines and nothing else (a line is 7,264 clocks).
+**When it follows: once eight chipset pictures in a row took 2,266,368 (312 lines) to 2,274,559 clocks (313 and a bit)**, one compare of the counter's upper bits. That holds 312 and 313 lines and nothing else (a line is 7,264 clocks), and nothing shorter than a raster of the table, whose last line would be cut. Eight, so that software that makes every third picture longer does not throw the raster in and out of step (each time a cut picture).
 The review's rule, 312 lines only, would have excluded the normal case: **ordinary PAL here has 313 lines** (2,273,632). Reset sets the long frame (`agnus_beamcounter.v:366`) and Kickstart 3.1 writes `$A300` to `VPOSW` (seen in `sim/kick`: 142,102 clk7 a frame).
 312 came from the old P96 way through BEAMCON0, which forces short frames; the HDMI clock is matched to that. So HDMI frames have 752 lines while EAGA follows (C), outside the 750 +-1 of the P96 modes, but the same as every AGA picture on this board today.
 Interlace alternates the two and is followed as well.
 
 NTSC, DblPAL, other programmed rasters, a stopped beam: the raster runs free at 50 Hz. Three buffers stay right, two can tear. Cost of a switch: to free, nothing visible; back to following, one cut picture and up to 3 HDMI frames of another length, as a P96 mode change now. After the restart the sync must come later than the pulse can fall (8,000 clocks).
 
-**The picture address is taken at the end of the vertical blank**, 0.8 ms after its start, together with the modulo. Then "write, wait for the blank, draw" and "wait for the blank, write, draw" are both right. **Limit, accepted:** the first flip in the second order may tear once, when the cache push (up to 1.5 ms, M in T083) holds the write past that point.
+**An Apollo picture's address is taken at the end of the vertical blank**, 0.8 ms after its start, together with modulo and format. Then "write, wait for the blank, draw" and "wait for the blank, write, draw" are both right. **Limit, accepted:** the first flip in the second order may tear once, when the cache push (up to 1.5 ms, M in T083) holds the write past that point.
+**A mode written in the blank** (the size is taken at its start, the rest at its end) gives one black picture; over a P96 screen that screen's own picture, whole, until the new size is taken.
+**In the driver's raster the address is taken early, after the first line of its blank, as today**, the driver's own and a program's that flips over a P96 screen (size 0). Limit, accepted: written later in the blank it is shown a picture later. RiVA flips from a timer among 16 buffers and does not tear by it.
 
 HDMI: **the scaler needs no change.** 8 of the 21 rasters ran through its RTL, free: 749 or 750 lines a frame, no sync fault, line buffer never overrun; 1280x720 right pixel for pixel. The three sizes with one clock a pixel come out one pixel to the right, first column black; today's 1440x900 P96 mode does the same, so S03 repairs an old fault.
 
 ## 4. Memory
 
-- **Any DDR3 address**, translated once a picture with `honig_mem`'s decode. Chip RAM and SDRAM boards: S08, the last part, black until then. `AllocMem(MEMF_ANY)`, what the samples use, gives DDR3 first.
+- **Any DDR3 address**, translated once a picture with `honig_mem`'s decode. Chip RAM and SDRAM boards: S08, the last part; until then such an address leaves the picture of the chipset or of P96 on the screen. `AllocMem(MEMF_ANY)`, what the samples use, gives DDR3 first.
 - **The CPU's cache.** Fast RAM is copyback, so a drawing may still be in the cache. **Only a store of the CPU can start a push** (`ap68080_dcache.sv` 662-683). S04: a store of a valid mode to `$DFF1F4`, or to `$DFF1EC-1EF` while a mode or a P96 screen is on, pushes all changed lines and turns write-through on;
-  EAGA then holds it with `ext_busy`, taken from the mode and address **written**, not the ones shown, for as long as they name a picture outside the card. Clearing the registers pushes nothing.
+  EAGA then holds it with `ext_busy`, taken from the mode and address **written**, not the ones shown, for as long as they name a picture outside the card. Clearing the registers pushes nothing. Over a P96 screen a size 0 with a valid format counts too (RiVA's `$0006`). An address in the card's memory pushes nothing if the store carries its top byte;
+  a mode does, the core does not know the address: with a picture in the card and the same mode written every picture that is one walk through the cache and 1.2 ms of write-through each time.
+  **The hold goes by halves, the picture does not (S05):** the address shown is taken whole, with `$DFF1EE`. The core pushes for the high word already, and for a low word of 0 it does not push; so from a write of `$DFF1EC` to that of `$DFF1EE` EAGA holds, wherever the high word points. A high word, any pause with drawing, a low word of 0: the right picture. When the driver takes the screen in between, that half is forgotten with the rest.
 - **Limit: a Copper write to `$1EC`/`$1F4` starts no push.** A program that lets the Copper set its pictures must write `$DFF1EC` or `$DFF1F4` once with the CPU after the mode is set; from then on write-through holds and the Copper's flips are right.
+- **More limits of S04:** a driver that opens its screen **after** the program has written its address and mode is not seen by the core: lines of that picture may still be in the cache until the program's next write of either register (RiVA writes both for every picture).
+  An address of which only the low word is written, as 0, is no name. So **S05 must let the hold follow each half as it is written**. If it waited for the low word, this order would show an old picture: the high word, more than 1.2 ms of pause with drawing, a low word of 0. The CPU write that starts it for a Copper must name a picture in Fast RAM.
+- **The image needs `EAGA_COH=1` and `HONIG_COH=1`.** Without them the core pushes nothing, and pictures drawn through the cache can be old.
+- **With `EAGA_COH` a store to `$DFF1F4` costs the CPU some clocks even with no mode set** (the core waits for its value). So "clock for clock as before" holds for software that does not write there; one that clears the whole register block pays (critic: about 2,850 clocks in 156 ms of nothing but such writes). Accepted with S04.
 - Price: drawing with the CPU in cached fast RAM is up to 9 times slower (M, Masagin). Programs that draw with Honig pay this already; P96 with our driver pays nothing; with Apollo's P96 driver, whose screens lie in fast RAM, every program pays.
 - **The cure is T086's map, and it is one mechanism with S04**: first S04 (everything write-through), then T086 with the picture's blocks as marks. What T086 must do is in `planned/H01-write-through-per-block.md`. The largest picture (1280x1024x32) is 80 blocks of 64 KB, 81 if not aligned.
 - **Bandwidth** (C): 640x360x32 46 MB/s, 1280x720 in 16 / 32 bit 92 / 185, 1280x1024x32 262, of about 435.
@@ -93,21 +113,20 @@ HDMI: **the scaler needs no change.** 8 of the 21 rasters ran through its RTL, f
 | Fetch (`rtg_fetch_ddr3`) | shared; 32-bit words | 185 | +10 E (0 to 30) | +30 |
 | FIFO and unpacking (`rtg_fifo`) | shared; 512 x 32 in the same half block RAM, byte shifter | 103 | -25 Y (-40 to 40) | +40 |
 | YUV to RGB | new; 4 DSP | 0 | +50 Y (40 to 70) | +30 |
-| Raster (`rtg_crtc`) | shared; follows, late address | 67 | +10 Y (10 to 30) | -10 |
-| Chipset picture length | new | 0 | +30 Y (20 to 40) | +25 |
-| Registers, table of 21 rasters, translation, read-back | new | 0 | +125 Y (100 to 170) | +155 |
+| Raster (`rtg_crtc`): follows, late address, table of 21 rasters, chipset picture length; the selectors behind it in the top | shared | 72 | **+171 built (S03): 101 raster, 70 selectors** | +55 |
+| Registers, translation, read-back | new | 0 | +65 E (40 to 110) | +155 |
 | Copper tap, two writers in turn | new | 0 | +25 Y (15 to 35) | +45 |
-| Who is shown, valid or not, selectors for the driver's copies | new | 0 | +85 Y (60 to 120) | +75 |
+| Who is shown, valid or not (the selectors are in S03's figure) | new | 0 | +15 E (10 to 50) | +56 |
 | CPU port (`honig_port`): address, direction, listening | shared | 116 | +30 Y (15 to 60) | +20 |
 | Palette, second writer | shared | Akiko | +30 E (20 to 50) | +40 |
 | `$DFF204` | new reader | - | +15 E (10 to 25) | +20 |
 | Old pointer's door in `rtg_sprite` | shared | 158 | +45 Y (30 to 70) | +5 |
 | Core: push at `$DFF1EC`/`$DFF1F4` | a compare with the value | - | +10 E (5 to 20) | +10 |
-| **Needed (S02 to S05)** | | | **+470 (305 to 820)** | **+435** |
+| **Needed (S02 to S05)** | | | **+471 (336 to 791)** | **+456** |
 | New pointer (S07) | shares position and counters with the sprite; +0.5 block RAM | - | +110 Y (80 to 150) | +75 |
 | Chip RAM and SDRAM boards (S08) | the SDRAM port and `rtg_fetch_sdram.v` again | - | +110 Y, E (80 to 160) | +100 E |
 | Old raster through BEAMCON0, `VideoStream` for RTG (S09) | goes | in the top | -25 E (-40 to -10) | ? |
-| **All** | | | **+665 (425 to 1,120)** | **+610** |
+| **All** | | | **+666 (456 to 1,091)** | **+631** |
 
 - **Blitter (`rtg_blit2`, 1,081 M) not merged into Honig**: Honig has no 8-bit target, cannot copy upwards over itself, and has no text, patterns or lines.
 - **New pointer**: the three sizes with one clock a pixel show half transparent as solid. Bit 7 of the second byte = solid is a guess that fits both sources.
@@ -117,6 +136,10 @@ HDMI: **the scaler needs no change.** 8 of the 21 rasters ran through its RTL, f
 
 **Gate of S02 to S08: with no EAGA mode set, everything is the same clock for clock as with `EAGA=0`.** Bench: `sim/kick` (whole machine, `AP080=1 DDR3=1`), built twice; Kickstart 3.1 to the boot screen, then a ROM of our own with bitplanes, sprites, Copper, blitter and interrupts that clears and fills `$DFF000-1FE`, with the CPU and with the Copper.
 Compared on every clk_28: `red`, `green`, `blue`, `_hsync`, `_vsync`, `_cpu_ipl`, `_cpu_dtack`, `dbr`, `reg_address`, `custom_data_in`, `ram_address`, `_ram_we` of `minimig`; on every clk_114 the SDRAM pins. A mutant that answers `$DFF1F4` in the port must fail.
+
+**Known exception (S04), accepted by the coordinator:** with `EAGA_COH` the CPU issues a store to `$DFF1F4` twice while no mode is on, because its value is known only at the end of the pipeline. No other store and no chipset access of
+its own changes. Measured in `sim/kick` (`ROM=eaga`, clk_114, with against without): 1,000 stores to `$DFF1F4` in a loop 97,056 both; 100 times `$DFF1C0-1FA` cleared 290,688 both, the store buffer hides it; 100 times a store
+to `$DFF1F4` and a read of `$DFF006` behind it 20,768 instead of 20,576, 2 clocks a store.
 
 | Old software that ... | Result |
 |---|---|

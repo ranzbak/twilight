@@ -30,8 +30,11 @@ On the simulation VM (`tools/cloud/hzsim.sh run`, which leaves out `lib/AP68040*
 |---|---|
 | `AP080=0\|1`, `DDR3=0\|1` | the core; the DDR3 port with its boards (use with `+fast=3`) |
 | `HONIG=0\|1` | the Honig 3D span unit, the RTG blitter and the real DDR3 scheduler with a memory behind it (with `AP080=1 DDR3=1`) |
+| `NATTY=0\|1` | the audio unit Natty and EAGA (with `HONIG=1`) |
 | `COH=0\|1` | the unit's writes go to the core's data cache (`HONIG_COH`); needs a core with the parameter `EXT_WRITER`, `CORE080=<folder>` |
-| `ROM=<path>\|memtest\|honig\|honig_coh`, `TAG=<name>` | the ROM, or one of the tests below; the name of the log, `build/kick/<TAG>.log` |
+| `EAGA=0\|1` | Apollo's screen is built in, with its registers; with `HONIG=1`. `ECOH=1` has it too |
+| `ECOH=0\|1` | the same cache knows of the screen unit too (`EAGA_COH`); with `COH=1` and a core with the parameter `EXT_SCREEN` |
+| `ROM=<path>\|memtest\|chip8m\|honig\|honig_coh\|natty\|eaga\|eagatest\|earegs`, `TAG=<name>` | the ROM, or one of the tests below; the name of the log, `build/kick/<TAG>.log` |
 | `FAULT=<name>` | a fault planted in a copy of the RTL (below) |
 | `BUILD=0`, `RUN=0`, `THREADS=n` | skip the build or the run; Verilator threads (1 is the fastest) |
 | `+stop=<n>` | pass at milestone n (8); 9 goes on to the boot screen, with `+w_ms=6000` |
@@ -41,8 +44,11 @@ On the simulation VM (`tools/cloud/hzsim.sh run`, which leaves out `lib/AP68040*
 | `+w_commit=<ms>`, `+w_ms=<ms>`, `+w_total=<ms>` | watchdogs: no commit (60), no milestone (1500), total (12000), Amiga time |
 | `+fast=0..3`, `+turbo=0..3`, `+ide=0\|1` | the OSD's Fast RAM, turbo and IDE settings (0, 0, 1) |
 | `+slow=0..3` | the OSD's slow RAM setting (0) |
+| `L2=0\|1`, `WC=0\|1` | the SDRAM controller's `WAYS` and `WCOMB` (1, 1; the image has 0, 0) |
 | `CHIP8M=0\|1`, `+chip8m=0..2` | the core can have 8 MB of chip RAM; the OSD's setting: 0 off, 1 on, 2 on from the memory test's OSD reset (12) on |
+| `+chipmem=0..3` | the OSD's chip RAM: 0.5, 1, 1.5 or 2 MB (3) |
 | `+chip=<n>` | the OSD's chipset byte ($18): $10 AGA, $08 ECS, $04 A1000, $02 NTSC |
+| `+bus=1` | a sum over the chipset's bus, its picture and the SDRAM's pins every 2^20 clocks: two builds that print other lines differ. The same lines do not prove that no access of the CPU moved: compare the clocks of the core's `tb/asm` for that |
 | `+fault=rom\|vec\|vbl\|dtack +fault_at=<n>` | planted fault, from the n-th milestone on |
 
 A trace line is `pc opcode sr registers-written @cycle`. The SR is the one before the instruction, or before the pair when two complete together, so it depends on
@@ -56,7 +62,7 @@ A failure prints the registers and writes the last 1,000 instructions to `build/
 memory on the real wrapper, chipset and controllers: chip, slow, Zorro II, SDRAM and DDR3 boards. The head of the file lists the tests and the resets.
 
 ```
-bash sim/kick/memtest.sh [seeds=<n>]     # 12 legs: DDR3=0 and 1, turbo off and on, each without and with interrupts, and resets
+bash sim/kick/memtest.sh [seeds=<n>]     # 16 legs: DDR3=0 and 1, turbo off and on, each without and with interrupts, and resets; 4 with 8 MB of chip RAM
 bash sim/kick/memtest.sh teeth                       # the planted faults: each must be found
 bash sim/kick/run.sh AP080=1 DDR3=1 ROM=memtest +fast=3 +slow=3 +turbo=0 +param=4      # one leg
 ```
@@ -67,6 +73,7 @@ About 12 minutes on six cores (`JOBS_T=<n>` legs at a time, 4). A leg is 20 to 2
 | Argument | Meaning |
 |---|---|
 | `+param=<n>` | bit 0 the tests without interrupts, bit 1 with vertical blank interrupts, bit 2 the eight resets (7) |
+| `+minhi=<n>` | fail unless n long words went to the chip RAM above 2 MB in one cycle |
 | `+boards=<n>` | fail unless n memories are found |
 | `+seed=<n>` | when each reset comes |
 | `+noack=1` | no failure when a reset does not wait for the dirty lines, so that the test itself must find the loss |
@@ -79,8 +86,16 @@ About 12 minutes on six cores (`JOBS_T=<n>` legs at a time, 4). A leg is 20 to 2
 | `norstreq` | the reset does not wait for the dirty lines | test 11 |
 | `hold` | the boards go away at the start of the reset, not at its end | test 11 |
 | `hold8` | `CHIP8M=1`: the Zorro II board goes away as soon as the option for 8 MB of chip RAM is on | test 12 |
+| `top8` | `CHIP8M=1`: the megabyte at `$700000` lies over the Kickstart | a crash, or no memory there |
+| `tg8` | `CHIP8M=1`: `TG68K.vhd` does not get the option (all goes well, but in 16-bit cycles) | too few accesses above 2 MB in one cycle |
+| `snoop8` | `CHIP8M=1`: the core sees the chipset's writes above 2 MB at an address below it (only with a core that has the port `chip8m`) | test 06 |
+| `nt8` | `CHIP8M=1`, `natty.sh nt8`: `natty_mem.v` does not get the option, so it reads bank 1 in the slot beside the chipset's | two slots of the SDRAM get one bank |
 | `hurry` | a chip bus cycle without an answer is not ended | the reset of phase 13 gets no answer |
 | `noack` | the core never answers `rst_req` | PASS: every reset comes after the limit of 4.6 ms |
+
+`chip8m.sh` runs the Amiga program `amiga_sw/Chip8M` itself in such a ROM: it must add the memory with 8 MB of chip RAM, and refuse with 2 MB (alone, and with a Zorro II
+board at `$200000`), on ECS and with 1 MB of chip RAM although the option is on, and answer the Workbench's message. `chip8m.sh teeth`: `aga8`, `mem8`, the option without
+its condition for AGA or for 2 MB, must be found.
 
 In this mode the chipset's own reset is cut to 256 clocks of clk_28, or as long as the CPU's lasts. The bench drives the reset inputs behind the PS/2
 receiver, the SPI commands of the firmware, and `RESET_N`.
@@ -98,6 +113,38 @@ CORE080=<core with EXT_WRITER> bash sim/kick/honig.sh coh cohteeth      # no cac
 `honig.sh` names the planted faults with the step that must find them. `mgfence` (a job does not wait for the CPU's last write) is one for `sim/honig/port`:
 in the whole machine the write is in memory long before the unit's first read. The steps 40 to 65 are for the clock: the log has the cycle at which each begins.
 Not in it: an RTG screen, whose scan-out takes DDR3 time from the unit.
+
+## The screen unit and the CPU's cache
+
+`eaga.c`: pictures are drawn through the copyback cache and shown by a store to the screen unit's registers, `$DFF1EC` and `$DFF1F4`, or by the Copper. `kick.cpp` compares DDR3 with the drawing 256
+clocks after each such store: all of it must be there, or, behind a store that shows nothing, nothing of it. The head of the file lists the steps.
+
+```
+CORE080=<core with EXT_SCREEN> bash sim/kick/honig.sh eaga eagateeth
+```
+
+`eaga.c` turns copyback on (DTT0). `honig.c` does not: its Fast RAM is write-through, as the core comes out of reset.
+
+## The screen unit's registers
+
+`earegs.c`: what the wiring in `minimig_virtual_top.v` can get wrong. Each picture is one long word over and over; `kick.cpp` looks at every line of 16 bytes that the scan-out reads (each must hold that word) and at the pointer's colour and place.
+Pictures in the card and in all four DDR3 boards, `$DFE1F4`, `$DFF204`, both pointers, reads at `$DFF1xx`, and five kinds of reset with a picture on: the CPU's RESET, Ctrl-Amiga-Amiga, the OSD's two, the board's. The head of the file lists the steps.
+
+```
+CORE080=<core with EXT_SCREEN> bash sim/kick/honig.sh earegs earegsteeth
+```
+
+It does not look at the pixels: `sim/eaga/run.sh show` does.
+
+## The test pictures, pixel by pixel
+
+`eagatest.c`: the pictures, registers, flips and pointer of `amiga_sw/EagaTest`, in a ROM of our own. `+shots=<folder>` writes what the FPGA's picture output shows, before the scaler, as PPM files;
+`amiga_sw/EagaTest/look.py` compares every pixel with its own decoding of the same picture.
+
+```
+CORE080=<core with EXT_SCREEN> bash sim/kick/eagatest.sh        # four legs at a time, about an hour; one leg: eagatest.sh 2
+bash sim/kick/eagatest.sh look                                  # only compare the pictures that are there
+```
 
 ## Milestones, in order, with the times of AP080=0
 
@@ -170,3 +217,11 @@ Core 5e2e655: all milestones, Kickstart 3.1 goes on to the insert-disk screen. F
 - What comes after the first disk access: reading a disk, IDE commands, DOS.
 - Everything under Shortcuts, above all SDRAM and DDR3 timing, clock domain crossings and the firmware.
 - A Kickstart other than 40.68 for the A1200.
+
+## The audio unit
+
+`natty.c`, built like `honig.c`: the CPU writes a short sample into every memory that the machine has, and Natty (`doc/natty.md`) plays it from there, on channels 15 down
+and on channel 0 with Paula's DMACON and INTREQ. `./natty.sh` compares what goes to the mixer, sample by sample; `./natty.sh chip8m` does it with 8 MB of chip RAM and a sample over `$400000`.
+`./natty.sh teeth` plants faults that must be found (`FAULT=ntaddr`: the address of the SDRAM's `rtg` port not connected; `ntv20`: the core never hears of vector 20;
+`ntfirst`: Natty's request hides Paula's; `nthide6`: it hides level 6 only; `nt8`: `natty_mem.v` does not know of the 8 MB).
+Then the interrupts of channels 4 to 15 (vector 20, level 4) beside Paula's level 4: this part needs a core with the input `ipl_v20`.

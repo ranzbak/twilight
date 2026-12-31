@@ -12,8 +12,11 @@ module tb_kick #(
 	parameter int AP080 = 0,
 	parameter int DDR3  = 0,
 	parameter int L2    = 1,                   // SDRAM_L2
+	parameter int WCOMB = 1,                   // SDRAM_WCOMB
 	parameter int CHIP8M = 0,                  // the core can have 8 MB of chip RAM (+chip8m switches it on)
-	parameter int HONIG = 0                   // the span unit, the RTG blitter and the real DDR3 scheduler (with AP080, DDR3)
+	parameter int HONIG = 0,                  // the span unit, the RTG blitter and the real DDR3 scheduler (with AP080, DDR3)
+	parameter int NATTY = 0,                  // the audio unit (with HONIG, and EAGA for its reader of the DDR3)
+	parameter int EAGA = 0                     // Apollo's screen (with HONIG)
 )(
 	input logic clk_114, clk_cpu, clk_28,      // rising edges aligned, as the MMCM's
 	input logic locked,
@@ -37,8 +40,8 @@ wire  [31:0]  v_addr, r_addr;
 wire  [127:0] r_wdata, r_rdata;
 
 minimig_virtual_top #(
-	.havertg(HONIG), .HONIG(HONIG), .haveaudio(0), .havec2p(0), .havespirtc(0), .havei2c(0), .SD_ENGINE(0), .CHIP8M(CHIP8M),
-	.haveddr3(DDR3), .z3ram3_size_log2(DDR3 ? 27 : 24), .ddr3_extra_boards(DDR3 ? 3 : 0), .RTG_DDR3(DDR3), .DDR3_L2(0), .SDRAM_L2(L2),
+	.havertg(HONIG), .HONIG(HONIG), .NATTY(NATTY), .EAGA(EAGA), .haveaudio(0), .havec2p(0), .havespirtc(0), .havei2c(0), .SD_ENGINE(0), .CHIP8M(CHIP8M),
+	.haveddr3(DDR3), .z3ram3_size_log2(DDR3 ? 27 : 24), .ddr3_extra_boards(DDR3 ? 3 : 0), .RTG_DDR3(DDR3), .DDR3_L2(0), .SDRAM_L2(L2), .SDRAM_WCOMB(WCOMB),
 	.ap040_has_mmu(AP080 ? 0 : 1), .ap040_free_core(1), .ap040_faster(AP080 ? 0 : 1), .ap080(AP080), .cpu_clk_divide(AP080 ? 10 : 20)
 ) vt (
 	.CLK_IN(1'b0), .RESET_N(locked && !r_hard), .MENU_BUTTON(1'b1), .RESET_BUTTON_N(1'b1),
@@ -164,24 +167,26 @@ import "DPI-C" function void kick_ovl(input bit ovl);
 import "DPI-C" function void kick_int(input int intena, input int intreq);
 import "DPI-C" function void kick_prb(input int prb);                      // CIA-B port B: {/MTR, /SEL3-0, SIDE, DIR, /STEP}
 import "DPI-C" function void kick_ide(input int addr);                     // the CPU reads Gayle's task file, $DA0000-$DA3FFF
-import "DPI-C" function void kick_hi(input int addr, input int wr);        // the CPU in chip RAM above 2 MB
+import "DPI-C" function void kick_hi(input int addr, input int wr);        // the CPU in chip RAM above 2 MB; wr 2: a long word written in one cycle
 import "DPI-C" function void kick_reg(input int r, input int d);           // COLOR00, COP1LCH/L, BPLCON0 written
 import "DPI-C" function void kick_frame(input int bpl, input int cop, input int dmacon);  // DMA cycles in the frame
 logic [14:0] intena_q = '0, intreq_q = '0;
 logic  [7:0] prb_q = 8'hFF;
-logic        ovl_q = 1'b0, ide_q = 1'b0, hi_q = 1'b0;
+logic        ovl_q = 1'b0, ide_q = 1'b0, hi_q = 1'b0, hi32_q = 1'b0;
 int          nbpl = 0, ncop = 0;
 wire   [7:0] prb = {vt.minimig._motor, vt.minimig._sel3, vt.minimig._sel2, vt.minimig._sel1, vt.minimig._sel0, vt.minimig.side,
                     vt.minimig.direc, vt.minimig._step};
 wire  [23:1] ca  = vt.minimig.cpu_address_out;
 wire         ide = vt.minimig.cpu_rd && ca[23:16] == 8'hDA && ca[15:14] == 2'b00;   // the task file only: $DA8000 up are Gayle's own registers
 wire         hi  = vt.chip8m && !ca[23] && ca[22:21] != 2'b00 && (vt.minimig.cpu_rd || vt.minimig.cpu_hwr || vt.minimig.cpu_lwr);
+wire         hi32 = hi && vt.minimig.cpu_hwr2 && vt.minimig.cpu_lwr && vt.minimig.cpu_lwr2 && vt.minimig.cpu_hwr;
 wire   [8:0] ra  = {vt.minimig.reg_address, 1'b0};
 always_ff @(posedge clk_28) if (vt.clk7_en) begin
 	ovl_q <= vt.minimig.ovl;                   if (ovl_q != vt.minimig.ovl) kick_ovl(vt.minimig.ovl);
 	prb_q <= prb;                              if (prb_q != prb) kick_prb({24'd0, prb});
 	ide_q <= ide;                              if (ide && !ide_q) kick_ide({8'd0, ca, 1'b0});
 	hi_q  <= hi;                               if (hi && !hi_q) kick_hi({8'd0, ca, 1'b0}, {31'd0, !vt.minimig.cpu_rd});
+	hi32_q <= hi32;                            if (hi32 && !hi32_q) kick_hi({8'd0, ca, 1'b0}, 32'd2);
 	intena_q <= vt.minimig.PAULA1.pi1.intena;  intreq_q <= vt.minimig.PAULA1.pi1.intreq;
 	if (intena_q != vt.minimig.PAULA1.pi1.intena || intreq_q != vt.minimig.PAULA1.pi1.intreq)
 		kick_int({17'd0, vt.minimig.PAULA1.pi1.intena}, {17'd0, vt.minimig.PAULA1.pi1.intreq});
@@ -194,6 +199,76 @@ always_ff @(posedge clk_28) if (vt.clk7_en) begin
 	else begin
 		nbpl <= nbpl + 32'(vt.minimig.AGNUS1.dma_bpl); ncop <= ncop + 32'(vt.minimig.AGNUS1.dma_cop);
 	end
+end
+
+// The SDRAM controller's slot 1 opens a bank (ph1) while slot 2 still has one: never the same (sim/natty/port_tb.sv)
+always @(posedge clk_114) if (vt.sdram.sdram_state == vt.sdram.ph2 && vt.sdram.slot1_type != vt.sdram.IDLE && vt.sdram.slot1_type != vt.sdram.REFRESH &&
+		vt.sdram.slot2_type != vt.sdram.IDLE && vt.sdram.slot1_bank == vt.sdram.slot2_bank) begin
+	$display("KICK FAIL: the SDRAM's slot 1 (type %0d) opens bank %0d, which slot 2 (type %0d) has", vt.sdram.slot1_type, vt.sdram.slot1_bank, vt.sdram.slot2_type);
+	$fatal(1);
+end
+
+//--------------------------------------------------------------------------
+// eaga.c: the CPU or the Copper has written a mode or an address for EAGA
+//--------------------------------------------------------------------------
+import "DPI-C" function void kick_scr();
+always_ff @(posedge clk_28) if (own && vt.clk7_en && (ra == 9'h1F4 || ra == 9'h1EC || ra == 9'h1EE)) kick_scr();
+
+//--------------------------------------------------------------------------
+// eagatest.c: the pictures of the screen unit, where the scaler takes them: the colour a clock after the strobe VGA_PIXEL
+//--------------------------------------------------------------------------
+import "DPI-C" function void kick_pix(input int rgb, input bit row);      // row: the first of a row, not of the picture
+import "DPI-C" function void kick_picture();
+import "DPI-C" function void kick_screen(input int cur, input bit on);
+bit         sh_on = 1'b0;
+logic       sh_q = 1'b0, sh_gap = 1'b0, sh_any = 1'b0, sh_ena = 1'b0, sh_b = 1'b0;
+logic [4:0] sh_cur = '0;
+logic [7:0] sh_f = '1;
+initial sh_on = $test$plusargs("shots");
+always_ff @(posedge clk_114) if (sh_on) begin
+	sh_q <= vt.rtg_ena && vt.VGA_PIXEL && (vt.eaga_cur != 0 || !vt.rtg_blank_d2);     // (the driver's rtg_ext gives one strobe behind a row)
+	sh_b <= vt.rtg_blank; if (sh_b && !vt.rtg_blank) sh_gap <= 1'b1;        // (not _d2: the first strobe comes before that falls)
+	if (sh_q) begin kick_pix({8'd0, vt.red_reg[7:0], vt.green_reg[7:0], vt.blue_reg[7:0]}, sh_gap && sh_any); sh_gap <= 1'b0; sh_any <= 1'b1; end
+	sh_f <= {sh_f[6:0], vt.rtg_frame_n};                 // (late: a picture's last pixel is still on its way as this falls)
+	if (sh_f[7] && !sh_f[6]) begin kick_picture(); sh_any <= 1'b0; end
+	sh_cur <= vt.eaga_cur; sh_ena <= vt.rtg_ena;
+	if (sh_cur != vt.eaga_cur || sh_ena != vt.rtg_ena) kick_screen({27'd0, vt.eaga_cur}, vt.rtg_ena);
+end
+
+// +bus=1: a sum over the chipset's bus, its picture and the SDRAM's pins, every 2**20 clocks, to compare two builds clock for clock
+bit          bus = 1'b0;
+int          bus_n = 0;
+logic [63:0] bus_28 = '0, bus_114 = '0;
+initial bus = $test$plusargs("bus=1");
+always_ff @(posedge clk_28) if (bus) bus_28 <= ({bus_28[62:0], ^{bus_28[63], bus_28[62], bus_28[60], bus_28[59]}} ^
+	{ra, vt.minimig.custom_data_in, vt.minimig._cpu_ipl, vt.minimig._cpu_dtack, vt.minimig._hsync, vt.minimig._vsync, vt.minimig.dbr, vt.minimig._ram_we}) +
+	{40'd0, vt.minimig.red, vt.minimig.green, vt.minimig.blue} + {17'd0, 23'(vt.minimig.ram_address), 24'd0};
+always_ff @(posedge clk_114) if (bus) begin
+	bus_n <= bus_n + 1;
+	bus_114 <= {bus_114[62:0], ^{bus_114[63], bus_114[62], bus_114[60], bus_114[59]}} ^ {dq, sa, ba, dqm, we_n, cas_n, ras_n, cs_n};
+	if (bus_n[19:0] == '1) $display("BUS %0d %h %h", bus_n + 1, bus_28, bus_114);
+end
+
+// what Natty gives to the mixer
+generate if (NATTY != 0) begin : g_nt
+logic [39:0] nt_o = 0;
+always @(posedge clk_114) begin
+	nt_o <= {vt.nt_left, vt.nt_right};
+	if (nt_o != {vt.nt_left, vt.nt_right}) $display("NATTY %0d %0d", $signed(vt.nt_left), $signed(vt.nt_right));
+end
+end endgenerate
+
+// earegs.c: each line of 16 bytes that the scan-out asks for, and the pointer's pixels: row, clocks after the blank, colour
+import "DPI-C" function void kick_vid(input int addr);
+import "DPI-C" function void kick_ptr(input int row, input int clock, input int rgb);
+int          p_row = 0, p_clk = 0;
+logic        p_blank = 1'b0;
+always_ff @(posedge clk_114) if (own && EAGA != 0) begin
+	p_blank <= vt.rtg_blank;
+	p_clk   <= vt.rtg_blank ? 0 : p_clk + 1;
+	p_row   <= vt.rtg_vbl ? 0 : p_row + 32'(vt.rtg_blank && !p_blank);
+	if (v_req && v_accept) kick_vid(v_addr);
+	if (vt.crtc_on && vt.spr_on) kick_ptr(p_row, p_clk, {8'd0, vt.spr_rgb});
 end
 
 // Shortcut: one frame of reset instead of four (minimig_syscontrol counts frames)

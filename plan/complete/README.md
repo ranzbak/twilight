@@ -31,6 +31,8 @@ Start: image m6a, 48,479 LUTs, 121 of 135 block RAMs, 93.3 % of the slices, WNS 
 | G03 | Repairs in Agnus: D1, D4, D5 with D6 (list in `done/G01-agnus-suite.md`) | G02 task 6 | small | 0 |
 | G04 | Denise and Lisa against real Amigas: 302 test programs; a list, no repairs | G01's bench | - | - |
 | G05 | Paula, CIAs, ports against real Amigas: 305 test programs; a list, no repairs | G01's bench | - | - |
+| G06 | Repairs in Denise after the list of G04; **waits for Paul's yes** | G04, Paul | small | 0 |
+| G07 | Repairs in Paula and the CIAs after the list of G05; **waits for Paul's yes** | G05, Paul | small | 0 |
 | H01 | CPU writes at full speed beside the 3D engine (core task T086); second image | C01, B01, N01-N03 merged | 100-250 | 0-1 |
 | H02 | A whole cache line in one request (core task T045): memory in 52 -> about 145 MB/s (calculated); measure first | S04, H01 | ? | 0 |
 | X01 | Other EAGA screen features, one at a time | S01, G01 for the Copper part | 1,150-2,300 | ? |
@@ -62,5 +64,10 @@ A reimplementation gets a name of its own; Apollo's name stands only where we sa
 - Load: a simulation or synthesis on this PC only through `~/.cache/simslot.sh <command>` (two slots, nice 19).  Legs of a minute while iterating;
   the full set once before hand-over.  Longer runs: ask the coordinator for the VM.  No local Vivado.
 - **A proof "off = as today" is itself tested:** plant a fault at an input of every submodule that stays a black box; it must be found, and the number of compared points is printed.  (S03's first proof said 84 of 84 and compared almost nothing.)
+- The same for a comparison in simulation (equal sums over a boot, equal logs): plant a fault of the kind that is claimed not to exist and see it.  S04's 57 equal sums stayed equal with every store to 32 registers issued twice (2026-12-31).
+- An answer or flag kept for a "second pass" is cleared by that pass whatever has changed in between, not only while its condition still holds (S04: `xp`).
+- A job on a VM runs through `hzsim.sh run`, in /root/wt: the watchdog looks only there, and deletes a VM at the end of a billed hour when nothing runs there (2026-12-31: a test set of an hour was lost that way).
+- Big files and copies of trees go to `~/.cache/<task>-...`, never to /tmp (full twice, 30 and 31 December, both times with failed runs or lost output).
+- Stop your own jobs by process id only, never by a name pattern (31 December: a pattern stopped another task's batch, which then looked complete).  A script that waits for a batch counts its results, not only its end.
 - Commits on the own branch, with the project's trailer; nobody pushes.  Files under someone else's licence are not copied in.
 - Nobody touches the board, its serial port, the SD card or flash.

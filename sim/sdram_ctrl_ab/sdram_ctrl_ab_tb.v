@@ -55,7 +55,7 @@ assign dq_o = oe_o ? 16'bz : dq;
 reg [3:0] c16 = 0; integer t = 0, rst_left = 20, burst = 0, load = 0, hold_c = 0;
 wire [3:0] ph = old.sdram_state;
 task chip_random; begin
-	{chipAddr, chipL, chipU, chipL2, chipU2, chipWR, chipWR2} = {`R, `R};
+	{chipAddr, chipL, chipU, chipL2, chipU2, chipWR, chipWR2} = {`R, `R}; chipAddr[23] = 0;   // (bank 1: chip RAM above 2 MB, which the old one does not know)
 	{chip_dma, chipRW} = pc(load) ? `R : 2'b11;
 end endtask
 always @(posedge clk) begin

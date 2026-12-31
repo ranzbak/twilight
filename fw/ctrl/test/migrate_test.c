@@ -714,6 +714,36 @@ int main(int argc, char **argv)
 	NEW_BEGIN(KEY_F1); go("Reboot"); NEWK(KEY_ENTER, KEY_ENTER); NEW_END();
 	CASE("Reboot");
 
+	/* 8 MB of chip RAM (not in the classic menu: no record): the memory frame's second byte, bit 1 */
+	base.chipset = CONFIG_AGA | CONFIG_ECS;
+	base.memory = 0x23;
+	ver_status = OSD2_ST_CHIP8M;
+	start(2);
+	mm_chip8m = 1;
+	mm_step_chip(0, 1);
+	finish(&e_new);
+	if (!check("8 MB: 2 MB, Fast RAM maximum, bit 1 of the second byte reach the core", strstr(e_new.spi, "24 33 02") != 0, 1))
+		printf("     %s\n", e_new.spi);
+	check("8 MB: the configuration keeps the user's Fast RAM", e_new.config.memory, 0x23);
+	base = e_new.config;            /* saved and loaded again: the menu was closed in between */
+	for (int dir = -1; dir < 2; dir += 2) {
+		start(2);
+		mm_step_chip(0, dir);
+		finish(&e_new);
+		if (!check(dir < 0 ? "8 MB Left: 2 MB, the old Fast RAM, bit 1 gone" : "8 MB Right: 0.5 MB, the old Fast RAM, bit 1 gone",
+		           strstr(e_new.spi, dir < 0 ? "24 23 00" : "24 20 00") != 0, 1))
+			printf("     %s\n", e_new.spi);
+	}
+	start(2);
+	mm_set_chipset(0, 2);
+	finish(&e_new);
+	check("8 MB, then ECS: the old Fast RAM", strstr(e_new.spi, "24 23 02") != 0, 1);
+	start(2);
+	ver_status = 0;
+	mm_set_chipset(0, 3);
+	finish(&e_new);
+	check("8 MB in the configuration, a core without it: the user's Fast RAM", strstr(e_new.spi, "24 23 02") != 0, 1);
+
 	if (gold_out) {
 		fclose(gold_out);
 		printf("migrate_test: the new menu's effects written to %s\n", getenv("MIGRATE_GOLD_WRITE"));

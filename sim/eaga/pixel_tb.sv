@@ -26,18 +26,19 @@ module pixel_tb;
   logic [1:0]   unit = 0;
   logic [15:0]  step = 0;
   logic [23:0]  sbase = 0;
+  logic         twice = 0;
   logic [27:4]  aux_addr = 0;
   logic [4:0]   rate = 16;
   wire          vreq, vacc, vval, low, aux_acc, aux_val, black;
   wire [31:0]   vaddr;
   wire [127:0]  vdata;
   wire [23:0]   rgb;
-  eaga_pixel dut (.clk(clk), .reset_n(rst_n), .z3_base(z3b), .z3_ena(ena), .card_ena(card), .base(base), .fmt(fmt), .dense(dense), .width(width), .unit(unit),
-    .step_own(own), .step(step), .split(split), .sbase(sbase), .vreq(vreq), .vaddr(vaddr), .vaccept(vacc), .vvalid(vval), .vdata(vdata), .low(low),
+  eaga_pixel dut (.clk(clk), .reset_n(rst_n), .z3_base(z3b), .z3_ena(ena), .card_ena(card), .base(base), .in_drv(1'b0), .in_board(), .in_card(), .fmt(fmt), .dense(dense), .width(width), .unit(unit),
+    .step_own(own), .step(step), .split(split), .sbase(sbase), .twice(twice), .vreq(vreq), .vaddr(vaddr), .vaccept(vacc), .vvalid(vval), .vdata(vdata), .low(low),
     .aux_req(aux_req), .aux_addr(aux_addr), .aux_accept(aux_acc), .aux_valid(aux_val), .adv(adv), .line_end(line_end), .rgb(rgb), .black(black));
   vid_mem m (.clk(clk), .fill(fill), .fillw(fillw), .rate(rate), .vreq(vreq), .vaddr(vaddr), .vaccept(vacc), .vvalid(vval), .vdata(vdata));
 
-  int errs = 0, pixels = 0, leg = 0, n_aux = 0, n_read = 0, n_neg = 0, n_black = 0, n_dryl = 0, n_late = 0, n_full = 0, n_past = 0, n_long = 0, nf [0:7];
+  int errs = 0, pixels = 0, leg = 0, n_aux = 0, n_read = 0, n_neg = 0, n_black = 0, n_dryl = 0, n_late = 0, n_full = 0, n_past = 0, n_long = 0, n_twice = 0, nf [0:7];
   function automatic void bad(input string s);
     errs++;
     if (errs <= 20) $display("FAIL leg %0d %s at %0t", leg, s, $time);
@@ -117,7 +118,7 @@ module pixel_tb;
       pixels++;
       if (expect_black) begin if (!black) bad("not black"); end
       else begin
-        colour(split != 12'hFFF && adv_y >= int'(split) ? longint'({4'hF, sbase}) + (adv_y - int'(split)) * rstep + px * bpp : ddr + adv_y * rstep + px * bpp);
+        colour(split != 12'hFFF && adv_y >= int'(split) ? longint'({4'hF, sbase}) + (adv_y - int'(split)) * rstep + px * bpp : ddr + (twice ? adv_y / 2 : adv_y) * rstep + px * bpp);
         if (fmt == 6 && !fill) for (int c = 0; c < 3; c++) if (ideal[c] > 1.0 && ideal[c] < 254.0) begin ysum += real'(rgb[8 * (2 - c) +: 8]) - ideal[c]; yn++; end
         if (black || far(int'(rgb[23:16]), mr) || (mg >= 0 && (far(int'(rgb[15:8]), mg) || far(int'(rgb[7:0]), mb))))
           bad($sformatf("fmt %0d row %0d pixel %0d: %h%s, expect %02h %02h %02h", fmt, adv_y, px, rgb, black ? " (black)" : "", mr, mg & 255, mb & 255));
@@ -166,6 +167,7 @@ module pixel_tb;
     end
     split = $urandom % 6 == 0 ? 12'(rnd(0, vact)) : 12'hFFF;
     sbase = 24'($urandom % (12 << 20)) & ~24'd3;
+    twice = split == 12'hFFF && leg % 5 == 1; n_twice += 32'(twice);
     fill = 0; expect_black = 0; from = 0; dense = cpp == 1 && fmt != 5;
     case (kind)
       1: begin                                                // nothing to show
@@ -210,7 +212,7 @@ module pixel_tb;
     if (dut.unpack.n_dry != d0) bad("the FIFO ran dry");
     if (expect_black && n_read != r0) bad("a read for a picture that is not there");
     if (!expect_black && n_read == r0) bad("no read");
-    if (errs > 0) $display("leg %0d: kind %0d fmt %0d w %0d cpp %0d hb %0d base %h ddr %h own %0d unit %0d step %0d split %0d", leg, kind, fmt, w, cpp, hb, base, ddr, own, unit, $signed(step), split);
+    if (errs > 0) $display("leg %0d: kind %0d fmt %0d w %0d cpp %0d hb %0d base %h ddr %h own %0d unit %0d step %0d split %0d twice %0d", leg, kind, fmt, w, cpp, hb, base, ddr, own, unit, $signed(step), split, twice);
     run <= 0; chk = 0; repeat (100) @(posedge clk);
   endtask
 
@@ -239,8 +241,8 @@ module pixel_tb;
     if (errs == 0 && (yn < 10000 || ysum / yn > 0.1 || ysum / yn < -0.1)) bad($sformatf("YUV not rounded: mean error %f", ysum / yn));
     if (errs == 0 && n_past < legs / 50) bad("too few pictures past the card's end");
     if (n_aux < 100) bad("the second reader was not served");
-    $display("PIXEL: %0d pictures (8 bit %0d, 16 %0d, 15 %0d, 24 %0d, 32 %0d, YUV %0d, %0d not to be shown, %0d with rows over each other or going up, %0d run dry on purpose, %0d of them over two and more row ends, %0d over the card's end, %0d with long rows), %0d pixels, YUV's mean error %0.3f, %0d lines for the second reader, %0d errors",
-             leg, nf[1], nf[2], nf[3], nf[4], nf[5], nf[6], n_black, n_neg, n_dryl, n_late, n_past, n_long, pixels, ysum / yn, n_aux, errs);
+    $display("PIXEL: %0d pictures (8 bit %0d, 16 %0d, 15 %0d, 24 %0d, 32 %0d, YUV %0d, %0d not to be shown, %0d with rows over each other or going up, %0d run dry on purpose, %0d of them over two and more row ends, %0d over the card's end, %0d with long rows, %0d with each row twice), %0d pixels, YUV's mean error %0.3f, %0d lines for the second reader, %0d errors",
+             leg, nf[1], nf[2], nf[3], nf[4], nf[5], nf[6], n_black, n_neg, n_dryl, n_late, n_past, n_long, n_twice, pixels, ysum / yn, n_aux, errs);
     $display("PIXEL TB: %s", errs == 0 && pixels > 1000 * legs ? "PASS" : "FAIL");
     $finish;
   end

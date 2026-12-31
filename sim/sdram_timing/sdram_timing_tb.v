@@ -79,7 +79,7 @@ sdram_ctrl dut (
   .chipAddr(chipAddr), .chipL(chipL), .chipU(chipU), .chipL2(chipL2), .chipU2(chipU2),
   .chipRW(chipRW), .chip_dma(chip_dma), .chipWR(chipWR), .chipWR2(chipWR2), .chipRD(chipRD), .chip48(chip48),
   .rtgAddr(26'd0), .rtgce(1'b0), .rtgfill(), .rtgRd(),
-  .audAddr(23'd0), .audce(1'b0), .audfill(), .audRd(),
+  .audAddr(24'd0), .audce(1'b0), .audfill(), .audRd(),
   .cpu_req(cpu_req), .cpu_we(1'b0), .cpu_ir(1'b1), .cpu_wadr(cpuAddr), .cpu_bs(4'b1100), .cpu_wdat(32'd0),
   .cpu_rdat(cpu_rdat), .cpu_ack(cpu_ack), .cpu_hit(),
   .bl_rd_req(1'b0), .bl_rd_adr(22'd0), .bl_wr_req(1'b0), .bl_wr_adr(22'd0), .bl_wr_dat(128'd0), .bl_wr_dqm(16'hFFFF), .bl_fence(1'b0),

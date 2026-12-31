@@ -293,15 +293,34 @@ set eaga [expr {[info exists ::env(EAGA)] && $::env(EAGA) eq "1"}]
 if {$eaga} { foreach f [lsort [glob $R/rtl/eaga/*.v]] { add_src $f } }
 # CHIP8M=1 in the environment: the OSD offers 8 MB of chip RAM (minimig_virtual_top CHIP8M, plan/complete/chip8m.md)
 set chip8m [expr {[info exists ::env(CHIP8M)] && $::env(CHIP8M) eq "1"}]
+# NATTY=1 in the environment: the audio unit (doc/natty.md); needs HONIG=1, and EAGA=1 for samples in the DDR3
+set natty [expr {[info exists ::env(NATTY)] && $::env(NATTY) eq "1"}]
+if {$natty} {
+    if {!$honig} { error "build_ap040.tcl: NATTY=1 needs HONIG=1" }
+    foreach f [lsort [glob $R/rtl/natty/*.v]] { add_src $f }
+}
 # HONIG_COH=1 as well: the unit's writes go to the core's data cache; needs a
 # lib/AP68080 with the parameter EXT_WRITER.  A define, as an older core does
 # not have the ports; cleared at the end like the generics.
 set honig_coh [expr {[info exists ::env(HONIG_COH)] && $::env(HONIG_COH) eq "1"}]
 if {$honig_coh && !$honig} { error "build_ap040.tcl: HONIG_COH=1 needs HONIG=1" }
+# EAGA_COH=1 as well: a picture of EAGA's outside of the card is pushed out of the data cache; needs a lib/AP68080 with the parameter EXT_SCREEN
+set eaga_coh [expr {[info exists ::env(EAGA_COH)] && $::env(EAGA_COH) eq "1"}]
+if {$eaga_coh && !($eaga && $honig_coh)} { error "build_ap040.tcl: EAGA_COH=1 needs EAGA=1 HONIG_COH=1" }
 # FPU_BANK=2: the core's FPU registers 8 to 31 (lib/AP68080 with the parameter FPU_BANK), a define for the same reason
 set fpu_bank [expr {[info exists ::env(FPU_BANK)] && $::env(FPU_BANK) ne "" ? $::env(FPU_BANK) : 0}]
+# The core's input ipl_v20 (Natty's interrupt: vector 20) is connected when lib/AP68080 has it; without it channels 4-15 can only be polled
+set v20 0
+if {[file exists $R/lib/AP68080/rtl/ap68080.sv]} {
+    set f [open $R/lib/AP68080/rtl/ap68080.sv]; set v20 [regexp {\mipl_v20\M} [read $f]]; close $f
+}
+if {$natty && !$v20} { puts "build_ap040.tcl: WARNING: NATTY=1, but lib/AP68080 has no ipl_v20: no interrupt of channels 4-15" }
 set core_defs {}
+if {$v20} { lappend core_defs AP080_V20=1 }
 if {$honig_coh} { lappend core_defs HONIG_COH=1 }
+if {$eaga_coh} { lappend core_defs EAGA_COH=1 }
+# a core with the port chip8m may cache code from the chip RAM above 2 MB
+if {$chip8m && [file exists $R/lib/AP68080/rtl/ap68080.sv] && ![catch {exec grep -qw chip8m $R/lib/AP68080/rtl/ap68080.sv}]} { lappend core_defs AP080_CHIP8M=1 }
 if {$fpu_bank != 0} { lappend core_defs AP080_FPU_BANK=$fpu_bank }
 set_property verilog_define $core_defs [get_filesets sources_1]
 # The RTG card's own raster minimig_virtual_top instantiates (R9).
@@ -789,7 +808,7 @@ set ddr3_l2  [expr {[info exists ::env(DDR3_L2)] && $::env(DDR3_L2) eq "0" ? 0 :
 set sdram_l2 [expr {[info exists ::env(SDRAM_L2)] && $::env(SDRAM_L2) eq "0" ? 0 : 1}]
 # SDRAM_WCOMB=0: no write combining there either
 set sdram_wc [expr {[info exists ::env(SDRAM_WCOMB)] && $::env(SDRAM_WCOMB) eq "0" ? 0 : 1}]
-set_property generic "HAVEDDR3=1 DDR3_BIST_VIO=0 DDR3_L2=$ddr3_l2 SDRAM_L2=$sdram_l2 SDRAM_WCOMB=$sdram_wc DDR3_FASTRAM_ILA=$fila CPU040_DEBUG_ILA=$ila AP040_POST_STORES=$post CPU_CLK_DIVIDE=$cpudiv CHIP32=$chip32 SDRAM_CLK_LEAD_X10=[expr {-$sdph}]$pipe_gen$rv_gen[expr {$honig ? { HONIG=1} : {}}][expr {$net_a2065 ? { NET_A2065=1} : {}}][expr {$eaga ? { EAGA=1} : {}}][expr {$chip8m ? { CHIP8M=1} : {}}]" \
+set_property generic "HAVEDDR3=1 DDR3_BIST_VIO=0 DDR3_L2=$ddr3_l2 SDRAM_L2=$sdram_l2 SDRAM_WCOMB=$sdram_wc DDR3_FASTRAM_ILA=$fila CPU040_DEBUG_ILA=$ila AP040_POST_STORES=$post CPU_CLK_DIVIDE=$cpudiv CHIP32=$chip32 SDRAM_CLK_LEAD_X10=[expr {-$sdph}]$pipe_gen$rv_gen[expr {$honig ? { HONIG=1} : {}}][expr {$net_a2065 ? { NET_A2065=1} : {}}][expr {$eaga ? { EAGA=1} : {}}][expr {$natty ? { NATTY=1} : {}}][expr {$chip8m ? { CHIP8M=1} : {}}]" \
     [get_filesets sources_1]
 
 # The host CPU's sources in, retired ones out, for this run only (restored below).
@@ -890,7 +909,7 @@ set_property STEPS.SYNTH_DESIGN.ARGS.MAX_BRAM $max_bram $synthrun
 set ctrl_set [expr {[info exists ::env(CTRL_SET)] ? $::env(CTRL_SET) : "auto"}]
 set_property STEPS.SYNTH_DESIGN.ARGS.CONTROL_SET_OPT_THRESHOLD $ctrl_set $synthrun
 set_property STEPS.OPT_DESIGN.ARGS.DIRECTIVE $opt_dir $impl
-puts "build_ap040.tcl: synth_design $syn_dir, MAX_BRAM=$max_bram, CTRL_SET=$ctrl_set, opt_design $opt_dir, DDR3_L2=$ddr3_l2, SDRAM_L2=$sdram_l2, SDRAM_WCOMB=$sdram_wc, HONIG=$honig, EAGA=$eaga, CHIP8M=$chip8m, HONIG_COH=$honig_coh, FPU_BANK=$fpu_bank, NET_A2065=$net_a2065"
+puts "build_ap040.tcl: synth_design $syn_dir, MAX_BRAM=$max_bram, CTRL_SET=$ctrl_set, opt_design $opt_dir, DDR3_L2=$ddr3_l2, SDRAM_L2=$sdram_l2, SDRAM_WCOMB=$sdram_wc, HONIG=$honig, EAGA=$eaga, NATTY=$natty, CHIP8M=$chip8m, HONIG_COH=$honig_coh, EAGA_COH=$eaga_coh, FPU_BANK=$fpu_bank, NET_A2065=$net_a2065"
 set gen_now  "[get_property generic [get_filesets sources_1]] SYNTH_DIRECTIVE=$syn_dir MAX_BRAM=$max_bram CTRL_SET=$ctrl_set AREA_BLOCKS=$area_blocks $core_defs"
 set gen_file $R/project_1/.last_generics
 set gen_was  ""

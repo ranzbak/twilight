@@ -12,8 +12,15 @@
 #   mixed    t_port, code on the 7 MHz bus, data on the DDR3:      must PASS
 #   honig    t_honig: the span unit's registers (TG68K.vhd honig = 1),
 #            code on the SDRAM and on the 7 MHz bus:              must PASS
+#   eaga     t_eaga: the EAGA screen's registers (eaga = 1), both
+#            ways; eagahon: t_honig with eaga = 1 as well:        must PASS
+#   mut_eg   Akiko not told whose address it gets:                MUST FAIL
 #   hi32, hi16, hi_sd   t_chip8m: $200000-$7FFFFF as chip RAM (chip8m), code
 #            on the chipset bus and on the SDRAM:                 must PASS
+#   code32, code16, code_sd   t_c8code: code in that memory, over the
+#            2 MB borders, written over by the CPU; not too many
+#            chipset cycles, if the core has the port chip8m:      must PASS
+#   mut_c8   that port tied to 0: right, but not cached, code32    MUST FAIL
 #   mut_hi   TG68K.vhd's sel_chip without it (hi32: no long word
 #            goes out in one cycle):                              MUST FAIL
 #   mut_mg, mut_dma   its accesses on the chipset too, and its busy not in
@@ -38,7 +45,7 @@ LIB040=${LIB040:-$R/lib/AP68040/rtl}
 [ -f "$LIB040/ap040_bus16_adapter.v" ] || LIB040=$R/project_1/vm_lib/AP68040/rtl
 [ -f "$LIB040/ap040_bus16_adapter.v" ] || LIB040=$R/vm_lib/AP68040/rtl
 mkdir -p build
-for t in "$C/tb/asm/t_skel.s" asm/t_port.s asm/t_honig.s asm/t_chip8m.s; do
+for t in "$C/tb/asm/t_skel.s" asm/t_port.s asm/t_honig.s asm/t_eaga.s asm/t_chip8m.s asm/t_c8code.s; do
 	b=build/$(basename "$t" .s)
 	"$VASM" -quiet -Fbin -m68040 -no-opt -L "$b.lst" -o "$b.bin" "$t"
 	python3 "$C/tb/bin2hex.py" "$b.bin" "$b.hex"
@@ -50,12 +57,12 @@ synth() { # TG68K.vhd, Verilog, more generics
 }
 synth "$R/rtl/soc/TG68K.vhd" build/tg68k.v
 CORE=$(cd "$C" && for f in $(bash tools/rtl_files.sh); do echo "$C/$f"; done)
-COH=$(grep -q EXT_WRITER "$C/rtl/ap68080.sv" && echo +define+HONIG_COH || true)      # a core with the ports for a unit behind its cache gets them connected
+COH="$(grep -q EXT_WRITER "$C/rtl/ap68080.sv" && echo +define+HONIG_COH || true) $(grep -q EXT_SCREEN "$C/rtl/ap68080.sv" && echo +define+EAGA_COH || true) $(grep -qw chip8m "$C/rtl/ap68080.sv" && echo +define+AP080_CHIP8M || true) $(grep -q ipl_v20 "$C/rtl/ap68080.sv" && echo +define+AP080_V20 || true)"      # a core with the ports for a unit behind its cache gets them connected
 build() { # name, tg68k.v, wrapper
 	verilator --binary --timing -j "${JOBS:-2}" -O3 -Wno-fatal -Werror-PINMISSING -Werror-IMPLICIT \
 		-Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-UNUSEDSIGNAL -Wno-PINCONNECTEMPTY -Wno-DECLFILENAME \
 		--top-module tb_ap080_port --Mdir "build/obj_$1" -o tb -I"$C/rtl" -I"$C/rtl/fpu" -I"$C/rtl/gen" -CFLAGS -O1 $COH \
-		$R/rtl/honig/honig_regs.v $CORE "$3" "$LIB040/ap040_bus16_adapter.v" "$2" tg68k_rules.sv tb_ap080_port.sv > "build/verilate_$1.log" 2>&1 \
+		$R/rtl/honig/honig_regs.v $R/rtl/eaga/eaga_prog.v $CORE "$3" "$LIB040/ap040_bus16_adapter.v" "$2" tg68k_rules.sv tb_ap080_port.sv > "build/verilate_$1.log" 2>&1 \
 		|| { grep -A3 "%Error" "build/verilate_$1.log" | head -30; exit 1; }
 }
 leg() { # leg, build, must, plusargs
@@ -65,6 +72,7 @@ leg() { # leg, build, must, plusargs
 	echo "$n: $got (must $must) $(grep -h "SDRAM units" "build/$n.log")"
 	[ $got = $must ] || { rc=1; head -5 "build/$n.log"; }
 }
+most() { [[ $COH == *CHIP8M* ]] && echo $1 || echo 0; }      # a core without the port: no limit (17,295, 33,389 and 2,774 with it; tied to 0 28,307, 55,405, ..)
 rc=0
 W=$R/rtl/soc/ap68080_minimig.sv
 if [ "${LEGS:-all}" = all ]; then
@@ -77,17 +85,29 @@ leg mixed  pass PASS +prog=build/t_port.hex +turbo=0 +aga=0 +minline=100
 leg hi32   pass PASS +prog=build/t_chip8m.hex +chip8m +turbo=0 +aga=1 +minhi=400
 leg hi16   pass PASS +prog=build/t_chip8m.hex +chip8m +turbo=0 +aga=0
 leg hi_sd  pass PASS +prog=build/t_chip8m.hex +chip8m +turbo=1 +aga=1 +minhi=400
+leg code32 pass PASS +prog=build/t_c8code.hex +chip8m +turbo=0 +aga=1 +maxchip=$(most 20000)
+leg code16 pass PASS +prog=build/t_c8code.hex +chip8m +turbo=0 +aga=0 +maxchip=$(most 40000)
+leg code_sd pass PASS +prog=build/t_c8code.hex +chip8m +turbo=1 +aga=1 +maxchip=$(most 4000)
 fi
 # LEGS=honig in the environment: only these
 synth "$R/rtl/soc/TG68K.vhd" build/tg68k_mg.v -ghonig=1
 build mg build/tg68k_mg.v "$W"
 leg honig   mg PASS +prog=build/t_honig.hex +honig +turbo=1 +aga=1
 leg honig16 mg PASS +prog=build/t_honig.hex +honig +turbo=0 +aga=0
+synth "$R/rtl/soc/TG68K.vhd" build/tg68k_eg.v "-ghonig=1 -geaga=1"
+build eg build/tg68k_eg.v "$W"
+leg eaga    eg PASS +prog=build/t_eaga.hex +eaga +turbo=1 +aga=1
+leg eaga16  eg PASS +prog=build/t_eaga.hex +eaga +turbo=0 +aga=0
+leg eagahon eg PASS +prog=build/t_honig.hex +honig +turbo=0 +aga=1
 if [ "${MUT:-1}" = 1 ]; then
 	sed 's/x_a16 AND NOT x_mg;/x_a16;/' "$R/rtl/soc/TG68K.vhd" > build/TG68K_mg.vhd
 	cmp -s "$R/rtl/soc/TG68K.vhd" build/TG68K_mg.vhd && { echo "mut_mg: the edit found nothing"; exit 1; }
 	sed 's/ OR mg_dmaconr;/;/' "$R/rtl/soc/TG68K.vhd" > build/TG68K_dma.vhd
 	cmp -s "$R/rtl/soc/TG68K.vhd" build/TG68K_dma.vhd && { echo "mut_dma: the edit found nothing"; exit 1; }
+	sed 's/ak_eg      <= x_eak_r;/NULL;/' "$R/rtl/soc/TG68K.vhd" > build/TG68K_eg.vhd
+	cmp -s "$R/rtl/soc/TG68K.vhd" build/TG68K_eg.vhd && { echo "mut_eg: the edit found nothing"; exit 1; }
+	synth build/TG68K_eg.vhd build/tg68k_xeg.v "-ghonig=1 -geaga=1"; build xeg build/tg68k_xeg.v "$W"
+	leg mut_eg xeg FAIL +prog=build/t_eaga.hex +eaga +turbo=1 +timeout=3000000
 	for m in mg dma; do synth build/TG68K_$m.vhd build/tg68k_x$m.v -ghonig=1; build x$m build/tg68k_x$m.v "$W"
 		leg mut_$m x$m FAIL +prog=build/t_honig.hex +honig +turbo=1 +timeout=3000000; done
 fi
@@ -110,6 +130,12 @@ if [ "${MUT:-1}" = 1 ] && [ "${LEGS:-all}" = all ]; then
 	synth build/TG68K_hi.vhd build/tg68k_hi.v
 	build hi build/tg68k_hi.v "$W"
 	leg mut_hi    hi    FAIL +prog=build/t_chip8m.hex +chip8m +turbo=0 +aga=1 +minhi=400 +timeout=3000000
+	if [[ $COH == *CHIP8M* ]]; then
+		sed "s/\.chip8m *(chip8m)/.chip8m(1'b0)/" "$W" > build/ap68080_minimig_c8.sv
+		cmp -s "$W" build/ap68080_minimig_c8.sv && { echo "mut_c8: the edit found nothing"; exit 1; }
+		build c8 build/tg68k.v build/ap68080_minimig_c8.sv
+		leg mut_c8 c8   FAIL +prog=build/t_c8code.hex +chip8m +turbo=0 +aga=1 +maxchip=20000
+	fi
 	build ph build/tg68k_ph.v "$W"
 	build line build/tg68k.v build/ap68080_minimig_line.sv
 	leg mut_ph    ph    FAIL +prog=build/t_skel.hex +turbo=0 +aga=0 +timeout=3000000

@@ -47,10 +47,11 @@
 # Usage: crtc_run.sh [leg ...] (default all).  Logs: build/crtc/.  At most
 # CRTC_JOBS simulations at a time (default 1: the machine's limit is two);
 # SIM: a prefix for each (default nice -n 19; e.g. a flock slot lock).
+# EAGA=1: the driver's modes on EAGA's raster (rtl/eaga/eaga_raster.v), logs in build/crtc_eaga/.
 set -e
 cd "$(dirname "$0")"
 ./crt_build.sh > /dev/null
-B=build/crtc
+B=build/crtc${EAGA:+_eaga}
 mkdir -p $B
 declare -A ARGS INFO
 # the modes: P96 ModeInfo -> plusargs (the control word as ResolvePixelClock
@@ -103,7 +104,7 @@ ALL="$MODES sw off pal nomux dx2 dup0 stb1 stb15 lo312 lo31"
 legs=("$@"); [ ${#legs[@]} -eq 0 ] && legs=($ALL)
 [[ " ${legs[*]} " == *" off "* && " ${legs[*]} " != *" pal "* ]] && legs+=(pal)
 for l in "${legs[@]}"; do [ -n "${ARGS[$l]}" ] && echo "$l ${ARGS[$l]}"; done | \
-	xargs -P ${CRTC_JOBS:-1} -L 1 bash -c 'l=$0; ${SIM:-nice -n 19} build/tb_crt_frame/Vtb "$@" > '"$B"'/$l.log 2>&1 || echo "$l: simulation failed"'
+	xargs -P ${CRTC_JOBS:-1} -L 1 bash -c 'l=$0; ${SIM:-nice -n 19} build/tb_crt_frame${EAGA:+_eaga}/Vtb "$@" > '"$B"'/$l.log 2>&1 || echo "$l: simulation failed"'
 fail=0
 pass() { echo "  pass  $1"; }
 bad()  { if [ "${xf:-0}" = 1 ]; then echo "  xfail $1 (off 50 Hz)"; else echo "  FAIL  $1"; fail=1; fi; }
