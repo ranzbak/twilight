@@ -1,8 +1,10 @@
 // EAGA: the one pixel path for the RTG driver's screen and for programs written
 // for Apollo's SAGA (plan/complete/eaga.md, S02): rows, fetch, FIFO, colour.
 //
-//   base      any Amiga address; taken at the frame start (reset_n low), with
-//             the DDR3 board it lies in (TG68K.vhd z3_ddr3_decode).  One board a
+//   base      any Amiga address; taken at the frame start (the last clock with
+//             reset_n low), with the DDR3 board it lies in (TG68K.vhd z3_ddr3_decode;
+//             in_board, in_card say where, at once).  in_drv 1: it is a place in the card,
+//             whatever bits 31:24 are.  One board a
 //             picture: what runs on past a board's end shows the DDR3 behind it,
 //             past the card's end the card's start (as rtl/rtg did).
 //             Not in the DDR3: nothing is read and black is 1.
@@ -34,6 +36,9 @@ module eaga_pixel #(
   input  wire         card_ena,
   // the picture
   input  wire [31:0]  base,
+  input  wire         in_drv,
+  output wire         in_board,
+  output wire         in_card,
   input  wire [2:0]   fmt,
   input  wire         dense,
   input  wire [11:0]  width,
@@ -76,19 +81,23 @@ module eaga_pixel #(
       assign hi[g]  = 4'd0;
     end
   end endgenerate
-  wire        in_card = card_ena && base[31:30] == 2'b01 && base[26:24] == 3'b000;
+  assign      in_board = hit != 4'd0;
+  assign      in_card  = !in_board && card_ena && base[31:30] == 2'b01 && base[26:24] == 3'b000;
 
   // In 32 bit the picture is taken one byte on, at its red: then a pixel is
   // three bytes in every true colour format.
   wire        f32 = fmt == 3'd5;
   reg         f32_r, show = 1'b0, card;
   reg  [3:0]  top;
+  reg  [23:0] low24;
+  wire        board = in_board && !in_drv;
   always @(posedge clk) begin
     f32_r <= f32;
     if (!reset_n) begin
       top  <= hit[0] ? hi[0] : hit[1] ? hi[1] : hit[2] ? hi[2] : hi[3];     // (the card: eaga_fetch)
-      card <= hit == 4'd0;
-      show <= (hit != 4'd0 || in_card) && fmt != 3'd0 && fmt != 3'd7 && !(f32 && dense);
+      low24 <= {base[23:1], base[0] | f32_r};
+      card <= !board;
+      show <= (in_board || in_card || in_drv) && fmt != 3'd0 && fmt != 3'd7 && !(f32 && dense);
     end
     black <= !show;
   end
@@ -104,7 +113,7 @@ module eaga_pixel #(
   wire [6:0]  wline;
   eaga_rows rows (
     .clk(clk), .reset_n(reset_n), .show(show),
-    .base({top, base[23:1], base[0] | f32_r}), .sbase({sbase[23:1], sbase[0] | f32_r}), .split(split),
+    .base({top, low24}), .sbase({sbase[23:1], sbase[0] | f32_r}), .split(split),
     .width(width), .unit(unit), .step_own(step_own), .step_in(step), .twice(twice),
     .ln_addr(ln_addr), .ln_bytes(ln_bytes), .ln_valid(ln_valid), .ln_next(ln_next)
   );
