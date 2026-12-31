@@ -1,5 +1,6 @@
 // The PC side of the tests: host <number> <line 3>: the memory of that test picture; host flip <number> <n>: the flip's buffer when picture n is in it;
-// host bounds: every drawing in every picture stays inside its memory, and with a byte too few nothing is drawn at all
+// host bounds: every drawing in every picture stays inside its memory, and with a byte too few nothing is drawn at all;
+// and beneath a picture in a taller raster every pixel is black
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,6 +20,19 @@ static int bounds(void)
 		for (int i = 0; i < 700; i++) flip_draw(&p, i);
 		box(&p, 601, 322, 20, 20, 0xffffff); box(&p, -1, 0, 2, 2, 0); box(&p, 0, p.h - 1, 1, 2, 0);
 		for (long i = 0; i < all; i++) if ((less || i < GUARD || i >= GUARD + n) && m[i] != 0xa5) { printf("%d: byte %ld written\n", nr, i - GUARD); bad++; break; }
+		free(m);
+	}
+	for (int nr = 112; nr <= 116; nr += 4) for (int rows = 359; rows <= 480; rows++) for (int less = 0; less < 2; less++) {
+		const long n = 1280 * rows, all = n + 2 * GUARD;
+		const int ok = !less && rows >= 360;
+		u8 *m = malloc(all);
+		struct pic p;
+		memset(m, 0xa5, all);
+		if (pic_rows(&p, nr, m + GUARD, n - less, rows) != ok || p.h != (ok ? 360 : 0)) { printf("%d: pic_rows of %d rows with %d bytes less\n", nr, rows, less); bad++; }
+		for (long i = 0; i < all; i++) {
+			const int want = ok && i >= GUARD + 360 * 1280 && i < GUARD + n ? nr == 112 ? 0 : i & 1 ? 128 : 16 : 0xa5;
+			if (m[i] != want) { printf("%d, %d rows: byte %ld is %02x\n", nr, rows, i - GUARD, m[i]); bad++; break; }
+		}
 		free(m);
 	}
 	printf("bounds: %s\n", bad ? "FAIL" : "PASS");

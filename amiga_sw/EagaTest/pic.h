@@ -15,6 +15,8 @@ static inline u16 pic_mode(int nr) { return nr / 10 << 8 | kind_fmt[nr % 10]; }
 static inline int pic_ok(int nr) { return nr > 10 && nr / 10 <= SIZES && nr % 10 && nr % 10 <= KINDS && nr != 174 && nr != 175; }   // (1920x1080: 16 bit at most)
 u32  pic_bytes(int nr);                          // memory it needs
 int  pic_make(struct pic *p, int nr, u8 *mem, s32 bytes);      // in this memory; 0: too small, and p is a picture without pixels, in which nothing can be drawn
+// in a raster of so many lines, as the RTG driver's may be: that much memory, and black in the picture's own format beneath it (bytes of 0 are green in YUV)
+int  pic_rows(struct pic *p, int nr, u8 *mem, s32 bytes, int rows);
 static inline s32 pic_modulo(const struct pic *p) { return p->bpr - p->w * fmt_bytes[p->fmt]; }
 u32  pal(int i);                                 // the 256 colours: 64 each of red, green, blue, grey
 

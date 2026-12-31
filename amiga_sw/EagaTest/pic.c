@@ -70,6 +70,16 @@ void box(const struct pic *p, int x, int y, int w, int h, u32 rgb)
 	copy(p, x, w, y, y + 1, h - 1);
 }
 
+int pic_rows(struct pic *p, int nr, u8 *mem, s32 bytes, int rows)
+{
+	if (!pic_make(p, nr, mem, bytes)) return 0;
+	if (p->bpr < 0 || rows < p->h || bytes < rows * p->bpr) return pic_make(p, nr, mem, 0);
+	struct pic all = *p;
+	all.h = rows;
+	box(&all, 0, p->h, p->w, rows - p->h, 0);
+	return 1;
+}
+
 // ---- text: 5 x 7 dots, a byte a column, bit 0 on top
 static const u8 font[][5] = {
 	{0x08, 0x08, 0x3e, 0x08, 0x08}, {0, 0, 0, 0, 0}, {0x08, 0x08, 0x08, 0x08, 0x08}, {0x00, 0x60, 0x60, 0x00, 0x00}, {0x20, 0x10, 0x08, 0x04, 0x02},  // + , - . /

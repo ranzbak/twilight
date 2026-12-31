@@ -4,8 +4,9 @@ Shows test pictures through the screen registers of Apollo's cards (`$DFF1E6`, `
 (`plan/complete/eaga.md`), so an FPGA image with EAGA is needed; on any other Amiga the program says that there is no such screen, changes nothing and ends. Only registers that Apollo documents are used.
 How to go through it on the board, step by step: `plan/complete/eaga-board-test.md`.
 
-It is one file for the Shell: copy `EagaTest` anywhere. Needs Kickstart 3.0, a 68020, 4.5 MB of fast RAM (`AUTO`; 8 MB for `AUTO ALL`), and Picasso96 with a mode of 640x360 in 16 bit for the parts with an RTG screen.
-With less memory, or without that mode, it does what it can and counts the rest as `NOT TESTED`; below 450 KB `POINTER` and `OVER` do not start.
+It is one file for the Shell: copy `EagaTest` anywhere. Needs Kickstart 3.0, a 68020, 4.5 MB of fast RAM (`AUTO`; 8 MB for `AUTO ALL`), and Picasso96 with a mode 640 wide and at least 360 high in 16 bit for the parts with an RTG screen.
+A picture in the driver's raster has as many rows as that mode: in 640x480 the 120 beneath ours are black. The text at the end says which mode it was.
+With less memory, or without such a mode, it does what it can and counts the rest as `NOT TESTED`; below 450 KB `POINTER` and `OVER` do not start.
 
 | Command | What you see |
 |---|---|
@@ -35,7 +36,8 @@ letters. In the YUV picture the thin coloured lines have wrong colours: two pixe
 | last | `right`, or `WRONG`; behind it the registers when they do not read back |
 
 Under `FLIP`, "late" counts the pictures that stood for longer than one blank (at most 1 in 100 is right), and the two times for writing a whole picture show what a picture on the screen costs the CPU: while one in
-fast RAM is shown, its cache writes everything through to memory.
+fast RAM is shown, its cache writes everything through to memory. For the two in the driver's raster: the lines it has, against the rows of the RTG mode and of the picture;
+`WRONG` when the raster cannot be that mode's.
 The program cannot see the picture: a table full of `right` with a wrong picture is possible, and the eye decides. The last lines: `All right`, or how many checks were `WRONG`, how many parts `NOT TESTED`, and `Stopped before the end`. A picture clicked away before it was measured is `NOT TESTED`.
 Return code: 0 all right, 5 one of the others, 10 no screen unit or no memory.
 
@@ -62,7 +64,7 @@ The result is the file `EagaTest`. Without VSCode: `make TOOLS=<directory>`, the
 
     make test
 
-draws every picture and the flip into memory of the exact size and looks for a write beside it, and into memory that is a byte too small: there nothing may be drawn.
+draws every picture and the flip into memory of the exact size and looks for a write beside it, and into memory that is a byte too small: there nothing may be drawn. In a taller raster everything beneath the picture must be black.
 
 The pictures alone, as PNG files:
 
