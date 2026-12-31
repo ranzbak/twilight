@@ -5,13 +5,13 @@
 set -uo pipefail
 cd "$(dirname "$0")"
 if [ "${1:-}" = teeth ]; then rc=0; for f in ntaddr ntv20 ntfirst nthide6 nt8; do "./${0##*/}" $f || rc=1; done; exit $rc; fi
-# wait, fill: with NATTY_COH; needs a core with T089 to pass, CORE080=<folder>.  wait (nattyco.c): how long the core's answers take, at most MAX clocks (MORE: the steps that may
-# take longer: in 16 the CPU's own stores to the chipset go first), how long the stores under way then need, and no sound waits for them; its faults: ntpush, and nthurry with a core
+# wait, fill: with NATTY_COH; needs a core with T089 to pass, CORE080=<folder>.  wait (nattyco.c): how long the core's answers take, at most MAX clocks (MORE="16=1000": step 16
+# may take 1,000), how long the stores under way then need, and no sound waits for them; its faults: ntpush, and nthurry with a core
 # without T089 only: later ones always answer in time (sim/natty/coh.sh has that fault too)
 # fill (nattyfill.c): samples in Fast RAM that change while they play, no flush: none is wrong, none read without an answer (LIMIT).  Its faults: ntask, ntfence, and
 # noask, the machine without NATTY_COH.  Found is a fault only in a step that has more wrong samples than its lines without an answer explain, 4 each: no
 # healthy run has that, whatever its LIMIT.  ./natty.sh judge fill|wait <log> [<fault>]: only the verdict
-MAX=${MAX:-750} MORE=${MORE-16=1000} MAXFENCE=150
+MAX=${MAX:-750} MORE=${MORE:-} MAXFENCE=150
 judge() { awk -v wait=$([ $1 = wait ]; echo $((!$?))) -v fault="${3:-}" -v m=$MAX -v more="$MORE" -v mf=$MAXFENCE '
 	BEGIN {split(more, l, " "); for (i in l) {split(l[i], x, "="); own[x[1]] = x[2]}}
 	$1 == "KICK" && $2 ~ /^PASS/ {pass = 1}
