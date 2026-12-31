@@ -2,7 +2,8 @@
 """look.py: the pictures of the simulation (sim/kick ROM=eagatest) against pic.c's, decoded here, not there.
   look.py <host> <directory of shots> <number of shots>    shot_<name>_<i>.ppm: the picture <name> as host makes it;
       1000000 + 1000 x number + n: picture n + i of the flip; 300000x: the driver's screen of eagatest.c (2: from Fast RAM); 2000000 + 1000 x lines + n:
-      the flip as RiVA does it, YUV in the driver's raster of so many lines, black beneath the picture; 400000x: 112 with the pointer
+      the flip as RiVA does it, YUV in the driver's raster of so many lines, black beneath the picture; 400000x: 112 with the pointer;
+      500000x: the Copper's part (cop.c): the rainbow, the two squares, the old and the new pointer in their boxes
   look.py <host> png <number> <file>                       one picture as a PNG, to look at (needs Pillow)"""
 import subprocess, sys, glob, re
 W = [0,320,320,320,640,640,640,960,480,304,1280,640,800,1024,720,848,640,1920,1280,1280,1440,720]
@@ -51,6 +52,33 @@ def want(host, name):
     if name >= 1000000: nr = (name - 1000000) // 1000; a = ['flip', str(nr), str(name % 1000)]
     else: nr, a = name, [str(name), 'NR ' + str(name)]
     return decode(subprocess.run([host] + a, capture_output=True, check=True).stdout, nr)
+def hue(y):
+    t = y * 1536 // 312; u = (t & 255) * 3 // 4; d = 191 - u
+    return ((191, u, 0), (d, 191, 0), (0, 191, u), (0, d, 191), (u, 0, 191), (191, 0, d))[t >> 8]
+def copper(name, w, h, d):               # wrong pixels, or -1
+    if (w, h) != (640, 360): return -1
+    at = lambda x, y: tuple(d[(y * w + x) * 3:][:3])
+    if name == 5000000:
+        line = {hue(y): y for y in range(4, 312)}; bad = sum(at(x, y) != (255, 255, 255) and at(x, y) not in line for y in range(h) for x in range(w))
+        rows = [line.get(at(2, y), -1) for y in range(h)]          # one step a row at most, but where the raster begins anew
+        jumps = sum((b - a) % 308 > 2 for a, b in zip(rows, rows[1:]))
+        return bad + jumps + (len(set(rows)) < 280) * 1000
+    if name == 5000001:
+        sq = [[at(x + i, 200 + j) for j in range(64) for i in range(64)] for x in (200, 376)]
+        return sum(a != b for a, b in zip(*sq)) + (sum(any(p) for p in sq[0]) < 3072) * 1000 + (len(set(sq[0])) < 64) * 1000
+    n = 32 if name == 5000003 else 16; bad = 0
+    for y in range(-3, n + 3):
+        for x in range(-3, n + 3):
+            under = (255, 255, 255) if min(x, y) < -1 or max(x, y) > n else (0, 0, 255) if 0 <= x < n and n // 2 <= y < n else (0, 0, 0); want = under
+            if 0 <= x < n and 0 <= y < n:
+                if n == 32:
+                    if x < 3 or y < 3 or x > 28 or y > 28: want = (0, 224, 32)
+                    elif not (12 <= x < 20 and 12 <= y < 20): want = tuple((a + b) // 2 for a, b in zip(under, (255, 0, 0)))
+                elif x in (0, 15) or y in (0, 15): want = (255, 255, 0)
+                elif 6 <= x < 10 and 6 <= y < 10: want = (255, 0, 255)
+                elif x in (y, 15 - y): want = (0, 255, 255)
+            bad += at(300 + x, 220 + y) != want
+    return bad
 def main():
     host, where = sys.argv[1:3]
     if where == 'png':
@@ -61,6 +89,8 @@ def main():
         name, i = map(int, re.search(r'shot_(\d+)_(\d+)', f).groups())
         if 1000000 <= name < 3000000: name += i        # each picture is the next one of the flip
         d = open(f, 'rb').read(); t = d.split(b'\n', 3); w, h = map(int, t[1].split()); d = t[3]
+        if name >= 5000000:
+            n = copper(name + i, w, h, d); bad += n != 0; print(f'{f.split("/")[-1]}: {w}x{h}, ' + ('right' if n == 0 else f'WRONG, {n}')); continue
         ww, wh, wd = want(host, name)
         # YUV: the unit's constants may differ from these by one step
         off = 1 if name < 1000000 and name % 10 == 6 or 2000000 <= name < 3000000 else 0
