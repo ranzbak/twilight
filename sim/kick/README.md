@@ -270,7 +270,7 @@ and on channel 0 with Paula's DMACON and INTREQ. `./natty.sh` compares what goes
   behind a start. `COH=1 ./natty.sh cop`: with `NATTY_COH`, and samples that the CPU has written a moment before (a core with `EXT_SOUND`). Faults: `ntxhit`, `ntxhi`, `ntxa`, and with `COH=1` `ntask`.
 - `./natty.sh wait` (`nattyco.c`): 16 channels at 60 kHz from Fast RAM, and in each step the CPU does something else (the list is in the file's head). At the end of a step the bench prints a line
   `ASK`: the number of questions, clocks from question to answer (average, longest, how many over 750), the wait for the stores under way behind it (`FENCE`), the whole lines; `LIMIT`, lines read without an answer because a sample was due;
-  `LATE`, samples that were a pass (2.2 us) late. Fails when an answer took more than 750 clocks (`MAX`; 1,000 in step 16, `MORE`), when the stores
+  `LATE`, samples that were a pass (2.2 us) late. Fails when an answer took more than 750 clocks (`MAX`; `MORE="16=1000"` allows a step more), when the stores
   took more than 150, or when more than 10 samples were late behind the first step. Its faults: `nthurry`, it waits for the core however long that takes (found only with a core that lacks T089); `ntpush`, nobody closes the SDRAM's open line (step 1d).
 - `./natty.sh fill` (`nattyfill.c`): the CPU fills buffers while they play and never flushes them; the bench compares every sample that a channel takes. Fails on one wrong sample, and on one line read without an answer.
   `./natty.sh fill <fault>`: `noask`, the machine without `NATTY_COH`; `ntask`, asked but not waited for; `ntfence`, not waiting for the stores that are on their way to memory.
