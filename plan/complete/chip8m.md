@@ -1,7 +1,7 @@
 # G02: 8 MB chip RAM (design, 2026-12-30)
 
 **State: tasks 1 to 7 are built (branch cc-g02), behind the build parameter `CHIP8M`, default 0:** one parameter for the CPU's side, Agnus and the menu entry, so no image can offer the option without
-Agnus reaching the memory. Not on the board yet. Open: the core's part of task 4, task 8. Sections 1 to 6 are the design; what came out differently is in section 7.
+Agnus reaching the memory. Not on the board yet. Open: task 8. Sections 1 to 6 are the design; what came out differently is in section 7.
 
 **Decision: chip RAM goes on from $200000 to $7FFFFF, in the SDRAM where the Zorro II fast RAM lies today.** The low 2 MB, slow RAM and Kickstart stay where they are.
 The CPU reaches the new part over the chip bus, as it does the low 2 MB. One OSD option, off by default, and only with AGA and 2 MB of chip RAM; the Zorro II RAM board is not
@@ -263,16 +263,10 @@ way, so it does not come from the 8 MB, and nothing was changed for it; Paula's 
 
 Together some 105 LUTs, 3 RAM32M and 10 flip-flops; single figures move by up to 10 with the order yosys works in (the CPU's decode in `TG68K.vhd` not counted); with `CHIP8M` = 0 nothing. No Vivado run, so nothing is known about timing.
 
-**Still to do in the core repository (the core's part of task 4), after S04 is merged.** Without it the range is a device for the AP68080: uncached, in order, right, and slow for code. With it, code from there may be
-cached; the snoop already has the right addresses. Four places, line numbers of `cc-s04` 574f857:
-
-```
-rtl/ap68080.sv:49      input  wire logic         z2ram_ena, ..., ichip_ena, chip8m,      // chip8m: chip RAM up to $7FFFFF
-rtl/ap68080.sv:87      logic lo, fast, chip, slow, rom, isc;
-                       isc  = lo && (a[23:21] == 3'd0 || (chip8m && !a[23]));
-rtl/ap68080.sv:91      chip = isc && ichip_ena;
-rtl/ap68080.sv:96      region.mem  = fast || isc || slow || rom;
-```
-and here: the port in `ap68080_minimig.sv` beside `z2ram_ena` (`:33`, `:112`), in `TG68K.vhd` a register `cchip8m <= chip8m` beside `cz3_rtg` (`:1255`) and the AP68080's port map (`:2136`). `region.data` does not
-change: chip RAM's data is never cached. To be tested: code above 2 MB, overwritten by the CPU and by a snooped write (`sim/kick` memtest test 06 and `sim/ap080_port`'s `code*` legs do it), and the proof with `chip8m` = 0.
-`region()` is in the path from the miss address to the cache's decision; one more input there, so look at the timing.
+**The core's part of task 4** (AP68080 3d66bbf, branch cc-g02, on S04 = efe262e): a port `chip8m`; `region()` takes $000000-$7FFFFF for chip RAM with it. Code from there may be cached, data from chip RAM never. An older core has no
+such port: the define `AP080_CHIP8M`, set by the build and the benches when the core has it, connects it; without it the range is a device, uncached and right.
+- *`chip8m` = 0 is the core as before:* the change is inside `region()` alone; old and new `region()` are equal for all inputs (yosys, SAT; a planted fault and `chip8m` free are seen), and the whole core beside the old one, every
+  output at every clock, over the directed programs in four memory modes: 652,413,376 clocks, no difference; `t_chip8m`, which switches it on, differs.
+- *`chip8m` = 1:* the core's `t_chip8m` (a loop in each 2 MB is fetched once, the CPU's and the chipset's new code runs, data stays uncached, $800000 is no chip RAM; 4 of 4 faults in `region()` found); `sim/ap080_port`'s `code*` legs;
+  `sim/kick/memtest.sh` with the blitter writing code above 2 MB while it runs; the fault `snoop8` (the snoop's upper address bits lost) must be found by test 06.
+- `region()` is in the path from the miss address to the cache's decision; it has one more input now, so look at the timing.

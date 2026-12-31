@@ -20,4 +20,4 @@ default), a small Amiga tool that adds the memory.
 - 2026-12-31: tasks 1 to 7 built on cc-g02 (1 to 6 merged into core-complete, 76b66708); `plan/complete/chip8m.md` section 7 has the results.  After the critic's list: the proof with the image's
   parameters, tests for the conditions AGA and 2 MB, for code above 2 MB, for the top megabyte and for the bytes from the menu to the core; `Chip8M` 1.1 (Workbench start, no gap between look and entry); 8.0 MB in the
   menu sets Fast RAM to maximum.
-- Open: `region()` in the core (after S04; the lines are in section 7), an image with `CHIP8M=1` (size, timing), the board test above.
+- Open: an image with `CHIP8M=1` (size, timing), the board test above.
