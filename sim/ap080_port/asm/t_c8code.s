@@ -37,18 +37,18 @@ test:	lea	tab,a2
 	nop
 	cinva	bc
 	moveq	#0,d3
-	moveq	#5,d4
+	moveq	#59,d4
 	jsr	(a3)
 	moveq	#1,d0
-	cmp.l	#6*7+$100+$1000,d3
+	cmp.l	#60*7+$100+$1000,d3
 	bne	bad
 ; patch the immediate: moveq #7 -> #9, by the CPU, without a cache instruction but a jump
 	move.w	#$7409,patch-code(a3)
 	moveq	#0,d3
-	moveq	#5,d4
+	moveq	#59,d4
 	jsr	(a3)
 	moveq	#2,d0
-	cmp.l	#6*9+$100+$1000,d3
+	cmp.l	#60*9+$100+$1000,d3
 	bne	bad
 	dbf	d6,.w
 	rts

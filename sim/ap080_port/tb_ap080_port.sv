@@ -10,7 +10,8 @@
 // The program writes $600D to $F102 (PASS) or anything else (FAIL, its     //
 // number in $F100).  +minline=<n>: at least n line reads on the DDR3.      //
 // +chip8m: 8 MB of chip RAM, t_chip8m.s; what lies above 2 MB is on the     //
-// chipset bus whatever +turbo says; +minhi=<n>: at least n long cycles there. //
+// chipset bus whatever +turbo says; +minhi=<n>: at least n long cycles there; //
+// +maxchip=<n>: at most n chipset cycles, more if code there is not cached.  //
 // +honig: t_honig.s; the unit's real registers, and custom registers with  //
 // Agnus' decode (bits 8-1, a read is a write of $FFFF).                    //
 //--------------------------------------------------------------------------//
@@ -18,7 +19,7 @@
 module tb_ap080_port;
 logic clk = 0; always #4 clk = ~clk;
 logic reset = 0;
-int turbo = 1, aga = 1, minline = 0, minhi = 0, timeout = 20000000, seed = 1;
+int turbo = 1, aga = 1, minline = 0, minhi = 0, maxchip = 0, timeout = 20000000, seed = 1;
 string prog;
 
 logic [15:0] chip [0:4194303];          // chip RAM: 1 MB, 8 MB with +chip8m
@@ -169,7 +170,7 @@ always @(posedge clk) if (trace && `CPU.mem_ack)
 
 initial begin
 	void'($value$plusargs("turbo=%d", turbo)); void'($value$plusargs("aga=%d", aga));
-	void'($value$plusargs("minline=%d", minline)); void'($value$plusargs("minhi=%d", minhi)); void'($value$plusargs("timeout=%d", timeout));
+	void'($value$plusargs("minline=%d", minline)); void'($value$plusargs("minhi=%d", minhi)); void'($value$plusargs("maxchip=%d", maxchip)); void'($value$plusargs("timeout=%d", timeout));
 	if (!$value$plusargs("prog=%s", prog)) $fatal(1, "+prog=<hex>");
 	for (int i = 0; i < 4194304; i++) chip[i] = 0;
 	for (int i = 0; i < 524288; i++) ddr[i] = 16'(i * 7 + 3);
@@ -179,6 +180,7 @@ initial begin
 	$display("%0d SDRAM units, %0d chipset cycles (%0d long), %0d DDR3 lines, pc %h", nram, nchip, nc32, nline, dbg_pc);
 	if (chip8m) $display("%0d long chipset cycles above 2 MB", nhi);
 	if (nhi < minhi) complain("too few long cycles above 2 MB");
+	if (maxchip != 0 && nchip > maxchip) complain("too many chipset cycles: the code is not cached");
 	if (honig) honig_end();
 	if (timeout == 0) $display("time limit");
 	if (nline < minline) $display("ERROR only %0d DDR3 line reads", nline);

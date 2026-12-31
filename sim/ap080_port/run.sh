@@ -15,7 +15,9 @@
 #   hi32, hi16, hi_sd   t_chip8m: $200000-$7FFFFF as chip RAM (chip8m), code
 #            on the chipset bus and on the SDRAM:                 must PASS
 #   code32, code16, code_sd   t_c8code: code in that memory, over the
-#            2 MB borders, written over by the CPU:                must PASS
+#            2 MB borders, written over by the CPU; not too many
+#            chipset cycles, if the core has the port chip8m:      must PASS
+#   mut_c8   that port tied to 0: right, but not cached, code32    MUST FAIL
 #   mut_hi   TG68K.vhd's sel_chip without it (hi32: no long word
 #            goes out in one cycle):                              MUST FAIL
 #   mut_mg, mut_dma   its accesses on the chipset too, and its busy not in
@@ -67,6 +69,7 @@ leg() { # leg, build, must, plusargs
 	echo "$n: $got (must $must) $(grep -h "SDRAM units" "build/$n.log")"
 	[ $got = $must ] || { rc=1; head -5 "build/$n.log"; }
 }
+most() { [[ $COH == *CHIP8M* ]] && echo $1 || echo 0; }      # a core without the port: no limit (17,295, 33,389 and 2,774 with it; tied to 0 28,307, 55,405, ..)
 rc=0
 W=$R/rtl/soc/ap68080_minimig.sv
 if [ "${LEGS:-all}" = all ]; then
@@ -79,9 +82,9 @@ leg mixed  pass PASS +prog=build/t_port.hex +turbo=0 +aga=0 +minline=100
 leg hi32   pass PASS +prog=build/t_chip8m.hex +chip8m +turbo=0 +aga=1 +minhi=400
 leg hi16   pass PASS +prog=build/t_chip8m.hex +chip8m +turbo=0 +aga=0
 leg hi_sd  pass PASS +prog=build/t_chip8m.hex +chip8m +turbo=1 +aga=1 +minhi=400
-leg code32 pass PASS +prog=build/t_c8code.hex +chip8m +turbo=0 +aga=1
-leg code16 pass PASS +prog=build/t_c8code.hex +chip8m +turbo=0 +aga=0
-leg code_sd pass PASS +prog=build/t_c8code.hex +chip8m +turbo=1 +aga=1
+leg code32 pass PASS +prog=build/t_c8code.hex +chip8m +turbo=0 +aga=1 +maxchip=$(most 20000)
+leg code16 pass PASS +prog=build/t_c8code.hex +chip8m +turbo=0 +aga=0 +maxchip=$(most 40000)
+leg code_sd pass PASS +prog=build/t_c8code.hex +chip8m +turbo=1 +aga=1 +maxchip=$(most 4000)
 fi
 # LEGS=honig in the environment: only these
 synth "$R/rtl/soc/TG68K.vhd" build/tg68k_mg.v -ghonig=1
@@ -115,6 +118,12 @@ if [ "${MUT:-1}" = 1 ] && [ "${LEGS:-all}" = all ]; then
 	synth build/TG68K_hi.vhd build/tg68k_hi.v
 	build hi build/tg68k_hi.v "$W"
 	leg mut_hi    hi    FAIL +prog=build/t_chip8m.hex +chip8m +turbo=0 +aga=1 +minhi=400 +timeout=3000000
+	if [[ $COH == *CHIP8M* ]]; then
+		sed "s/\.chip8m *(chip8m)/.chip8m(1'b0)/" "$W" > build/ap68080_minimig_c8.sv
+		cmp -s "$W" build/ap68080_minimig_c8.sv && { echo "mut_c8: the edit found nothing"; exit 1; }
+		build c8 build/tg68k.v build/ap68080_minimig_c8.sv
+		leg mut_c8 c8   FAIL +prog=build/t_c8code.hex +chip8m +turbo=0 +aga=1 +maxchip=20000
+	fi
 	build ph build/tg68k_ph.v "$W"
 	build line build/tg68k.v build/ap68080_minimig_line.sv
 	leg mut_ph    ph    FAIL +prog=build/t_skel.hex +turbo=0 +aga=0 +timeout=3000000
