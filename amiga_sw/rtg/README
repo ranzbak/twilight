@@ -4,7 +4,7 @@ Experimental P96 driver for the Minimig FPGA core.
 By Alastair M. Robinson
 Huge thanks to the Replay team for releasing their own
 P96 driver as open-source - this driver is based heavily
-upon their work, and is thus under the same license - LGPL2.1.
+upon their work, and is thus under the same license - LGPL2.1 (the text: LICENSE).
 
 
 Installation

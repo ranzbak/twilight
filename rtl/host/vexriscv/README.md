@@ -11,6 +11,7 @@ change the CPU configuration.
 | `GenOsd.scala` | Source of truth: the plugin list for all three variants |
 | `regen.sh` | Clones VexRiscv at the pin, runs the generator, copies the Verilog, runs the gate checks (`--check` runs only the checks) |
 | `VERSION` | Pin (commit, SpinalHDL, Scala, sbt, JDK) and the sha256 of each generated file |
+| `LICENSE` | VexRiscv's own licence (MIT) |
 | `VexOsd.v` | Generated core, no debug (`rv_debug = 0`) |
 | `VexOsd_DMT.v` | Generated core + RISC-V Debug Module, DTM tunnelled through an external Xilinx `BSCANE2` (`rv_debug = 1`) |
 | `VexOsd_DMJ.v` | Generated core + RISC-V Debug Module with its own JTAG TAP on four pins (`rv_debug = 2`) |
