@@ -47,6 +47,11 @@ on the upstream version are not tried.  vAmigaTS is GPL-3.0: nothing of it is in
 `faults.txt` has a planted fault for each part of Denise, put into a copy: `./faults.sh build` (half a minute each), then `./faults.sh run`, after the programs
 named in the file have been run.  All 16 are found.
 
+## Is it really that cause?
+
+`repairs.txt` (same format as `faults.txt`) and `scroll_sketch.py` change a copy so that a found difference goes away: they prove the cause and are no finished repairs.
+`FAULT='<file and sed command>' BIN=build/r_name ./run.sh build`, then `BIN=build/r_name OUT=<another folder with links to the .ram .reg .rom .uae .pix files> ./run.sh sim A1200 <disk>`.
+
 ## What to know when reading a difference
 
 - "Edges only": on AGA UAE's whole picture lies one super hires dot (35 ns) beside ours, and its window edges and hires dots again one beside that.  Nobody can see it;
