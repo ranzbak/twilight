@@ -122,3 +122,5 @@ The SD card has the new firmware and HRTmon 2.39 since 10:55, EagaTest and Natty
 | A program on channels 4 to 15 (polling), two sounds at once | both heard |
 
 **i4c, for the board: i4a with the repair of Natty's INTREQ fault** (2026-12-31, core-complete 861f765b, core 6519121, ExtraNetDelay_high, i4a's switches): WNS +0.152, WHS +0.036, 50,103 LUTs, 14,945 slices (94.3 %), 1,239 control sets, 127.5 block RAM; md5 d056e047b9ec4d0a674307274402ab8b. Loaded 14:53 at Paul's word, before its processor check was through (52 of 728 runs right); boots: SD card, Kickstart, disk.
+
+**i5a, the first with H01: i4c with `CORE_MAP=1`** (2026-12-31, core-complete 3e41a5d8, core 1c05e8e, ExtraNetDelay_high): WNS +0.104, WHS +0.026, 15,370 slices (97.0 %), 1,243 control sets, 128 block RAM; no warning that i4c does not have; md5 d0c55fe9e0b9238d7ab3360e36244ee0. Its processor check is queued behind i4c's.
