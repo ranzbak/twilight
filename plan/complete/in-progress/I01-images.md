@@ -79,6 +79,14 @@ How many slices are taken depends more on the placement than on the design: 432 
 **i4t, a trial for S07's timing** (2026-12-31, core-complete 60382252 with cc-s07 6f3ad584 before its repairs, core 6519121 with vector 20; as i3a, ExtraNetDelay_high; not for the board): 50,088 LUTs (i3a + 77), 15,336 slices (96.8 %), 1,220 control sets,
 127.5 block RAMs, WNS +0.138 ns, WHS +0.036 ns.  The longer path to the colour registers (half transparent pointer) is not among the worst.
 
+**i4a and i4b, for the board: as i3a, with the repairs in Agnus (G03), Natty's interrupt (A02) and the new pointer (S07)** (2026-12-31, core-complete 70e96e21, core 6519121):
+| | Placement | WNS | WHS | LUTs | Slices | Control sets | Block RAM |
+|-|-|-|-|-|-|-|-|
+| i4a | ExtraNetDelay_high | +0.120 | +0.036 | 50,141 (79.1 %) | 15,170 (95.7 %) | 1,260 | 127.5 |
+| i4b | AltSpreadLogic_high | +0.027 | +0.036 | 50,083 (79.0 %) | 15,480 (97.7 %) | - | 127.5 |
+
+i4a is the one to load, md5 a4910c938efd19bcf145bbe187ebb75f, after its processor check.  No undriven net and no critical warning that i3a does not have.
+
 ## Board test of the first image with Natty (NATTY=1)
 | What | Right when |
 |-|-|
