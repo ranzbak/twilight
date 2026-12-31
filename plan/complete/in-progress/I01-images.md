@@ -73,6 +73,46 @@ Boots as i1c did: SD card, Kickstart, hard disk.  The first load found the HDMI 
 i3a is the one to load, md5 06ae5caf19a87a9d22ec2c393b1bf1d7 (`~/.cache/ap080-images/`).  No undriven net and no critical warning that i2a does not have.  Not in them: A02 (vector 20), G03, H01, S07.
 How many slices are taken depends more on the placement than on the design: 432 between these two, so count LUTs and control sets when judging what still fits.
 
+**i3a on the board since 2026-12-31 08:56** (JTAG), in place of i2a.  Before: 100 random programs and 724 runs of the fixed set on its CPU netlist, no difference.  `t_extw`, `t_screen` and `t_scroff` fail in both, by design: they wait
+4096 clocks for the cache to become copyback again (EXT_IDLE=12), the image has 17.  Boots as i1c did, the HDMI chip answers.  The card's firmware (2026-12-22) has no menu line for the 8 MB yet.  Paul's test: `../eaga-board-test.md`, then the two tables of this file.
+
+**i4t, a trial for S07's timing** (2026-12-31, core-complete 60382252 with cc-s07 6f3ad584 before its repairs, core 6519121 with vector 20; as i3a, ExtraNetDelay_high; not for the board): 50,088 LUTs (i3a + 77), 15,336 slices (96.8 %), 1,220 control sets,
+127.5 block RAMs, WNS +0.138 ns, WHS +0.036 ns.  The longer path to the colour registers (half transparent pointer) is not among the worst.
+
+**i4a and i4b, for the board: as i3a, with the repairs in Agnus (G03), Natty's interrupt (A02) and the new pointer (S07)** (2026-12-31, core-complete 70e96e21, core 6519121):
+| | Placement | WNS | WHS | LUTs | Slices | Control sets | Block RAM |
+|-|-|-|-|-|-|-|-|
+| i4a | ExtraNetDelay_high | +0.120 | +0.036 | 50,141 (79.1 %) | 15,170 (95.7 %) | 1,260 | 127.5 |
+| i4b | AltSpreadLogic_high | +0.027 | +0.036 | 50,083 (79.0 %) | 15,480 (97.7 %) | - | 127.5 |
+
+i4a is the one to load, md5 a4910c938efd19bcf145bbe187ebb75f, after its processor check.  No undriven net and no critical warning that i3a does not have.
+
+**i4a on the board since 2026-12-31 10:31** (JTAG), in place of i3a.  Before: 100 random programs and 728 runs of the fixed set on its CPU netlist, no difference; the 12 runs of `t_extw`, `t_screen` and `t_scroff` fail as in i3a, by design.
+Boots as i3a did: SD card, Kickstart, hard disk, the HDMI chip answers.  T088 (can two writes of the 3D engine come so close together that the CPU's cache misses one?): no.  They are 3 clocks apart at least, by the RTL and in 261,133 measured ones, and a drop waits 1 clock at most; the test that failed gave them in consecutive clocks.
+
+Paul's runs on i4a: Ink 20 fps as before, no crash, no glitch, sound right.  Masagin 27.6 fps (27.1 on the earlier image it was measured on), no glitch, sound right.  Starstruck (TBL, AGA) with a ZModem transfer coming in at first: everything right, some scenes faster than on the older image it was last seen on.  FPGA 44 degrees with the fan.
+
+**EagaTest on the board, i4a, 2026-12-31 11:10** (Paul's photo): `All right`.  Registers right; all 30 pictures right at 49.92 Hz, 100 of 100 pictures, lines as wanted, from 304x224 to 1920x1080 and in all formats; back to the RTG screen (mode $0002, $40000000) right.
+By eye all correct but one thing: under the two flips in the driver's raster (RIVA FAST RAM, RIVA CARD) the picture comes a second time, greenish and distorted.  By a photo the raster is 640x480 (360 of 480 lines are right): Picasso96 gave that mode for the 640x360 asked for, and EagaTest did not look. So the 120 lines beneath show the other buffer and the memory behind it. Shown in simulation, both ways; at a true 640x360 every pixel is right. Repaired in EagaTest 0.2 (md5 d2227895), not on the card yet.
+| Flip, 250 pictures, 0 late | The bar | Whole picture written before | While it is on |
+|-|-|-|-|
+| FAST RAM, $0B02 | 0.7 ms | 21.3 ms | 12.1 ms |
+| CARD MEMORY, $0B02 | 0.7 ms | 12.2 ms | 12.1 ms |
+| RIVA FAST RAM, $0006 | 1.3 ms | 22.6 ms | 12.2 ms |
+| RIVA CARD, $0006 | 1.1 ms | 12.2 ms | 12.2 ms |
+
+The SD card has the new firmware and HRTmon 2.39 since 10:55, EagaTest and Natty's AHI driver since 10:58; what was there before is kept as RV32OSDB.D22 and HRTMON.235.  i4a loaded again at 11:52: the firmware says 2026-12-31-6-22 and starts.
+- **EagaTest 0.2 on the board, i4a, 2026-12-31 12:35:** `FLIP` and `OVER` both `All right`. Four times 250 pictures, 0 late; Picasso96 gave a 640x480 mode (517 lines), the 120 rows beneath are made black; an RTG screen reads back as mode `$0002`, right before and after. Whole picture 640x360x16 in 12.2 ms (card), 22.7 to 25.0 ms (Fast RAM, not shown), 12.1 ms (Fast RAM, shown). Paul's word on the black rows is still open.
+- **RiVA through EAGA, i4a, 2026-12-31** (Paul's photo): `RiVA-0.55-apollo ram:singularity-30s.mpg FPS=1000 NOSKIP VERBOSE NOAUDIO` = 751 pictures, 0 skipped, 51.08 s, **14.70 fps = 68.0 ms a picture**, screen mode 640x480. Picture perfect (Paul). The same options with `DISPLAY=WINDOW` on a 16-bit 720p Workbench: 751 pictures, 0 skipped, 65.38 s, **11.49 fps = 87.1 ms**. So EAGA's YUV screen saves 19 ms a picture (28 % more pictures). RiVA opens a window only on 16-bit and deeper screens; on 8 bit it goes full screen.
+
+**Natty on the board, i4a, 2026-12-31** (Paul): `arne.audio` of SAGADriver 3.4 through AHI, 16 bit, in Eagle Player: sounds good.  Not reported yet: Paula and AHI together, channels 4 to 15 from a program, an hour of playing.
+
+**Bad Apple on the board, i4a, 2026-12-31** (from its session; Paul: "Sound and images perfect"): Natty's channel 4 from Fast RAM, one block of 38.7 MB, 16 bit stereo, once, period 80, `CacheClearU` once before the start. 219.4 s of film in 218.320 s, as 44,336 Hz gives.
+640x480 with Honig: 49.6 fps, slowest picture 35.2 ms; engine 2.6 ms and lists 9.3 ms a picture; the sound takes 0.1 % of the CPU.  Not tried: INTREQ2/INTENA2, a second block, AGA with the OS off.
+
+**i5t, a trial with H01** (2026-12-31, i4a's state with cc-h01 in the worktree -i3, a8523a0d, core 59c18d3, CORE_MAP=1; ExtraNetDelay_high; not for the board): 50,332 LUTs (i4a + 191), 15,378 slices (97.0 %), 1,213 control sets,
+128 block RAMs (+ 0.5), WNS +0.047 ns, WHS +0.055 ns.  The worst path is Natty's read address into the SDRAM's address register; none of the 14 worst is in H01.  No undriven net and no critical warning that i4a does not have.
+
 ## Board test of the first image with Natty (NATTY=1)
 | What | Right when |
 |-|-|
@@ -80,3 +120,7 @@ How many slices are taken depends more on the placement than on the design: 432 
 | `arne.audio` of SAGADriver 3.4 with AHI, a file in 16 bit stereo | clean sound, right pitch, no stop after minutes |
 | A MOD and an AHI player one after the other, and both together on other voices | each voice starts, none is lost |
 | A program on channels 4 to 15 (polling), two sounds at once | both heard |
+
+**i4c, for the board: i4a with the repair of Natty's INTREQ fault** (2026-12-31, core-complete 861f765b, core 6519121, ExtraNetDelay_high, i4a's switches): WNS +0.152, WHS +0.036, 50,103 LUTs, 14,945 slices (94.3 %), 1,239 control sets, 127.5 block RAM; md5 d056e047b9ec4d0a674307274402ab8b. Loaded 14:53 at Paul's word, before its processor check was through (52 of 728 runs right); boots: SD card, Kickstart, disk.
+
+**i5a, the first with H01: i4c with `CORE_MAP=1`** (2026-12-31, core-complete 3e41a5d8, core 1c05e8e, ExtraNetDelay_high): WNS +0.104, WHS +0.026, 15,370 slices (97.0 %), 1,243 control sets, 128 block RAM; no warning that i4c does not have; md5 d0c55fe9e0b9238d7ab3360e36244ee0. Its processor check is queued behind i4c's.

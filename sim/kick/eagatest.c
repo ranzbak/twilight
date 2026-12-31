@@ -1,6 +1,7 @@
 // amiga_sw/EagaTest without AmigaOS: its test pictures, its use of Apollo's screen registers and its flip on the whole machine (run.sh HONIG=1 COH=1 EAGA=1 ROM=eagatest, eagatest.sh).
 // COLOR00 is the display, as in honig.c; $Cnn: kick.cpp writes the next nn whole pictures to files that have the number in $458 (tb_kick.sv catches the pixels where the
 // scaler takes them).  +param= bits: 1 registers, formats, the way over a P96 screen and back, the pointer   2 the flips   4 sizes 1 to 10   8 sizes 11 to 21
+// 16 the flip as RiVA does it, YUV in the driver's raster, of 480 and of 360 lines   32 with it: laid out as EagaTest 0.1 did, for 360 lines: the pictures of 480 are wrong then
 #include "../../amiga_sw/EagaTest/pic.h"
 #define W(r)  (*(volatile u16 *)(0xdff000 + (r)))
 #define L(r)  (*(volatile u32 *)(0xdff000 + (r)))
@@ -65,6 +66,15 @@ static void p96(u32 at)                          // a screen as minimig.card set
 	for (u32 i = 0; i < sizeof set / sizeof *set; i++) DRV(set[i][0]) = set[i][1];
 	DRV(0x00) = at >> 16 & 0xff; DRV(0x02) = at; DRV(0x7a) = 1; DRV(0x78) = 1;
 }
+static void p96_640(int lines, u32 at)           // 640 x 480 or 360 in 16 bit, 1280 bytes a row: minimig.card's SetCrtc with the times of Picasso96Settings, 4 clocks a pixel
+{
+	const int total = lines == 480 ? 4 * 1096 : 4 * 1512, last = lines == 480 ? 518 - 2 : 376 - 2, sync = lines == 480 ? 12 : 3;
+	const u16 set[][2] = { {0x04, 3}, {0x06, 1}, {0x08, 1280}, {0x0a, 640}, {0x0c, 0xfff}, {0x68, total - 1}, {0x6a, total - 4 * 640 - 1}, {0x6c, 4 * 16}, {0x6e, 4 * (16 + 64)},
+		{0x70, last}, {0x72, last - lines}, {0x74, sync}, {0x76, sync + 5} };
+	DRV(0x78) = 0;
+	for (u32 i = 0; i < sizeof set / sizeof *set; i++) DRV(set[i][0]) = set[i][1];
+	DRV(0x00) = at >> 16 & 0xff; DRV(0x02) = at; DRV(0x7a) = 1; DRV(0x78) = 1;
+}
 static void counted(u32 at, u32 salt) { for (int i = 0; i < 800 * 40; i += 4) *(volatile u32 *)(at + i) = i * 0x10001 + salt; }
 
 void run(void)
@@ -121,6 +131,27 @@ __attribute__((used)) void tests(void)
 			if (n == from + 2) { shots(1112000 + n + 1, 8); }     // caught from the next one on: n + 1, n + 2 ...
 		}
 		blank(3); saga_put(&none); blank(3);
+	}
+	if (PARAM & 16) for (int m = 0; m < 4; m++) {            // 480 lines, 360; from Fast RAM and from the card
+		const int lines = m & 2 ? 360 : 480, rows = PARAM & 32 ? 360 : lines, one = 1280 * rows;
+		const u32 at = m & 1 ? card : mem;
+		const int from = m & 1 ? 160 : 0;               // (the card's pictures have other numbers)
+		struct rate r = { 0, 0, 0 };
+		stage(0x40 + m);
+		for (int i = 0; i < 3 * 1280 * 480; i += 4) *(volatile u32 *)(at + i) = 0x5a5a5a5a;        // what was there before
+		if (!pic_rows(&p, 116, (u8 *)at, one, rows) || !pic_rows(&q, 116, (u8 *)at + one, one, rows)) bad(1, 0, at);
+		flip_start(&p, "FAST RAM"); flip_start(&q, "FAST RAM");
+		p96_640(lines, RTG + 0x200000); saga_show(0x0006, &p); blank(3);
+		while (!rate_look(&r)) ;
+		r.top = 0;
+		for (int n = from; n < from + 7; n++) {
+			const struct pic *b = n & 1 ? &q : &p;
+			flip_draw(b, n); L(0x1ec) = (u32)b->at;                    // draw, write, wait for the new picture: it is n
+			while (!rate_look(&r)) ;
+			if (n == from + 2) shots(2000000 + 1000 * lines + n + 1, 3);
+		}
+		if (r.top < lines || r.top >= lines + 128) bad(lines, r.top, 0xdff204);
+		shot(); saga_put(&none); DRV(0x78) = 0; blank(3);
 	}
 	if (PARAM & 4) for (int s = 1; s <= 10; s++) show(10 * s + 2, mem);
 	if (PARAM & 8) for (int s = 11; s <= SIZES; s++) show(10 * s + 2, mem);

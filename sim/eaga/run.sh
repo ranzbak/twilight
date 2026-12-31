@@ -16,6 +16,8 @@
 #                          P96 screen, its own size, both ways back (show_tb.sv)
 #   ./run.sh ends          how a program ends: the split line, NOCRTC, a new screen's first picture; ptr: the pointer over Apollo's sizes;
 #                          storm: writes by all three without a rule, each picture must be of one moment
+#   ./run.sh new           S07: Apollo's new pointer from the CPU's bus to the pixels (newptr_tb.sv), every pixel and clock against a
+#                          model in Python (newptr.py); LEGS="doors live" for some of it, JOBS at a time
 #   ./run.sh driver        S03: with no Apollo size the raster is rtl/rtg/rtg_crtc.v clock for clock, proven by yosys
 #   ./run.sh decode        the address translation against TG68K.vhd's (ghdl)
 #   BASE=<commit or file> ./run.sh zero   EAGA = 0 is the scan-out of minimig_virtual_top.v in that commit, proven by yosys: every
@@ -23,7 +25,7 @@
 #                          STROBE=0 for a commit from before cc-clut (12765fce): the strobe VGA_PIXEL left out in 256 colours,
 #                          since it comes a clock later on purpose.  Its own mutants need BASE as well
 #   MUT=<name> ./run.sh <same|pixel|strobe|driver|decode>   a planted fault, MUST FAIL; the names are below
-#   ./run.sh mutants [name ..]  these or all of them, each in the test named with it
+#   JOBS_M=<n> ./run.sh mutants [name ..]  these or all of them, each in the test named with it
 # The size: ./size.sh
 set -e
 cd "$(dirname "$0")"
@@ -113,6 +115,45 @@ declare -A M=(   # test file sed-expression
   [nocrtc]="ends eaga_prog s/{mm, ena_mm}/{mm, 1'b0}/"                          # its address under a screen on the chipset's raster
   [lower]="ends eaga_prog s/ \&\& !(on \&\& same)//"                               # the split line lost after its end
   [opened]="storm path s/wire        eaga_first = .*/wire        eaga_first = 1'b0;/"
+  # S07, the new pointer (t_new); more of them: regs.sh, ../rtg_sprite/run.sh
+  [n_x16]="new:doors rtg_sprite s/lrst \& asl, 3'd0/1'b0, 3'd0/"
+  [n_y8]="new:doors rtg_sprite s/{8'd0, as, 3'd1}/12'd1/"
+  [n_rep]="new:sizes_16_16 path s/\.rep(eaga_app \&\& eaga_twice \&\& eaga_line\[0\])/.rep(1'b0)/"      # half as high in 640x200
+  [n_repodd]="new:sizes_16_16 path s/eaga_twice \&\& eaga_line\[0\]/eaga_twice \&\& !eaga_line[0]/"
+  [n_half]="new:doors path s/spr_half ? rtg_pic/1'b0 ? rtg_pic/"
+  [n_mean]="new:doors path s/{mean_r\[8:1\]/{mean_r[7:0]/"
+  [n_solid]="new:doors rtg_sprite s/v \& !l\[25\]/v \& l[25]/"
+  [n_zero]="new:doors rtg_sprite s/seen  <= |pix\[7:0\]/seen  <= 1'b1/"                           # colour 0 seen
+  [n_app]="new:doors rtg_sprite s/np ? pa || app :/np ? pa :/"                              # the driver's place in Apollo's size
+  [n_pa]="new:doors rtg_sprite s/np ? pa || app :/np ? 1'b1 :/"                                   # never the driver's place
+  [n_hid]="new:doors rtg_sprite s/\&\& (pa || (np \&\& app))/\&\& pa/"
+  [n_zoom]="new:doors rtg_sprite s/zoom \&\& !ap \&\& !np/zoom \&\& !ap/"
+  [n_clut]="new:formats_1_1 rtg_sprite s/clut ? vis1 : v0/v0/"
+  [n_clutx]="new:formats_1_1 rtg_sprite s/clut ? rx\[4:0\] : rx_d\[4:0\]/rx_d[4:0]/"
+  [n_row]="new:doors rtg_sprite s/{1'b0, ryn\[4:0\], n\[5:3\]}/{1'b0, ryn[4:0] + 5'd1, n[5:3]}/"
+  [n_at]="new:doors rtg_sprite s/at    <= n\[5:1\]/at    <= n[5:1] + 5'd1/"
+  [n_high]="new:doors rtg_sprite s/npl \& ryn\[11:5\] == 7'd0/npl \& ryn[11:6] == 6'd0/"
+  [n_or]="new:doors rtg_sprite s/npl ? l\[23:0\] : 24'd0/l[23:0]/"                                 # its colours in the old pointer's
+  [n_both]="new:doors rtg_sprite s/enal \& !npl \&/enal \&/"
+  [n_now]="new:live rtg_sprite s/if (vblank \&\& lrst) begin/if (lrst) begin/"                   # a move torn
+  [n_fill]="new:doors rtg_sprite s/if (lrst \&\& !n\[0\]) line/if (!n[0]) line/"                    # the row buffer filled while it is shown
+  [n_neg]="new:formats_3_3 eaga_prog s/ \&\& w_d\[15:11\] != 5'h1F//"                              # gone where the hot spot is at a negative place
+  [n_win]="new:live honig_port s/np_win <= NOT addr(13)/np_win <= '0'/"
+  [n_p10]="new:live honig_port s/natty = 0 AND eaga = 0/natty = 0/"                               # the image's upper half lost without Natty
+  # what the critic of S07 found
+  [n_demo]="new:demo rtg_sprite s/ap || (pa \&\& app)/ap/"                                   # a program without an image has no pointer
+  [n_mouse]="new:demo rtg_sprite s/(reg_we_r \&\& !app) || (app_d/reg_we_r || (app_d/"         # ... or only until the system's mouse moves
+  [n_mouse1]="new:demo rtg_sprite s/(reg_we_r \&\& !app) || img/reg_we_r || img/"              # Apollo's old one too
+  [n_busy]="new:busy rtg_sprite s/(img_we_r \&\& !app) ||/img_we_r ||/"
+  [n_over]="new:end rtg_sprite s/pimg_we_r || (app_d \&\& !app)) np/pimg_we_r) np/"
+  [n_overpa]="new:demo rtg_sprite s/!app) || (app_d \&\& !app)) pa/!app)) pa/"                # hidden after a program that hid it
+  [n_apnp]="new:doors rtg_sprite s/ || img_we_r || np_img) ap/ || img_we_r) ap/"             # the old one back after it
+  [n_offx]="new:hidden rtg_sprite s/(offx || offy)/offy/"
+  [n_offy]="new:hidden rtg_sprite s/(offx || offy)/offx/"
+  [n_alpha]="new:doors rtg_sprite s/{np_d\[7\],/{np_d[0],/"                                      # bit 0 for bit 7
+  [n_nprst]="new:doors rtg_sprite s/if (!reset_n || (img_we_r/if ((img_we_r/"
+  [n_parst]="new:doors rtg_sprite s/if (!reset_n || (reg_we_r \&\& !app) || (app_d/if ((reg_we_r \&\& !app) || (app_d/"
+  [n_392]="new:doors rtg_sprite s/np_a\[5:1\] == 5'h08/np_a[5:2] == 4'h4/"
   # in the cut of minimig_virtual_top.v (t_strobe)
   [early]="strobe path s/(rtg_pal ? rtg_clut_stb : rtg_pixel_d)/(rtg_pixel_d | (rtg_clut_pixel \& rtg_half))/"                                                             # the 256 colours' strobe as in 16 bit
   [sprite]="strobe path s/\.pix_adv(rtg_pixel_d | (rtg_clut_pixel & rtg_half))/.pix_adv(VGA_PIXEL)/"                                                            # the sprite counts with the late strobe
@@ -121,6 +162,7 @@ declare -A M=(   # test file sed-expression
 if [ "$1" = mutants ]; then
   rc=0
   shift; [ $# -gt 0 ] || set -- "${!M[@]}"
+  [ $# -le 1 ] || [ "${JOBS_M:-1}" = 1 ] || { printf '%s\n' "$@" | xargs -n 1 -P $JOBS_M "$0" mutants; exit; }
   for m in "$@"; do read -r t _ <<< "${M[$m]}"
     if MUT=$m LEGS=${t#*:} "$0" ${t%:*} > build/mut_$m.log 2>&1; then echo "MISSED  $m ($t)"; rc=1
     elif grep -q "TB: FAIL" build/mut_$m.log; then echo "found   $m ($t): $(grep -m1 '^FAIL' build/mut_$m.log)"
@@ -134,7 +176,11 @@ for f in $R/eaga/*.v; do cp $f $B/; SRC="$SRC $B/$(basename $f)"; done
 if [ -n "$MUT" ]; then
   [ -n "${M[$MUT]}" ] || { echo "unknown MUT=$MUT"; exit 2; }
   read -r _ f e <<< "${M[$MUT]}"
-  [ $f = path ] || mutate $B/$f.v
+  case $f in
+    path|honig_port) ;;                                       # where they are cut out
+    rtg_sprite) cp $R/rtg/rtg_sprite.v $B/; mutate $B/rtg_sprite.v; SPRITE=$B/rtg_sprite.v ;;
+    *) mutate $B/$f.v ;;
+  esac
 fi
 vl() {   # top files..
   $SLOT verilator --binary --timing -j 2 -Wno-fatal -Wno-lint -Wno-style -Werror-IMPLICIT -Werror-PINMISSING -DSOC_SIM --top-module $1 --Mdir $B/$1 "${@:2}" > $B/$1.build.log 2>&1 \
@@ -179,7 +225,8 @@ assign eaga_base = 32'd0;
 assign eaga_modulo = 16'd0;
 assign eaga_fmt = 3'd0;
 assign eaga_use = 1'd0;
-assign eaga_moving = 1'd0;"; echo '
+assign eaga_moving = 1'd0;"
+    ! grep -q 'wire .*eg_np_we' $T || echo "assign eg_np_we = 0, eg_np_win = 0, eg_np_a = 0, eg_np_d = 0;"; echo '
 assign rgb = {red_reg, green_reg, blue_reg}; assign blank = rtg_blank_d3x; reg rtg_blank_d3x; always @(posedge CLK_114) rtg_blank_d3x <= !rtg_show;
 endmodule'; } > $B/path.v
   [ "$f" != path ] || mutate $B/path.v
@@ -241,14 +288,42 @@ t_show()   { show_path; vl show_tb show_tb.sv vid_mem.sv $B/path.v $RTG $SRC; }
 t_ends()   { ARGS=+test=ends t_show; }
 t_ptr()    { ARGS=+test=ptr t_show; }
 t_storm()  {   # two of the sizes made small, never in step with the chipset: 300 pictures in minutes
-  show_path
+  show_path; cp $B/eaga_raster.v $B/whole_raster
   sed -i -E "s/row\( 320,  200, 16, 10208,  222\)/row( 320, 20, 2, 800, 48)/; s/row\( 320,  240, 16,  8784,  258\)/row( 320, 24, 2, 800, 52)/
     s/wire        fits  = .*/wire        fits  = 1'b0;/; s/wire        lock  = .*/wire        lock  = 1'b0;/" $B/eaga_raster.v
-  ARGS=+test=storm vl show_tb show_tb.sv vid_mem.sv $B/path.v $RTG $SRC; }
+  ARGS=+test=storm vl show_tb show_tb.sv vid_mem.sv $B/path.v $RTG $SRC;
+  cp $B/whole_raster $B/eaga_raster.v; }                         # (the tests after this one want the real sizes)
 t_pixel()  { vl pixel_tb pixel_tb.sv vid_mem.sv $SRC; }
+new_path() {   # show_path with the pointers' doors as ports, for newptr_tb
+  show_path
+  sed -i -E '/^assign eg_(spr|np)_we = 0/d; /^wire .* eg_(spr_we|np_we|np_a|np_d)[,;]/d; s/^  input chipset_reset,/  input eg_np_we, eg_np_win, input [10:1] eg_np_a, input [15:0] eg_np_d, input [1:0] eg_spr_we,\n&/' $B/path.v
+}
+# half of the legs with the port as it is with Natty: its address bit 10 comes another way
+NEW="doors demo busy end hidden mode load_18 load_17 live p96 formats_1_2 formats_3_4 formats_5_6 sizes_1_4 sizes_5_8 sizes_9_13 sizes_14_17 sizes_18_21 random_1 random_2 random_3 random_4 random_5 random_6 randomcrit_11_100 randomcrit_12_100"      # randomcrit_<seed>_<rounds>: the second reader's model of what a user must see
+new_leg() {
+  local l=$1 d=$B/new_$1 s=; mkdir -p $d; [[ $l != random* ]] || s=_small
+  python3 -I newptr.py gen $l $d && $SLOT $B/newptr_tb$s/Vnewptr_tb +dir=$d > $d/log 2>&1; python3 -I newptr.py check $l $d > $B/new_$l.log 2>&1 || echo "FAIL $l" >> $B/new_$l.log; rm -r $d
+}
+t_new() {
+  local s l rc=0 legs=${LEGS:-$NEW}; new_path
+  for s in "" _small; do
+    [[ $legs = *random* || -z $s ]] && [[ -n $s || $legs =~ (^| )[^r] ]] || continue
+    sed -n '/^-- BEGIN honig_port/,/^-- END honig_port/p' $R/soc/TG68K.vhd > $B/honig_port.vhd; [ "$f" != honig_port ] || { sed -i "$e" $B/honig_port.vhd; }
+    ghdl --synth --std=08 -geaga=1 -gnatty=$([ -z "$s" ]; echo $?) --workdir=$B --out=verilog $B/honig_port.vhd -e honig_port > $B/honig_port$s.v 2> $B/ghdl.log || { cat $B/ghdl.log; exit 2; }
+    cp $B/eaga_raster.v $B/raster$s.v
+    # small screens: hundreds of pictures in a minute
+    [ -z "$s" ] || sed -i -E "s/row\( 320,  200, 16, 10208,  222\)/row( 320, 40, 2, 800, 60)/; s/row\( 320,  240, 16,  8784,  258\)/row( 320, 40, 1, 448, 60)/; s/row\( 640,  400,  8,  5408,  419\);   \/\/ 640x200/row( 320, 48, 2, 800, 67);   \/\/ 640x200/" $B/raster$s.v
+    $SLOT verilator --binary --timing -j 2 -Wno-fatal -Wno-lint -Wno-style -Werror-IMPLICIT -Werror-PINMISSING -DSOC_SIM --top-module newptr_tb --Mdir $B/newptr_tb$s newptr_tb.sv vid_mem.sv $B/path.v $B/honig_port$s.v $B/raster$s.v \
+      ${SPRITE:-$R/rtg/rtg_sprite.v} ${SRC/ $B\/eaga_raster.v/} > $B/newptr_tb$s.build.log 2>&1 || { grep -A3 "%Error\|error:" $B/newptr_tb$s.build.log | head -30; exit 2; }
+  done
+  export -f new_leg; export SLOT B
+  echo $legs | xargs -n 1 -P ${JOBS:-2} bash -c 'new_leg $0'
+  for l in $legs; do cat $B/new_$l.log; grep -q "^NEWPTR.*PASS" $B/new_$l.log && ! grep -q ^FAIL $B/new_$l.log || rc=1; done
+  [ $rc = 0 ] && echo "NEW TB: PASS" || { echo "NEW TB: FAIL"; return 1; }
+}
 t_decode() {
   sed -n '/^-- BEGIN z3_ddr3_decode/,/^-- END z3_ddr3_decode/p' $R/soc/TG68K.vhd > $B/z3_ddr3_decode.vhd
   ghdl --synth --std=08 --workdir=$B --out=verilog -gsize_log2=27 -gextra=3 $B/z3_ddr3_decode.vhd -e z3_ddr3_decode > $B/z3_ddr3_decode.v 2> $B/ghdl.log
   vl decode_tb decode_tb.sv $B/z3_ddr3_decode.v $SRC
 }
-for t in ${*:-driver same pixel strobe show ends ptr storm raster decode}; do t_$t; done
+for t in ${*:-driver same pixel strobe show ends ptr storm new raster decode}; do t_$t; done

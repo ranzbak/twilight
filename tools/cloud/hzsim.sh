@@ -10,6 +10,7 @@
 #   hzsim.sh vivado                       copy /opt/Xilinx/Vivado/2023.2 (30 GB, ~5 min) to the VM for xsim legs; they need
 #                                         LD_LIBRARY_PATH=/root/lib/tinfo5 (libtinfo.so.5 shim; the X11 libs come with up)
 #   hzsim.sh status                       VM, deadline, load, cost so far, budget left
+#                                         (never cat the files of HZSIM_DIR: the private key is one of them)
 #   hzsim.sh down                         delete server + key + firewall, verify via the API, close the ledger row
 #   hzsim.sh extend <hours>               move the deadline (never past created + 8 h)
 #   hzsim.sh snapshot                     save the idle VM (tools + Vivado, /root/wt emptied) as the template for later `up`s;
@@ -185,7 +186,8 @@ cmd_down() {
   for i in $(seq 1 10); do api DELETE "/firewalls/$(st FID)" >/dev/null 2>&1 && break; sleep 3; done
   local h cost; h=$(( ($(date +%s) - $(st CREATED) + 3599) / 3600 )); cost=$(awk -v p="$(st PRICE)" -v h=$h 'BEGIN{printf "%.2f",p*h}')
   awk -F'\t' -v OFS='\t' -v n="$n" -v t="$(date -Is)" -v c="$cost" '$1==n && $5==""{$5=t; $6=c} {print}' "$LEDGER" >"$LEDGER.tmp" && mv "$LEDGER.tmp" "$LEDGER"
-  rm -f "$STATE" "$D/wt-$n-"*; echo "deleted $n (verified), $h h, EUR $cost; spent EUR $(spent) of $BUDGET_EUR"
+  rm -f "$STATE" "$KEY" "$KEY.pub" "$D/wt-$n-"*;   # (each VM a key of its own)
+  echo "deleted $n (verified), $h h, EUR $cost; spent EUR $(spent) of $BUDGET_EUR"
 }
 
 case ${1:-} in up|run|status|down|extend|watch|vivado|snapshot|reap) c=$1; shift; "cmd_$c" "$@";; *) sed -n 2,17p "$SELF"; exit 1;; esac

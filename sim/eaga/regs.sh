@@ -8,6 +8,7 @@
 #   ./regs.sh both            CPU and Copper at once, a flip as the raster takes the address, $DFF204
 #   ./regs.sh reach [seed]    eaga_n and eaga_all, for the marks of the CPU's cache (H01): reach_tb.sv
 #   BASE=<commit or directory> ./regs.sh same    without EAGA honig_port, akiko and rtg_sprite are those of that commit, proven
+#   BASE5=<commit or directory> ./regs.sh never    with it and no word for the new pointer rtg_sprite is that of S05, proven
 #   ./regs.sh mutants [name ..]     planted faults, each in the test named with it, which MUST FAIL (JOBS at a time)
 # The size: ./size.sh regs.   The pointer on the screen: ../rtg_sprite/run.sh
 set -e
@@ -91,7 +92,19 @@ declare -A M=(   # test file sed-expression
   [plane]="rows rtg_sprite.v s/pimg_we_r && !a_r\[1\]/pimg_we_r \&\& a_r[1]/"
   [col12]="rows rtg_sprite.v s/\{2\{d_r\[11:8\]\}\}/d_r[11:8], 4'd0/"
   [bit13]="rows rtg_sprite.v s/pos_d\[13\]/pos_d[12]/"
-  [back]="rows rtg_sprite.v s/reg_we_r \|\| img_we_r\) ap /1'b0) ap /"
+  [neg]="rows eaga_prog.v s/ && w_d\[15:11\] != 5'h1F//"                                    # hidden as soon as it stands out at the left or the top
+  # the new pointer
+  [npend]="rows honig_port.vhd s/THEN e_sel <= we; END IF;    /THEN NULL; END IF;/"                     # a word to \$DFF3AC goes to the chipset
+  [npwin]="rows honig_port.vhd s/np_win <= NOT addr\(13\)/np_win <= addr(13)/"
+  [np1f4]="rows honig_port.vhd s/np_r <= eg AND NOT quiet/np_r <= eg/"                       # the chipset's registers write into it
+  [npinc]="rows rtg_sprite.v s/np_a\[5:1\] == 5'h0B\}/np_a[5:1] == 5'h0A}/"                  # the place goes on behind the first word
+  [npkeep]="rows rtg_sprite.v s/ \|\| \(img_we_r && !app\) \|\| col_we_r/ || col_we_r/"      # P96's image does not take over
+  [npreg]="random rtg_sprite.v s/reg_w \&\& np_a\[5:1\] == 5'h14/np_we \&\& np_a[5:1] == 5'h14/"   # \$DFD0A8 taken as \$DFF3A8
+  [npbit]="rows rtg_sprite.v s/wodd  = \{np_d\[7\]/wodd  = {np_d[0]/"
+  [npgb]="rows rtg_sprite.v s/np_img \? np_d\[15:8\] : np_d\[7:0\]/np_d[15:8]/"
+  [nv_place]="never rtg_sprite.v s/ap \|\| \(pa && app\)/ap || pa/"
+  [nv_zoom]="never rtg_sprite.v s/zoom && !ap && !np/zoom \&\& !np/"
+  [back]="rows rtg_sprite.v s/\(reg_we_r && !app\) \|\| img_we_r \|\| np_img\) ap /np_img) ap /"
 )
 if [ "$1" = mutants ]; then
   shift; [ $# -gt 0 ] || set -- "${!M[@]}"; mkdir -p build
@@ -131,15 +144,28 @@ t_same() {
   for d in $B/base $B; do vhd $d/honig_port.vhd -e honig_port > $d/s_honig_port.v; vhd $R/akiko/cornerturn.vhd $d/akiko.vhd -e akiko > $d/s_akiko.v; done
   for m in honig_port akiko rtg_sprite; do                                  # (the new pins left open: nothing may hang on them; ghdl numbers its own names n<i>_o anew)
     $SLOT yosys -q -l $B/same_$m.log -p "read_verilog -sv $B/base/s_$m.v; prep -flatten -top $m; rename -hide $m/w:n*_* $m/w:*.n*_*; memory_map; opt -full; rename $m gold; design -stash g
-      read_verilog -sv $B/s_$m.v; prep -flatten -top $m; delete $m/o:eg_* $m/o:sel_ak; delete -port $m/i:eg $m/i:eg_* $m/i:col_we $m/i:pimg_we $m/i:pos_* $m/i:app; rename -hide $m/w:n*_* $m/w:*.n*_*; memory_map; opt -full; rename $m gate; design -stash n
+      read_verilog -sv $B/s_$m.v; prep -flatten -top $m; delete $m/o:eg_* $m/o:sel_ak; delete -port $m/i:eg $m/i:eg_* $m/i:col_we $m/i:pimg_we $m/i:pos_* $m/i:app $m/i:rep $m/i:np_* $m/o:np_* $m/o:half; rename -hide $m/w:n*_* $m/w:*.n*_*; memory_map; opt -full; rename $m gate; design -stash n
       design -copy-from g -as gold gold; design -copy-from n -as gate gate
       equiv_make gold gate eq; hierarchy -top eq; opt -full; equiv_simple -undef; equiv_induct -undef; equiv_status -assert" > /dev/null 2>&1 \
       && echo "SAME TB: PASS $m $(grep -h 'Found .* cells' $B/same_$m.log | tail -1)" || { tail -4 $B/same_$m.log; echo "SAME TB: FAIL $m"; rc=1; }
   done; return $rc
 }
+# with EAGA, over the driver's screen, no word for the new pointer and none that hides: rtg_sprite is that of S05, its registers one by one
+t_never() {
+  local b=${BASE5:-2463d38a} d; mkdir -p $B/base
+  if [ -d "$b" ]; then cat "$b/rtl/rtg/rtg_sprite.v"; else git show "$b:rtl/rtg/rtg_sprite.v"; fi | sed "s/ c2 : c3;/ c2 : idx == 2'd3 ? c3 : 24'd0;/; s/pos_d\[13\]/1'b0/" > $B/base/n_rtg_sprite.v      # (rgb where on is 0: does not matter)
+  sed "s/pos_d\[13\]/1'b0/" $B/rtg_sprite.v > $B/n_rtg_sprite.v
+  local T="delete -port rtg_sprite/i:app; cd rtg_sprite; connect -set app 1'b0; cd ..;"
+  $SLOT yosys -q -l $B/never.log -p "read_verilog -sv $B/base/n_rtg_sprite.v; chparam -set EAGA 1 rtg_sprite; prep -flatten -top rtg_sprite; $T opt -full; memory_map; opt -full; rename rtg_sprite gold; design -stash g
+    read_verilog -sv $B/n_rtg_sprite.v; chparam -set EAGA 1 rtg_sprite; prep -flatten -top rtg_sprite; delete -port rtg_sprite/i:np_* rtg_sprite/i:rep rtg_sprite/o:half; cd rtg_sprite; connect -set np_we 1'b0; connect -set rep 1'b0; cd ..; $T
+    opt -full; memory_map; opt -full; rename rtg_sprite gate; design -stash n; design -copy-from g -as gold gold; design -copy-from n -as gate gate
+    equiv_make gold gate eq; hierarchy -top eq; opt -full; equiv_simple -undef; equiv_induct -undef; equiv_status -assert" > $B/never.out 2>&1 \
+    && echo "NEVER TB: PASS $(grep -h 'Found .* cells' $B/never.log | tail -1)" || { grep -m4 Unproven $B/never.log; tail -4 $B/never.out; echo "NEVER TB: FAIL"; return 1; }
+}
 case "${1:-all}" in
   same) t_same;;
+  never) t_never;;
   reach) t_reach $2;;
-  all) run rows; run riva; run random; run both; t_reach; t_same;;
+  all) run rows; run riva; run random; run both; t_reach; t_same; t_never;;
   *) run $1 $2;;
 esac

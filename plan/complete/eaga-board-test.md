@@ -20,8 +20,9 @@ On the card, in `transfer/` (left: the file on this PC, `~` is `/home/paul`):
 | `~/work/amiga/samplempeg/singularity-30s.mpg` | `transfer/riva/` |
 | `amiga_sw/DDR3First/DDR3First` of the same folder | `transfer/DDR3First` |
 
-On the Amiga: `mpega.library` of 30 December in `LIBS:` (`Version LIBS:mpega.library FULL` says `30.12.26`; without it RiVA's sound runs at half speed), and a Picasso96 mode of **640x360 in 16 bit**
-(without it EagaTest leaves four parts out).
+On the Amiga: `mpega.library` of 30 December in `LIBS:` (`Version LIBS:mpega.library FULL` says `30.12.26`; without it RiVA's sound runs at half speed), and a Picasso96 mode **640 wide in 16 bit**:
+640x360, or a taller one. EagaTest names the one it got (`RTG mode 640x480`). With 640x480 a quarter of the screen beneath four of its pictures is black, and that is right (B2, B4); without any it leaves four parts out.
+640x360 comes with `Picasso96Settings` from `amiga_sw/rtg` of the same folder (to `DEVS:`, then reboot; it replaces your own list of modes, so keep a copy of the old file). The test does not need it.
 Hard disk: use the copy, not the real disk, until A1 to A7 are right.
 Write down once: the name of the image, the chipset setting (AGA/ECS, PAL/NTSC), Fast RAM and Chip slots setting of the OSD, the screen mode of Workbench.
 
@@ -50,9 +51,9 @@ Left button = next picture, right button or Esc = stop. The text at the end has 
 | | You see | Right when | Wrong: write down |
 |-|-|-|-|
 | B1 | about 30 pictures, 2 seconds each (alone: `EagaTest AUTO`) | a white frame of one pixel on all four sides; fine lines evenly spaced; red, green, blue and grey run smoothly; the picture stands still. Small sizes are enlarged, so their lines are softer; sizes above 1280x720 may lose fine lines, the HDMI picture is smaller. Number 116 (YUV): thin coloured lines have wrong colours, that is right | the number, and: which edge is missing, wrong colour, shift, stripes, shaking, or "the chipset's picture" (a screen that says so) |
-| B2 | a bar that moves over a picture, four times (`EagaTest FLIP`) | the bar is whole and moves smoothly. The third and fourth are RiVA's way: there one jerk in ten seconds is no fault | the name in the picture, and: torn bar, two bars, jerks, or only a grey screen |
+| B2 | a bar that moves over a picture, four times (`EagaTest FLIP`) | the bar is whole and moves smoothly. The third and fourth are RiVA's way: there one jerk in ten seconds is no fault, and with an RTG mode of 640x480 the picture stands at the top with **black** beneath | the name in the picture, and: torn bar, two bars, jerks, a second picture or green beneath the first (EagaTest 0.1 did that by itself: `Version RAM:EagaTest` must say 0.2), or only a grey screen |
 | B3 | an old pointer that jumps through five boxes, then moves (`EagaTest POINTER`) | it stands exactly inside each box, no trail, and is gone at the end | which box, how many pixels beside it |
-| B4 | `STEP 1` to `9`: a test picture over an AGA screen, then over RTG screens (`EagaTest OVER`) | after each test picture the screen beneath is back, complete | the step |
+| B4 | `STEP 1` to `9`: a test picture over an AGA screen, then over RTG screens (`EagaTest OVER`) | after each test picture the screen beneath is back, complete. Steps 4, 6, 7 and 8: black beneath the picture, as in B2 | the step |
 | B5 | the text when it is over | `All right` | every line with `WRONG` and every line with `NOT TESTED`; keep the file |
 | B6 | start it again and press Esc in the middle; then again, and Ctrl-C | Workbench is back within a second | what stays on the screen |
 | B7 | Workbench once more | its colours and its pointer are as in A2 | what has changed; whether another mode and back mends it |

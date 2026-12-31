@@ -12,8 +12,8 @@ iverilog -g2012 -P tb.EAGA=1 -o "$B.door" tb.v ../../rtl/rtg/rtg_sprite.v
 declare -A LEG=([hc2]="+cpp=2" [hc3]="+cpp=3 +w=640" [hc4]="+cpp=4" \
                 [cl1]="+clut +cpp=1" [cl15]="+clut +pw=2" [cl2]="+clut +cpp=2" [cl4]="+clut +cpp=4")
 if [ "$1" = mutants ]; then      # planted faults in Apollo's door, each must fail in leg d_hc2
-    declare -A M=([x16]='s/lrst \& apl, 3.d0/1'"'"'b0, 3'"'"'d0/' [y8]='s/\{8.d0, ap, 3.d1\}/12'"'"'d1/' [wide]='s/rx_d\[11:5\] == 7.d0 && !\(apl && rx_d\[4\]\)/rx_d[11:5] == 7'"'"'d0/' \
-        [high]='s/ryn\[11:5\] == 7.d0 && !\(apl && ryn\[4\]\)/ryn[11:5] == 7'"'"'d0/' [zoom]='s/zoom && !ap/zoom/' [app]='s/EAGA != 0 && app/1'"'"'b0/' [ena]='s/\(ap \|\| /(1'"'"'b0 || /' [hid]='s/ && !hid//')
+    declare -A M=([x16]='s/lrst \& asl, 3.d0/1'"'"'b0, 3'"'"'d0/' [y8]='s/\{8.d0, as, 3.d1\}/12'"'"'d1/' [wide]='s/rx_d\[11:5\] == 7.d0 && !\(apl && rx_d\[4\]\)/rx_d[11:5] == 7'"'"'d0/' \
+        [high]='s/ryn\[11:5\] == 7.d0 && !\(apl && ryn\[4\]\)/ryn[11:5] == 7'"'"'d0/' [zoom]='s/zoom && !ap && !np/zoom/' [app]='s/EAGA != 0 && app/1'"'"'b0/' [ena]='s/\(as \|\| /(1'"'"'b0 || /' [hid]='s/ && !hid//')
     rc=0
     for m in "${!M[@]}"; do
         sed -E "${M[$m]}" ../../rtl/rtg/rtg_sprite.v > "$B.$m.v"

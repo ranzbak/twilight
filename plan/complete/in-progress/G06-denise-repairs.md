@@ -1,6 +1,6 @@
 # G06 Repairs in Denise
 
-**Waits for Paul's yes** (his word, 2026-12-31: first the list, then repairs).  The list, with photos, causes and trial repairs: `../done/G04-denise.md`; bench `sim/denise_uae`.
+**Paul's yes, 2026-12-31 ("go 1,2,3"): groups 1 and 2; group 3 (L2) and the Agnus points D7, D9, D10, D12 not.** Before that: **waited for Paul's yes** (his word, 2026-12-31: first the list, then repairs).  The list, with photos, causes and trial repairs: `../done/G04-denise.md`; bench `sim/denise_uae`.
 
 Advice, one commit each, in this order:
 1. L1 (pieces of sprites missing between two playfields), L3 (sprite data one word early, MiSTer's Hybris fix), L4, L15, L16 (ECS setting), L5 (old DIWHIGH bit), L6 (garbage while the palette is read back, our own doing).

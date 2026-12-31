@@ -98,6 +98,7 @@ mgstb)   plant TOP -e 's/\.mg_ext_stb(mg_ext_stb)/.mg_ext_stb(1'"'b0"')/' ;;
 ntask)   MOD=$R/rtl/natty/natty_mem.v; plant MOD -e "s/^\( *wire *may *= \).*/\11'b1;/" ;;                # reads without an answer
 nthurry) MOD=$R/rtl/natty/natty_mem.v; plant MOD -e "s/if (hurry || /if (/" ;;      # waits for an answer as long as it takes
 ntfence) MOD=$R/rtl/natty/natty_mem.v; plant MOD -e "s/wr_took\[at\[0\]\]/1'b1/;s/wr_sent\[at\[0\]\]/1'b1/" ;;      # ... with stores still on their way
+mgclose) plant TOP -e '/mg_ext_stb  <= /s/ && DDR3_RTG_REQ_ACCEPT//' ;;
 nt8)     plant TOP -e "/nt_reset_n/s/\.chip8m(chip8m)/.chip8m(1'b0)/" ;;
 ntaddr)  plant TOP -e 's/(rtg_addr_mangled | nt_sd_addr)/(rtg_addr_mangled)/' ;;
 mgfence) plant TOP -e 's/\.mg_wr_idle(ddr3_wr_idle)/.mg_wr_idle(1'"'b1"')/' ;;
@@ -112,6 +113,11 @@ eline)   plant TOP -e "s/\.line(eaga_line), \.in_board/.line(12'd0), .in_board/"
 etear)   plant TOP -e "s/\.p_hold(eg_hold)/.p_hold(1'b0)/" ;;
 eapp)    plant TOP -e "s/\.app(eaga_app)/.app(1'b0)/" ;;
 edoors)  plant TOP -e 's/\.col_we(eg_spr_we\[0\])/.col_we(eg_spr_we[1])/;s/\.pimg_we(eg_spr_we\[1\])/.pimg_we(eg_spr_we[0])/' ;;
+enpwe)   plant TOP -e "s/\.np_we(eg_np_we)/.np_we(1'b0)/" ;;
+enpwin)  plant TOP -e "s/\.np_win(eg_np_win)/.np_win(1'b0)/" ;;
+enpa)    plant TOP -e "s/eg_np_a = {nt_a, mg_a}/eg_np_a = {5'd0, mg_a}/" ;;
+ehalf)   plant TOP -e "s/\.half(spr_half)/.half()/;s/^wire        spr_half; /wire        spr_half = 1'b0; /" ;;
+enpend)  plant TG  -e 's/THEN e_sel <= we; END IF;/THEN NULL; END IF;/' ;;
 eprst)   plant TOP -e "s/prog_n <= tg68_rst_114 \&\& !chipset_reset;/prog_n <= 1'b1;/" ;;
 erst)    plant TOP -e "s/prog_n <= tg68_rst_114 \&\& !chipset_reset;/prog_n <= tg68_rst_114;/" ;;
 edbr)    MOD=$R/rtl/minimig/minimig.v; plant MOD -e "s/\.dbr(dbr), \.reg_address(reg_address), \.reg_data(custom_data_in), \.tgl/.dbr(1'b1), .reg_address(reg_address), .reg_data(custom_data_in), .tgl/" ;;

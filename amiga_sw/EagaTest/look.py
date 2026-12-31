@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """look.py: the pictures of the simulation (sim/kick ROM=eagatest) against pic.c's, decoded here, not there.
   look.py <host> <directory of shots> <number of shots>    shot_<name>_<i>.ppm: the picture <name> as host makes it;
-      1000000 + 1000 x number + n: picture n + i of the flip; 300000x: the driver's screen of eagatest.c (2: from Fast RAM); 400000x: 112 with the pointer
+      1000000 + 1000 x number + n: picture n + i of the flip; 300000x: the driver's screen of eagatest.c (2: from Fast RAM); 2000000 + 1000 x lines + n:
+      the flip as RiVA does it, YUV in the driver's raster of so many lines, black beneath the picture; 400000x: 112 with the pointer
   look.py <host> png <number> <file>                       one picture as a PNG, to look at (needs Pillow)"""
 import subprocess, sys, glob, re
 W = [0,320,320,320,640,640,640,960,480,304,1280,640,800,1024,720,848,640,1920,1280,1280,1440,720]
@@ -44,6 +45,9 @@ def want(host, name):
                 i = y * 800 + 2 * x; l = ((i & ~3) * 0x10001 + salt) & 0xffffffff; v = l & 0xffff if i & 2 else l >> 16
                 out += bytes(((v >> 11) << 3 | v >> 13, (v >> 5 & 63) << 2 | v >> 9 & 3, (v & 31) << 3 | v >> 2 & 7))
         return 320, 40, bytes(out)
+    if name >= 2000000:
+        w, h, d = decode(subprocess.run([host, 'flip', '116', str(name % 1000)], capture_output=True, check=True).stdout, 116); lines = name // 1000 % 1000
+        return w, lines, d + bytes(w * 3 * (lines - h))
     if name >= 1000000: nr = (name - 1000000) // 1000; a = ['flip', str(nr), str(name % 1000)]
     else: nr, a = name, [str(name), 'NR ' + str(name)]
     return decode(subprocess.run([host] + a, capture_output=True, check=True).stdout, nr)
@@ -55,11 +59,11 @@ def main():
     bad = 0; shots = sorted(glob.glob(where + '/shot_*.ppm'))
     for f in shots:
         name, i = map(int, re.search(r'shot_(\d+)_(\d+)', f).groups())
-        if 1000000 <= name < 2000000: name += i        # each picture is the next one of the flip
+        if 1000000 <= name < 3000000: name += i        # each picture is the next one of the flip
         d = open(f, 'rb').read(); t = d.split(b'\n', 3); w, h = map(int, t[1].split()); d = t[3]
         ww, wh, wd = want(host, name)
         # YUV: the unit's constants may differ from these by one step
-        off = 1 if name < 1000000 and name % 10 == 6 else 0
+        off = 1 if name < 1000000 and name % 10 == 6 or 2000000 <= name < 3000000 else 0
         n = -1 if (w, h) != (ww, wh) or len(d) != len(wd) else 0 if d == wd else sum(any(abs(a - b) > off for a, b in zip(d[k:k + 3], wd[k:k + 3])) for k in range(0, len(d), 3))
         print(f'{f.split("/")[-1]}: {w}x{h}, ' + ('right' if n == 0 else 'another size, %dx%d expected' % (ww, wh) if n < 0 else f'WRONG, {n} pixels'))
         bad += n != 0

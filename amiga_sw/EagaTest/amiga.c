@@ -25,12 +25,12 @@ struct GfxBase *GfxBase;
 struct ExpansionBase *ExpansionBase;
 struct Device *TimerBase;
 static struct Library *P96Base;
-__attribute__((used)) static const char ver[] = "$VER: EagaTest 0.1 (31.12.2026)";
+__attribute__((used)) static const char ver[] = "$VER: EagaTest 0.2 (31.12.2026)";
 
 void *memset(void *d, int v, unsigned long n) { u8 *p = d; while (n--) { *p++ = v; __asm__ volatile(""); } return d; }
 void *memcpy(void *d, const void *s, unsigned long n) { u8 *p = d; const u8 *q = s; while (n--) { *p++ = *q++; __asm__ volatile(""); } return d; }
 
-/* ----------------------------------------------- the two Picasso96 calls (as in HonigFlag) */
+/* ----------------------------------------------- the Picasso96 calls (as in HonigFlag) */
 struct RenderInfo { UBYTE *Memory; WORD BytesPerRow, pad; ULONG RGBFormat; };
 enum { FORMAT_16 = 10 };                        /* RGBFB_R5G6B5, SAGA's $02 */
 #define TAG_P96(n) (TAG_USER + 96 + (n))
@@ -38,6 +38,12 @@ static ULONG p96BestModeIDTagList(struct TagItem *t)
 {
 	register ULONG d0 __asm("d0"); register void *a0 __asm("a0") = t; register struct Library *a6 __asm("a6") = P96Base;
 	__asm__ volatile("jsr -0x3c(%%a6)" : "=r"(d0), "+r"(a0) : "r"(a6) : "d1", "a1", "cc", "memory");
+	return d0;
+}
+static LONG p96GetModeIDAttr(ULONG id, ULONG attribute)
+{
+	register ULONG d0 __asm("d0") = id; register ULONG d1 __asm("d1") = attribute; register struct Library *a6 __asm("a6") = P96Base;
+	__asm__ volatile("jsr -0x54(%%a6)" : "+r"(d0), "+r"(d1) : "r"(a6) : "a0", "a1", "cc", "memory");
 	return d0;
 }
 static LONG p96LockBitMap(struct BitMap *b, struct RenderInfo *r)
@@ -82,6 +88,7 @@ struct view { struct Screen *scr; struct Window *win; };
 static struct view aga, rtg;
 static struct RenderInfo ri;                    /* the RTG screen's memory, ... */
 static LONG card_size;                          /* ... so many bytes */
+static int rows = 360;                          /* lines of the RTG mode: the driver's raster shows them all, also with a picture of ours */
 static UWORD *no_pointer;
 static int quit, next;                          /* right button, Esc, Ctrl-C; left button or Space */
 static int there, ours, forced;                 /* a screen unit; our core and not a Vampire; ANYWAY */
@@ -148,13 +155,18 @@ static struct RenderInfo now;
 static LONG card_lock;
 static int lock_card(void) { return (card_lock = p96LockBitMap(rtg.scr->RastPort.BitMap, &now)) != 0; }
 static void unlock_card(void) { p96UnlockBitMap(rtg.scr->RastPort.BitMap, card_lock); }
-static const char *open_rtg(int pictures)       /* 640 x 360, 16 bit, so many pictures high */
+static const char *open_rtg(int pictures)       /* 640 x 360 or taller, 16 bit, so many pictures high */
 {
 	if (!P96Base && !(P96Base = OpenLibrary((STRPTR)"Picasso96API.library", 2))) return "no Picasso96API.library";
 	struct TagItem mt[] = { { TAG_P96(3), 640 }, { TAG_P96(4), 360 }, { TAG_P96(5), 16 }, { TAG_P96(1), 1UL << FORMAT_16 }, { TAG_DONE, 0 } };
 	const ULONG id = p96BestModeIDTagList(mt);
 	if (id == (ULONG)INVALID_ID) return "no Picasso96 mode of 640x360 in 16 bit";
-	rtg.scr = OpenScreenTags(NULL, SA_DisplayID, id, SA_Width, 640, SA_Height, 360 * pictures, SA_Depth, 16, SA_Type, CUSTOMSCREEN, SA_Quiet, TRUE, SA_ShowTitle, FALSE,
+	const LONG a[2] = { p96GetModeIDAttr(id, 0), p96GetModeIDAttr(id, 1) };       /* P96IDA_WIDTH, P96IDA_HEIGHT: Picasso96 gives the nearest it has */
+	SAY("RTG mode %ldx%ld", a[0], a[1]);
+	SAY(a[0] == 640 && a[1] > 360 ? ": %ld black rows beneath each picture\n" : "\n", a[1] - 360);
+	if (a[0] != 640 || a[1] < 360) return "no Picasso96 mode of 640x360 in 16 bit, nor a taller one";
+	rows = a[1];
+	rtg.scr = OpenScreenTags(NULL, SA_DisplayID, id, SA_Width, 640, SA_Height, rows * pictures, SA_Depth, 16, SA_Type, CUSTOMSCREEN, SA_Quiet, TRUE, SA_ShowTitle, FALSE,
 		SA_Draggable, FALSE, SA_AutoScroll, FALSE, SA_Title, (ULONG)"EagaTest", TAG_DONE);
 	if (!rtg.scr || !window(&rtg)) return "the RTG screen does not open";
 	if (!lock_card()) return "the RTG screen cannot be locked";
@@ -162,7 +174,7 @@ static const char *open_rtg(int pictures)       /* 640 x 360, 16 bit, so many pi
 	ri = now;
 	if (ri.RGBFormat != FORMAT_16 || ri.BytesPerRow != 1280) return "the RTG screen has another format, or gaps between its rows";
 	card_size = GetBitMapAttr(rtg.scr->RastPort.BitMap, BMA_HEIGHT) * 1280;
-	if (card_size < (LONG)pic_bytes(112) * pictures) return "the RTG screen has too few rows";
+	if (card_size < 1280 * rows * pictures) return "the RTG screen has too few rows";
 	WaitTOF(); WaitTOF();
 	remember(0);
 	return 0;
@@ -172,8 +184,11 @@ static void close_rtg(void) { shut(&rtg); WaitTOF(); WaitTOF(); remember(1); }
 /* ----------------------------------------------- the pictures */
 static void show(u16 mode, const struct pic *p) { taken = 1; saga_show(mode, p); }
 static const char few[] = "not enough fast RAM", moved[] = "the RTG screen cannot be locked or has moved", clicked[] = "clicked away before it was measured";
-static int on_card(struct pic *p, int n) { return pic_make(p, 112, ri.Memory + n * (LONG)pic_bytes(112), card_size - n * (LONG)pic_bytes(112)); }
-static int in_room(struct pic *p, int nr, int n) { return pic_make(p, nr, room + n * (LONG)pic_bytes(nr), mem_size - n * (LONG)pic_bytes(nr)); }
+static int in_raster(struct pic *p, int nr, int card, int n)     /* a picture of 640x360 in the n-th piece of memory of the driver's raster */
+{
+	const LONG at = n * 1280 * rows;
+	return pic_rows(p, nr, (card ? ri.Memory : room) + at, (card ? card_size : mem_size) - at, rows);
+}
 static int begin(int card) { if (!card) return 1; if (!lock_card()) return 0; if (now.Memory == ri.Memory) return 1; unlock_card(); return 0; }     /* drawing, ... */
 static void end(int card) { if (card) unlock_card(); }                                                                                        /* ... and done */
 static void give_back(void) { if (taken) saga_put(&was); taken = 0; }
@@ -181,7 +196,7 @@ static int make(struct pic *p, int nr, const char *third)
 {
 	char name[12], text[12];
 	const LONG a[2] = { size[nr / 10].w, size[nr / 10].h }, b[1] = { nr };
-	if (!in_room(p, nr, 0)) return 0;
+	if (!pic_make(p, nr, room, mem_size)) return 0;
 	format(name, "%ldX%ld", a); format(text, "NR %ld", b);
 	test_picture(p, name, third ? third : text);
 	return 1;
@@ -243,11 +258,8 @@ static void flip(const char *what, u16 mode, int card, int seconds)
 	const int raster = !(mode >> 8);                /* the driver's raster: it is not in step with the chipset */
 	ULONG t, last, late = 0, longest = 0, before, during = 0;
 	int n;
-	for (int i = 0; i < 2; i++) {
-		if (!(card ? on_card(&p[i], 1 + i) : in_room(&p[i], 112, i))) { skip(what, few); return; }
-		p[i].fmt = mode & 7;                    /* (YUV: as many bytes) */
-	}
 	if (!begin(card)) { skip(what, moved); return; }
+	for (int i = 0; i < 2; i++) if (!in_raster(&p[i], 110 + (mode & 7), card, card + i)) { end(card); skip(what, few); return; }     /* (the screen's own picture is the first on the card) */
 	before = fill(&p[1]);
 	flip_start(&p[0], what); flip_start(&p[1], what);
 	flip_draw(&p[0], 0);
@@ -278,6 +290,7 @@ static void flip(const char *what, u16 mode, int card, int seconds)
 	SAY("%-14s mode $%04lx: %4ld pictures, %ld late (%s); the bar takes %ld.%ld ms; ", (LONG)what, mode, n, late, (LONG)mark(late <= (ULONG)n / 100), longest * 1000 / (efreq / 10) / 10, longest * 1000 / (efreq / 10) % 10);
 	SAY("a whole picture written in %ld.%ld ms before", before / 10, before % 10);
 	SAY(during ? ", %ld.%ld ms while it is on\n" : "\n", during / 10, during % 10);
+	if (raster) SAY("               the driver's raster has %ld lines for %ld rows, the picture 360 rows: %s\n", r.top + 1, rows, (LONG)mark(!ours || (r.top >= rows && r.top < rows + 128)));
 }
 static void flips(int seconds)
 {
@@ -308,7 +321,7 @@ static void pointers(void)
 }
 
 /* ----------------------------------------------- over other screens, and given back */
-static void caption(struct pic *p, int nr, const char *step, u16 mode) { if (!make(p, nr, step)) { skip(step, few); return; } saga_palette(); show(mode, p); }
+static void caption(struct pic *p, int nr, const char *step, u16 mode) { if ((!(mode >> 8) && !in_raster(p, nr, 0, 0)) || !make(p, nr, step)) { skip(step, few); return; } saga_palette(); show(mode, p); }
 static void overs(int seconds)
 {
 	const char *no;
@@ -320,7 +333,8 @@ static void overs(int seconds)
 	if (!quit) { hold(t); next = 0; }
 	if (quit) return;
 	if ((no = open_rtg(1))) { skip("Over an RTG screen", no); close_rtg(); return; }
-	if (!on_card(&c, 0) || !begin(1)) { skip("Over an RTG screen", moved); close_rtg(); return; }
+	if (!begin(1)) { skip("Over an RTG screen", moved); close_rtg(); return; }
+	in_raster(&c, 112, 1, 0);
 	test_picture(&c, "RTG SCREEN", "STEP 4 AND 6 AND 8");
 	end(1);
 	SAY("An RTG screen reads back as mode $%04lx, address $%08lx: ", was.mode, was.at);
@@ -353,7 +367,7 @@ static int can_show(ULONG at)
 }
 static const char *run(int nr, int what, int all, int seconds)
 {
-	enum { AUTO = 1, FLIP = 2, POINTER = 4, OVER = 8 };
+	enum { AUTO = 1, FLIP = 2, POINTER = 4, OVER = 8, TALL = 1280 * 512 };       /* TALL: the driver's raster is not known yet, but this is enough */
 	u32 reg = 0, want = 0, got = 0;
 	if (nr && !pic_ok(nr)) return "No such picture: its number is size x 10 + format, 11 to 218 (EagaTest HELP).";
 	/* The core's number first: without it $DFF3FC is the mirror of FMODE, and a read there changes FMODE on some Amigas */
@@ -374,7 +388,7 @@ static const char *run(int nr, int what, int all, int seconds)
 	AddIntServer(INTB_VERTB, &vbl); serving = 1;
 
 	/* as much as the largest picture and the flip need, or less, but never less than the parts that cannot do without */
-	LONG least = what & (POINTER | OVER) ? pic_bytes(112) : 0, most = what & FLIP ? 2 * pic_bytes(112) : least;
+	LONG least = what & (POINTER | OVER) ? pic_bytes(112) : 0, most = what & FLIP ? 2 * TALL : what & OVER ? TALL : least;
 	if (nr && least < (LONG)pic_bytes(nr)) least = pic_bytes(nr);
 	if (!nr && what & AUTO) most = pic_bytes(all ? 185 : 172);
 	if (most < least) most = least;

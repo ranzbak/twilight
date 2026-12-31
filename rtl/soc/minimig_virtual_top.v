@@ -966,11 +966,15 @@ endgenerate
 
 // The RTG mouse sprite (R7), aligned with the picture's colour below.
 wire        spr_on;
+wire        spr_half;       // EAGA: ... half transparent
 wire [23:0] spr_rgb;
 
 wire [1:0]  eg_spr_we;      // TG68K.vhd (eaga): Apollo's old pointer, its colours and its image
 wire        eg_ptr_we, eg_ptr_y;
 wire [13:0] eg_ptr_d;
+wire        eg_np_we, eg_np_win;   // ... Apollo's new pointer: a word on the unit's port (assigned below its wires)
+wire [10:1] eg_np_a;
+wire [15:0] eg_np_d;
 rtg_sprite #(.EAGA(EAGA)) myspr
 (
     .clk(CLK_114),
@@ -985,11 +989,17 @@ rtg_sprite #(.EAGA(EAGA)) myspr
     .pos_y(eg_ptr_y),
     .pos_d(eg_ptr_d),
     .app(eaga_app),
+    .rep(eaga_app && eaga_twice && eaga_line[0]),      // (the first of a row's two lines has an odd number)
+    .np_we(eg_np_we),
+    .np_win(eg_np_win),
+    .np_a(eg_np_a),
+    .np_d(eg_np_d),
     .pix_adv(rtg_pixel_d | (rtg_clut_pixel & rtg_half)),
     .blank(rtg_blank),
     .vblank(rtg_vbl),
     .clut(rtg_pal),
     .on(spr_on),
+    .half(spr_half),
     .rgb(spr_rgb)
 );
 
@@ -1052,6 +1062,8 @@ wire [15:0]  eg_q;
 wire         eaga_t_tgl;
 wire [5:1]   eaga_t_a;
 wire [15:0]  eaga_t_d;
+assign       eg_np_a = {nt_a, mg_a};
+assign       eg_np_d = mg_d[15:0];
 generate if (EAGA != 0) begin : g_eaga_prog
 reg          prog_n = 1'b0;             // the chipset's reset takes a program's mode as well: the CPU's RESET instruction too, as Natty's
 always @(posedge CLK_114) prog_n <= tg68_rst_114 && !chipset_reset;
@@ -1212,10 +1224,17 @@ endgenerate
 // off (under DUAL Agnus blanks the chipset there, so it was black already)
 // (EAGA: an Apollo picture's colour is there a clock earlier, unless it goes through the palette)
 wire rtg_show = !(eaga_app && !rtg_pal ? rtg_blank_d : rtg_blank_d2) && crtc_disp && !eaga_black;
+// The pointer over the picture.  EAGA: Apollo's new one may be half transparent, the mean of it and the picture; one adder a colour
+// for that and for the other two cases, (a + a) / 2
+wire [23:0] rtg_pic = rtg_pal ? {rtg_clut_r, rtg_clut_g, rtg_clut_b} : {rtg_r, rtg_g, rtg_b};
+wire [23:0] rtg_top = spr_on ? spr_rgb : rtg_pic;
+wire [23:0] rtg_und = spr_half ? rtg_pic : rtg_top;
+wire [8:0]  mean_r = rtg_top[23:16] + rtg_und[23:16], mean_g = rtg_top[15:8] + rtg_und[15:8], mean_b = rtg_top[7:0] + rtg_und[7:0];
+wire [23:0] rtg_out = EAGA != 0 ? {mean_r[8:1], mean_g[8:1], mean_b[8:1]} : rtg_top;
 always @ (posedge CLK_114) begin
-    red_reg   <= #1 rtg_ena ? !rtg_show ? 8'd0 : spr_on ? spr_rgb[23:16] : rtg_pal ? rtg_clut_r : rtg_r : red;
-    green_reg <= #1 rtg_ena ? !rtg_show ? 8'd0 : spr_on ? spr_rgb[15:8]  : rtg_pal ? rtg_clut_g : rtg_g : green;
-    blue_reg  <= #1 rtg_ena ? !rtg_show ? 8'd0 : spr_on ? spr_rgb[7:0]   : rtg_pal ? rtg_clut_b : rtg_b : blue;
+    red_reg   <= #1 rtg_ena ? !rtg_show ? 8'd0 : rtg_out[23:16] : red;
+    green_reg <= #1 rtg_ena ? !rtg_show ? 8'd0 : rtg_out[15:8]  : green;
+    blue_reg  <= #1 rtg_ena ? !rtg_show ? 8'd0 : rtg_out[7:0]   : blue;
 end
 
 
@@ -1566,6 +1585,8 @@ TG68K #(
     .eg_hold(eg_hold),
     .eg_q(eg_q),
     .eg_spr_we(eg_spr_we),
+    .eg_np_we(eg_np_we),
+    .eg_np_win(eg_np_win),
     .audio_buf(aud_addr[15]),
     .audio_ena(aud_ena_cpu),
     .audio_int(aud_int),

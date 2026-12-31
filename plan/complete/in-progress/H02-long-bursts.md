@@ -31,6 +31,8 @@ Neighbouring dirty lines are not written together, and will not be: only the vic
 
 Risks: the CPU's bus unit is in tight paths; a line that is on its way while something else (Honig, Natty, the chipset) writes into it: the rules of H01 and T083 have to hold for all four parts.
 
+**Step 2, the contract (design only): [H02-contract.md](../H02-contract.md).**  It replaces the proposal at the end of this file and corrects two points of step 1: with H01's map the write side counts beside Honig as well, and Masagin copies to the card there too (10.5 ms a picture).
+
 ## Step 1: result (2026-12-31, branch `cc-h02` in both repositories)
 
 **In short:** build the read side and the write side together, and put the card's gather register on top of the write side.  Both sides give Gravity 5 to 15 %, Masagin 10 to 16, Garden 1 to 16, Ink 20 to 21, the MP3 decoder 4.5, Beta 1.
@@ -188,3 +190,7 @@ Tight places: `mem_wdata` gets one more source in the bus unit; `line_ack` to th
 - **Cost (guessed):** 16 LUTs of LUTRAM or 128 flip-flops for the data, 16 + 28 flip-flops for bytes and address, about 60-100 LUTs with compare, timer and rules; the write in beats is the port above, so on top of the write side of H02 it is cheap, alone it needs that port first.
 
 Coordinator, 2026-12-31: "with Honig in use the write side gives nothing" holds for the core of today, where every store is written through then.  H01 limits that to the blocks that Honig uses; the write side has to be judged again with it.
+
+**Paul's yes to step 2, the contract between core and controller, 2026-12-31 ("go 1,2,3").** RTL only after image i5a shows the space, and after Paul has seen the design's size.
+
+**Paul, 2026-12-31: "start building long bursts".** Order A, B, C (`../H02-contract.md`), an image with A alone first; the gather register after those have run on the board.

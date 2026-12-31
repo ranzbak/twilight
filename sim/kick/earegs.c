@@ -3,6 +3,8 @@
 // that word) and at the pointer: its colour, its first row and its first clock in a row.
 //   10 the driver's screen, its format at $DFE1F4   2n a program's picture in DDR3 board n   30 $DFF204, both words of one line
 //   40 the driver's pointer   41 Apollo's old pointer, 42 moved, 43 hidden   44 the driver's is not shown in Apollo's sizes, 45 the old one is
+//   46 Apollo's new pointer, written as ApolloLib does, over the driver's screen, 47 half transparent through $DFD000 and at the driver's place, 48 the driver's again
+//   49 the new one in Apollo's size, 4a hidden
 //   50 reads at $DFF1xx write nothing   60 the RESET instruction with a mode on, 61 over the driver's screen, 62 a card that is not configured
 //   7n mode and driver's screen on, then Ctrl-Amiga-Amiga, the OSD's reset, the same with the chip bus halted, the board's reset (kick.cpp)
 #define run run_honig
@@ -36,6 +38,18 @@ static void see_size1(u32 v, int colour, int x, int y)                          
 }
 static void old_place(int x, int y) { W(0x1d0) = x + 16; W(0x1d2) = y + 8; }
 static void old_pointer(int colour) { for (int i = 0; i < 16; i++) L(0x800 + 4 * i) = 0xffff0000; W(0x3a2) = colour; W(0x3a4) = 0; W(0x3a6) = 0; }
+// ApolloShowPointer: 256 colours, then the image in one go: rows 2 to 9 of colour 0x42 from column 3 on, the rest transparent; or straight to where older cores had it
+static void new_pointer(u32 colour, int solid, int window)
+{
+	for (int i = 0; i < 256; i++) { W(0x3a8) = i; L(0x3aa) = i == 0x42 ? colour : 0x555555; }
+	W(0x390) = 0;
+	for (int i = 0; i < 512; i++) {
+		const int row = i >> 4, col = (i & 15) * 2;
+		const u16 p = 0x4200 | (solid ? 0xff : 0), l = row < 2 || row > 9 || col < 3 || col > 12 ? 0x00ff : p, r = row < 2 || row > 9 || col + 1 < 3 || col > 12 ? 0x00ff : p;
+		if (window) ((volatile u32 *)0xdfd000)[i] = (u32)l << 16 | r; else L(0x394) = (u32)l << 16 | r;
+	}
+}
+enum { HALF = 1 << 24 };
 static void reads(u32 a, u32 want) { same(want, a & 2 ? *(volatile u16 *)a : a == 0xdfe1f4 ? *(volatile u16 *)a : LOW(a), a); }
 static void program(void) { W(0x1e6) = -640; L(0x1ec) = board[0] + 0x10000; W(0x1f4) = 0x0102; }           // every row the same
 
@@ -73,6 +87,7 @@ void run(void)
 		drv(0x178, 0); raster(15, 7, 1023, 1000);
 		u32 was = L(0x204) >> 8, top = 0;
 		for (int i = 0; i < 60000; i++) {
+			for (int k = i % 7; k; k--) __asm__ volatile("nop");      // (or the reads keep in step with the lines of 16 clocks)
 			const u32 v = L(0x204), n = v >> 8;
 			if (v & 0xfff000ff) bad(0, v, 0xdff204);
 			if (((n - was) & 1023) > 200) bad(was, n, 0xdff204);
@@ -87,9 +102,15 @@ void run(void)
 		stage(0x41); old_pointer(0x0f0); old_place(9, 11); see_pointer(0xca4d0001, 0x00ff00, 9, 11);
 		stage(0x42); old_place(12, 4); see_pointer(0xca4d0001, 0x00ff00, 12, 4);
 		stage(0x43); W(0x1d0) = 16383; W(0x1d2) = 16383; see(0xca4d0001);
+		stage(0x46); old_place(9, 11); new_pointer(0x12c0ef, 1, 0); see_pointer(0xca4d0001, 0x12c0ef, 9 + 3, 11 + 2);
+		stage(0x47); drv(0x180, 15); drv(0x182, 5); new_pointer(0xfe0481, 0, 1); see_pointer(0xca4d0001, HALF | 0xfe0481, 15 + 3, 5 + 2);
+		stage(0x48); for (int i = 0; i < 128; i++) drv(0x300 + 2 * i, i & 2 ? 0 : 0xffff);
+		drv(0x188, 255); drv(0x18a, 0); see_pointer(0xca4d0001, 0xff0000, 15, 5);
 		stage(0x44); drv(0x180, 5); drv(0x188, 255); drv(0x18a, 0);
 		program(); see_size1(0xb0a4d000, NONE, 0, 0);
 		stage(0x45); old_pointer(0x00f); old_place(20, 3); see_size1(0xb0a4d000, 0x0000ff, 20, 3);
+		stage(0x49); new_pointer(0x3355aa, 1, 0); old_place(20, 3); see_size1(0xb0a4d000, 0x3355aa, 20 + 3, 3 + 2);
+		stage(0x4a); W(0x1d0) = 16383; see_size1(0xb0a4d000, NONE, 0, 0); old_place(20, 3);
 
 		stage(0x50);
 		(void)W(0x1f4); (void)L(0x1ec); (void)W(0x1e6); (void)L(0x1d0);
@@ -106,13 +127,15 @@ void run(void)
 			if (n == 2) { L(0x1ec) = OTHER; see(0xca4d0001); }                      // the driver's own needs no autoconfig
 			setup();
 			// (the picture under way is shown to its end, 20 ms at most)
-			look(n == 0 ? NOTHING : n == 1 ? 0xca4d0001 : 0xca4d0002, NONE, 0, 0, n < 2 ? 24000 : 9000, 1500);
+			// (the P96 screen has its own pointer back, with the colour and place written last, though the program had hidden its own)
+			look(n == 0 ? NOTHING : n == 1 ? 0xca4d0001 : 0xca4d0002, n == 1 ? 0x0000ff : NONE, 5, 4 * 5, n < 2 ? 24000 : 9000, 1500);
+			drv(0x184, n == 0);
 			W(0x1f4) = 0;
 		}
 	}
 	if (phase == 4) return;
 	stage(0x70);
-	screen(SCREEN, 1); program(); look(0xb0a4d000, NONE, 0, 0, 9000, 1500);
+	screen(SCREEN, 1); program(); look(0xb0a4d000, NONE, 0, 0, 24000, 1500);       // (in step with the chipset a new size waits for its blank)
 	LOW(0x474) = phase + 1; LOW(0x470) = MAGIC;
 	W(0x180) = 0xa01 + phase;
 	for (;;) ;

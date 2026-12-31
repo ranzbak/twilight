@@ -209,6 +209,14 @@ always @(posedge clk_114) if (vt.sdram.sdram_state == vt.sdram.ph2 && vt.sdram.s
 	$fatal(1);
 end
 
+// The strobe for the CPU's data cache comes every second clock at most (doc/MEMORY.md section 4 of the core, T088): with two in clocks one behind the other
+// a line may stay in the cache that the unit has written.  In every leg with HONIG=1, the cache listening or not
+logic ext_q = 1'b0;
+always @(posedge clk_114) begin
+	ext_q <= vt.mg_ext_stb;
+	if (ext_q && vt.mg_ext_stb) begin $display("KICK FAIL: mg_ext_stb in two clocks running"); $fatal(1); end
+end
+
 //--------------------------------------------------------------------------
 // eaga.c: the CPU or the Copper has written a mode or an address for EAGA
 //--------------------------------------------------------------------------
@@ -304,7 +312,7 @@ end
 end
 end endgenerate
 
-// earegs.c: each line of 16 bytes that the scan-out asks for, and the pointer's pixels: row, clocks after the blank, colour
+// earegs.c: each line of 16 bytes that the scan-out asks for, and the pointer's pixels: row, clocks after the blank, colour (bit 24: half transparent)
 import "DPI-C" function void kick_vid(input int addr);
 import "DPI-C" function void kick_ptr(input int row, input int clock, input int rgb);
 int          p_row = 0, p_clk = 0;
@@ -314,7 +322,7 @@ always_ff @(posedge clk_114) if (own && EAGA != 0) begin
 	p_clk   <= vt.rtg_blank ? 0 : p_clk + 1;
 	p_row   <= vt.rtg_vbl ? 0 : p_row + 32'(vt.rtg_blank && !p_blank);
 	if (v_req && v_accept) kick_vid(v_addr);
-	if (vt.crtc_on && vt.spr_on) kick_ptr(p_row, p_clk, {8'd0, vt.spr_rgb});
+	if (vt.crtc_on && vt.spr_on) kick_ptr(p_row, p_clk, {7'd0, vt.spr_half, vt.spr_rgb});
 end
 
 // Shortcut: one frame of reset instead of four (minimig_syscontrol counts frames)
