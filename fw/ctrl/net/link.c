@@ -7,8 +7,6 @@
 #define T_ALIVE     0x02
 #define T_LOG       0x03
 #define T_ETHER     0x10
-#define T_STREAM    0x20
-#define T_CREDIT    0x21
 
 #define TICKS_1S    172
 #define TICKS_3S    517
@@ -189,7 +187,7 @@ static void hello(const uint8_t *p)
 		ok[1 + i] = b >> (24 - 8 * i);
 	for (i = 0; i < 6; i++)
 		ok[5 + i] = mac[i];
-	ok[11] = 0;	/* features: none (no STREAM yet, N06) */
+	ok[11] = 0;	/* features: none */
 	frame(T_HELLO_OK, ok, sizeof ok);
 	set_speed(b);
 	up = 1;
@@ -351,8 +349,6 @@ static void frame_in(void)
 				(uint32_t)data[n + 2] << 16 | data[n + 1] << 8 | data[n], n));
 		break;
 	case T_ALIVE:
-	case T_STREAM:	/* shortcut: taken and dropped, until N06 gives it a far end */
-	case T_CREDIT:
 		break;
 	default:
 		goto bad;

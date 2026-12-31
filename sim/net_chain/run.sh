@@ -134,7 +134,7 @@ case ${1:-all} in
 		./run.sh build
 		./run.sh boot 1
 		for l in boot,idle,load,nopc,ping,areset,gone,restart rx,tx,both,rx64,tx64,both64,esc busy,busy64,flood64,tdmd,stop,init,reinit \
-			disk,diskrx,disktx,diskboth,disk64,diskreal; do ./run.sh leg 1 $l; done
+			disk,diskrx,disktx,diskboth,disk64,diskreal serrx,sertx,serboth,sernet,serdisk; do ./run.sh leg 1 $l; done
 		./run.sh teeth
 		./run.sh stop 1
 		./run.sh boot 0; ./run.sh leg 0 boot,disk; ./run.sh stop 0

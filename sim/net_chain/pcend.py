@@ -17,7 +17,7 @@ here = os.path.dirname(os.path.abspath(__file__))
 port, shm, textfile = sys.argv[1:4]
 with open(shm, 'r+b') as f:
     S = memoryview(mmap.mmap(f.fileno(), 4096)).cast('q')
-NOW, LIMIT, LEN, FILL, KIND, UP, SENT, OK, BAD, LOST, LATMAX, LATSUM, LAST = range(13)
+NOW, LIMIT, LEN, FILL, KIND, UP, SENT, OK, BAD, LOST, LATMAX, LATSUM, LAST, SLIMIT, SOUT, SOK, SBAD = range(17)
 
 loader = importlib.machinery.SourceFileLoader('oanet', here + '/../../tools/net/openaars-net')
 sys.dont_write_bytecode = True
@@ -90,6 +90,37 @@ def receiver():
         S[OK] += 1
 
 
+def table():
+    x, out = 1, bytearray()
+    while len(out) < 65521:
+        x ^= x << 13 & 0xFFFFFFFF
+        x ^= x >> 17
+        x ^= x << 5 & 0xFFFFFFFF
+        out.append(x & 0xFF)
+    return bytes(out)
+
+
+def stream(at, n):
+    at %= len(tab)
+    return (tab + tab)[at:at + n]
+
+
+def ser_writer():
+    while True:
+        n = min(4096, S[SLIMIT] - S[SOUT])
+        if n > 0:
+            S[SOUT] += os.write(user, stream(S[SOUT], n))
+        else:
+            time.sleep(0.0005)
+
+
+def ser_reader():
+    while True:
+        b = os.read(user, 4096)
+        S[SBAD] += b != stream(S[SOK], len(b))
+        S[SOK] += len(b)
+
+
 def say(text):
     out.write(b'\n%% %.4f %s\n' % (S[NOW] / 1e9, text.encode()))
     S[UP] = bridge.up
@@ -111,6 +142,7 @@ near.setblocking(False)
 far.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4608)      # the queue in front of the program is not the question
 pty, name = oanet.open_pty()
 bridge = Bridge(port, 2000000, near.fileno(), pty, out.write, say)
-for t in sender, receiver:
+tab, user = table(), os.open(name, os.O_RDWR | os.O_NOCTTY)      # the program on the PC's end of the serial port
+for t in sender, receiver, ser_writer, ser_reader:
     threading.Thread(target=t, daemon=True).start()
 bridge.run()

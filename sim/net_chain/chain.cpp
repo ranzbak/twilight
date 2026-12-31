@@ -18,7 +18,7 @@
 #include <vector>
 
 // ---- shared with pcend.py: 64-bit words, see there
-enum { S_NOW, S_LIMIT, S_LEN, S_FILL, S_KIND, S_UP, S_SENT, S_OK, S_BAD, S_LOST, S_LATMAX, S_LATSUM, S_LAST, S_N };
+enum { S_NOW, S_LIMIT, S_LEN, S_FILL, S_KIND, S_UP, S_SENT, S_OK, S_BAD, S_LOST, S_LATMAX, S_LATSUM, S_LAST, S_SLIMIT, S_SOUT, S_SOK, S_SBAD, S_N };
 static volatile int64_t none[S_N], *shm = none;
 static int master = -1;
 static pid_t child;
@@ -119,9 +119,43 @@ static uint32_t crc32(const uint8_t *p, size_t n) {
 	return ~c;
 }
 static bytes tx, rx, echo;
+
+// ---- oaserial.device's protocol, with a program on the Amiga that reads what comes and, if wanted, writes without end.
+// Its bytes are a table that repeats; pcend.py has the same one.
+extern "C" {
+#include "../../amiga_sw/OaSerial/proto.c"
+}
+static struct oa ser;
+static uint8_t ser_txb[32768], ser_rxb[32768], ser_tab[65521];
+static uint32_t ser_out, ser_in, ser_wrong;
+static uint32_t now_ms() { return (uint32_t)(shm[S_NOW] / 1000000); }
+extern "C" void ser_open() {
+	uint32_t x = 1;
+	for (uint8_t &b : ser_tab) { x ^= x << 13; x ^= x >> 17; x ^= x << 5; b = (uint8_t)x; }
+	oa_init(&ser, 0x12345678, ser_txb, sizeof ser_txb, ser_rxb, sizeof ser_rxb, now_ms());
+}
+static int ser_frame(int more) {                                  // the next frame for the card in tx, 0: none
+	uint8_t b[1024];
+	for (uint32_t n, i; (n = oa_read(&ser, b, sizeof b)); ser_in += n)
+		for (i = 0; i < n; i++) ser_wrong += b[i] != ser_tab[(ser_in + i) % sizeof ser_tab];
+	while (more && ser.txsize - (ser.end - ser.una) >= sizeof b) {
+		for (uint32_t i = 0; i < sizeof b; i++) b[i] = ser_tab[(ser_out + i) % sizeof ser_tab];
+		ser_out += oa_write(&ser, b, sizeof b);
+	}
+	static const uint8_t oanet[6] = { 2, 0x4F, 0x41, 0, 0, 1 };
+	tx.assign(14 + OA_FRAME, 0);
+	for (int i = 0; i < 6; i++) { tx[i] = ser.peer ? oanet[i] : 0xFF; tx[6 + i] = amiga[i]; }
+	tx[12] = OA_TYPE >> 8; tx[13] = OA_TYPE & 0xFF;
+	uint32_t n = oa_out(&ser, &tx[14], now_ms());
+	if (!n) return 0;
+	tx.resize(n + 14 < 60 ? 60 : n + 14);
+	return (int)tx.size();
+}
+extern "C" int ser_val(int i) { return i == 0 ? ser_out : i == 1 ? ser_in : i == 2 ? ser_wrong : ser.peer != 0; }
 static int64_t rx_latmax = 0, rx_latsum = 0;
 extern "C" int am_tx(int seq, int len, int fill, int kind) {       // -> its length
 	if (kind == 2) { tx = echo; for (int i = 0; i < 6; i++) { tx[i] = pc[i]; tx[6 + i] = amiga[i]; } return (int)tx.size(); }
+	if (kind == 3) return ser_frame(len);
 	tx.assign(len, 0);
 	for (int i = 0; i < 6; i++) { tx[i] = pc[i]; tx[6 + i] = amiga[i]; }
 	int64_t t = shm[S_NOW];
@@ -141,10 +175,11 @@ extern "C" int am_rx_end(int len) {
 		uint32_t fcs = rx[len - 1] << 24 | rx[len - 2] << 16 | rx[len - 3] << 8 | rx[len - 4];
 		bool ok = crc32(rx.data(), len - 4) == fcs;
 		rx.resize(len - 4);
+		if (ok && be(&rx[12], 2) == OA_TYPE && !memcmp(rx.data(), amiga, 6)) r = oa_in(&ser, &rx[14], len - 18, now_ms()) ? 2 : -1;
 		bytes want = rx;
 		uint32_t seq = be(&rx[16], 4);
 		body(want, seq, 0, (int)shm[S_FILL]);
-		if (ok && want == rx && !memcmp(rx.data(), amiga, 6) && be(&rx[12], 2) == 0x88B5 && rx[15] == 0) {
+		if (r < 0 && ok && want == rx && !memcmp(rx.data(), amiga, 6) && be(&rx[12], 2) == 0x88B5 && rx[15] == 0) {
 			int64_t lat = shm[S_NOW] - ((int64_t)be(&rx[20], 4) << 32 | be(&rx[24], 4));
 			if ((int64_t)seq < rx_next) r = -1;          // twice, or out of order
 			else {
