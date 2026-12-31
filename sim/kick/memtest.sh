@@ -43,6 +43,8 @@ else
 	tooth hold8    0 "test 12"                     CHIP8M=1 +chip8m=2 +turbo=0 +param=4 & free
 	tooth top8     0 "test|halted|no instruction"  CHIP8M=1 +chip8m=1 +turbo=0 +param=1 & free
 	tooth tg8      0 "long words written"          CHIP8M=1 +chip8m=1 +turbo=0 +param=1 +minhi=1000 & free
+	grep -qsw chip8m "${CORE080:-../../lib/AP68080}/rtl/ap68080.sv" &&      # a core that caches code from there
+	tooth snoop8   0 "test 06"                     CHIP8M=1 +chip8m=1 +turbo=0 +param=1 & free
 	tooth hurry    0 "test 13|did not answer"      +turbo=0 +param=4 & free
 	tooth noack    0 PASS                          +turbo=3 +param=4 +noack=1 & free   # the reset comes all the same
 fi

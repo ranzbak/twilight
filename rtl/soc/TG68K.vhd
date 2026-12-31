@@ -824,6 +824,7 @@ ARCHITECTURE logic OF TG68K IS
 	-- the faster core's instruction-cacheable window (ichip_ok, gary's slow
 	-- RAM configuration), registered on clk_cpu the same way
 	SIGNAL cichip_ok       : std_logic := '0';
+	SIGNAL cchip8m         : std_logic := '0';
 	SIGNAL cslow_cfg       : std_logic_vector(1 downto 0) := "00";
 	SIGNAL cz3_rtg         : std_logic := '0';
 	SIGNAL cz3_base2       : std_logic_vector(7 downto 0) := (others => '0');
@@ -1203,6 +1204,7 @@ ARCHITECTURE logic OF TG68K IS
 			z3ram_base2  : in  std_logic_vector(7 downto 0);
 			z3ram_ena2   : in  std_logic;
 			ichip_ena    : in  std_logic;
+			chip8m       : in  std_logic;
 			slow_cfg     : in  std_logic_vector(1 downto 0);
 			z3ram_rtg    : in  std_logic;
 			snoop_stb    : in  std_logic;
@@ -1288,6 +1290,7 @@ BEGIN
 			cz3_base1 <= z3ram3_base(7 downto 4);
 			cz3_ena1  <= z3ram3_ena;
 			cichip_ok <= ichip_ok;
+			cchip8m   <= chip8m;
 			cslow_cfg <= slow_config;
 			cz3_rtg   <= z3ram_rtg;
 			cz3_base2 <= z3ram2_base;
@@ -2267,6 +2270,7 @@ BEGIN
 					z3ram_base2  => cz3_base2,
 					z3ram_ena2   => cz3_ena2,
 					ichip_ena    => cichip_ok,
+					chip8m       => cchip8m,
 					slow_cfg     => cslow_cfg,
 					z3ram_rtg    => cz3_rtg,
 					snoop_stb    => snoop_stb,

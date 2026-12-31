@@ -86,6 +86,7 @@ About 12 minutes on six cores (`JOBS_T=<n>` legs at a time, 4). A leg is 20 to 2
 | `hold8` | `CHIP8M=1`: the Zorro II board goes away as soon as the option for 8 MB of chip RAM is on | test 12 |
 | `top8` | `CHIP8M=1`: the megabyte at `$700000` lies over the Kickstart | a crash, or no memory there |
 | `tg8` | `CHIP8M=1`: `TG68K.vhd` does not get the option (all goes well, but in 16-bit cycles) | too few accesses above 2 MB in one cycle |
+| `snoop8` | `CHIP8M=1`: the core sees the chipset's writes above 2 MB at an address below it (only with a core that has the port `chip8m`) | test 06 |
 | `hurry` | a chip bus cycle without an answer is not ended | the reset of phase 13 gets no answer |
 | `noack` | the core never answers `rst_req` | PASS: every reset comes after the limit of 4.6 ms |
 

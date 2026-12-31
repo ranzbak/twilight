@@ -37,6 +37,7 @@ module ap68080_minimig (
 	input  wire   [7:0] z3ram_base2,
 	input  wire         z3ram_ena2,
 	input  wire         ichip_ena,
+	input  wire         chip8m,         // code from chip RAM up to $7FFFFF may be cached: used only with AP080_CHIP8M defined (a core with that port)
 	input  wire   [1:0] slow_cfg,
 	input  wire         z3ram_rtg,
 
@@ -99,6 +100,9 @@ always_ff @(posedge clk) ipl_r <= ipl_n;
 `endif
 `ifdef EAGA_COH
 	.ext_scr      (ext_scr),
+`endif
+`ifdef AP080_CHIP8M
+	.chip8m       (chip8m),
 `endif
 	.clk          (clk),
 	.rst_n        (nreset),
