@@ -142,7 +142,7 @@ It does not look at the pixels: `sim/eaga/run.sh show` does.
 `amiga_sw/EagaTest/look.py` compares every pixel with its own decoding of the same picture.
 
 ```
-CORE080=<core with EXT_SCREEN> bash sim/kick/eagatest.sh        # four legs at a time, about an hour; one leg: eagatest.sh 2
+CORE080=<core with EXT_SCREEN> bash sim/kick/eagatest.sh        # five legs at a time, about an hour; one leg: eagatest.sh 2
 bash sim/kick/eagatest.sh look                                  # only compare the pictures that are there
 ```
 

@@ -59,3 +59,12 @@ Fault found there and mended: without a unit `$DFF800-83F` is the chipset's `$DF
 
 ## Merged (2026-12-31)
 cc-s06 2e3f1caf, merge 89c0d2ed.  Legs 1 and 2 of `eagatest.sh` with the final picture code: 32 of 32 pictures right; on the merged tree leg 4 (10 sizes), `honig.sh eaga earegs plain`: pass.  The board test is Paul's: `eaga-board-test.md`, with image i3a.
+
+## A second picture beneath the first (0.2, 2026-12-31)
+
+Board, image i4a: in `FLIP` the two parts of RiVA's way showed the picture again beneath itself, greenish. **EagaTest's fault, not the core's.** Picasso96 gave 640x480 for 640x360 (Paul's photo: 480 rows; his settings are probably older than that mode), and
+mode `$0006` is the driver's raster: 480 rows. EagaTest 0.1 laid its two buffers out for 360, so every other picture had the other buffer's first 120 rows beneath it, and the rest the memory behind the buffers, green in YUV.
+- `sim/kick/eagatest.sh 48` lays them out that way: the same picture, 76,800 pixels (120 rows) wrong in each one of 480 rows, and every one of 360 rows right. `eagatest.sh 16` is 0.2's way and right in both.
+- 0.2 asks Picasso96 for the size of the mode, says it (`RTG mode 640x480`), keeps the buffers that many rows apart, black beneath the picture in its own format; a mode that is not 640 wide is not tested, as before.
+  It counts the raster's lines at `$DFF204` against the mode's rows. `OVER`'s steps 4, 6, 7 and 8 the same.
+- RiVA does not have this fault: it asks for the mode's size too, makes each buffer that high, clears it to black and centres the film. In 640x480 a film of 360 rows has 60 black ones above and beneath.
