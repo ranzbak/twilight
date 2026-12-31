@@ -82,7 +82,7 @@ HDMI: **the scaler needs no change.** 8 of the 21 rasters ran through its RTL, f
 
 ## 4. Memory
 
-- **Any DDR3 address**, translated once a picture with `honig_mem`'s decode. Chip RAM and SDRAM boards: S08, the last part, black until then. `AllocMem(MEMF_ANY)`, what the samples use, gives DDR3 first.
+- **Any DDR3 address**, translated once a picture with `honig_mem`'s decode. Chip RAM and SDRAM boards: S08, the last part; until then such an address leaves the picture of the chipset or of P96 on the screen. `AllocMem(MEMF_ANY)`, what the samples use, gives DDR3 first.
 - **The CPU's cache.** Fast RAM is copyback, so a drawing may still be in the cache. **Only a store of the CPU can start a push** (`ap68080_dcache.sv` 662-683). S04: a store of a valid mode to `$DFF1F4`, or to `$DFF1EC-1EF` while a mode or a P96 screen is on, pushes all changed lines and turns write-through on;
   EAGA then holds it with `ext_busy`, taken from the mode and address **written**, not the ones shown, for as long as they name a picture outside the card. Clearing the registers pushes nothing.
   **The hold goes by halves, the picture does not (S05):** the address shown is taken whole, with `$DFF1EE`. The core pushes for the high word already, and for a low word of 0 it does not push; so from a write of `$DFF1EC` to that of `$DFF1EE` EAGA holds, wherever the high word points. A high word, any pause with drawing, a low word of 0: the right picture. When the driver takes the screen in between, that half is forgotten with the rest.
