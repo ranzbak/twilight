@@ -1309,6 +1309,7 @@ TG68K #(
     .ziiiram2_active(cpu_boards[45] ),
     .ziiiram3_active(cpu_boards[46] ),
     .z3ram_rtg    (z3ram_rtg        ), // board 1 is the RTG video memory: write-through
+    .chip8m       (chip8m           ), // not held like the boards: a held Zorro II board goes before it
     .z3ram3_base  (cpu_boards[32 +: 8]),
     .z3ram2_base  (cpu_boards[24 +: 8]),
     .z3ram3x_base (cpu_boards[ 0 +: 24]),

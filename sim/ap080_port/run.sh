@@ -12,6 +12,10 @@
 #   mixed    t_port, code on the 7 MHz bus, data on the DDR3:      must PASS
 #   honig    t_honig: the span unit's registers (TG68K.vhd honig = 1),
 #            code on the SDRAM and on the 7 MHz bus:              must PASS
+#   hi32, hi16, hi_sd   t_chip8m: $200000-$7FFFFF as chip RAM (chip8m), code
+#            on the chipset bus and on the SDRAM:                 must PASS
+#   mut_hi   TG68K.vhd's sel_chip without it (hi32: no long word
+#            goes out in one cycle):                              MUST FAIL
 #   mut_mg, mut_dma   its accesses on the chipset too, and its busy not in
 #            $DFF002                                              MUST FAIL
 #   mut_ph   clkena_r decided on every clock instead of every other one,
@@ -34,7 +38,7 @@ LIB040=${LIB040:-$R/lib/AP68040/rtl}
 [ -f "$LIB040/ap040_bus16_adapter.v" ] || LIB040=$R/project_1/vm_lib/AP68040/rtl
 [ -f "$LIB040/ap040_bus16_adapter.v" ] || LIB040=$R/vm_lib/AP68040/rtl
 mkdir -p build
-for t in "$C/tb/asm/t_skel.s" asm/t_port.s asm/t_honig.s; do
+for t in "$C/tb/asm/t_skel.s" asm/t_port.s asm/t_honig.s asm/t_chip8m.s; do
 	b=build/$(basename "$t" .s)
 	"$VASM" -quiet -Fbin -m68040 -no-opt -L "$b.lst" -o "$b.bin" "$t"
 	python3 "$C/tb/bin2hex.py" "$b.bin" "$b.hex"
@@ -70,6 +74,9 @@ leg chip32 pass PASS +prog=build/t_skel.hex +turbo=0 +aga=1
 leg chip16 pass PASS +prog=build/t_skel.hex +turbo=0 +aga=0
 leg ddr3   pass PASS +prog=build/t_port.hex +turbo=1 +minline=100
 leg mixed  pass PASS +prog=build/t_port.hex +turbo=0 +aga=0 +minline=100
+leg hi32   pass PASS +prog=build/t_chip8m.hex +chip8m +turbo=0 +aga=1 +minhi=400
+leg hi16   pass PASS +prog=build/t_chip8m.hex +chip8m +turbo=0 +aga=0
+leg hi_sd  pass PASS +prog=build/t_chip8m.hex +chip8m +turbo=1 +aga=1 +minhi=400
 fi
 # LEGS=honig in the environment: only these
 synth "$R/rtl/soc/TG68K.vhd" build/tg68k_mg.v -ghonig=1
@@ -98,6 +105,11 @@ if [ "${MUT:-1}" = 1 ] && [ "${LEGS:-all}" = all ]; then
 	build fresh build/tg68k_fresh.v "$W"
 	leg mut_req   req   FAIL +prog=build/t_skel.hex +turbo=0 +aga=1 +timeout=3000000
 	leg mut_fresh fresh FAIL +prog=build/t_skel.hex +turbo=0 +aga=1 +timeout=3000000
+	sed "s/ OR (chip8m = '1' AND x_addr(23) = '0'))/)/" "$R/rtl/soc/TG68K.vhd" > build/TG68K_hi.vhd
+	cmp -s "$R/rtl/soc/TG68K.vhd" build/TG68K_hi.vhd && { echo "mut_hi: the edit found nothing"; exit 1; }
+	synth build/TG68K_hi.vhd build/tg68k_hi.v
+	build hi build/tg68k_hi.v "$W"
+	leg mut_hi    hi    FAIL +prog=build/t_chip8m.hex +chip8m +turbo=0 +aga=1 +minhi=400 +timeout=3000000
 	build ph build/tg68k_ph.v "$W"
 	build line build/tg68k.v build/ap68080_minimig_line.sv
 	leg mut_ph    ph    FAIL +prog=build/t_skel.hex +turbo=0 +aga=0 +timeout=3000000
