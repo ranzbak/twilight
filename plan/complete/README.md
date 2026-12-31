@@ -29,6 +29,8 @@ Start: image m6a, 48,479 LUTs, 121 of 135 block RAMs, 93.3 % of the slices, WNS 
 | G01 | Test suite for the unchanged Agnus | - | - | - |
 | G02 | 8 MB chip RAM (design: `chip8m.md`); its tasks 1-5 leave Agnus alone | task 7: A01 | 100-130 | 0 |
 | G03 | Repairs in Agnus: D1, D4, D5 with D6 (list in `done/G01-agnus-suite.md`) | G02 task 6 | small | 0 |
+| G04 | Denise and Lisa against real Amigas: 302 test programs; a list, no repairs | G01's bench | - | - |
+| G05 | Paula, CIAs, ports against real Amigas: 305 test programs; a list, no repairs | G01's bench | - | - |
 | H01 | CPU writes at full speed beside the 3D engine (core task T086); second image | C01, B01, N01-N03 merged | 100-250 | 0-1 |
 | H02 | A whole cache line in one request (core task T045): memory in 52 -> about 145 MB/s (calculated); measure first | S04, H01 | ? | 0 |
 | X01 | Other EAGA screen features, one at a time | S01, G01 for the Copper part | 1,150-2,300 | ? |

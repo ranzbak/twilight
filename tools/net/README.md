@@ -5,7 +5,7 @@ Linux, Python 3.10 or newer, nothing to install besides `iproute2` (and `iptable
 
     sudo apt install python3 iproute2 iptables lrzsz
 
-Test without board, root or network (35 seconds):
+Test without board, root or network (45 seconds):
 
     cd tools/net
     ./openaars-net --selftest
@@ -45,12 +45,14 @@ If the PC has a firewall that is on (`sudo ufw status`), it answers ping but no 
 
 ## ZModem
 
-`--serial-link ~/amiga-serial` gives the virtual serial port a fixed name, for as long as the program runs.  Start `sz` or `rz` after the message `connected`: what waits in the port before that is thrown away.  Send a file, or receive one in the current folder:
+The Amiga needs `oaserial.device`, and a terminal program that uses it (`amiga_sw/OaSerial/README.md`).
+`--serial-link ~/amiga-serial` gives the virtual serial port a fixed name, for as long as the program runs.  Start `sz` or `rz` after the message `the serial port is open on the Amiga`.  Send a file, or receive one in the current folder:
 
     sz -b FILE < ~/amiga-serial > ~/amiga-serial
     rz -b < ~/amiga-serial > ~/amiga-serial
 
-A terminal program works on it too; its speed setting does not matter.  What the Amiga sends while nobody reads is kept, about 100 KB, then the Amiga waits.
+A terminal program works on it too; its speed setting does not matter.  When nobody reads at one end, the other end waits; no byte is lost.
+After a reset of the Amiga, what still waited for it is thrown away.
 
 ## Option: the Amiga on the internet, through this PC
 

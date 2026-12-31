@@ -104,6 +104,13 @@ end rtl;
 -- outside the unit's registers are dropped, and read as 0; so do its write-only registers.  $DFF264, $DFF3EA and $DFF3FC read
 -- as the unit's reg_q; writes to the last two do nothing.
 --
+-- natty = 1: the same for the audio unit's registers (rtl/natty, doc/natty.md): $DFF400-$DFF4FF, $DFF202, $DFF21C-F,
+-- $DFF294-F.  Only the channels ($4xx) take a long whole.  All its writes wait for wr_idle as well: what a program has
+-- put into a buffer in the DDR3 before it says "play" is there.  wr_idle knows nothing of the SDRAM.  There a store can
+-- still stand in sdram_ctrl: one in its write buffer (Chip RAM), or a line of 16 bytes that closes 32 clocks after the last
+-- store to it (fast RAM).  Natty reads the first line a pass (256 clocks) after the start at the earliest, so they are
+-- normally out long before; only an SDRAM without a free turn in all that time could still let an old word be heard.
+--
 -- The write that starts a job ($DFF25E) waits until all earlier CPU writes are in the DDR3 controller (wr_idle).
 -- Everything here is behind one register: strobe and done rise two clocks after req.
 library ieee;
@@ -111,6 +118,7 @@ use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
 entity honig_port is
+	generic(natty : integer := 0);
 	port(
 		clk     : in  std_logic;
 		reset   : in  std_logic;                      -- low
@@ -129,14 +137,19 @@ entity honig_port is
 		reg_a    : out std_logic_vector(5 downto 1);
 		reg_d    : out std_logic_vector(31 downto 0);
 		reg_busy : in  std_logic;
-		reg_q    : in  std_logic_vector(15 downto 0)
+		reg_q    : in  std_logic_vector(15 downto 0);
+		-- natty: its strobe, the address bits above reg_a, its busy and answer (reg_long, reg_a and reg_d are both units')
+		nt_we    : out std_logic;
+		nt_a     : out std_logic_vector(10 downto 6);
+		nt_busy  : in  std_logic := '0';
+		nt_q     : in  std_logic_vector(15 downto 0) := (others => '0')
 	);
 end honig_port;
 
 architecture rtl of honig_port is
 	TYPE state_t IS (S_IDLE, S_STEP, S_READ, S_END);
 	SIGNAL st     : state_t := S_IDLE;
-	SIGNAL p      : unsigned(9 downto 0);                  -- the byte address of this step
+	SIGNAL p      : unsigned(10 downto 0);                 -- the byte address of this step
 	SIGNAL left   : unsigned(2 downto 0);                  -- bytes still to move
 	SIGNAL wsh    : std_logic_vector(31 downto 0);         -- left-aligned
 	SIGNAL rsh    : std_logic_vector(31 downto 0);
@@ -146,6 +159,7 @@ architecture rtl of honig_port is
 	SIGNAL we_r   : std_logic := '0';
 	SIGNAL in_reg, in_q : std_logic;                       -- p is a register to write, one that reads
 	SIGNAL two, whole, start : std_logic;
+	SIGNAL in_nt, in_nq, nt_r : std_logic;                 -- the same for natty; nt_r: its strobe
 begin
 	PROCESS(addr, size)
 		VARIABLE first, last : unsigned(8 downto 0);
@@ -164,13 +178,21 @@ begin
 				hit <= '1';
 			END IF;
 		END IF;
+		IF natty /= 0 AND addr(31 DOWNTO 12) = X"00DFF" THEN
+			IF addr(11 DOWNTO 8) = X"4" OR
+			   (addr(11 DOWNTO 8) = X"2" AND ((first >= 16#94# AND first <= 16#9F#) OR (first >= 16#1C# AND first <= 16#1F#) OR (last >= 2 AND first <= 3))) THEN
+				hit <= '1';
+			END IF;
+		END IF;
 	END PROCESS;
 	sel <= hit;
+	in_nt  <= '1' WHEN natty /= 0 AND (p(10) = '1' OR (p(9 DOWNTO 8) = "10" AND p(7 DOWNTO 4) = X"9")) ELSE '0';
+	in_nq  <= '1' WHEN natty /= 0 AND p(10 DOWNTO 8) = "010" AND (p(7 DOWNTO 1) = 1 OR p(7 DOWNTO 2) = 16#1C# / 4) ELSE '0';
 
 	in_reg <= '1' WHEN p(9 DOWNTO 8) = "10" AND p(7 DOWNTO 0) >= 16#50# AND p(7 DOWNTO 0) <= 16#8F# ELSE '0';
 	in_q   <= '1' WHEN p(9 DOWNTO 1) = 16#264# / 2 OR p(9 DOWNTO 1) = 16#3EA# / 2 OR p(9 DOWNTO 1) = 16#3FC# / 2 ELSE '0';
 	two    <= NOT p(0) AND (left(2) OR left(1));
-	whole  <= '1' WHEN left = 4 AND p(1 DOWNTO 0) = "00" ELSE '0';
+	whole  <= '1' WHEN left = 4 AND p(1 DOWNTO 0) = "00" AND (in_nt = '0' OR p(10) = '1') ELSE '0';
 	start  <= '1' WHEN p(7 DOWNTO 2) = 16#5C# / 4 AND (whole = '1' OR p(1) = '1') ELSE '0';
 
 	PROCESS(clk)
@@ -179,10 +201,12 @@ begin
 	BEGIN
 		IF rising_edge(clk) THEN
 			we_r <= '0';
+			nt_r <= '0';
 			IF whole = '1' AND wr = '1' THEN n := "100"; ELSIF two = '1' THEN n := "010"; ELSE n := "001"; END IF;
 			CASE st IS
 				WHEN S_IDLE =>
-					p    <= unsigned(addr(9 DOWNTO 0));
+					p    <= unsigned(addr(10 DOWNTO 0));
+					IF natty = 0 THEN p(10) <= '0'; END IF;
 					wr   <= we;
 					rsh  <= (OTHERS => '0');
 					CASE size IS
@@ -195,6 +219,7 @@ begin
 				WHEN S_STEP =>
 					reg_long <= whole;
 					reg_a    <= std_logic_vector(p(5 DOWNTO 1));
+					nt_a     <= std_logic_vector(p(10 DOWNTO 6));
 					IF whole = '1' THEN
 						reg_d <= wsh;
 					ELSIF two = '1' THEN
@@ -204,8 +229,10 @@ begin
 					END IF;
 					IF wr = '0' THEN
 						st <= S_READ;
-					ELSIF in_reg = '0' OR (reg_busy = '0' AND (start = '0' OR wr_idle = '1')) THEN
+					ELSIF (in_reg = '0' OR (reg_busy = '0' AND (start = '0' OR wr_idle = '1'))) AND
+					      (in_nt = '0' OR (nt_busy = '0' AND wr_idle = '1')) THEN
 						we_r <= in_reg;
+						nt_r <= in_nt;
 						p    <= p + n;
 						left <= left - n;
 						IF n(2) = '0' THEN
@@ -218,7 +245,7 @@ begin
 					END IF;
 
 				WHEN S_READ =>
-					IF in_q = '1' THEN q := reg_q; ELSE q := (OTHERS => '0'); END IF;
+					IF in_q = '1' THEN q := reg_q; ELSIF in_nq = '1' THEN q := nt_q; ELSE q := (OTHERS => '0'); END IF;
 					IF two = '1' THEN
 						rsh <= rsh(15 DOWNTO 0) & q;
 					ELSIF p(0) = '1' THEN
@@ -239,10 +266,12 @@ begin
 				st     <= S_IDLE;
 				done_r <= '0';
 				we_r   <= '0';
+				nt_r   <= '0';
 			END IF;
 		END IF;
 	END PROCESS;
 	reg_we <= we_r;
+	nt_we  <= nt_r;
 	done   <= done_r;
 	rd_stb <= '1' WHEN st = S_END ELSE '0';
 	rdata  <= rsh;
@@ -438,7 +467,9 @@ entity TG68K is
 		-- 1: the Honig 3D unit's registers (honig_port above) and its busy
 		-- in bit 14 of $DFF002.  Needs ap080.  0: those addresses are the
 		-- chipset's, as before.  plan/honig/README.md.
-		honig           : integer := 0
+		honig           : integer := 0;
+		-- 1: also the audio unit Natty's registers, on the same port (needs honig)
+		natty           : integer := 0
 	);
 	port(
 		clk             : in     std_logic;
@@ -610,6 +641,10 @@ entity TG68K is
 		mg_reg_busy     : in     std_logic                     := '0';
 		mg_q            : in     std_logic_vector(15 downto 0) := (others => '0');
 		mg_busy         : in     std_logic                     := '0';
+		nt_we           : out    std_logic;                          -- natty: with mg_long, mg_a, mg_d
+		nt_a            : out    std_logic_vector(10 downto 6);
+		nt_busy         : in     std_logic                     := '0';
+		nt_q            : in     std_logic_vector(15 downto 0) := (others => '0');
 		mg_wr_idle      : in     std_logic                     := '1'; -- ddr3_fastram's wr_idle
 		-- ... and its writes to memory, for the core's data cache (ap68080_minimig.sv, HONIG_COH)
 		mg_ext_stb      : in     std_logic                     := '0';
@@ -1400,6 +1435,7 @@ BEGIN
 	-- there.  x_a16_s, which the adapter and the chipset cycle go by, says '0'.
 	g_mg : IF honig /= 0 GENERATE
 		mg_port : ENTITY work.honig_port
+			GENERIC MAP(natty => natty)
 			PORT MAP(
 				clk     => clk,
 				reset   => reset,
@@ -1418,7 +1454,11 @@ BEGIN
 				reg_a    => mg_a,
 				reg_d    => mg_d,
 				reg_busy => mg_reg_busy,
-				reg_q    => mg_q
+				reg_q    => mg_q,
+				nt_we    => nt_we,
+				nt_a     => nt_a,
+				nt_busy  => nt_busy,
+				nt_q     => nt_q
 			);
 		-- Programs wait for the unit with the blitter's busy bit (plan/honig, M07).
 		PROCESS(clk)
@@ -1438,6 +1478,8 @@ BEGIN
 		mg_rd    <= '0';
 		mg_rdata <= (OTHERS => '0');
 		mg_we    <= '0';
+		nt_we    <= '0';
+		nt_a     <= (OTHERS => '0');
 		mg_long  <= '0';
 		mg_a     <= (OTHERS => '0');
 		mg_d     <= (OTHERS => '0');
