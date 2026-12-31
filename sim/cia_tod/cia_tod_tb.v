@@ -413,6 +413,19 @@ module cia_tod_tb;
     cwr(4'hF, 8'h00); cwr(4'h8, 8'h10); pulse;
     rd_tod(tod); check("started by TODLO", tod, 24'h000011);
 
+    // ------------------------------------------------------------------
+    $display("--- 13. the clock set to the ALARM's value gives the interrupt at once (C3)");
+    set_alarm(24'h010203); set_tod(24'h010200); alarms("(cleared)", v8[2]);
+    set_tod(24'h010203); alarms("written equal", 1);
+    alarms("and only once", 0);
+    pulse; alarms("one further", 0);
+    set_tod(24'h010202); alarms("written one below", 0);
+    pulse; alarms("counted to it", 1);
+    set_tod(24'h000203); alarms("low and middle byte alone", 0);
+    set_tod(24'h010203); alarms("written equal again", 1);
+    cwr(4'h0, 8'h03); wr = 1; t7(4); #1 wr = 0; alarms("writes elsewhere", 0);
+    set_alarm(24'h010203); alarms("the ALARM written again", 0);
+
     if (errors == 0) $display("=== PASS");
     else $display("=== FAIL (%0d)", errors);
     $finish;

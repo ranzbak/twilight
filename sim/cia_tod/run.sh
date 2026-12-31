@@ -3,7 +3,7 @@
 # in the beam frame.  See cia_tod_tb.v.
 #
 #   ./run.sh                     the bench
-#   ./run.sh wrgate latch carry almstart        teeth checks, all of which MUST fail
+#   ./run.sh wrgate latch carry almstart wreq wralarm        teeth checks, all of which MUST fail
 #
 # iverilog: a few modules, finishes in seconds.  RUNTAG names the run
 # directory, as everywhere else in sim/.
@@ -33,7 +33,9 @@ for mode in $MODES; do
 		# Faults planted in a copy: the lines as they were before G07
 		carry) mut="s/ || carry_eq;/;/"; want=FAIL ;;
 		almstart) mut="s/((tlo \&\& !crb7) ||/(tlo ||/"; want=FAIL ;;
-		*) echo "unknown mode: $mode (use normal, wrgate, latch, old, carry or almstart)"; exit 2 ;;
+		wreq) mut="s/ | (wr \& tlo \& ~crb7);/;/"; want=FAIL ;;
+		wralarm) mut="s/ | (wr \& tlo \& ~crb7);/ | (wr \& tlo);/"; want=FAIL ;;     # the ALARM's low byte too
+		*) echo "unknown mode: $mode (use normal, wrgate, latch, old, carry, almstart, wreq or wralarm)"; exit 2 ;;
 	esac
 
 	run="$HERE/run_${RUNTAG:-$mode}"

@@ -163,7 +163,8 @@ always @(posedge clk)
       crb7 <= data_in[7];
   end
 
-// delayed count enable signal
+// delayed count enable signal, also after a write to TODLO: a clock that is set to the ALARM's
+// value gives its interrupt at once (vAmigaTS 0alarm and 1alarm; WinUAE, TODLO only)
 // The 8520's carry from bit 11 to 12 is slow: between 0FFF and 1000 the counter is 0000 for a
 // moment, and an ALARM of 0000 gets its interrupt then (vAmigaTS todbug1 and 3 on an A500;
 // Pit-Fighter and Torvak the Warrior need it).  Only a count does that, not a write.
@@ -171,7 +172,7 @@ wire   hi_eq = tod[23:12]==alarm[23:12];
 reg    carry_eq;          // the counter was the ALARM in the middle of the last count
 always @(posedge clk)
   if (clk7_en) begin
-    count_del <= count & count_ena;
+    count_del <= (count & count_ena) | (wr & tlo & ~crb7);
     carry_eq  <= count & count_ena & (&tod[11:0]) & (alarm[11:0]==12'd0) & hi_eq;
   end
 
