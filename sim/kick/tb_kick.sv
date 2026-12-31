@@ -18,6 +18,7 @@ module tb_kick #(
 	parameter int CHIP8M = 0,                  // the core can have 8 MB of chip RAM (+chip8m switches it on)
 	parameter int HONIG = 0,                  // the span unit, the RTG blitter and the real DDR3 scheduler (with AP080, DDR3)
 	parameter int NATTY = 0,                  // the audio unit (with HONIG, and EAGA for its reader of the DDR3)
+	parameter int NCOH = 0,                   // NATTY_COH: Natty asks the data cache (with NATTY)
 	parameter int EAGA = 0                     // Apollo's screen (with HONIG)
 )(
 	input logic clk_114, clk_cpu, clk_28,      // rising edges aligned, as the MMCM's
@@ -233,6 +234,32 @@ always_ff @(posedge clk_28) if (vt.clk7_en) begin
 	end
 end
 
+// The chipset's buses in every cycle of clk7_en.  The data bus is an OR of all units: with the register bus at rest ($1FE) nobody may drive it, and beside a word that the
+// blitter or the disk writes nobody else.  At a word that the Copper has for $DFF200-7FE (S09) the register bus rests, so that no unit takes it for its own, and the word is the list's
+import "DPI-C" function int kick_chip(input int addr);         // the word that the SDRAM has there
+wire [15:0] cb_or  = vt.minimig.custom_data_out;
+wire        cb_far = vt.minimig.far_we;
+logic [1:0] cb_bad;
+int         n_far = 0;
+always_comb begin
+	cb_bad = 2'd0;
+	if (cb_far && (ra != 9'h1FE || !vt.minimig.dbr || vt.minimig.dbwe)) cb_bad = 2'd1;
+	if (vt.minimig.pl_cpu && !vt.minimig.dbr && ra != 9'h1FE) cb_bad = 2'd1;       // the CPU's to $DFF380
+	if (ra == 9'h1FE && cb_or != 16'd0) cb_bad = 2'd2;
+	if (vt.minimig.dbr && vt.minimig.dbwe && cb_or != (ra == 9'h008 ? vt.minimig.paula_data_out : vt.minimig.agnus_data_out)) cb_bad = 2'd3;
+end
+always @(posedge clk_28) if (vt.clk7_en && locked) begin
+	n_far <= n_far + 32'(cb_far);
+	if (cb_bad != 2'd0 || (cb_far && 16'(kick_chip({8'd0, vt.minimig.ram_address_out, 1'b0})) != vt.minimig.custom_data_in)) begin
+		$display("KICK FAIL: %s: register $%h, bus %h: Agnus %h Paula %h Denise %h userio %h, in %h",
+			cb_bad == 0 ? "not the list's word" : cb_bad == 1 ? "a word above $1FF is not alone" :
+			cb_bad == 2 ? "somebody drives the data bus while no register is named" : "somebody drives the data bus beside a word for the chip RAM",
+			ra, cb_or, vt.minimig.agnus_data_out, vt.minimig.paula_data_out, vt.minimig.denise_data_out, vt.minimig.user_data_out, vt.minimig.custom_data_in);
+		$fatal(1);
+	end
+end
+final if (n_far != 0) $display("%0d words of the Copper's above $1FF", n_far);
+
 // The SDRAM controller's slot 1 opens a bank (ph1) while slot 2 still has one: never the same (sim/natty/port_tb.sv)
 always @(posedge clk_114) if (vt.sdram.sdram_state == vt.sdram.ph2 && vt.sdram.slot1_type != vt.sdram.IDLE && vt.sdram.slot1_type != vt.sdram.REFRESH &&
 		vt.sdram.slot2_type != vt.sdram.IDLE && vt.sdram.slot1_bank == vt.sdram.slot2_bank) begin
@@ -264,7 +291,7 @@ bit         sh_on = 1'b0;
 logic       sh_q = 1'b0, sh_gap = 1'b0, sh_any = 1'b0, sh_ena = 1'b0, sh_b = 1'b0;
 logic [4:0] sh_cur = '0;
 logic [7:0] sh_f = '1;
-initial sh_on = $test$plusargs("shots");
+initial sh_on = $test$plusargs("shots") || $test$plusargs("pix");
 always_ff @(posedge clk_114) if (sh_on) begin
 	sh_q <= vt.rtg_ena && vt.VGA_PIXEL && (vt.eaga_cur != 0 || !vt.rtg_blank_d2);     // (the driver's rtg_ext gives one strobe behind a row)
 	sh_b <= vt.rtg_blank; if (sh_b && !vt.rtg_blank) sh_gap <= 1'b1;        // (not _d2: the first strobe comes before that falls)
@@ -291,9 +318,55 @@ end
 // what Natty gives to the mixer
 generate if (NATTY != 0) begin : g_nt
 logic [39:0] nt_o = 0;
+bit  fill = 1'b0;
+initial fill = $test$plusargs("fill");
 always @(posedge clk_114) begin
 	nt_o <= {vt.nt_left, vt.nt_right};
-	if (nt_o != {vt.nt_left, vt.nt_right}) $display("NATTY %0d %0d", $signed(vt.nt_left), $signed(vt.nt_right));
+	if (!fill && nt_o != {vt.nt_left, vt.nt_right}) $display("NATTY %0d %0d", $signed(vt.nt_left), $signed(vt.nt_right));
+end
+// nattyfill.c (+fill), steps 10 to 3F: each sample that a channel takes, but channel 15, is 16 times the number of its frame from the start on, modulo 2039, right
+// the negative of it
+int  f_n = 0, f_bad = 0, f_next[16], f_off[16];       // f_off: by how much the last one was wrong; only a change is printed
+logic [7:0] f_step = '0;
+wire [3:0] f_ch = vt.g_natty.mynatty.ch;
+always @(posedge clk_114) if (fill) begin
+	if (vt.g_natty.mynatty.t == 4'd10 && vt.g_natty.mynatty.step && f_ch != 4'd15 && f_step >= 8'h10 && f_step < 8'h40) begin
+		f_n <= f_n + 1;
+		f_next[f_ch] <= f_next[f_ch] == 2038 ? 0 : f_next[f_ch] + 1;
+		f_off[f_ch] <= 32'(vt.g_natty.mynatty.smp) - {16'(16 * f_next[f_ch]), -16'(16 * f_next[f_ch])};
+		if (vt.g_natty.mynatty.smp != {16'(16 * f_next[f_ch]), -16'(16 * f_next[f_ch])}) begin
+			f_bad <= f_bad + 1;
+			if (f_off[f_ch] != 32'(vt.g_natty.mynatty.smp) - {16'(16 * f_next[f_ch]), -16'(16 * f_next[f_ch])}) $display("FILL step %h channel %0d frame %0d: heard %h", f_step, f_ch, f_next[f_ch], vt.g_natty.mynatty.smp);
+		end
+	end
+	if (own && ra == 9'h180 && vt.clk7_en && f_step != vt.minimig.custom_data_in[7:0]) begin
+		if (f_n != 0) $display("FILL step %h samples %0d wrong %0d", f_step, f_n, f_bad);
+		f_step <= vt.minimig.custom_data_in[7:0]; f_n <= 0; f_bad <= 0;
+		for (int i = 0; i < 16; i++) begin f_next[i] <= 0; f_off[i] <= 0; end
+	end
+end
+// NATTY_COH, a line at every write of COLOR00: the clocks from Natty's question to the core's answer, from there until it may read, for a whole line of any
+// memory; the lines read without an answer because of the time limit (LIMIT); the samples that were late by a pass (LATE)
+if (NCOH != 0) begin : g_ask
+int  a_n = 0, a_sum = 0, a_max = 0, a_t = 0, f_max = 0, f_t = 0, l_n = 0, l_sum = 0, l_max = 0, l_t = 0, late = 0, over = 0, limit = 0;
+logic a_ok = 1'b0, go_q = 1'b0;
+wire  rd = vt.g_natty.mynatty.rd_req, free = vt.g_natty.mynatty_mem.free;
+always @(posedge clk_114) begin
+	a_ok <= vt.snd_ok; go_q <= free;
+	a_t  <= vt.snd_req && !vt.snd_ok ? a_t + 1 : 0;
+	f_t  <= vt.g_natty.mynatty_mem.out != 0 && !free ? f_t + 1 : 0;
+	l_t  <= rd ? l_t + 1 : 0;
+	if (vt.snd_ok && !a_ok) begin a_n <= a_n + 1; a_sum <= a_sum + a_t; if (a_t > a_max) a_max <= a_t; if (a_t > 750) over <= over + 1; end
+	if (f_t > f_max) f_max <= f_t;
+	if (!rd && l_t != 0) begin l_n <= l_n + 1; l_sum <= l_sum + l_t; if (l_t > l_max) l_max <= l_t; end
+	limit <= limit + 32'(free && !go_q && vt.g_natty.mynatty_mem.out != 2'd3);
+	late <= late + 32'(vt.g_natty.mynatty.late && vt.g_natty.mynatty.t == 4'd4);
+	if (own && ra == 9'h180 && vt.clk7_en && l_n + a_n != 0) begin
+		$display("ASK n %0d avg %0d max %0d over_750 %0d FENCE max %0d LINE n %0d avg %0d max %0d LIMIT %0d LATE %0d", a_n, a_sum / (a_n + 32'(a_n == 0)), a_max, over,
+			f_max, l_n, l_sum / (l_n + 32'(l_n == 0)), l_max, limit, late);
+		{a_n, a_sum, a_max, f_max, l_n, l_sum, l_max, late, over, limit} <= '0;
+	end
+end
 end
 end endgenerate
 

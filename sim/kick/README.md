@@ -31,11 +31,12 @@ On the simulation VM (`tools/cloud/hzsim.sh run`, which leaves out `lib/AP68040*
 | `AP080=0\|1`, `DDR3=0\|1` | the core; the DDR3 port with its boards (use with `+fast=3`) |
 | `HONIG=0\|1` | the Honig 3D span unit, the RTG blitter and the real DDR3 scheduler with a memory behind it (with `AP080=1 DDR3=1`) |
 | `NATTY=0\|1` | the audio unit Natty and EAGA (with `HONIG=1`) |
+| `NCOH=0\|1` | Natty asks the data cache, `NATTY_COH` (with `NATTY=1`, a core with `EXT_SOUND`) |
 | `COH=0\|1` | the unit's writes go to the core's data cache (`HONIG_COH`); needs a core with the parameter `EXT_WRITER`, `CORE080=<folder>` |
 | `EAGA=0\|1` | Apollo's screen is built in, with its registers; with `HONIG=1`. `ECOH=1` has it too |
 | `ECOH=0\|1` | the same cache knows of the screen unit too (`EAGA_COH`); with `COH=1` and a core with the parameter `EXT_SCREEN` |
 | `CMAP=0\|1` | ... and only the blocks that these units use are write-through (`CORE_MAP`); a core with the parameter `EXT_MAP`. `eaga.c` then has step 19 as well: what neither unit uses stays in the cache |
-| `ROM=<path>\|memtest\|blitf\|chip8m\|honig\|honig_coh\|natty\|eaga\|eagatest\|earegs`, `TAG=<name>` | the ROM, or one of the tests below; the name of the log, `build/kick/<TAG>.log` |
+| `ROM=<path>\|memtest\|blitf\|chip8m\|honig\|honig_coh\|natty\|nattyco\|nattyfill\|eaga\|eagatest\|earegs\|copper`, `TAG=<name>` | the ROM, or one of the tests below; the name of the log, `build/kick/<TAG>.log` |
 | `FAULT=<name>` | a fault planted in a copy of the RTL (below) |
 | `BUILD=0`, `RUN=0`, `THREADS=n` | skip the build or the run; Verilator threads (1 is the fastest) |
 | `+stop=<n>` | pass at milestone n (8); 9 goes on to the boot screen, with `+w_ms=6000` |
@@ -143,6 +144,19 @@ CORE080=<core with EXT_SCREEN> bash sim/kick/honig.sh earegs earegsteeth
 
 It does not look at the pixels: `sim/eaga/run.sh show` does.
 
+## The Copper above $1FF and the chipset's buses
+
+`copper.c`: Copper lists with bit 4 of FMODE on (`plan/complete/S09-design.md`): the RTG palette by the Copper, alone and with the CPU writing it at the same time (every pixel of a picture must have the
+colour), moves of 32 bits to registers of the chipset, every other address up to `$7FC` beside the blitter and the CPU, and the bit off; the chipset's own colours at `$380` by the Copper and by the CPU,
+read back one by one, and the mirrors around that address. Without AGA (`+chip=8`, `+chip=0`) only that nothing of it is there. The head of the file lists the steps.
+
+```
+CORE080=<core with EXT_SCREEN> bash sim/kick/honig.sh copper copperteeth
+```
+
+In every run, whatever the ROM, the bench looks at the chipset's buses in each cycle: with the register bus at rest (`$1FE`) no unit may drive the data bus; beside a word that the blitter or the disk writes
+no other unit may; at a word of the Copper's above `$1FF` the register bus must be at rest, and the word be the one in chip RAM; at a word of the CPU's to `$DFF380` it must be at rest too. A unit that answers in somebody else's cycle stops the run (`FAULT=cbus`).
+
 ## The test pictures, pixel by pixel
 
 `eagatest.c`: the pictures, registers, flips and pointer of `amiga_sw/EagaTest`, in a ROM of our own. `+shots=<folder>` writes what the FPGA's picture output shows, before the scaler, as PPM files;
@@ -231,4 +245,16 @@ Core 5e2e655: all milestones, Kickstart 3.1 goes on to the insert-disk screen. F
 and on channel 0 with Paula's DMACON and INTREQ. `./natty.sh` compares what goes to the mixer, sample by sample; `./natty.sh chip8m` does it with 8 MB of chip RAM and a sample over `$400000`.
 `./natty.sh teeth` plants faults that must be found (`FAULT=ntaddr`: the address of the SDRAM's `rtg` port not connected; `ntv20`: the core never hears of vector 20;
 `ntfirst`: Natty's request hides Paula's; `nthide6`: it hides level 6 only; `nt8`: `natty_mem.v` does not know of the 8 MB).
+
+**With `NCOH=1`** (`NATTY_COH`: Natty asks the CPU's data cache before it reads Fast RAM; `wait` and `fill` pass with a core that has T089, `CORE080=<folder>`):
+
+- `./natty.sh wait` (`nattyco.c`): 16 channels at 60 kHz from Fast RAM, and in each step the CPU does something else (the list is in the file's head). At the end of a step the bench prints a line
+  `ASK`: the number of questions, clocks from question to answer (average, longest, how many over 750), the wait for the stores under way behind it (`FENCE`), the whole lines; `LIMIT`, lines read without an answer because a sample was due;
+  `LATE`, samples that were a pass (2.2 us) late. Fails when an answer took more than 750 clocks (`MAX`; 1,000 in step 16, `MORE`), when the stores
+  took more than 150, or when more than 10 samples were late behind the first step. Its faults: `nthurry`, it waits for the core however long that takes (found only with a core that lacks T089); `ntpush`, nobody closes the SDRAM's open line (step 1d).
+- `./natty.sh fill` (`nattyfill.c`): the CPU fills buffers while they play and never flushes them; the bench compares every sample that a channel takes. Fails on one wrong sample, and on one line read without an answer.
+  `./natty.sh fill <fault>`: `noask`, the machine without `NATTY_COH`; `ntask`, asked but not waited for; `ntfence`, not waiting for the stores that are on their way to memory.
+  A fault counts as found only in a step with more wrong samples than its lines without an answer explain (4 each), which no healthy run has. `./natty.sh judge fill <log> [<fault>]` gives the verdict on a log.
+
+Both ROMs need the m68k compiler, so on a machine without it: first `./run.sh AP080=1 DDR3=1 NATTY=1 ROM=nattyco BUILD=0 RUN=0` here, then take `vm_lib/nattyco.rom` along.
 Then the interrupts of channels 4 to 15 (vector 20, level 4) beside Paula's level 4: this part needs a core with the input `ipl_v20`.

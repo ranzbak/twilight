@@ -193,6 +193,14 @@ Coordinator, 2026-12-31: "with Honig in use the write side gives nothing" holds 
 
 **Paul's yes to step 2, the contract between core and controller, 2026-12-31 ("go 1,2,3").** RTL only after image i5a shows the space, and after Paul has seen the design's size.
 
+**Paul, 2026-12-31: "start building long bursts".** Order A, B, C (`../H02-contract.md`), an image with A alone first; the gather register after those have run on the board.
+
+**Paul, 2026-12-31 15:45:** "let's wait for H02", "put that image on the board when it finishes".  So the next image on the board is the first one with H02 (it has H01 too); i5a is kept as the step before it and is not loaded.  Conditions as always: timing met, the processor check through, the boot watched over serial; if it does not boot, i4c again.  Then Ocean Machine (hanging notes in heavy effects), Masagin (27.6 fps) and Garden (49.3).
+
+## Critic of part A (2026-12-31 18:00)
+
+No failing case; Kickstart 3.1 reaches its first disk access with POST=1 in simulation (776.5 ms).  `DDR3_POST` stays 0 by default and in no image but i6b until i6a's black screen is explained.  To repair by the author: the card's blitter waits for a pause in the CPU's stores (`rtg_blit2.v:98`, up to 8,214 clocks measured), the port bench stays inside one board, `store_rules.sv` misses two kinds of fault.  Open: a stricter reset test.  Bench: cc-h02crit 16f74a38, `sim/ap080_port/crit`.
+
 ## Step A: built, 2026-12-31 (branch `cc-h02`, the core unchanged)
 
 `DDR3_POST=1` (off by default): what it does, its paths, who reads memory behind the CPU and its limits are in [H02-contract.md](../H02-contract.md), section 6.
@@ -258,3 +266,17 @@ Beside a unit that reads without a pause a line takes 168 clocks (227 today); th
 Calculated from step 1's measurements, not simulated with the RTL: B alone Masagin +5.4 to +7.1 %, Garden +0.7 to +7.3 %, RiVA 12.0 to 13.2-13.6 pictures a second.
 
 **Size** (yosys, xc7): the sequencer gets smaller (LUT/FF 584/176, with B 456/177, A+B 468/178), the front end 1668/536, with B 1592/546, A+B 1697/546; the scheduler's rule is inside yosys' noise; the core's bus unit 198 LUTs both ways, 2 flip-flops more.  No block RAM.
+
+**Tests** (simulated; the tree is the merge with core-complete 11759cbe unless said otherwise)
+- Both switches off: the netlist is core-complete's, cell by cell (`sim/eaga/whole.sh`, `EAGA=1`): `TG68K` 8,408, `minimig_virtual_top` 3,339, `ddr3_fastram` 830, `ddr3_sched` 2,681, `ddr3_top` 857 cells proven, none open.
+  The core with `LONG_LINE=0` is core main (`ap68080_biu`, 292 of 292 cells).
+- `sim/ap080_port` (`LEGS=post`): the port's own programs, random stores and reads in three boards, resets in the middle of a line, a screen and a unit beside it; the rules of `tg68k_rules.sv` and `store_rules.sv` at every clock.
+- `sim/kick`: the whole machine with `POST=1 LINE64=1`: Honig, EAGA, their coherence, the picture map, Natty, the RTG blitter's fence, memory test.
+- `sim/natty/post.sh`, `fence.sh`, `coh.sh`, `push.sh`; `sim/ddr3_burst`; `sim/rtg_ddr3` `720p32`, with `MUT=nofence` found.
+- The core: its tests and the coherence test of H01 with `LONG_LINE=1`.
+
+**Planted faults of B, in the port bench, all found:** 64 bytes for every read of 16 (`lall`), a long word shown a clock too early (`learly`), a single read marked as a burst (`lburst`), the blocks in the wrong order (`lorder`), the answers under way not counted (`lfly`) and an old answer taken for the new line (`lstale`), both with a reset in the middle, no end to the wait beside a unit without a pause (`lage`), the other ports' turn ignored (`lturn`).
+
+**One condition** (written in `TG68K.vhd`): behind a line `x_req` must be low for two clocks, else a sequencer sees a request in its first clock.  The core takes three with `LONG_LINE`; without it 16-byte requests follow each other after one, and `tg68k_rules.sv` stops the simulation.  So `DDR3_LINE64=1` with a core that does not ask for whole lines is refused by the build script and by `sim/kick/run.sh`.
+
+**Not done:** no board run, no timing; Masagin, Garden and RiVA with B are calculated, not simulated.  6235551b (the blitter's fence) was simulated together with B only; alone it has the netlist proof.

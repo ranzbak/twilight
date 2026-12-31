@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # NATTY = 0 changes nothing, and Natty silent changes no sound.  yosys and ghdl, about two minutes.
-#   ./same.sh [commit [commit]]   against that commit (default: core-complete, the last without vector 20; it must have all other changes to these files,
+#   ./same.sh [commit [commit]]   against that commit (default: core-complete, the last without NATTY_COH and S09; it must have all other changes to these files,
 #                          so give a newer one after the next merge), and natty_mem.v against the second (the last without the bit for 8 MB of Chip RAM)
 # 1  minimig.v and minimig_virtual_top.v with NATTY = 0: the netlist of each module by itself, its instances left as they are, is the
 #    one of the commit, up to the names of wires; the new inputs and switches are 0, the new outputs go nowhere (netcmp.py)
@@ -10,7 +10,7 @@
 # 3  NATTY = 1 with 2 MB of Chip RAM: natty_mem with chip8m = 0 is the one of the second commit, every register and output (yosys equiv)
 cd "$(dirname "$0")"; mkdir -p build
 S=$HOME/.cache/simslot.sh; [ ! -x $S ] || [ -n "$INSLOT" ] || INSLOT=1 exec $S "$PWD/${0##*/}" "$@"
-BASE=${1:-c2da638f}; MEMBASE=${2:-a96492a4}; R=../../rtl; rc=0
+BASE=${1:-cd7c7674}; MEMBASE=${2:-a96492a4}; R=../../rtl; rc=0
 # BASEDIR=<folder> with <commit>/rtl/.. of both, where there is no git
 base() { if [ -n "$BASEDIR" ]; then cat "$BASEDIR/${2:-$BASE}/$1"; else git show "${2:-$BASE}:$1"; fi; }
 say() { if [ "$1" = 0 ]; then echo "same:  $2"; else echo "FAIL:  $2 differs"; rc=1; fi; }
@@ -68,7 +68,7 @@ grep -q "chip8m," build/nm_old.v && { echo "FAIL:  $MEMBASE has the 8 MB in natt
 mem8() { # natty_mem.v, value of chip8m
   sed 's/module natty_mem/module nm_new/' $1 > build/nm_new.v
   printf 'module gold (%s); nm_old #(.DDR3(1), .SIZE_LOG2(27), .EXTRA(3)) u (.aud_addr(aud_addr[22:0]), .*); assign aud_addr[23] = 1'"'b0"'; endmodule
-module gate (%s); nm_new #(.DDR3(1), .SIZE_LOG2(27), .EXTRA(3)) u (.chip8m(%s), .*); endmodule\n' "$P8" "$P8" "$2" > build/nm_top.sv
+module gate (%s); nm_new #(.DDR3(1), .SIZE_LOG2(27), .EXTRA(3)) u (.chip8m(%s), .hurry(1), .snd_ok(1), .wr_took(0), .wr_sent(0), .snd_req(), .snd_ln(), .wr_push(), .*); endmodule\n' "$P8" "$P8" "$2" > build/nm_top.sv
   yosys -p "read_verilog -sv build/nm_old.v build/nm_new.v build/nm_top.sv; hierarchy; proc; flatten; opt_clean; equiv_make gold gate eq; hierarchy -top eq; equiv_simple; equiv_induct; equiv_status -assert" > build/mem8.log 2>&1; }
 mem8 $R/natty/natty_mem.v "1'b0"; say $? "natty_mem, chip8m = 0: $(grep -o 'Found [0-9]* .equiv cells' build/mem8.log | tail -1)"
 # ... and a fault in each must show: compared and different, not a file that does not compile.  First a pin or a switch of Natty that is not off

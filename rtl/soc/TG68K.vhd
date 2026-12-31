@@ -744,6 +744,8 @@ entity TG68K is
 		mg_ext_card     : in     std_logic                     := '0'; -- that write went into the card (CORE_MAP)
 		eaga_n          : in     std_logic_vector(6 downto 0)  := (others => '0'); -- the picture's length in 64 KB, rounded up; ...
 		eaga_all        : in     std_logic                     := '0'; -- ... is not that
+		eaga_pal_tgl    : in     std_logic                     := '0'; -- the Copper's colours for the RTG palette (akiko.vhd)
+		eaga_pal        : in     std_logic_vector(31 downto 0) := (others => '0');
 		-- a sound unit asks before it reads 64 bytes (NATTY_COH): a level, until snd_ok
 		snd_req         : in     std_logic                     := '0';
 		snd_ln          : in     std_logic_vector(31 downto 6) := (others => '0');
@@ -2696,6 +2698,8 @@ BEGIN
 			ack            => akiko_ack,
 			eg             => ak_eg,
 			eg_spr_we      => eg_spr_we,
+			pal_tgl        => eaga_pal_tgl,
+			pal            => eaga_pal,
 			host_req       => host_req_r,
 			host_ack       => host_ack,
 			host_q         => host_q,
@@ -2888,6 +2892,8 @@ BEGIN
 			-- ddr_line64: the long words of a line come one a clock, so not on
 			-- cpu_ph's grid (nothing but the core sees them), and the data
 			-- register loads at every clock: x_ack_r alone says when it counts
+			-- (q_req's masks then need x_req low for two clocks behind a line: a core
+			-- with LONG_LINE takes three; one without must not be used with this)
 			IF ddr_line64 /= 0 THEN
 				IF x_req = '1' AND rd_ack = '1' AND rd_burst = '1' THEN
 					x_ack_r   <= '1';

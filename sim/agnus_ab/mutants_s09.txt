@@ -1,0 +1,62 @@
+# Faults in the Copper of S09 (FMODE bit 4), as in mutants.txt: <file> <sed command>
+# the bit
+agnus_copper s/saga <= data_in\[13:4\]==10'h001;/saga <= data_in[4];/
+agnus_copper s/data_in\[13:4\]==10'h001/data_in[12:4]==9'h001/
+agnus_copper s/data_in\[13:4\]==10'h001/data_in[13:5]==9'h000/
+agnus_copper s/EAGA != 0 && aga && reg_address_in/EAGA != 0 \&\& reg_address_in/
+agnus_copper s/EAGA != 0 && aga && reg_address_in/EAGA != 0 \&\& ecs \&\& reg_address_in/
+agnus_copper s/^  		saga <= 0;/  		saga <= saga;/
+# the register bus
+agnus_copper s/(enable & selreg & ~far)/(enable \& selreg)/
+agnus_copper s/reg_address_out\[8:1\] = target\[8:1\]/reg_address_out[8:1] = {target[8:2], 1'b0}/
+agnus_copper s/if (enable & selins) /if (enable \& (selins | third)) /
+# where a word goes
+agnus_copper s/else if (third & fetched)/else if (1'b0)/
+agnus_copper s/else if (third & fetched)/else if (third)/
+agnus_copper s/else if (third & fetched)/else if (fetched)/
+agnus_copper s/{1'b0, ir2\[14:1\]} + 1'b1/{1'b0, ir2[14:2], 1'b1}/
+agnus_copper s/{1'b0, ir2\[14:1\]} + 1'b1/{1'b0, ir2[14:9], ir2[8:1] + 8'd1}/
+agnus_copper s/{1'b0, ir2\[14:1\]} + 1'b1/ir2[15:1] + 1'b1/
+agnus_copper s/{third & ir2\[15\], /{1'b0, /
+agnus_copper s/high | &ir2\[8:1\]/high/
+agnus_copper s/high <= high | /high <= /
+agnus_copper s/high <= |data_in\[14:9\]/high <= |data_in[13:9]/
+agnus_copper s/dma_ack & selreg & far & ~|target\[15:11\]/dma_ack \& selreg \& far/
+agnus_copper s/dma_ack & selreg & far & ~|target\[15:11\]/dma_ack \& selreg \& far \& ~|target[13:11]/
+agnus_copper s/dma_ack & selreg & far & /enable \& selreg \& far \& /
+agnus_copper s/dma_ack & selreg & far & /dma_ack \& (selreg | third) \& far \& /
+agnus_copper s/dma_ack & selreg & far & /dma_ack \& selreg \& far \& ~third \& /
+# the third word
+agnus_copper s/long  = saga & ir2\[15\]/long  = saga/
+agnus_copper s/long  = saga & ir2\[15\]/long  = ir2[15]/
+agnus_copper s/long  = saga & ir2\[15\]/long  = saga \& ir2[15] \& |ir2[14:9]/
+agnus_copper s/skip = long;/skip = 0;/
+agnus_copper s/^\(					\)skip = long;/\1skip = 1;/
+agnus_copper s/skip = long;/skip = long; if (0)/
+agnus_copper s/skip = third & skip_flag & ~dma_ack/skip = third \& skip_flag/
+agnus_copper s/skip = third & skip_flag & ~dma_ack/skip = 0/
+agnus_copper s/selreg = third & ~skip_flag/selreg = third/
+agnus_copper s/selins = third & skip_flag/selins = 0/
+agnus_copper s/dma_req = third;/dma_req = 0;/
+agnus_copper s/copper_next = third & ~dma_ack ? FETCH3 : FETCH1/copper_next = FETCH1/
+agnus_copper s/copper_next = third & ~dma_ack ? FETCH3 : FETCH1/copper_next = third ? FETCH3 : FETCH1/
+# the bit goes off, the start of a list in the middle
+agnus_copper s/(saga | third) & high/saga \& high/
+agnus_copper s/if (reset || clk_ena && strobe)/if (reset || clk_ena \&\& strobe \&\& !third)/
+agnus_copper s/if (reset || clk_ena && strobe)/if ((reset \&\& !third) || clk_ena \&\& strobe)/
+# the danger bit
+agnus_copper s/if (~far & (/if ((/
+agnus_copper s/if (~far & (/if (~saga \& (/
+agnus_copper s/if (~far & (/if (~long \& (/
+# the critic's: the bit lost, the slot, the pointer
+agnus_copper s/assign far_we = dma_ack & /assign far_we = (ackdma \& bus_ena \& clk_ena) \& /
+agnus_copper s/else if (EAGA != 0 && aga && reg_address_in/else if (strobe1) saga <= 0; else if (EAGA != 0 \&\& aga \&\& reg_address_in/
+agnus_copper s/EAGA != 0 && aga && reg_address_in/EAGA != 0 \&\& aga \&\& !dma_ack \&\& reg_address_in/
+agnus_copper s/EAGA != 0 && aga && reg_address_in/EAGA != 0 \&\& aga \&\& dma_ack \&\& reg_address_in/
+agnus_copper s/else if (EAGA != 0 && aga && reg_address_in/else if (sof) saga <= 0; else if (EAGA != 0 \&\& aga \&\& reg_address_in/
+agnus_copper s/(dma_ack && (selins || selreg))/(dma_ack \&\& (selins || selreg) \&\& !(third \&\& skip_flag))/
+agnus_copper s/data_in\[13:4\]==10'h001/data_in[15:4]==12'h001/
+agnus_copper s/long  = saga & ir2\[15\]/long  = saga \& ir2[15] \& ~\&ir2[8:1]/
+agnus_copper s/long  = saga & ir2\[15\]/long  = saga \& ir2[15] \& ~bus_blk \& ~blit_busy/
+agnus_copper s/if (~far & (ir2/if (~far \& ~skip_flag \& (ir2/
+agnus_copper s/!ir2\[0\] && skip_flag) \/\/ skip/!ir2[0] \&\& skip_flag \&\& !(far \&\& !long)) \/\/ skip/

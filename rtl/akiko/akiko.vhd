@@ -26,6 +26,9 @@ entity akiko is
         -- bit 0 its colours, bit 1 its image; level while req
         eg             : in  std_logic := '0';
         eg_spr_we      : out std_logic_vector(1 downto 0);
+        -- the Copper's writes to $DFF388 (rtl/eaga/eaga_tap.v): a change of pal_tgl is one, pal stands then for 64 clocks and more
+        pal_tgl        : in  std_logic := '0';
+        pal            : in  std_logic_vector(31 downto 0) := (others => '0');
         d              : in  std_logic_vector(15 downto 0);
         q              : out std_logic_vector(15 downto 0);
         -- Host interface
@@ -92,6 +95,10 @@ architecture rtl of akiko is
     attribute ram_style : string;
     attribute ram_style of clut : signal is "block";     -- else 176 LUTs
     signal clut_rgb   : std_logic_vector(31 downto 0);
+    signal clut_cpu   : std_logic;      -- the CPU writes a colour in this clock; the Copper's waits for it, a few clocks at most
+    signal clut_wa    : std_logic_vector(7 downto 0);
+    signal clut_wd    : std_logic_vector(23 downto 0);
+    signal pal_seen   : std_logic := '0';
 
     signal ahi_sel      : std_logic;
     signal ahi_q        : std_logic_vector(15 downto 0);
@@ -200,11 +207,21 @@ begin
     rtg_clut_g <= clut_rgb(15 downto 8);
     rtg_clut_b <= clut_rgb(7 downto 0);
 
+    clut_cpu <= req and clut_wr and (clut_sel or pal_sel) when havertg else '0';
+    clut_wa  <= clut_idx_w when not eaga or clut_cpu = '1' else pal(31 downto 24);
+    clut_wd  <= clut_high & d when not eaga or clut_cpu = '1' else pal(23 downto 0);
+
     process(clk)
     begin
         if rising_edge(clk) then
 
             clut_rgb <= clut(to_integer(unsigned(rtg_clut_idx)));
+            if clut_cpu = '1' or (eaga and havertg and pal_seen /= pal_tgl) then
+                clut(to_integer(unsigned(clut_wa))) <= X"00" & clut_wd;
+            end if;
+            if clut_cpu = '0' then
+                pal_seen <= pal_tgl;
+            end if;
 
             if havertg then
 
@@ -229,14 +246,10 @@ begin
                                 null;
                         end case;
                     end if;
-                    if (clut_sel or pal_sel) = '1' then
-                        if clut_wr = '1' then
-                            clut(to_integer(unsigned(clut_idx_w))) <= X"00" & clut_high & d;
-                        else
-                            clut_high <= d(7 downto 0);
-                            if eaga then
-                                pal_no <= d(15 downto 8);
-                            end if;
+                    if (clut_sel or pal_sel) = '1' and clut_wr = '0' then
+                        clut_high <= d(7 downto 0);
+                        if eaga then
+                            pal_no <= d(15 downto 8);
                         end if;
                     end if;
                 end if;

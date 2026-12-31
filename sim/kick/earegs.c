@@ -64,6 +64,7 @@ static void setup(void)
 	W(0x1fc) = 3;
 }
 
+#ifndef COPPER                                  // copper.c has its own
 void run(void)
 {
 	u32 phase = LOW(0x470) == MAGIC ? LOW(0x474) : 0;
@@ -140,3 +141,4 @@ void run(void)
 	W(0x180) = 0xa01 + phase;
 	for (;;) ;
 }
+#endif

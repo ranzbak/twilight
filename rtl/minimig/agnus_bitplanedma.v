@@ -156,7 +156,7 @@ end
 
 always @ (posedge clk) begin
   if (clk7_en) begin
-    if (reg_address_in[8:1]==DIWSTRT_REG[8:1])
+    if (reg_address_in[8:1]==DIWSTRT_REG[8:1] || reg_address_in[8:1]==DIWSTOP_REG[8:1]) // either ends DIWHIGH (G04 L5)
       vdiwstrt[10:8] <= #1 3'b000; // reset V10-V9 when writing DIWSTRT_REG
     else if (reg_address_in[8:1]==DIWHIGH_REG[8:1] && ecs) // ECS
       vdiwstrt[10:8] <= #1 data_in[2:0];
@@ -175,6 +175,8 @@ always @ (posedge clk) begin
   if (clk7_en) begin
     if (reg_address_in[8:1]==DIWSTOP_REG[8:1])
       vdiwstop[10:8] <= #1 {2'b00,~data_in[15]}; // V8 = ~V7
+    else if (reg_address_in[8:1]==DIWSTRT_REG[8:1])
+      vdiwstop[10:8] <= #1 {2'b00,~vdiwstop[7]};
     else if (reg_address_in[8:1]==DIWHIGH_REG[8:1] && ecs) // ECS
       vdiwstop[10:8] <= #1 data_in[10:8];
   end

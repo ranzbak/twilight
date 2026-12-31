@@ -126,3 +126,7 @@ flips stays at S04's speed. Not repaired, on purpose: a program that sets up its
 
 ## Merged, 2026-12-31 14:05
 Core 1c05e8e (cc-h01 a3bb437 with the two last repairs, cc-t088 c3f1084), superproject 3e41a5d8, switch `CORE_MAP=1`. Merge check and image i5a run. T089 (long answers to Natty) follows on cc-t089.
+
+## Check after the merge, 2026-12-31 15:13
+Superproject 3e41a5d8 with core 1c05e8e, on the rented machine, all right: `sim/kick/honig.sh` (6 healthy legs, 10 planted faults found), `natty.sh` (440 samples, 0 wrong), the Kickstart boot with every part on, `sim/ap080_port`, the core's lint and 11 programs, `tb_extw` with 4 x 100 seeds and its two faults.
+Left: the processor check of image i5a, then the board (Masagin 27.6 fps, Garden 49.3 fps before).

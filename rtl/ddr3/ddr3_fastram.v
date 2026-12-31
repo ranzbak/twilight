@@ -441,8 +441,8 @@ assign line_beat = LINE64 != 0 && port_done && ln_rd;
 // or outside the window comes, on any read (program order), when wr_push asks,
 // or after 15 idle clocks.  wr_idle covers the buffer: whoever waits for it
 // needs a pause in the CPU's stores, so only a write of the CPU itself may
-// (Honig's start, Natty's registers).  The RTG blitter, beside which the CPU
-// goes on, uses wr_took and wr_sent (minimig_virtual_top.v).
+// (Honig's start, Natty's registers).  The RTG blitter and Natty's reads,
+// beside which the CPU goes on, use wr_took and wr_sent.
 // POST = 1: the same for every store.
 // shortcut: stores to one line without a pause, a read or wr_push keep it here
 // (until the next interrupt); count wc_age from the line's first store if

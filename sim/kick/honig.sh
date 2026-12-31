@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# honig.sh [plain|blitf|blitfteeth|coh|teeth|cohteeth|eaga|eagateeth|earegs|earegsteeth|map|mapteeth]...: the span unit in the whole machine (honig.c, README.md).  JOBS_T legs at a time (default 4).
+# honig.sh [plain|blitf|blitfteeth|coh|teeth|cohteeth|eaga|eagateeth|earegs|earegsteeth|copper|copperteeth|map|mapteeth]...: the span unit in the whole machine (honig.c, README.md).  JOBS_T legs at a time (default 4); ONLY=<pattern>: the legs whose name has it.
 # coh legs need a core with EXT_WRITER: CORE080=<folder> in the environment, or lib/AP68080.
 # eaga legs: the CPU's cache and a picture for the screen unit (eaga.c); earegs legs: that unit's registers, pointer and resets (earegs.c); a core with EXT_SCREEN.  map legs: honig.c and eaga.c, a core with EXT_MAP.  Logs: build/kick/mg_*.log.
 # KICK=<run.sh arguments> in the environment: for every leg, also of natty.sh.  The image: KICK="POST=1 COH=1 ECOH=1 CMAP=1 NATTY=1"
@@ -8,7 +8,7 @@ cd "$(dirname "$0")"
 L=../../build/kick; mkdir -p "$L"; rm -f "$L"/mg_*.res
 free() { while (( $(jobs -rp | wc -l) >= ${JOBS_T:-4} )); do wait -n; done; }
 leg() { # <tag> <PASS, or the pattern of the FAIL> <run.sh arguments>
-	local t=$1 must=$2 got; shift 2
+	local t=$1 must=$2 got; shift 2; [[ $t =~ ${ONLY:-} ]] || return 0
 	JOBS=2 ./run.sh AP080=1 DDR3=1 TAG="mg_$t" +fast=3 +slow=3 +turbo=3 +beat=100000 "$@" ${KICK:-} > "$L/mg_$t.txt" 2>&1
 	got=$(grep "^KICK" "$L/mg_$t.log" || tail -n 1 "$L/mg_$t.txt")
 	if [ "$must" = PASS ]; then [[ $got == "KICK PASS"* ]] && r=ok || r=BAD
@@ -49,6 +49,14 @@ earegsteeth)                                                                    
 	w() { leg x_$1 "test $2" HONIG=1 COH=1 ECOH=1 ROM=earegs FAULT=$1 & free; }
 	w eboards 21; w ecard 62; w efmt 10; w eline 30; w etear 30; w eapp 44; w edoors 41; w eprst 60; w erst 60; w edbr 50
 	w enpwe 46; w enpwin 47; w enpa 47; w ehalf 47; w enpend 46 ;;
+copper) leg copper PASS HONIG=1 COH=1 ECOH=1 NATTY=1 ROM=copper & free
+	for c in 8 0; do leg copper_chip$c PASS HONIG=1 COH=1 ECOH=1 NATTY=1 ROM=copper +chip=$c +fmode=0 & free; done ;;      # ECS and OCS
+copperteeth)
+	c() { leg x_$1 "$2" HONIG=1 COH=1 ECOH=1 NATTY=1 ROM=copper FAULT=$1 & free; }
+	c cfar "not alone"; c cbits "test 41"; c clong "test 2"; c ctap "test 10"; c cbus "no register is named"; c cpal "test 10"
+	# (cbit4: the colours land in COLOR00, and the bench takes some for a command, a reset)
+	c cpl "test 50"; c cbit4 "test 51|no instruction"; c crest "not alone|test 51"; c cmirror "test 53"; c cnext "test 53"; c cread "test 53"
+	leg x_cecs "test 60" HONIG=1 COH=1 ECOH=1 NATTY=1 ROM=copper FAULT=cecs +chip=8 +fmode=0 & free ;;
 *) echo "honig.sh: $a?"; exit 2 ;;
 esac; done
 wait

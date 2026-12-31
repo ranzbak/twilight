@@ -54,13 +54,18 @@
 // 2009-10-07	- implementation of blocked $E1 cycles
 //				- modified copper restart
 // 2010-06-16	- ECS/OCS CDANG behaviour implemented
+//
+// EAGA (plan/complete/S09-design.md): with bit 4 of FMODE a MOVE reaches $DFF000-$DFF7FE and bit 15 of its first word makes it one of 32 bits
 
-module agnus_copper
+module agnus_copper #(parameter EAGA = 0)
 (
 	input 	clk,	 					// bus clock
   input clk7_en,
 	input 	reset,	 					// system reset (synchronous)
 	input	ecs,						// enable ECS chipset features
+	input	aga,						// enable AGA chipset features
+	output	far_we,						// EAGA: a word for $DFF200-$DFF7FE is on the data bus in this cycle; the register bus rests
+	output	[10:1] far_a,
 	output	reqdma,						// copper requests dma cycle
 	input	ackdma,						// agnus dma priority logic grants dma cycle
 	input	enadma,						// current slot is not used by any higher priority DMA channel
@@ -90,6 +95,7 @@ parameter FETCH1    = 3'b100;
 parameter FETCH2    = 3'b101;
 parameter WAITSKIP1 = 3'b111;
 parameter WAITSKIP2 = 3'b110;
+parameter FETCH3    = 3'b001;	// third word of a 32 bit MOVE
 
 // local signals
 reg		[22:16] cop1lch;	// copper location register 1
@@ -178,6 +184,24 @@ always @(posedge clk)
   		cdang <= data_in[1];
   end
 
+//EAGA: FMODE bit 4.  Bits 13 to 5 must be 0: a program that fills FMODE with $FFFF (a read of it does that too) does not mean the copper
+reg		saga;
+always @(posedge clk)
+  if (clk7_en) begin
+  	if (reset)
+  		saga <= 0;
+  	else if (EAGA != 0 && aga && reg_address_in[8:1]==8'hFE)
+  		saga <= data_in[13:4]==10'h001;
+  end
+
+wire	third = EAGA != 0 && copper_state==FETCH3;
+wire	long  = saga & ir2[15];
+// The way from here to the chip RAM's address is short (17.6 ns), so neither an adder nor a wide compare is in it: in FETCH3, before its slot, ir2 counts up to the next register
+reg		fetched;			// ir2 is as fetched, not yet counted up
+reg		high;				// it names an address above $1FF
+wire	[15:1] target = {third & ir2[15], ir2[14:1]};	// the low word goes to the next register; bit 15: the carry of $7FFE
+wire	far   = (saga | third) & high;					// third: the CPU may clear bit 4 between the two words
+
 //copper instruction registers ir1 and ir2
 always @(posedge clk)
   if (clk7_en) begin
@@ -185,7 +209,14 @@ always @(posedge clk)
   	begin
   		ir1[15:1] <= ir2[15:1];
   		ir2[15:0] <= data_in[15:0];
+  		high <= |data_in[14:9];
   	end
+  	else if (third & fetched)
+  	begin
+  		ir2[15:1] <= {1'b0, ir2[14:1]} + 1'b1;
+  		high <= high | &ir2[8:1];
+  	end
+  	fetched <= !third;
   end
 
 //--------------------------------------------------------------------------------------
@@ -212,17 +243,20 @@ always @(posedge clk)
 always @(*)
 	if (enable & selins) //load our instruction register
 		reg_address_out[8:1] = COPINS[8:1];
-	else if (enable & selreg)//load register in move instruction
-		reg_address_out[8:1] = ir2[8:1];
+	else if (enable & selreg & ~far)//load register in move instruction
+		reg_address_out[8:1] = target[8:1];
 	else
 		reg_address_out[8:1] = 8'hFF;//during dummy cycle null register address is present
+
+assign far_we = dma_ack & selreg & far & ~|target[15:11];
+assign far_a  = target[10:1];
 
 // detect illegal register access
 // CDANG = 0 (OCS/ECS) : $080-$1FE allowed
 // CDANG = 1 (OCS)     : $040-$1FE allowed
 // CDANG = 1 (ECS)     : $000-$1FE allowed
 always @(*)
-	if (ir2[8:7]==2'b00 && !cdang || ir2[8:6]==3'b000 && !ecs) // illegal access
+	if (~far & (ir2[8:7]==2'b00 && !cdang || ir2[8:6]==3'b000 && !ecs)) // illegal access
 		illegalreg = 1'b1;
 	else // $080 -> $1FE always allowed
 		illegalreg = 1'b0;
@@ -433,8 +467,8 @@ begin
 				dma_req = 1;
 				if (dma_ack)
 				begin
-					skip = 0;
-					copper_next = FETCH1;
+					skip = long;
+					copper_next = long ? FETCH3 : FETCH1;
 				end
 				else
 				begin
@@ -449,7 +483,7 @@ begin
 				selreg = 1;
 				dma_req = 1;
 				if (dma_ack)
-					copper_next = FETCH1;
+					copper_next = long ? FETCH3 : FETCH1;
 				else
 					copper_next = FETCH2;
 			end
@@ -535,14 +569,15 @@ begin
 			end
 		end
 	
-		//default, go back to reset state
+		//FETCH3: the low word of a 32 bit MOVE is written, or only fetched when the MOVE is skipped
+		//others: go back to reset state
 		default:
 		begin
-			skip = 0;
-			selins = 0;
-			selreg = 0;
-			dma_req = 0;			
-			copper_next = FETCH1;
+			skip = third & skip_flag & ~dma_ack;
+			selins = third & skip_flag;
+			selreg = third & ~skip_flag;
+			dma_req = third;
+			copper_next = third & ~dma_ack ? FETCH3 : FETCH1;
 		end
 		
 	endcase

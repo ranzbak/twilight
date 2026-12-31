@@ -33,7 +33,7 @@ side() {   # gold|gate, the directory with its rtl, module: build/whole/<module>
       -gddr3_extra_boards=3 -grtg_ddr3=1 -gz3ram_stripe=0 $([ ${POST:-0} = 0 ] || echo -gddr_post=1) $T/rtl/soc/ap040_ram_seq.vhd $T/rtl/akiko/cornerturn.vhd $T/rtl/akiko/akiko.vhd $T/rtl/soc/TG68K.vhd -e TG68K > $o.v 2> $o.ghdl.log || { tail $o.ghdl.log; exit 2; }
     python3 whole.py $T/rtl/soc/TG68K.vhd ap68080_minimig ap040_bus16_adapter > $o.lib.v; libs=$o.lib.v ;;
   minimig) cp $T/rtl/minimig/minimig.v $o.v; python3 whole.py $T/rtl/audio/AudioMix.vhd AudioMix > $o.lib.v; { for f in toccata/toccata pcf2123/rtc_spi_clock; do sed -n '/^module /,/^ *);/p' $T/rtl/openaars/$f.sv; echo endmodule; done; } >> $o.lib.v; libs="$o.lib.v $T/rtl/net/a2065.v $(ls $T/rtl/{minimig,natty,eaga}/*.v | grep -v /minimig.v)"; p=(-set NATTY $NATTY -set NET_A2065 1 -set RTG_DDR3 1 -set Z3RAM3 1 -set Z3RAM3_DDR3 1 -set Z3RAM3_DDR3_LOG2 27 -set Z3RAM3_EXTRA 3 -set SD_ENGINE 1 -set CHIP8M $CHIP8M) ;;
-  ddr3_fastram) cp $T/rtl/ddr3/ddr3_fastram.v $o.v; libs="$T/rtl/ddr3/ddr3_cdc.v $T/rtl/sdram/cpu_cache_new.v"; p=(-set L2 0 -set POST ${POST:-0} -set RTG_WIN "4'hF") ;;
+  ddr3_fastram) cp $T/rtl/ddr3/ddr3_fastram.v $o.v; libs="$T/rtl/ddr3/ddr3_cdc.v $T/rtl/sdram/cpu_cache_new.v"; p=(-set L2 0 $([ ${POST:-0} = 0 ] || echo -set POST 1) -set RTG_WIN "4'hF") ;;
   ddr3_sched) cp $T/rtl/ddr3/ddr3_sched.v $o.v; libs= ;;
   ddr3_top) cp $T/rtl/ddr3/ddr3_top.v $o.v; libs="$(ls $T/rtl/ddr3/*.v | grep -v /ddr3_top.v) $ROOT/lib/core_ddr3_controller/src_v/ddr3_core.sv $ROOT/lib/core_ddr3_controller/src_v/phy/xc7/ddr3_dfi_phy.v"; p=(-set BIST 0) ;;
   minimig_virtual_top) cp $T/rtl/soc/minimig_virtual_top.v $o.v
@@ -56,7 +56,7 @@ for m in ${*:-TG68K minimig minimig_virtual_top}; do
   side gold "$b" $m; side gate $N $m
   o=build/whole/$m
   gone=$(comm -23 ${o}_gold.names ${o}_gate.names | tr '\n' ' '); new=$(comm -13 ${o}_gold.names ${o}_gate.names)
-  cut=$(sed -E 's/^(.*) \(in\)$/delete -port gate\/i:\1; '"$([ $EAGA = 0 ] || echo 'cd gate; connect -set \1 0; cd ..;')"'/; t; s/^(.+)$/delete -port gate\/o:\1;/' <<< "$new" | tr '\n' ' ')      # nothing may hang on a new input
+  cut=$(sed -E 's/^(.*) \(in\)$/delete -port gate\/i:\1; '"$([ $EAGA = 0 ] || echo 'cd gate; connect -nounset -set \1 0; cd ..;')"'/; t; s/^(.+)$/delete -port gate\/o:\1;/' <<< "$new" | tr '\n' ' ')      # nothing may hang on a new input
   yosys -q -l $o.log -p "read_rtlil ${o}_gold.il; read_rtlil ${o}_gate.il; $cut equiv_make gold gate eq; hierarchy -top eq; opt -full; equiv_simple -undef; equiv_induct -undef; equiv_status -assert" > $o.out 2>&1 && r=PASS || r=FAIL
   [ -z "$gone" ] || r=FAIL
   echo "WHOLE TB: $r $m: $(grep -vc '(in)' ${o}_gold.names) outputs and inputs of the modules below, by name; $(grep -h 'Of those cells\|Found .* cells' $o.log | tail -1 | sed 's/^ *//')"

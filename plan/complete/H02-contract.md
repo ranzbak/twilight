@@ -150,7 +150,7 @@ Switch `DDR3_POST=1` in `tools/vivado/build_ap040.tcl` (needs `AP080=1`, `DDR3_L
 |---|---|
 | Honig, Natty's register writes | wait for `ddr3_wr_idle`, which now covers sequencer, write buffer, combine buffer and the write to the controller.  The CPU itself waits at that write, so no store comes behind it |
 | the RTG blitter | waits for the stores before its start only: `blt_past`, above |
-| Natty's wait for the CPU's stores on `cc-a03` (c4b252bf) | counts what the front end has taken and written: **must see the store in the sequencer**, one line, see below |
+| Natty's wait for the CPU's stores on `cc-a03` (c4b252bf) | counts what the front end has taken and written: must see the store in the sequencer: `nt_gone`, see below |
 | EAGA's and RTG's screen | no order rule today either: reads every picture again; a last store shows about 15 clocks later, as in the card's window today |
 | the RTG card's window | already combined; unchanged but for the earlier answer |
 | the RISC-V host | reads the SDRAM only (`host_bridge`); the DDR3 has no port for it |
@@ -158,7 +158,7 @@ Switch `DDR3_POST=1` in `tools/vivado/build_ap040.tcl` (needs `AP080=1`, `DDR3_L
 | CPUSH, NOP | "done" now means answered.  The CPU's own next DDR3 access waits in the sequencer; for others the fence decides.  Stores to the SDRAM and chip RAM are not touched |
 | the reset | waits for the sequencer; the front end keeps its stores over a CPU reset |
 
-**Merging with `cc-a03`** (tried on e8131053): conflicts are only neighbouring lines, and one line has to be written by whoever comes second, in `minimig_virtual_top.v`: `.wr_took({ddr3_wr_took && !tg68_ddr_wr_pend, sdr_wr_took})`.
+**Merged with A03** (core-complete eef92bb4). Natty's fence needs a line in `minimig_virtual_top.v`: `nt_gone`, "the store that the sequencer had at the cache's answer has gone once since then", in front of `wr_took`.  "The sequencer has none and `wr_took`" in one clock, which stood here first, can wait for ever under stores without a pause; found by the critic of A03, tested by `sim/natty/post.sh`.
 `wr_sent` with `!wc_v` and the new `wr_push` are already right for A; `wr_push` also ends the first limit below for Natty.
 
 **Limits.**  Stores to the same 16 bytes without a pause and without a read stay in the buffer until the next interrupt (`shortcut:` in the source).  A job's start waits up to 15 clocks and one write longer for a last store.
@@ -188,5 +188,5 @@ Switch `DDR3_LINE64=1` in `tools/vivado/build_ap040.tcl` (needs `AP080=1`, `DDR3
 **Shared with C, laid out for both:** `mem_blk[3:0]` (C names the dirty blocks with it) and its way to the front end, `nblk` and `bcnt` in the sequencer, the counter of answers, the 4-bit beat counter in the port rules of `sim/ap080_port`.  C adds a state for the write, and `lw_req`, `lw_rdy`, `lw_take`, `lw_stb`.
 
 **Merging**
-- `cc-a03`: neighbouring lines only in `ddr3_fastram.v`, `minimig_virtual_top.v`, `sim/kick/run.sh`, `tb_kick.sv`, `build_ap040.tcl`; both sides stay.  A line is on its way longer in one piece, but Natty's question goes to the core, which knows of the line from before the first request, as today.
+- A03: merged.  A line is on its way longer in one piece, but Natty's question goes to the core, which knows of the line from before the first request, as today.
 - `cc-t089` (core): `ap68080_dcache.sv` is not in B.  Both change `tb/unit/tb_extw.sv`: B only adds the parameter `LONG` there.

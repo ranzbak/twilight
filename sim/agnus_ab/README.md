@@ -17,6 +17,9 @@ sim/agnus_ab/run.sh chip8m=1             # the same with the option for 8 MB of 
 sim/agnus_ab/mutants.sh                  # the planted faults: each must be found
 LIST=mutants_g02.txt sim/agnus_ab/mutants.sh    # those in the address bits 22 and 21
 LIST=mutants_g03.txt sim/agnus_ab/mutants.sh    # those in the repairs
+LIST=mutants_s09.txt sim/agnus_ab/mutants.sh    # those in the Copper above $1FF
+RULES="d1 d4 d5" sim/agnus_ab/run.sh s09=0       # FMODE bit 4 off: the new Copper beside the old one
+EAGA=0 RULES="d1 d4 d5" sim/agnus_ab/run.sh       # the switch off, with programs that set the bit
 sim/agnus_ab/run.sh toggle random=20     # Verilator's line and toggle coverage: what was never touched
 ```
 
@@ -36,7 +39,8 @@ DIFFERENCE in test 7 (bitplanes), seed 1, clock 12700511, vpos 63 hpos $073 (col
 | Argument | Meaning |
 |---|---|
 | `seed=<n>`, `random=<n>` | the seed (1) and the number of random tests (45) |
-| `only=<n>` | one test: 0 to 10 the directed ones, from 11 on the random ones |
+| `only=<n>` | one test: 0 to 11 the directed ones, from 12 on the random ones |
+| `s09=0` | bit 4 of FMODE never comes without one of bits 13 to 5 |
 | `cover=1` | how often each coverage point was hit |
 
 In the environment: `REF=<commit>` another reference, `SRC=<folder>` another new copy, `TAG=<name>` another build folder.
@@ -49,8 +53,8 @@ In the environment: `REF=<commit>` another reference, `SRC=<folder>` another new
   (`gary.v`). A read puts $FFFF on the bus, and Agnus takes it as a write: `tst.w $DFF088` starts the Copper.
 - Paula's audio requests change once a line, at `strhor_paula`; the disk's follow its FIFO and change at any time. The memory's answer is there only at the end of the
   cycle; before that the bus holds rubbish.
-- Eleven directed tests: whole frames; programmable beam modes; the beam read around the end of a line; every register address by the CPU; resets in the middle of work,
-  followed by programs that count on the values after a reset; the Copper; the blitter; bitplanes; sprites; disk, audio and refresh; pointers and configurations.
+- Twelve directed tests: whole frames; programmable beam modes; the beam read around the end of a line; every register address by the CPU; resets in the middle of work,
+  followed by programs that count on the values after a reset; the Copper; the blitter; bitplanes; sprites; disk, audio and refresh; pointers and configurations; the Copper with bit 4 of FMODE.
 - Random tests, each a new machine: random Copper lists, register writes at random beam positions, DMA requests and CPU traffic, from the printed seed.
 
 A fixed list of coverage points must be reached, else the run fails: every register by CPU and Copper, every slot, FMODE with every resolution and plane, every
@@ -90,10 +94,25 @@ The new copy is meant to differ from the reference in three things (list in `pla
 in another way than in `rtl/minimig`, and `run.sh` puts that rule into the reference at one place. So the run still compares every output on every clock, and also says that
 nothing else changed. `RULES="d1"` takes only that rule (for an Agnus of that commit), `RULES=none` the reference as it is; then a difference is expected, and the report
 says since which clock a repair counted. Six coverage points say that the place of each repair was reached.
+A fourth one is L5 of G06 (the rule `l5`): the upper bits of the vertical window come from DIWHIGH only while it was written last, after WinUAE's source. Its faults: `LIST=mutants_g06.txt ./mutants.sh`.
 The rule for D5 and D6 counts the slots itself. A first version asked, as the source did, whether the fetch still runs, and so passed a start that was lost two colour clocks after the last slot.
 The rules say what the photos show; whether the photos are read right is not checked here. For that see `sim/agnus_uae/repairs.sv` and the programs of vAmigaTS.
 
 One planted fault changes nothing: a start that is also lost outside $18 to $D8 (there the latch alone decides, in the next step). It is not in the list.
+
+## The Copper above $1FF (S09)
+
+With `EAGA=1` and bit 4 of FMODE alone a MOVE reaches `$DFF000` to `$DFF7FE`, and bit 15 of its first word makes it one of 32 bits (`plan/complete/S09-design.md`). The rule is in `ab.sv`
+(`s09_*`), made from the text and not from the source: the third word takes the slot and the pointer's step of a word that the old Copper would have taken as the next instruction, so the
+reference only has to be told not to use it as one. On every clock the run compares all outputs of Agnus as before, `far_we` and `far_a` with the rule, and at each such word
+`$1FE` on the register bus, `dbr` 1 and `dbwe` 0. Outside `$DFF200-$DFF7FE` nothing may come out.
+
+The directed test 11: every address from `$080` to `$7FE` by 16 and by 32 bits on OCS, ECS and AGA, with and without the danger bit; carries at `$1FE`, `$7FE`, `$7FFE`; moves left out by SKIP;
+each bit of FMODE; and in each cycle of a move of 32 bits the bit going off, COPJMP, a new frame, a reset, the DMA off; then beside bitplanes, sprites, a blit and the CPU.
+Every other random test has the bit on now and then. In all other tests bits 15 to 9 of each MOVE hold rubbish, as in some old programs, and FMODE often bit 4 with others of 13 to 5.
+
+Results of 2026-12-31: 64.3 million clocks, 2446 of 2446 coverage points (33 are S09's), 80 seconds; `s09=0` and `EAGA=0` beside the old Copper without a rule: 2413 of 2413, no difference.
+A proof of both, and of the bus at rest, for every program: `sim/eaga/cop_same.sh`. The units behind it: `sim/eaga/regs.sh pal`; the whole machine: `sim/kick`, `copper.c`.
 
 ## Not in it
 
