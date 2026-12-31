@@ -11,17 +11,18 @@ optional and needs another word from Paul; D8 stays (corrected on 2026-12-31: ou
 
 All rows hold (D7 too), measured with the photo's own rulers.  Crops and scripts: `~/.cache/g03photo`.  What the repair has to do is not always what the row suggests:
 
-- **D1**: no plane at all from 5 planes in hires, 3 in super hires (black, not the picture with 4 planes), on A1200, ECS and OCS.  Super hires with FMODE 1 has the same limit at 4 (`agaddf11` to `14`, A1200); ours was never run there.
+- **D1**: no plane at all from 5 planes in hires, 3 in super hires (black, not the picture with 4 planes), on A1200 and ECS (A500+). `agaddf*` has no photo of an OCS Agnus, so for OCS the rule rests on UAE (corrected, the first text said OCS too).  Super hires with FMODE 1 has the same limit at 4 (`agaddf11` to `14`, A1200); ours was never run there.
   Trap: without AGA `bpu` turns 7 into 4 for low resolution, but hires with 7 must still give nothing, so the check takes the raw value.  That the memory slots are free too is known from UAE only.
 - **D4**: BLTBDAT is shifted when it is written: the A1200 shows $00F0 (stripes at pixels 8 to 12), ECS $A0F0 (a rest of the old word).  One program shows it (`undocumented1`).
-  **Contraz Domination** (a9d39cd7) does CLR.W BLTCON1; a 68000 reads first, `gary.v:117` puts $FFFF on the bus, LINE is 1 for a moment and the line branch overwrites `bltbhold`.  The old line alone brings that fault back.
+  **Contraz Domination** (a9d39cd7) does CLR.W BLTCON1; a 68000 reads first, `gary.v:117` puts $FFFF on the bus, LINE is 1 for a moment and the line branch overwrites `bltbhold`.  The old line alone brings that fault back
+  with a 68000.  Our 68040 and 68080 do not read first (bus trace, G01), so on our board this was not the cause of anything, and Domination is **no proof of D4 there**.  The proof on the board is `undocumented1`: see "To look at" below.
   Proposal: the line texture gets a register of its own, chosen when `line` is set; `bltbhold` is loaded only through `bltbdat_wrtn`, also while LINE is set.
 - **D5 and D6 are one rule**: a latch, set by the start, stays over the line end; "running" begins with the start, or at $18 with the latch set, and ends with stop or hard stop.  A start 0 to 8 colour clocks after a stop, while the
   fetch still runs, sets only the latch.  So with start = stop = S: first line from S to the right end, every later line from the left edge to S; the lines do **not** alternate.
   The experimental line `softena <= ~ddfrun` in cc-g01's build folder is wrong.  Checks: `single1`, `hwstop1` (S = 0, $18, $80, $FF), `reenable1` line $48 (five edges), `single2` (stops $78 to $88, start $80), `single4`, `single5`.
   With FMODE 1 to 3 no photo exists: there the 8 may be 16 or 32.
   **Roots 2.0** (d26e476a) needs that the fetch does not run to the hard stop in every line.  Its message says "ECS and AGA stop after one unit"; the photos say otherwise.  With the rule above it gets another picture than now.
-- Both demos must be looked at on the board; neither is on this PC.
+- Both demos must be looked at on the board (Domination only as a program that must not get worse).
 
 ## Progress
 
@@ -32,12 +33,14 @@ All rows hold (D7 too), measured with the photo's own rulers.  Crops and scripts
 | D1 | 24e69945 | `bpu_over`: the raw plane number of BPLCON0 against 2 (super hires, FMODE 0) or 4 (hires FMODE 0, super hires FMODE 1 and 2); over it, no bitplane DMA | bitplanedma 264 to 274, FFs the same |
 | D4 | 4cddb2c6 | `bltbhold` is loaded when BLTBDAT is written; the line texture goes in only while a line is drawn (`blt_state[4]`), not while LINE is set | blitter 508 to 518, FFs 263 to 257 |
 | D5, D6 | a5ef6349 | `softena` is a latch that stays over the end of the line, `softrun` is the fetch; ECS and AGA only | bitplanedma 274 to 278, FFs the same |
+| D5, D6, second round | a84a7771 | a start in the last two slots of a stopped fetch counts, with a gap between the two fetches; one right behind the last slot is lost, as in `single4` | 278 to 273 |
+| D1, second round | 0844118d | AGA: 9 to 15 planes, which no mode has, are not fetched either; before only where the limit is 2 or 4 | 273 to 294 (two ways of writing it, the same) |
 
 Decisions:
 - D4 is simpler than the proposal above: no register of its own for the texture. After a line the hold keeps the texture, as in UAE.
-- D6's lost start counts with FMODE 0 only. With FMODE 1 to 3 a unit is 16 or 32 colour clocks long and may still run at the end of the line, so the same rule could take the start of
-  a normal overscan picture away; there is no photo. Those modes stay as they were (`shortcut:` in the source).
-- `harddis` (programmable beam) with start = stop: no photo either, not looked into.
+- D6's lost start counts with FMODE 0 only. WinUAE 5.1 loses the start with FMODE 1 to 3 too, but there is no photo of it. Those modes stay as they were (`shortcut:` in the source).
+- `harddis` (programmable beam): no photo either; a line of 114 colour clocks was compared with WinUAE 5.1's rule in the second round (below).
+- D1 for 9 to 15 planes and for an OCS Agnus rests on WinUAE 5.1 alone, no photo shows it.
 
 ## Result
 
@@ -62,8 +65,9 @@ the first difference comes in a test in which a repair counts. Planted faults: 1
 
 **Contraz "Domination"** (not on this PC): the pattern in BLTBDAT has to live through a read of BLTCON1, before a blit and inside one. `repairs.sv` does both: right now, wrong with MiSTer's older line, and
 the line we had was still wrong for a moment when the read comes inside a blit.
-Our 68040 and 68080 do not read for CLR.W, so on the board the fault can come only from a program that reads on purpose.
-To look at: the filled and patterned areas must be whole, no solid blocks or stripes in them. To switch off: revert 4cddb2c6.
+Our 68040 and 68080 do not read for CLR.W, so on the board the fault can come only from a program that reads on purpose, and Domination looking right **says nothing about D4**.
+What shows D4 on our board: vAmigaTS `undocumented1` (Agnus/Blitter/undocumented). The A1200's photo has thin stripes, $00F0, at pixels 8 to 12 of each word; without D4 we show $0F0F, twice as many.
+Domination and Workbench only have to look as before. To switch off: revert 4cddb2c6.
 
 **Sanity "Roots 2.0"**: it is on this PC, and one frame of the part was taken from FS-UAE (A1200) and played on our Agnus and Denise. The picture before and after the repair is the same in every dot.
 The demo builds the picture from sprites whose colours the Copper changes, and sets DDFSTRT = DDFSTOP = $28 in every line, one plane, only so that Denise shows sprites. We fetched the units $28 and $30, now
@@ -73,4 +77,19 @@ To look at: the part with the turning, zooming coarse picture of red apples, abo
 **D9** (sprites, `agnus.v`, `dma_spr`; not built): it touches none of these lines and costs one register and a handful of LUTs. But it reads `dma_bpl`, and D5 fetches from $18 on in the lines after a start = stop,
 which would take sprites 1 to 7 away there. Roots 2.0 has its sprite DMA on only in lines 0 to 28, its window opens in line 41, so it is not hit.
 
-**Not checked**: the board; a build (timing); the photos of an A500 for D5 and D6 one by one; FMODE 1 to 3 and `harddis` with D6.
+## Second round (2026-12-31, after the judgement)
+
+- **The lost start** (found by the critic): DDFSTRT one or two colour clocks after the last slot was lost, because `ddfrun` is still high there. Start $2A stop $1A, $82/$78, $A2/$94, and with `harddis` and
+  114 colour clocks a line start $00 stop $62 to $68 and start $08 stop $6A to $70 in every second line. Now as WinUAE 5.1 and as our Agnus before D5. In 167,088 lines of 114 the old Agnus was nearer
+  to WinUAE in 2448 before, in 50 now; those 50 have the same lines, one line apart.
+- **The rule in `ab.sv`** counts the slots itself; it had asked `ddfrun`, as the source did. The old line is one of the planted faults now.
+  It found a second question at once: with **one** free colour clock between the two fetches (only with an odd line length or a beam moved by the CPU) the source loses the start. Kept: with lines of 113 the
+  source as it is has 5 % fewer wrong slots against WinUAE 5.1 than with that start taken. No photo.
+- The usual run reached four coverage points and two pointers only through random tests that happened to have 9 to 15 planes. They have directed tests now; seeds 1 to 6 all pass.
+- **9 to 15 planes**: none of the 425 AGA records asks for them, so no picture could change; `repairs.sv` had 63 wrong before.
+  Every value of BPLCON0 on OCS, ECS and AGA in every FMODE: 376 of 384 fetch as WinUAE (313 before); the other 8 differ in the last unit of the line, as before.
+- `repairs.sv`: 738 checks, none wrong. `agnus_ab`: PASS on seeds 1 to 6, and on six more with 300 random tests each, the option for 8 MB on and off; 24 of 24 faults in the repairs found,
+  and the ten of `mutants.txt` that only a random test finds (the other 123 and the 28 for 8 MB were not run again). Replay: the critic's 23 records that could be touched and 18 more (`single*`, `hwstop*`, `reenable1`, `agaddf*`, `fmode11`): the same
+  slots and picture as before this round, all 41. Roots 2.0: the same in every dot.
+
+**Not checked**: the board; a build (timing); the photos of an A500 for D5 and D6 one by one; FMODE 1 to 3 with D6; a real machine with a line of 114.
