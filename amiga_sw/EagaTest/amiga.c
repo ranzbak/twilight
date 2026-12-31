@@ -270,7 +270,7 @@ static void pointers(void)
 	make(&p, 112, "POINTER");
 	for (i = 0; i < 5; i++) { box(&p, at[i].x - 2, at[i].y - 2, 20, 20, 0xffffff); box(&p, at[i].x - 1, at[i].y - 1, 18, 18, 0); }
 	next = 0; show(0x0b02, &p);
-	pointer_image();
+	if (there) pointer_image();                     /* without the unit $DFF800 is the chipset's again, DSKLEN and all: writes there start the disk's DMA */
 	for (i = 0; i < 10 && !stop(); i++) { pointer_at(at[i % 5].x, at[i % 5].y); hold(50); }
 	for (i = 0; i < 150 && !stop(); i++) { pointer_at(400 + i, 50 + i / 2); WaitTOF(); }
 	pointer_hide(); hold(75);

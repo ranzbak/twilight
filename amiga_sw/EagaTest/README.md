@@ -28,7 +28,7 @@ letters. In the YUV picture the thin coloured lines have wrong colours: two pixe
 
 | Column | Meaning |
 |---|---|
-| `Hz` | pictures a second by the CIA's clock, from 100 pictures: 50.00 on the OpenAARS in PAL, for every size. Apollo's cards have a rate for each size; there it may be that one |
+| `Hz` | pictures a second by the CIA's clock, from 100 pictures: about 50 on the OpenAARS in PAL, for every size. Apollo's cards have a rate for each size; there it may be that one |
 | `Pictures` | pictures of the raster / vertical blank interrupts of the chipset in the same time: the same number, or one apart |
 | `Lines` | the highest raster line read at `$DFF204` / the lines our raster has for this size |
 | last | `right`, or `WRONG`; behind it the registers when they do not read back |
