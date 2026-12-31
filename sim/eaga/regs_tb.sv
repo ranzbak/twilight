@@ -724,6 +724,65 @@ task t_ptr();
 	if (n_held < 20 || n_wait > 16) bad("the wait for the CPU's writes: not seen, or too long");
 endtask
 
+// critic: every word of the Copper's in $DFF380-3BF goes in once, whole, within 64 clocks, whatever the CPU does at every door, the shared place and number too; none of another address
+int s_in = 0, s_out = 0, s_max = 0, s_t = 0, s_same = 0; bit s_v = 0; logic [5:1] s_a; logic [15:0] s_d; logic s_q = 0; bit s_on = 0; int c_np = 0, c_ak = 0; logic s_wq = 0;
+always @(posedge clk) begin
+	s_q <= x_tgl; s_t <= s_t + 1; s_wq <= |{spr_we[1:0], eg_spr};
+	if (s_on) begin
+		c_np += int'(np_we); c_ak += int'(|{spr_we[1:0], eg_spr} && !s_wq);
+		if (spr.x_go) begin
+			if (!s_v) bad("a word that is not there, or twice");
+			else if (spr.x_a != s_a || spr.x_d != s_d) bad("another word");
+			if (np_we || spr.col_we_r || spr.reg_we_r || spr.pimg_we_r) bad("with the CPU's");
+			s_v = 0; s_out++; if (s_t > s_max) s_max = s_t;
+		end
+		if (x_tgl != s_q) begin
+			if (s_v) bad("a word of the Copper's lost");
+			s_v = x_hit; s_t <= 1; s_a = t_a; s_d = t_d; s_in += int'(x_hit);
+		end
+	end
+end
+int far_in = 0;
+task t_crit();
+	automatic bit stop = 0; automatic int n = 0;
+	// $DFF3A0: no register of the pointer's in eaga.md; what does the Copper's word there do, and the CPU's?
+	ww(32'hDFF390, 0); wl(32'hDFF394, 32'h42FF42FF); repeat (8) @(posedge clk);
+	$display("CRIT new pointer written: old %b new %b", spr.ap, spr.np);
+	cw('h3AE, 16'h1234); cw('h392, 16'h1234); cw('h398, 16'h1234); cw('h3B0, 1); cw('h380, 1); $display("CRIT after $3AE, $392, $398, $3B0, $380 by the Copper: old %b new %b", spr.ap, spr.np);
+	ww(32'hDFF3A0, 16'h0F0); repeat (8) @(posedge clk); $display("CRIT after $DFF3A0 by the CPU:    old %b new %b", spr.ap, spr.np);
+	cw('h3A0, 16'h0F0); $display("CRIT after $DFF3A0 by the Copper: old %b new %b", spr.ap, spr.np);
+	s_on = 1; serial = 0;
+	fork
+		begin
+			for (int i = 0; i < 60000; i++) begin
+				automatic int o = rnd(3) != 0 ? 'h380 + 2 * rnd(31) : rnd(1) != 0 ? 'h200 + 2 * rnd('h2FF) : 'h1C0 + 2 * rnd(30);
+				if (o == 'h1DC || o == 'h1FC) o = 'h1D0;
+				far_in += int'(o >= 'h380 && o < 'h3C0);
+				if (o < 'h200) begin dma(8'(o >> 1), 16'($urandom)); while (ph != 8) @(posedge clk); repeat (32) @(posedge clk); end else cw(o, 16'($urandom));
+			end
+			stop = 1;
+		end
+		while (!stop) begin
+			automatic logic [31:0] x = $urandom; automatic int o = rnd(127);
+			case (rnd(9))
+			0: wl(32'hDFD000 + 4 * rnd(511), x);
+			1: wl(32'hDFF394, x);
+			2: wl(32'hDFF3AA, x);
+			3: ww(rnd(1) != 0 ? 32'hDFF390 : 32'hDFF3A8, x[15:0]);
+			4, 5: repeat (rnd(12)) cpu_fast(32'hDFF3A4, x);
+			6: repeat (rnd(12)) cpu_fast(32'h00B80188 + 4 * rnd(2), x);
+			7: repeat (rnd(16)) cpu_fast(32'hDFF800 + 4 * (o & 15), x);
+			8: repeat (rnd(16)) cpu_fast(32'h00B80300 + 4 * (o & 63), x);
+			default: cpu_fast(32'hDFF388, x);
+			endcase
+			n++;
+		end
+	join
+	repeat (64) @(posedge clk); checks += s_out;
+	if (s_in != far_in || s_out != far_in || s_v) bad($sformatf("%0d of the list, %0d at the unit, %0d taken", far_in, s_in, s_out));
+	$display("CRIT %0d words of the Copper's for $380-3BF, %0d taken, longest %0d clocks from the toggle; the CPU: %0d words at the new pointer's port, %0d at Akiko's doors", far_in, s_out, s_max, c_np, c_ak);
+endtask
+
 initial begin
 	automatic string t = "rows"; automatic int n = 20000;
 	void'($value$plusargs("test=%s", t)); void'($value$plusargs("n=%d", n));
@@ -736,7 +795,7 @@ initial begin
 	for (int i = 0; i < 6; i++) drvw('h188 + 2 * i, 0);
 	for (int i = 0; i < 256; i++) drvl('h400 + 4 * i, 0);
 	wl(32'hDFF1D0, 0); flip(0); ww(32'hDFF1E6, 0); ww(32'hDFF388, 0);
-	case (t) "rows": t_rows(); "riva": t_riva(); "random": t_random(n); "pal": t_pal(); "ptr": t_ptr(); default: t_both(); endcase
+	case (t) "rows": t_rows(); "riva": t_riva(); "random": t_random(n); "pal": t_pal(); "ptr": t_ptr(); "crit": t_crit(); default: t_both(); endcase
 	$display("REGS %s: %0d checks, %0d errors", t, checks, errors);
 	$display("REGS TB: %s", errors == 0 && checks > 0 ? "PASS" : "FAIL");
 	$finish;

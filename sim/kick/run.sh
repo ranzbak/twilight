@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# run.sh [AP080=0|1] [ROM=<path>|memtest|blitf|chipspd|chip8m|honig|natty|nattyco|nattyfill|eaga|eagatest|earegs|copper|cophonig|copnatty|cophcrit] [DDR3=0|1] [HONIG=0|1 [EAGA=0|1] [COH=0|1 [ECOH=0|1: with EAGA [CMAP=0|1]]] [NATTY=0|1: with EAGA [NCOH=0|1]]] [POST=0|1: DDR3_POST] [LINE64=0|1: DDR3_LINE64] [L2=0|1: SDRAM_L2] [WC=0|1: SDRAM_WCOMB] [CHIP8M=0|1] [THREADS=n] [BUILD=0|1] [RUN=0|1] [TAG=name] [+plusarg...]
+# run.sh [AP080=0|1] [ROM=<path>|memtest|blitf|chipspd|chip8m|honig|natty|nattyco|nattyfill|eaga|eagatest|earegs|copper|cophonig|copnatty|cophcrit|copall] [DDR3=0|1] [HONIG=0|1 [EAGA=0|1] [COH=0|1 [ECOH=0|1: with EAGA [CMAP=0|1]]] [NATTY=0|1: with EAGA [NCOH=0|1]]] [POST=0|1: DDR3_POST] [LINE64=0|1: DDR3_LINE64] [L2=0|1: SDRAM_L2] [WC=0|1: SDRAM_WCOMB] [CHIP8M=0|1] [THREADS=n] [BUILD=0|1] [RUN=0|1] [TAG=name] [+plusarg...]
 # Kickstart from reset to the first disk access; the last lines say KICK PASS or KICK FAIL (README.md).
 # Log: build/kick/<TAG>.log. In the environment: JOBS=n compile jobs (3), CORE080=<folder> another AP68080 (COH=1 needs one with EXT_WRITER, ECOH=1 one with EXT_SCREEN, CMAP=1 one with EXT_MAP, NCOH=1 one with EXT_SOUND),
 # EXTRA=<files> more sources (sim/agnus_uae/tap.sv).
@@ -38,11 +38,12 @@ if [ "$ROM" = memtest ] || [ "$ROM" = blitf ] || [ "$ROM" = chipspd ] || [ "$ROM
 	[ "$RUN" = 0 ] || "${VASM:-/opt/vbcc/bin/vasmm68k_mot}" -quiet -Fbin -m68040 -no-opt -DM080="$AP080" $D -L "$B/$(basename "$S").lst" -o "$ROM" $S.s
 	PLUS=(+own=1 "${PLUS[@]}")
 fi
-if [ "$ROM" = honig ] || [ "$ROM" = honig_coh ] || [ "$ROM" = natty ] || [ "$ROM" = nattyco ] || [ "$ROM" = nattyfill ] || [ "$ROM" = eaga ] || [ "$ROM" = earegs ] || [ "$ROM" = eagatest ] || [ "$ROM" = copper ] || [ "$ROM" = cophonig ] || [ "$ROM" = copnatty ] || [ "$ROM" = cophcrit ]; then            # honig_coh, eaga, earegs, copper, cophonig: without a cache push around the jobs
+if [ "$ROM" = copall ] || [ "$ROM" = honig ] || [ "$ROM" = honig_coh ] || [ "$ROM" = natty ] || [ "$ROM" = nattyco ] || [ "$ROM" = nattyfill ] || [ "$ROM" = eaga ] || [ "$ROM" = earegs ] || [ "$ROM" = eagatest ] || [ "$ROM" = copper ] || [ "$ROM" = cophonig ] || [ "$ROM" = copnatty ] || [ "$ROM" = cophcrit ]; then            # honig_coh, eaga, earegs, copper, cophonig: without a cache push around the jobs
 	[ $ROM != nattyco ] || PLUS=(+pictures=4 "${PLUS[@]}")
 	[ $ROM != nattyfill ] || PLUS=(+fill "${PLUS[@]}")
 	[ $ROM != eaga ] || PLUS=(+pictures=$([ $CMAP = 0 ] && echo 66 || echo 83) "${PLUS[@]}")
 	[ $ROM != copper ] || PLUS=(+pix=1 "${PLUS[@]}")
+	[ $ROM != copall ] || PLUS=(+pix=1 "${PLUS[@]}")
 	# honig.c needs the m68k compiler of amiga_sw/HonigFlag/Makefile; without it (the VM) the image of an earlier run
 	D=$([ $ROM != honig_coh ] || echo -DCOH) S=${ROM%_coh}.c
 	T=$R/amiga_sw/HonigFlag/flag.c; [ $ROM != eagatest ] || T="$R/amiga_sw/EagaTest/pic.c $R/amiga_sw/EagaTest/saga.c"

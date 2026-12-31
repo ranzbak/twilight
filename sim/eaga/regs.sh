@@ -8,6 +8,7 @@
 #   ./regs.sh both            CPU and Copper at once, a flip as the raster takes the address, $DFF204
 #   ./regs.sh pal             the Copper's $DFF388 (S09), alone and beside a CPU that writes colours without a pause
 #   ./regs.sh ptr             the pointers by the Copper (S09), alone and beside a CPU that writes them without a pause
+#   ./regs.sh crit [seed]     every word of the Copper's for the pointers goes in once and in time, the CPU at every door, the shared place and number too
 #   ./regs.sh table [seed]    $DFF380 (S09), by the Copper and by the CPU, into Denise's two tables, and the Copper's words for Honig, Natty and the pointers: table_tb.sv
 #   ./regs.sh reach [seed]    eaga_n and eaga_all, for the marks of the CPU's cache (H01): reach_tb.sv
 #   BASE=<commit or directory> ./regs.sh same    without EAGA honig_port, akiko and rtg_sprite are those of that commit, proven
@@ -138,6 +139,9 @@ declare -A M=(   # test file sed-expression
   [qreg]="ptr rtg_sprite.v s/ \&\& !reg_we_r \&\& !col/ \&\& !col/"                              # ... the driver's colours
   [qcol]="ptr rtg_sprite.v s/ \&\& !col_we_r//"
   [qimg]="ptr rtg_sprite.v s/ \&\& !pimg_we_r;/;/"                                             # neither of the two is shown
+  [zlost]="crit rtg_sprite.v s/x_due \&\& !x_go;/1'b0;/"
+  [znp]="crit rtg_sprite.v s/x_due \&\& !np_we/x_due/"
+  [ztwice]="crit rtg_sprite.v s/x_due \&\& !x_go;/x_due;/"
   [qlost]="ptr rtg_sprite.v s/x_due \&\& !x_go;/1'b0;/"                                       # forgotten when it has to wait
   [qtwice]="ptr rtg_sprite.v s/x_due \&\& !x_go;/x_due;/"
   [qwin]="ptr rtg_sprite.v s/n_win = np_win \&\& !x_go/n_win = np_win/"                        # into the place of the CPU's last word
@@ -249,6 +253,6 @@ case "${1:-all}" in
   never) t_never;;
   reach) t_reach $2;;
   table) t_table $2;;
-  all) run rows; run riva; run random; run both; run pal; run ptr; t_table; t_reach; t_same; t_never; t_quiet;;
+  all) run rows; run riva; run random; run both; run pal; run ptr; run crit; t_table; t_reach; t_same; t_never; t_quiet;;
   *) run $1 $2;;
 esac

@@ -261,6 +261,33 @@ always @(posedge clk_28) if (vt.clk7_en && locked) begin
 end
 final if (n_far != 0) $display("%0d words of the Copper's above $1FF", n_far);
 
+// critic: each of the Copper's words above $1FF is taken once, whole, by the unit that has the address, and before the next one comes
+generate if (NATTY != 0 && HONIG != 0 && EAGA != 0) begin : g_all
+int put [0:2], got [0:2], far [0:2]; int t = 0, dropped = 0, skipped = 0; logic [10:1] fa; logic [15:0] fd; int cls = 3; logic tq = 0;
+int ct = 0;
+wire tk0 = vt.g_blit2.g_honig.myhonig.u_regs.x_we, tk1 = vt.g_natty.mynatty.x_reg || vt.g_natty.mynatty.x_ch, tk2 = vt.myspr.x_go;
+function int class_of(logic [10:0] a); return a >= 11'h250 && a < 11'h290 ? 0 : a >= 11'h290 && a < 11'h2A0 || (a >= 11'h400 && a < 11'h500 && (a[3] || a[1])) ? 1 : a >= 11'h380 && a < 11'h3C0 ? 2 : 3; endfunction
+logic near = 0;
+always @(posedge clk_28) if (vt.clk7_en) begin near <= !vt.minimig.far_we; if (vt.minimig.far_we) begin fa <= vt.minimig.far_a; fd <= vt.minimig.custom_data_in; end end
+always @(posedge clk_114) if (locked) begin
+	tq <= vt.eaga_hn_tgl; t <= t + 1;
+	ct <= ct + 1; if (ct[23:0] == 0) $display("CRITIC Honig %0d of %0d, longest %0d; Natty %0d of %0d, %0d; pointers %0d of %0d, %0d; Honig with a job waiting %0d", got[0], put[0], far[0], got[1], put[1], far[1], got[2], put[2], far[2], skipped);
+	if (tk0 || tk1 || tk2) begin
+		automatic int c = tk0 ? 0 : tk1 ? 1 : 2;
+		if (32'(tk0) + 32'(tk1) + 32'(tk2) != 1 || cls != c) begin $display("KICK FAIL: critic: unit %b takes a word of class %0d ($%h)", {tk2, tk1, tk0}, cls, {fa, 1'b0}); $fatal(1); end
+		if ({vt.eaga_t_a, vt.eaga_t_d} != {fa[5:1], fd}) begin $display("KICK FAIL: critic: not the word"); $fatal(1); end
+		cls = 3; got[c]++; if (t > far[c]) far[c] = t;
+	end
+	if (vt.minimig.reset || !vt.tg68_rst_114 || !vt.g_natty.nt_reset_n) begin if (cls != 3) dropped++; cls = 3; end
+	else if (tq != vt.eaga_hn_tgl) begin
+		if (cls == 0) skipped++;                 // Honig with a job that waits: doc/honig.md, gaps between jobs
+		else if (cls != 3) begin $display("KICK FAIL: critic: a word for unit %0d is lost behind %0d clocks", cls, t); $fatal(1); end
+		cls = near ? 3 : class_of({fa, 1'b0}); t <= 1; if (cls != 3) put[cls]++;
+	end
+end
+final $display("CRITIC words: Honig %0d of %0d, longest %0d clocks; Natty %0d of %0d, %0d; the pointers' range %0d of %0d, %0d; %0d dropped by a reset, %0d of Honig's while a job waited", got[0], put[0], far[0], got[1], put[1], far[1], got[2], put[2], far[2], dropped, skipped);
+end endgenerate
+
 // The SDRAM controller's slot 1 opens a bank (ph1) while slot 2 still has one: never the same (sim/natty/port_tb.sv)
 always @(posedge clk_114) if (vt.sdram.sdram_state == vt.sdram.ph2 && vt.sdram.slot1_type != vt.sdram.IDLE && vt.sdram.slot1_type != vt.sdram.REFRESH &&
 		vt.sdram.slot2_type != vt.sdram.IDLE && vt.sdram.slot1_bank == vt.sdram.slot2_bank) begin
