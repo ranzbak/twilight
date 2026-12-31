@@ -31,6 +31,8 @@ Neighbouring dirty lines are not written together, and will not be: only the vic
 
 Risks: the CPU's bus unit is in tight paths; a line that is on its way while something else (Honig, Natty, the chipset) writes into it: the rules of H01 and T083 have to hold for all four parts.
 
+**Step 2, the contract (design only): [H02-contract.md](../H02-contract.md).**  It replaces the proposal at the end of this file and corrects two points of step 1: with H01's map the write side counts beside Honig as well, and Masagin copies to the card there too (10.5 ms a picture).
+
 ## Step 1: result (2026-12-31, branch `cc-h02` in both repositories)
 
 **In short:** build the read side and the write side together, and put the card's gather register on top of the write side.  Both sides give Gravity 5 to 15 %, Masagin 10 to 16, Garden 1 to 16, Ink 20 to 21, the MP3 decoder 4.5, Beta 1.
