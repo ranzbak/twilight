@@ -143,7 +143,7 @@ It does not look at the pixels: `sim/eaga/run.sh show` does.
 ## The Copper above $1FF and the chipset's buses
 
 `copper.c`: Copper lists with bit 4 of FMODE on (`plan/complete/S09-design.md`): the RTG palette by the Copper, alone and with the CPU writing it at the same time (every pixel of a picture must have the
-colour), moves of 32 bits to registers of the chipset, every other address up to `$7FC` beside the blitter and the CPU, and the bit off; the chipset's own colours at `$380` by the Copper and by the CPU,
+colour), moves of 32 bits to registers of the chipset, every other address up to `$7FC` beside the blitter and the CPU, Apollo's new and old pointer (image, colours, place), and the bit off; the chipset's own colours at `$380` by the Copper and by the CPU,
 read back one by one, and the mirrors around that address. Without AGA (`+chip=8`, `+chip=0`) only that nothing of it is there. The head of the file lists the steps.
 
 ```

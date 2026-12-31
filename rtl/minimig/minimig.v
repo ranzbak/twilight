@@ -334,6 +334,7 @@ module minimig #(
   output  eaga_hn_tgl, // EAGA: changes with each word the Copper writes above $DFF1BF, then in eaga_a and eaga_d ...
   output  eaga_hn_hit, // ... it is one for Honig, $DFF250-28F
   output  [1:0] eaga_nt_hit, // ... it is one for Natty: [1] $DFF400-4FF, [0] $DFF290-29F ...
+  output  eaga_pt_hit, // ... it is one for the pointers, $DFF380-3BF
   output  [7:6] eaga_nt_a,   // ... at this address with eaga_a; a long's high word is in eaga_pal[31:16]
   input   rtg_crtc_on,   // RTG on by its own raster (rtl/rtg/rtg_crtc.v, R9), not by DUAL: for the OSD status
   output reg ntsc = NTSC, //PAL/NTSC video mode selection
@@ -1573,7 +1574,7 @@ assign rst_out = reset;
 // EAGA only looks at the register bus
 generate if (EAGA) begin : g_eaga_tap
 eaga_tap myeagatap (.clk(clk), .clk7_en(clk7_en), .dbr(dbr), .reg_address(reg_address), .reg_data(custom_data_in), .tgl(eaga_tgl), .a(eaga_a), .d(eaga_d),
-  .far_we(far_we), .far_a(far_a), .pal_tgl(eaga_pal_tgl), .pal(eaga_pal), .hn_tgl(eaga_hn_tgl), .hn_hit(eaga_hn_hit), .nt_hit(eaga_nt_hit), .nt_a(eaga_nt_a), .cpu_we(pl_cpu && !dbr), .cpu_lo(cpu_address_out[1]), .pl_we(pl_we), .pl(pl));
+  .far_we(far_we), .far_a(far_a), .pal_tgl(eaga_pal_tgl), .pal(eaga_pal), .hn_tgl(eaga_hn_tgl), .hn_hit(eaga_hn_hit), .nt_hit(eaga_nt_hit), .nt_a(eaga_nt_a), .pt_hit(eaga_pt_hit), .cpu_we(pl_cpu && !dbr), .cpu_lo(cpu_address_out[1]), .pl_we(pl_we), .pl(pl));
 end else begin : g_no_eaga_tap
 assign eaga_tgl = 1'b0;
 assign eaga_a   = 5'd0;
@@ -1584,6 +1585,7 @@ assign eaga_hn_tgl  = 1'b0;
 assign eaga_hn_hit  = 1'b0;
 assign eaga_nt_hit  = 2'b00;
 assign eaga_nt_a    = 2'b00;
+assign eaga_pt_hit  = 1'b0;
 assign pl_we        = 1'b0;
 assign pl           = 32'd0;
 end endgenerate

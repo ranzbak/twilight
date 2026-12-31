@@ -51,6 +51,7 @@ copperteeth)
 	c cfar "not alone"; c cbits "test 41"; c clong "test 2"; c ctap "test 10"; c cbus "no register is named"; c cpal "test 10"
 	# (cbit4: the colours land in COLOR00, and the bench takes some for a command, a reset)
 	c cpl "test 50"; c cbit4 "test 51|no instruction"; c crest "not alone|test 51"; c cmirror "test 53"; c cnext "test 53"; c cread "test 53"
+	c pxhit "test 38"; c pxa "test 38"
 	leg x_cecs "test 60" HONIG=1 COH=1 ECOH=1 NATTY=1 ROM=copper FAULT=cecs +chip=8 +fmode=0 & free ;;
 cophonig)
 	leg cophonig  PASS HONIG=1 COH=1 ECOH=1 NATTY=1 ROM=cophonig & free

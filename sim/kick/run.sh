@@ -144,6 +144,9 @@ hxstb)   plant TOP -e "s/mg_busy \&\& !mg_cop \&\& DDR3/mg_busy \&\& DDR3/" ;;
 hxall)   plant TOP -e "s/(eaga_all | mg_cop)/(eaga_all)/" ;;
 hxname)  plant TOP -e "s/mg_cop | (eaga_all ?/(eaga_all ?/" ;;
 hxend)   plant TOP -e "s/mg_x_we || (mg_cop \&\& mg_busy)/mg_x_we/" ;;
+# the pointers' (copper.c)
+pxhit)   plant TOP -e "s/\.x_hit(eaga_pt_hit)/.x_hit(1'b0)/" ;;
+pxa)     plant TOP -e "s/\(\.x_hit(eaga_pt_hit), \.x_a(\)eaga_t_a/\1{eaga_t_a[5:2], 1'b0}/" ;;
 # Natty's (copnatty.c)
 ntxhit)  plant TOP -e "s/\.x_hit(eaga_nt_hit)/.x_hit(2'b00)/" ;;
 ntxhi)   plant TOP -e "s/\.x_hi(eaga_pal\[31:16\])/.x_hi(eaga_pal[15:0])/" ;;

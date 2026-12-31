@@ -975,6 +975,9 @@ wire [13:0] eg_ptr_d;
 wire        eg_np_we, eg_np_win;   // ... Apollo's new pointer: a word on the unit's port (assigned below its wires)
 wire [10:1] eg_np_a;
 wire [15:0] eg_np_d;
+wire        eaga_hn_tgl, eaga_pt_hit;     // the Copper's words, and: it is one for the pointers
+wire [5:1]  eaga_t_a;
+wire [15:0] eaga_t_d;
 rtg_sprite #(.EAGA(EAGA)) myspr
 (
     .clk(CLK_114),
@@ -994,6 +997,7 @@ rtg_sprite #(.EAGA(EAGA)) myspr
     .np_win(eg_np_win),
     .np_a(eg_np_a),
     .np_d(eg_np_d),
+    .x_tgl(eaga_hn_tgl), .x_hit(eaga_pt_hit), .x_a(eaga_t_a), .x_d(eaga_t_d),
     .pix_adv(rtg_pixel_d | (rtg_clut_pixel & rtg_half)),
     .blank(rtg_blank),
     .vblank(rtg_vbl),
@@ -1051,7 +1055,7 @@ reg          mg_ext_stb = 1'b0, mg_ext_busy = 1'b0, mg_ext_card = 1'b0;    // (.
 reg  [21:6]  mg_ext_addr = 16'd0;
 // the Copper's words for the unit, and: it has written since the unit was idle.  The core cannot know which memory they name, so until the unit is
 // idle it drops no line for it (a changed one of another address could be among them) and writes everything through, as for a picture of the Copper's
-wire         eaga_hn_tgl, eaga_hn_hit;
+wire         eaga_hn_hit;                // (their toggle eaga_hn_tgl is declared at the pointer)
 wire [1:0]   eaga_nt_hit;               // ... and for Natty
 wire [7:6]   eaga_nt_a;
 reg          mg_cop = 1'b0;
@@ -1066,8 +1070,6 @@ wire         eg_we, eg_hold;
 wire [6:1]   eg_ra;
 wire [15:0]  eg_q;
 wire         eaga_t_tgl;
-wire [5:1]   eaga_t_a;
-wire [15:0]  eaga_t_d;
 wire         eaga_pal_tgl;
 wire [31:0]  eaga_pal;
 assign       eg_np_a = {nt_a, mg_a};
@@ -2263,6 +2265,7 @@ minimig #(
     .eaga_hn_hit  (eaga_hn_hit      ),
     .eaga_nt_hit  (eaga_nt_hit      ),
     .eaga_nt_a    (eaga_nt_a        ),
+    .eaga_pt_hit  (eaga_pt_hit      ),
     .rtg_crtc_on  (crtc_on          ), // RTG on by its own raster: the OSD's status bit too
     .ext_int2     (crtc_irq         ), // the RTG raster's vertical blank (R9)
     .ext_int6     (aud_int          ),

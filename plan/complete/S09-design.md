@@ -47,7 +47,7 @@ FETCH3: selins = skip_flag; selreg = ~skip_flag; dma_req = 1; skip = skip_flag &
 | Planar port | nothing: it is written in the Copper's own bus slot, in which nobody else can write to Denise | 0 | proven |
 | Chunky port | the CPU's low word on Akiko's bus. Between two of them the request is low for a clock | about 5 | proven |
 | Natty | the engine at that channel (16), a line from memory (8 + 1), a CPU word (1); in the worst order twice | 36 | proven, with the change below |
-| Pointers (step 4) | the CPU's word on the same bus, as the chunky port | about 5 | same way as the chunky port, not simulated |
+| Pointers (step 4) | the CPU's word for a pointer, one clock each | 2 | simulated as built |
 
 - **Natty.** Today a write waits up to two passes (512 clocks) behind any DMA start, in one register; that would lose Copper words, and a FIFO of any length can be filled by a list that starts channels. So the Copper gets a way of its own into the RAM (`natty.v`, port A: Copper, CPU, memory) that does not wait for DMA starts.
   **Limit:** PTR or LEN written by the Copper less than 16 colour clocks after the start of the same channel may already count for that start. The CPU's order stays. The CPU goes first in the one clock both could share (`$296-$29C`); the Copper's turn is one clock.
@@ -85,7 +85,7 @@ Not hardware's to stop: a wrong target address **overwrites whatever program lie
 
 **Decided (Paul: follow Apollo's card): the CPU's `$DFF380/382` works without FMODE bit 4**, as the KB describes it and as `$388` does today. It needs no way of its own: Agnus shows `$1FE` instead of the mirror and the word is taken off the bus, with the same timing. This is the one place where bit 4 off is not as before.
 For the compatibility notes (`eaga.md` section 6): *on a real AGA machine `$DFF380/382` are mirrors of COLOR00/01; here a write there sets the planar table. All other mirrors stay. No program is known that uses them.*
-**Step 4:** the KB lets the Copper write *every* register to `$4FF`, so also the pointers' at `$390-$396`, `$3A2-$3A6`, `$3A8-$3AC`. The pointer's place (`$1D0/$1D2`) works already.
+**Step 4:** the KB lets the Copper write *every* register to `$4FF`, so also the pointers' at `$390-$396`, `$3A2-$3A6`, `$3A8-$3AC`. The pointer's place (`$1D0/$1D2`) works already. Built: `eaga.md` section 2a, "The Copper".
 
 ## 4. The CPU's cache (H01, A03, T089)
 
@@ -117,7 +117,7 @@ yosys, sketch against today's file, LCs without wide multiplexers; S05's figures
 | **Step 1** | **113** | **35** |
 | **Step 2: Natty** (355 to 401) and its address in the tap | **about 55** | **7** |
 | **Step 3: Honig**: `honig_regs` (30 to 65), tap 1, `cop` 2 | **38** | **5** |
-| **Step 4: pointers**, `rtg_sprite` (225 to 269) | **44** | **2** |
+| **Step 4: pointers**, `rtg_sprite` (225 to 269; built: 225 to 251) | **44** | **2** |
 | All | **about 250** (190 to 325) | 49 |
 
 No block RAM, no DSP. About 70 to 90 slices, 0.4 to 0.6 %, of the 3.0 % that the trial image with H01 has left. Timing: Agnus and Denise get up to two LUTs and a carry in clk_28 (35 ns). In clk_114 one multiplexer before the palette's and Natty's write ports. Honig's is in front of a register. If +0.047 ns goes there, `cc` and `x_go` become registers (2 flip-flops, a clock each, within the 64).

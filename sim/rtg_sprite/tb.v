@@ -108,6 +108,7 @@ rtg_sprite #(.EAGA(EAGA)) dut (
     .reg_we(reg_we), .img_we(img_we), .a(a), .d(d),
     .col_we(col_we), .pimg_we(pimg_we), .pos_we(pos_we), .pos_y(pos_y), .pos_d(pos_d), .app(app),
     .rep(1'b0), .np_we(1'b0), .np_win(1'b0), .np_a(10'd0), .np_d(16'd0), .half(),     // (the new pointer: sim/eaga/run.sh new)
+    .x_tgl(1'b0), .x_hit(1'b0), .x_a(5'd0), .x_d(16'd0),                                  // (the Copper: sim/eaga/regs.sh ptr)
     .pix_adv(rtg_pixel_d | (rtg_clut_pixel & rtg_clut)),
     .blank(rtg_blank), .vblank(rtg_vblank), .clut(rtg_clut),
     .on(spr_on), .rgb(spr_rgb)

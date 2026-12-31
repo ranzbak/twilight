@@ -150,10 +150,10 @@ declare -A M=(   # test file sed-expression
   [n_apnp]="new:doors rtg_sprite s/ || img_we_r || np_img) ap/ || img_we_r) ap/"             # the old one back after it
   [n_offx]="new:hidden rtg_sprite s/(offx || offy)/offy/"
   [n_offy]="new:hidden rtg_sprite s/(offx || offy)/offx/"
-  [n_alpha]="new:doors rtg_sprite s/{np_d\[7\],/{np_d[0],/"                                      # bit 0 for bit 7
+  [n_alpha]="new:doors rtg_sprite s/{n_d\[7\],/{n_d[0],/"                                      # bit 0 for bit 7
   [n_nprst]="new:doors rtg_sprite s/if (!reset_n || (img_we_r/if ((img_we_r/"
   [n_parst]="new:doors rtg_sprite s/if (!reset_n || (reg_we_r \&\& !app) || (app_d/if ((reg_we_r \&\& !app) || (app_d/"
-  [n_392]="new:doors rtg_sprite s/np_a\[5:1\] == 5'h08/np_a[5:2] == 4'h4/"
+  [n_392]="new:doors rtg_sprite s/n_a == 5'h08/n_a[5:2] == 4'h4/"
   # in the cut of minimig_virtual_top.v (t_strobe)
   [early]="strobe path s/(rtg_pal ? rtg_clut_stb : rtg_pixel_d)/(rtg_pixel_d | (rtg_clut_pixel \& rtg_half))/"                                                             # the 256 colours' strobe as in 16 bit
   [sprite]="strobe path s/\.pix_adv(rtg_pixel_d | (rtg_clut_pixel & rtg_half))/.pix_adv(VGA_PIXEL)/"                                                            # the sprite counts with the late strobe
@@ -196,7 +196,7 @@ raster_path() {   # the same with what eaga_prog.v drives there as ports, for ra
 show_path() {   # the same with eaga_prog.v as it stands in minimig_virtual_top.v, for show_tb
   cut_path
   sed -n '/^generate if (EAGA != 0) begin : g_eaga_prog/,/^end endgenerate/p' $R/soc/minimig_virtual_top.v > $B/prog.v
-  sed -i -E '/^assign eaga_(size|base|modulo|fmt|use|moving) =/d; s/^(assign eg_spr_we = 0), .*/\1;/; /^wire \[46:0\] cpu_boards/d; s/^  input \[1:0\] spr_we/  input chipset_reset, eg_we, eg_hold, eaga_t_tgl, input [6:1] eg_ra, input [5:1] mg_a, eaga_t_a, input [31:0] mg_d, input [15:0] eaga_t_d, input [46:0] cpu_boards, output [15:0] eg_q, output [6:0] eaga_n, output eaga_scr, eaga_hold, eaga_all,\n&/' $B/path.v
+  sed -i -E '/^assign eaga_(size|base|modulo|fmt|use|moving) =/d; s/^(assign eg_spr_we = 0), .*/\1;/; /^wire \[46:0\] cpu_boards/d; /^(assign|wire .*) eaga_t_[ad]( =|;)/d; s/^  input \[1:0\] spr_we/  input chipset_reset, eg_we, eg_hold, eaga_t_tgl, input [6:1] eg_ra, input [5:1] mg_a, eaga_t_a, input [31:0] mg_d, input [15:0] eaga_t_d, input [46:0] cpu_boards, output [15:0] eg_q, output [6:0] eaga_n, output eaga_scr, eaga_hold, eaga_all,\n&/' $B/path.v
   sed -i "/^assign rgb = /{
     r $B/prog.v
     N }" $B/path.v
@@ -226,7 +226,9 @@ assign eaga_modulo = 16'd0;
 assign eaga_fmt = 3'd0;
 assign eaga_use = 1'd0;
 assign eaga_moving = 1'd0;"
-    ! grep -q 'wire .*eg_np_we' $T || echo "assign eg_np_we = 0, eg_np_win = 0, eg_np_a = 0, eg_np_d = 0;"; echo '
+    ! grep -q 'wire .*eg_np_we' $T || echo "assign eg_np_we = 0, eg_np_win = 0, eg_np_a = 0, eg_np_d = 0;"
+    ! grep -q 'wire .*eaga_pt_hit' $T || echo "assign eaga_hn_tgl = 0, eaga_pt_hit = 0;                 // no word of the Copper's for the pointers (regs.sh ptr)
+assign eaga_t_a = 0, eaga_t_d = 0;"; echo '
 assign rgb = {red_reg, green_reg, blue_reg}; assign blank = rtg_blank_d3x; reg rtg_blank_d3x; always @(posedge CLK_114) rtg_blank_d3x <= !rtg_show;
 endmodule'; } > $B/path.v
   [ "$f" != path ] || mutate $B/path.v
