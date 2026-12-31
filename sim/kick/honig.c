@@ -104,7 +104,7 @@ void run(void)                                  // (gcc would put main() before 
 		for (int len = 1; len < 600; len += 37) {
 			u32 q;
 			__asm__ volatile("move.w %1,0xdff25e\n move.w 0xdff002,%0" : "=d"(q) : "d"(len) : "memory");
-			same(0x4000, q & 0x4000, 0xdff002);
+			if (len > 1) same(0x4000, q & 0x4000, 0xdff002);       // (one pixel is in memory 92 clocks behind the start, and the chipset's answer can come later than that)
 			idle();
 			MW(0x5e, len); same(1, W(0x264) & 1, 0xdff264);
 			idle(); same(0, W(0x264) & 3, 0xdff264);
