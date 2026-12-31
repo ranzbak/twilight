@@ -13,15 +13,15 @@ module show_tb;
   logic rst_n = 0, we = 0, crtc_we = 0, clut = 0, f16 = 1, eg_we = 0, tgl = 0, vbl = 0, ext = 0, ena_mm = 0, creset = 0;
   logic [3:0] pw = 1;
   logic [7:0] a = 0; logic [15:0] d = 0, td = 0; logic [5:1] ea = 0, ta = 0; logic [31:0] ed = 0;
-  wire stb, blank, vreq, vacc, vval, scr, hold; wire [23:0] rgb; wire [31:0] vaddr; wire [127:0] vdata; wire [15:0] q;
+  wire stb, blank, vreq, vacc, vval, scr, hold, all; wire [23:0] rgb; wire [31:0] vaddr; wire [127:0] vdata; wire [15:0] q;
   localparam logic [46:0] BOARDS = {1'b1, 1'b0, 1'b1, 1'b0, 3'b000, 8'h48, 32'd0};     // the card, and the first DDR3 board at $48000000
   path #(.EAGA(1)) u (.CLK_114(clk), .CLK_28(div[1]), .tg68_rst_114(rst_n), .tg68_host_addr(a), .tg68_host_d(d), .spr_we(2'b00), .reg_we(we), .crtc_we(crtc_we),
     .ena_mm(ena_mm), .chipset_reset(creset), .rtg_clut(clut), .rtg_16bit(f16), .rtg_ext(ext), .rtg_pixelwidth(pw), .hbl(1'b0), .vbl(vbl), .cpu_boards(BOARDS),
-    .eg_we(eg_we), .eg_hold(1'b0), .eg_ra(6'd0), .mg_a(ea), .mg_d(ed), .eg_q(q), .eaga_t_tgl(tgl), .eaga_t_a(ta), .eaga_t_d(td), .eaga_scr(scr), .eaga_hold(hold),
+    .eg_we(eg_we), .eg_hold(1'b0), .eg_ra(6'd0), .mg_a(ea), .mg_d(ed), .eg_q(q), .eaga_t_tgl(tgl), .eaga_t_a(ta), .eaga_t_d(td), .eaga_scr(scr), .eaga_hold(hold), .eaga_n(), .eaga_all(all),
     .DDR3_VID_REQ_VALID(vreq), .DDR3_VID_REQ_ADDR(vaddr), .DDR3_VID_REQ_ACCEPT(vacc), .DDR3_VID_RESP_VALID(vval), .DDR3_RTG_RESP_RDATA(vdata), .VGA_PIXEL(stb), .rgb(rgb), .blank(blank));
   vid_mem m (.clk(clk), .fill(1'b0), .fillw(0), .rate(5'd16), .vreq(vreq), .vaddr(vaddr), .vaccept(vacc), .vvalid(vval), .vdata(vdata));
 
-  int errs = 0, pixels = 0, steps = 0;
+  int errs = 0, pixels = 0, steps = 0, counted = 0;       // counted: pictures that the CPU named last, with eaga_all = 0 at their end
   string where = "";
   function automatic void bad(input string s); errs++; if (errs <= 12) $display("FAIL %s: %s at %0t", where, s, $time); endfunction
 
@@ -82,6 +82,8 @@ module show_tb;
       sd = stb && (own != 0 || !hb2);                           // (the driver's rtg_ext gives one strobe behind a row, black)
     end
     if (n != w * h) bad($sformatf("%0d pixels", n));
+    if (int'(u.g_eaga_prog.myprog.len) != h * st + 65535) bad($sformatf("eaga_n: a length of %0d, must be %0d", int'(u.g_eaga_prog.myprog.len) - 65535, h * st));
+    counted += int'(!all);
     pixels += n; steps++; $display("%-46s %h format %0d: %0d pixels, %0d errors", s, at, f, n, errs); $fflush;
   endtask
   // a write in the clocks around the end of eaga_take: the next picture is wholly the one before (0) or wholly the one after (1), format 0: black
@@ -299,7 +301,8 @@ module show_tb;
       prg(9'h1F4, 16'h0000); where = "the end"; settle(0); repeat (100) @(posedge clk);
       if (u.crtc_on || scr || hold) bad("the chipset is not shown");
     end
-    $display("SHOW: %0d pictures, %0d pixels, %0d errors", steps, pixels, errs);
+    if (counted < 8) bad("eaga_all hardly ever 0");
+    $display("SHOW: %0d pictures, %0d pixels, eaga_n counted in %0d, %0d errors", steps, pixels, counted, errs);
     $display("SHOW TB: %s", errs == 0 && steps == 34 ? "PASS" : "FAIL");
     $finish;
   end

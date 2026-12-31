@@ -114,6 +114,9 @@ The core alone, near the board's memory times: a loop over 4 KB of work data bes
 - The engine's names in the card are not marked, and lines of the card are told from others by `ext_card`: every demo we have.
 - Natty asks for each 64 bytes, nothing is marked. **What Natty must do**: hold `snd_req` with the line until `snd_ok`, and only then send the read to DDR3; the read must go behind the posted writes of `ddr3_fastram` (behind its `wr_idle`, as the engine's jobs).
 
-**What S05 must give**: `eaga_n`, `eaga_all` (`eaga.md` section 4). `eaga_all` must not rise for a mode that is the one it has, or RiVA pays a push with every picture.
+**S05 gives** `eaga_n` and `eaga_all` since `core-complete` 975f23a4 (`eaga.md` section 4); `sim/kick` has no stand-in for them any more.
 
-**Not checked**: the board; a build (`syn/gate_t086.sh` in the core is for the main session); the real EAGA and Natty, both are models in the benches; a demo's own frame.
+**Limit: a picture named once.** `eaga_all` is still high when the CPU's first address after the Copper, the driver, a reset or a new size leaves, so not that store but the next flip ends write-through. A program that names its picture once and never
+flips stays at S04's speed. Not repaired, on purpose: a program that sets up its first picture with the CPU and then flips with the Copper looks the same until the Copper's first flip, and would have dirty lines there (`eaga.c` step 16): slow, not wrong.
+
+**Not checked**: the board; a build (`syn/gate_t086.sh` in the core is for the main session); Natty as a unit that asks (`snd_req` is not wired, the core's bench has a model); a demo's own frame.

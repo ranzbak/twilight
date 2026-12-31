@@ -58,9 +58,8 @@ agnus_bitplanedma s/data_in\[6:0\];/{1'b0, data_in[3:0]};/
 agnus_bitplanedma s/{ddfstrt\[8:3\], ddfstrt\[2\] & ecs, 1'b0}/{ddfstrt[8:3], ddfstrt[2], 1'b0}/
 agnus_bitplanedma s/hpos\[8:1\]==8'hD8/hpos[8:1]==8'hD9/
 agnus_bitplanedma s/hpos\[8:1\]==8'h18/hpos[8:1]==8'h17/
-agnus_bitplanedma s/|| softena_off)/)/
 agnus_bitplanedma s/&& !ddfstrt_sel)/)/
-agnus_bitplanedma s/(hardena || harddis) && softena/hardena \&\& softena/
+agnus_bitplanedma s/ddfena_0 <= #1 ddf_open/ddfena_0 <= #1 hardena/
 agnus_bitplanedma s/(fmode\[1:0\] == 2'b01) || (fmode\[1:0\] == 2'b10)/(fmode[1:0] == 2'b01)/
 agnus_bitplanedma s/plane = {1'b0,ddfseq\[3\],~ddfseq\[0\],/plane = {1'b0,1'b0,~ddfseq[0],/
 agnus_bitplanedma s/plane = {3'b000,~ddfseq\[0\],~ddfseq\[1\]}/plane = {3'b000,~ddfseq[1],~ddfseq[0]}/
@@ -92,7 +91,6 @@ agnus_blitter s/ptrsel = first_line_pixel ? CHD : CHC/ptrsel = CHC/
 agnus_blitter s/enable && decbsh/enable \&\& 1'b0/
 agnus_blitter s/ash==4'b1111/ash==4'b1110/
 agnus_blitter s/else if (store_result && |fill_out\[15:0\])/else if (store_result \&\& |fill_out[14:0])/
-agnus_blitter s/  	else if (enable)$/  	else if (bltbdat_wrtn)/
 agnus_blitter_adrgen s/enaptr ? newptr\[22:1\] : {data_in\[6:0\]/enaptr ? newptr[22:1] : {1'b0, data_in[3:0]/
 agnus_blitter_adrgen s/newptr = t_newptr - {{7{bltmod_out\[15\]}}/newptr = t_newptr - {7'd0/
 agnus_blitter_adrgen s/bltptr_out - 20'h1/{bltptr_out[22:16], bltptr_out[15:1] - 15'h1}/

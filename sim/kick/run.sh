@@ -119,9 +119,8 @@ ghdl --synth --std=08 -fsynopsys --out=verilog -gap040_free_core=1 -ghavertg=$([
 # the top, in a copy: no generics on TG68K (they are fixed above), the two hooks for the planted faults
 sed -e '/^TG68K #($/,/^) tg68k (/c TG68K tg68k (' \
 	-e "s/^    \.IPL          (tg68_IPL  /    .IPL          (tb_kick.f_vbl \&\& tg68_IPL == 3'b100 ? 3'b111 : tg68_IPL  /" \
-	-e "s/^wire  \[6:0\]  eaga_n = 7'd0;/wire  [6:0]  eaga_n = tb_kick.e_n;/" -e "s/^wire         eaga_all = 1'b1;/wire         eaga_all = tb_kick.e_all;/" \
 	-e 's/^    \.dtack        (tg68_dtack & /    .dtack        ((tg68_dtack | tb_kick.f_dtack) \& /' "$TOP" > "$B/top.v.new"; mv "$B/top.v.new" "$B/top.v"
-[ "$(diff "$TOP" "$B/top.v" | grep -c '^>')" = 5 ] || { echo "run.sh: the edit of minimig_virtual_top.v failed"; exit 1; }
+[ "$(diff "$TOP" "$B/top.v" | grep -c '^>')" = 3 ] || { echo "run.sh: the edit of minimig_virtual_top.v failed"; exit 1; }
 # two files write flip-flops with "=" that other clocked blocks read on the same edge: hardware sees "<=", Verilator loses the copper's restart
 sed -E 's/^(\s+(copjmp1|copjmp2|strobe1|strobe2|strobe)) = /\1 <= /' "$R/rtl/minimig/agnus_copper.v" > "$B/agnus_copper.v"
 sed -E 's/^(\s+out)=mem/\1<=mem/' "$R/rtl/minimig/paula_floppy_fifo.v" > "$B/paula_floppy_fifo.v"

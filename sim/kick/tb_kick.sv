@@ -234,18 +234,6 @@ always_ff @(posedge clk_114) if (sh_on) begin
 	sh_cur <= vt.eaga_cur; sh_ena <= vt.rtg_ena;
 	if (sh_cur != vt.eaga_cur || sh_ena != vt.rtg_ena) kick_screen({27'd0, vt.eaga_cur}, vt.rtg_ena);
 end
-// for the core's map (CMAP=1): the length in blocks of 64 KB (every picture of eaga.c has 16 KB), junk while the unit would be adding it up; all: it is, or the last change was the Copper's
-logic        e_cop = 1'b0;
-logic [15:0] e_mode = '0;
-int          e_len = 0;
-wire   [6:0] e_n   = e_len != 0 ? 7'd0 : 7'd1;
-wire         e_all = e_len != 0 || e_cop;
-always_ff @(posedge clk_28) begin
-	if (e_len != 0) e_len <= e_len - 1;
-	if (own && vt.clk7_en && ra == 9'h1F4) begin e_mode <= vt.minimig.custom_data_in; if (vt.minimig.custom_data_in != e_mode) e_len <= 60; end
-	if (own && vt.clk7_en && (ra == 9'h1F4 || ra == 9'h1EC || ra == 9'h1EE)) e_cop <= vt.minimig.dbr || (e_cop && ra != 9'h1EC);
-end
-
 // +bus=1: a sum over the chipset's bus, its picture and the SDRAM's pins, every 2**20 clocks, to compare two builds clock for clock
 bit          bus = 1'b0;
 int          bus_n = 0;

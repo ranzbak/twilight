@@ -55,6 +55,17 @@ the rule in the source of UAE and WinUAE (seconds; it says `PASS`; without eithe
 iverilog -g2012 -o build/vhposr vhposr.sv ../../rtl/minimig/agnus_beamcounter.v && vvp build/vhposr
 ```
 
+## The repairs of 2026-12-31
+
+`repairs.sv` runs the whole Agnus alone and checks what the photos show for D1, D4, D5 and D6 of the list, and what the two demos need that brought the old lines in
+(Contraz "Domination" on a 68000: a read of BLTCON1 between BLTBDAT and the blit, and inside a blit, which our 68040 and 68080 do not do for CLR.W; Sanity's "Roots 2.0": DDFSTRT = DDFSTOP = $28 in every line). It says `PASS`, or `FAIL` with each
+wrong value. Two minutes, nearly all of it the build:
+
+```
+verilator --binary -j 4 --x-initial 0 --x-assign 0 -Wno-fatal -Wno-lint -Wno-style -Wno-MULTIDRIVEN -Wno-STMTDLY --top-module repairs --Mdir build/repairs \
+    ../agnus_ab/ab.vlt repairs.sv ../../rtl/minimig/agnus*.v && build/repairs/Vrepairs
+```
+
 ## 8 MB of chip RAM
 
 `./chip8m.sh` needs no vAmigaTS. `chip8m.s` makes 16 blits (copies, windows with masks, descending, negative and the largest modulos, fill, lines) from and to each 2 MB block and over

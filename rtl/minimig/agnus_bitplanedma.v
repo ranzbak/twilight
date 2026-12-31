@@ -76,6 +76,7 @@ reg  [15: 0] fmode;
 wire         hires;               // bplcon0 - high resolution display mode
 wire         shres;               // bplcon0 - super high resolution display mode
 wire [ 3: 0] bpu;                 // bplcon0 - selected number of bitplanes
+wire         bpu_over;            // more bitplanes than the mode has slots for
 
 reg  [22: 1] newpt;               // new pointer
 reg  [22:16] bplpth [7:0];        // upper 7 bits bitplane pointers
@@ -86,10 +87,8 @@ wire         mod;                 // end of data fetch, add modulo
 
 reg          hardena;             // hardware display data fetch enable ($18-$D8)
 reg          softena;             // software display data fetch enable
-// ECS/AGA only: remembers that soft_start and soft_stop coincided, so the
-// fetch window opened by a degenerate DDFSTRT == DDFSTOP is closed again after
-// exactly one fetch cycle.  See the softena block below.
-reg          softena_off;
+reg          softrun;             // ECS/AGA: the fetch that softena asks for has not been stopped
+wire         ddf_open;            // inside the hardware limits, or they are off
 reg          ddfena;              // combined display data fetch
 reg          ddfena_0;
 
@@ -276,6 +275,12 @@ assign shres = ecs & bplcon0_delayed[5];
 assign hires = bplcon0_delayed[4];
 assign bpu = aga ? bplcon0_delayed[3:0] : {1'b0, &bplcon0_delayed[2:0] ? 3'd4 : bplcon0_delayed[2:0]};
 
+// More planes than the mode has slots for: a real Agnus or Alice fetches none at all (photos of vAmigaTS agaddf3, agaddf11: ECS and A1200;
+// OCS, and 9 to 15 planes on AGA, which no mode has, as in WinUAE 5.1).
+// It is the number as written that counts: 7 planes are 4 without AGA, but in hires still too many.
+assign bpu_over = (shres && bp_fmode0)                             ? (bplcon0_delayed[3:0] > 4'd2) :
+                  ((hires && bp_fmode0) || (shres && bp_fmode12)) ? (bplcon0_delayed[3:0] > 4'd4) : (bplcon0_delayed[3:0] > 4'd8);
+
 // fmode
 always @ (posedge clk) begin
   if (clk7_en) begin
@@ -352,29 +357,28 @@ end
 
 // softena : software display data fetch window
 //
-// DDFSTRT == DDFSTOP is a degenerate window and the two chipsets disagree
-// about it.  On OCS the fetch runs on to the hard stop; on ECS and AGA it must
-// stop after ONE complete fetch cycle.  Only the OCS behaviour was implemented
-// here, so an ECS/AGA program using the degenerate window over-fetched -- the
-// sprite/copper "chunky" section of Sanity's Roots 2.0 renders wrong because
-// of it.
-//
-// soft_start and soft_stop are both true in that slot.  The set branch below
-// wins the cycle, which is the one fetch cycle ECS owes; softena_off remembers
-// that it happened and clears softena on the NEXT hpos[0].  Gated on `ecs`, so
-// OCS timing is untouched by construction.
-//
-// From MiSTer commit 7cd8a422, "Fix for demo Sanity: Roots 2.0
-// sprite-copper-chunky section (#184)", 2025-02-03, credited to Allistair
-// Robinson.  findings/aga-chipset/mister-fixes.md section 1.8.
+// ECS and AGA have two states (photos of vAmigaTS single1, single2, single4, hwstop1, reenable1).  softena is a latch: DDFSTRT sets it, DDFSTOP clears it,
+// and it stays over the end of the line.  softrun is the fetch itself: it begins at $18 when the latch is set, or with DDFSTRT, and ends with DDFSTOP.
+// While a stopped fetch still runs, DDFSTRT sets the latch only; in its last two slots it is a new start again, with a gap between the two fetches.
+// So DDFSTRT = DDFSTOP = S fetches from S to $D8 in the first line and from $18 to S in every line after it; Sanity's "Roots 2.0" has S = $28 and
+// hides all of that behind the left border (MiSTer #184 let it fetch two units at S).
+// shortcut: with FMODE 1 to 3 a start inside a stopped fetch is taken as before; WinUAE 5.1 loses it there too, but no photo shows it.  Change it when one does.
+assign ddf_open = hardena || harddis;
+
 always @ (posedge clk) begin
   if (clk7_en) begin
     if (hpos[0]) begin
-      softena_off <= #1 soft_stop && soft_start && ecs;
       if (soft_start && (ecs || vdiwena && dmaena) && !ddfstrt_sel) // OCS: display can start only when vdiwena condition is true
         softena <= #1 1'b1;
-      else if (soft_stop || (!ecs && hard_stop) || softena_off)
+      else if (soft_stop || !ecs && hard_stop)
         softena <= #1 1'b0;
+
+      if (ddf_open && softrun)
+        softrun <= #1 !soft_stop;
+      else if (soft_start && !ddfstrt_sel)
+        softrun <= #1 !(ddf_open && ddfrun && !(ddfend && &ddfseq[2:1]) && bp_fmode0);
+      else if (!ddf_open)
+        softrun <= #1 softena && !soft_stop;
     end
   end
 end
@@ -395,7 +399,7 @@ end
 always @ (posedge clk) begin
   if (clk7_en) begin
     if (hpos[0]) begin
-      ddfena_0 <= #1 (hardena || harddis) && softena;
+      ddfena_0 <= #1 ddf_open && (ecs ? softrun : softena);
       ddfena <= #1 ddfena_0;
     end
   end
@@ -456,8 +460,8 @@ always @ (*) begin
 end
 
 // generate dma signal
-// for a dma to happen plane must be less than BPU, dma must be enabled and data fetch must be true
-assign dma = (ddfrun) && dmaena_delayed[1] && hpos[0] && (plane[4:0] < {1'b0,bpu[3:0]}) ? 1'b1 : 1'b0;
+// for a dma to happen plane must be less than BPU, BPU not too large for the mode, dma must be enabled and data fetch must be true
+assign dma = (ddfrun) && dmaena_delayed[1] && hpos[0] && !bpu_over && (plane[4:0] < {1'b0,bpu[3:0]}) ? 1'b1 : 1'b0;
 
 // adjust BPLxMOD for scandoubling
 // Registered, one colour clock behind, instead of combinational.  A modulo

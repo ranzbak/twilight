@@ -12,6 +12,7 @@ module ab(
 	input  logic        disk_dmal, disk_dmas, bls, ntsc, a1k, ecs, aga, floppy_speed,
 	input  logic        chip8m,              // the option of G02; only a G02 build has it
 	output logic        bad, bad_width,
+	output logic  [5:0] g03_hit,             // where a repair of G03 makes a difference (below)
 	output logic [25:0] hi_up, hi_down,      // pointers seen to go over a 2 MB border by stepping (P below)
 	output logic [127:0] ro, no,             // the outputs, packed: OUT in ab.cpp has the fields
 	output logic [15:0] data_out,
@@ -49,6 +50,62 @@ wire        n_cc, n_br, n_we, n_hs, n_hp, n_vs, n_vp, n_cs, n_bl, n_sl, n_sf, n_
 ref_agnus r(`AGNUS_IN, .data_out(r_do), .address_out(r_ad), .reg_address_out(r_ra), .cpu_custom(r_cc), .dbr(r_br), .dbwe(r_we), ._hsync(r_hs),
 	.hsyncpol(r_hp), ._vsync(r_vs), .vsyncpol(r_vp), ._csync(r_cs), .blank(r_bl), .sol(r_sl), .sof(r_sf), .vbl_int(r_vi), .strhor_denise(r_sd),
 	.strhor_paula(r_sp), .htotal(r_ht), .harddis(r_hd), .varbeamen(r_vb), .int3(r_i3), .rtg_ena(r_rt), .hblank_out(r_hb));
+
+// ---- G03: repairs, each one as a rule of its own beside the reference --------------------------------------------------------------------------
+// run.sh puts the rule in the reference at one place, so the reference with the rules has to be the new copy, on every clock.  Written another way than in rtl/minimig.
+
+// D1: more bitplanes than the mode has slots for are not fetched at all, and 8 is the most there is
+wire [1:0] d1_fm = r.bpd1.fmode[1:0];
+wire [3:0] d1_max = r.bpd1.shres ? (d1_fm == 2'd0 ? 4'd2 : d1_fm == 2'd3 ? 4'd8 : 4'd4) : r.bpd1.hires && d1_fm == 2'd0 ? 4'd4 : 4'd8;
+wire       d1_none = r.bpd1.bplcon0_delayed[3:0] > d1_max;
+assign g03_hit[1:0] = {2{r.bpd1.ddfrun && r.bpd1.dmaena_delayed[1] && r.hpos[0] && r.bpd1.plane < {1'b0, r.bpd1.bpu} && d1_none}} & {r.bpd1.shres, !r.bpd1.shres};
+
+// D4: channel B is shifted once, when BLTBDAT is written, with the shift of that moment; the line texture is there only while a line is drawn
+logic        d4_wr = 1'b0;
+logic [15:0] d4_b = '0;                  // what the minterms get as B
+wire  [15:0] d4_new = r.bl1.bltbdat, d4_old = r.bl1.bltbold;
+wire  [15:0] d4_s = r.bl1.bltcon1[1:0] == 2'b10 ? 16'(({d4_new, d4_old} << r.bl1.bltcon1[15:12]) >> 16) : 16'({d4_old, d4_new} >> r.bl1.bltcon1[15:12]);
+always_ff @(posedge clk) if (clk7_en) begin
+	d4_wr <= {r_ra, 1'b0} == 9'h072;
+	if (r.bl1.blt_state inside {r.bl1.BLT_L1, r.bl1.BLT_L2, r.bl1.BLT_L3, r.bl1.BLT_L4}) d4_b <= {16{d4_s[0]}};
+	else if (d4_wr) d4_b <= d4_s;
+end
+// it counts in the cycle in which D or BZERO is made; bit 3: LINE had been set without a line being drawn (Contraz "Domination")
+logic d4_line = 1'b0;
+always_ff @(posedge clk) if (clk7_en) d4_line <= !d4_wr && (d4_line || r.bl1.line && !r.bl1.blt_state[4]);
+assign g03_hit[3:2] = {2{r.bl1.store_result && d4_b != r.bl1.bltbhold}} & {d4_line, !d4_line};
+
+// D5, D6 (ECS, AGA): d5_want is set by DDFSTRT, cleared by DDFSTOP, and stays over the end of the line; d5_go is the fetch.  A start while a stopped fetch still
+// runs sets d5_want only, unless two colour clocks or more would be free between its first slot and that fetch: then it is a fetch of its own.  (One free colour clock comes only
+// from an odd line length or a moved beam; WinUAE 5.1 is nearer to "lost" there.)
+// The rule counts the slots itself and does not look at the DDF state of either copy: a first version asked "does it still run", as rtl/minimig did, and missed starts lost there
+logic d5_want = 1'b0, d5_go = 1'b0, d5_twice = 1'b0;
+wire  d5_ena = r.bpd1.ecs ? d5_go : r.bpd1.softena;
+wire  d5_start = r.bpd1.soft_start && !r.bpd1.ddfstrt_sel, d5_open = r.bpd1.hardena || r.bpd1.harddis;
+logic       d5_run = 1'b0, d5_last = 1'b0;                               // slots run; in the last unit
+logic [1:0] d5_way = '0;                                                 // d5_ena on its way to the slots
+logic [4:0] d5_n = '0;                                                   // number of this slot
+wire  [4:0] d5_len = !r.bpd1.shres && !r.bpd1.hires ? (d1_fm == 2'd3 ? 5'd31 : d1_fm != 2'd0 ? 5'd15 : 5'd7) : !r.bpd1.shres && d1_fm == 2'd3 ? 5'd15 : 5'd7;
+wire        d5_8th = (d5_n & d5_len) == 5'd7;                            // the fetch can end behind this slot
+wire  [4:0] d5_togo = !d5_run ? 5'd0 : !d5_last ? 5'd8 : 5'd7 - 5'(d5_n[2:0]);   // slots still to come after this one (8: 8 or more), FMODE 0
+localparam logic [4:0] D5_FIRST = 5'd4;                                  // from the match of DDFSTRT to its first slot
+always_ff @(posedge clk) if (clk7_en && r.hpos[0]) begin
+	automatic logic want = d5_start || (d5_want && !r.bpd1.soft_stop);
+	d5_want <= want;
+	case ({d5_open, d5_go, d5_start, r.bpd1.soft_stop}) inside
+		4'b0???: d5_go <= want;                                                  // before $18 and after $D8
+		4'b11?1: d5_go <= 1'b0;                                                  // a stop, also in the same place as a start
+		4'b101?: if (D5_FIRST > d5_togo + 5'd2 || d1_fm != 2'd0) d5_go <= 1'b1;
+		default: ;
+	endcase
+	if (d5_start) d5_twice <= r.bpd1.soft_stop;                              // for the counting only
+	d5_way <= {d5_way[0], d5_open && d5_ena};
+	d5_n   <= d5_run ? d5_n + 5'd1 : '0;
+	if (d5_way[1] && r.bpd1.vdiwena && r.bpd1.dmaena_delayed[0] && !r.hpos[1]) d5_run <= 1'b1;
+	else if (d5_8th && (d5_last || !r.bpd1.vdiwena)) d5_run <= 1'b0;
+	if (d5_8th && d5_last) d5_last <= 1'b0; else if (d5_n[2:0] == 3'd7 && !d5_way[1]) d5_last <= 1'b1;
+end
+assign g03_hit[5:4] = {2{d5_open && r.hpos[0] && d5_ena != r.bpd1.softena}} & {!d5_twice, d5_twice};
 
 // G02 widens address_out to [22:1] and adds an option input.  The reference has no bits 22 and 21, so they are checked by a rule: a pointer gets them from
 // the word written to its high register, and when it steps, it steps by as much as its lower 20 bits do in the reference (always less than 1 MB).

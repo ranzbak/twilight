@@ -39,7 +39,7 @@ logic [4:0] cur = 0; logic [11:0] line = 0;
 wire in_board, in_card, use_addr, scr, hold, ptr_we, ptr_y; wire [31:0] addr; wire [4:0] size; wire [2:0] fmt; wire [15:0] modulo; wire [13:0] ptr_d;
 logic prog_n = 1, ena_mm = 0;                      // the chipset's reset alone; the driver's screen on the chipset's raster (NOCRTC)
 eaga_prog dut (.clk, .reset_n(rst), .prog_n(rst && prog_n), .ena_mm, .p_we(eg_we), .p_a(reg_a), .p_d(reg_d[15:0]), .p_ra(eg_ra), .p_hold(eg_hold), .q(eg_q), .moving(), .t_tgl, .t_a, .t_d,
-	.we(spr_we[2]), .a(ak_a[7:1]), .d(ak_d), .start, .clut, .f16, .fmt32, .cur, .line, .in_board, .in_card, .addr, .use_addr, .size, .fmt, .modulo, .scr, .hold, .ptr_we, .ptr_y, .ptr_d);
+	.we(spr_we[2]), .a(ak_a[7:1]), .d(ak_d), .start, .clut, .f16, .fmt32, .cur, .line, .vt(12'd0), .va(12'd0), .width(12'd0), .stride, .n(), .all(), .in_board, .in_card, .addr, .use_addr, .size, .fmt, .modulo, .scr, .hold, .ptr_we, .ptr_y, .ptr_d);
 
 logic take = 1;     // the raster's: the picture's address may change
 eaga_pixel pix (.clk, .reset_n(!take), .z3_base(32'h1E1C1810), .z3_ena(4'hF), .card_ena(1'b1), .base({addr[31:24], use_addr ? addr[23:0] : {start, 1'b0}}), .in_drv(!use_addr), .in_board, .in_card,
