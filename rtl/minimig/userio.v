@@ -36,6 +36,7 @@ module userio #(
   input  wire           clk7n_en,
   input  wire           sof,                // start of video frame
   input  wire           rtg_ena,
+  input  wire [ 18-1:0] ddr3_cal,           // userio_osd.v
   input  wire [  9-1:1] reg_address_in,     // register adress inputs
   input  wire [ 16-1:0] data_in,            // bus data in
   output reg  [ 16-1:0] data_out,           // bus data out
@@ -586,6 +587,7 @@ userio_osd #(.CORE_CAPS(CORE_CAPS), .CHIP8M(CHIP8M)) osd1
   .clk7n_en         (clk7n_en),
   .reset            (reset),
   .rtg_ena          (rtg_ena),
+  .ddr3_cal         (ddr3_cal),
   .osd_ctrl         (t_osd_ctrl),
   ._scs             (_scs),
   .sdi              (sdi),
