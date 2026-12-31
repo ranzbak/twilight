@@ -59,6 +59,9 @@ if [ "$AP080" = 1 ]; then
 	case $FAULT in
 	norstreq) plant W -e "s/^\t\.rst_req .*/\t.rst_req(1'b0),/" -e "s/else if (rst_ack ||/else if (1'b1 ||/" ;;
 	nosnoop)  plant W -e "s/^\t\.snoop_stb .*/\t.snoop_stb(1'b0),/" ;;
+	ntv20)    plant W -e "s/^\t\.ipl_v20 .*/\t.ipl_v20(1'b0),/" ;;
+	ntfirst)  plant W -e 's/irq_v20 \&\& ipl_n\[2\]/irq_v20/' ;;
+	nthide6)  plant W -e "s/irq_v20 \&\& ipl_n\[2\]/irq_v20 \&\& (ipl_n[2] || ipl_n == 3'b001)/" ;;
 	snoop8)   plant W -e "s/^\t\.snoop_addr .*/\t.snoop_addr(snoop_addr \& 32'hFF1FFFFF),/" ;;
 	noack)    plant W -e "s/^\t\.rst_ack .*/\t.rst_ack(),/" ;;
 	scroff)   plant W -e "s/^\t\.EXT_SCREEN .*//" ;;
@@ -104,7 +107,7 @@ edoors)  plant TOP -e 's/\.col_we(eg_spr_we\[0\])/.col_we(eg_spr_we[1])/;s/\.pim
 eprst)   plant TOP -e "s/prog_n <= tg68_rst_114 \&\& !chipset_reset;/prog_n <= 1'b1;/" ;;
 erst)    plant TOP -e "s/prog_n <= tg68_rst_114 \&\& !chipset_reset;/prog_n <= tg68_rst_114;/" ;;
 edbr)    MOD=$R/rtl/minimig/minimig.v; plant MOD -e "s/\.dbr(dbr), \.reg_address(reg_address), \.reg_data(custom_data_in), \.tgl/.dbr(1'b1), .reg_address(reg_address), .reg_data(custom_data_in), .tgl/" ;;
-""|norstreq|nosnoop|snoop8|noack|scroff|scrany) ;;
+""|norstreq|nosnoop|snoop8|noack|scroff|scrany|ntv20|ntfirst|nthide6) ;;
 *) echo "run.sh: unknown FAULT=$FAULT"; exit 2 ;;
 esac
 ghdl --synth --std=08 -fsynopsys --out=verilog -gap040_free_core=1 -ghavertg=$([ $HONIG = 1 ] && echo true || echo false) -ghonig=$HONIG -geaga=$EAGA -gnatty=$NATTY -ghaveaudio=false -ghavec2p=false $G \
@@ -121,7 +124,7 @@ sed -E 's/^(\s+out)=mem/\1<=mem/' "$R/rtl/minimig/paula_floppy_fifo.v" > "$B/pau
 [ "$(cat "$B/agnus_copper.v" "$B/paula_floppy_fifo.v" | grep -cE '^\s+(copjmp[12]|strobe[12]?|out) ?<= ?')" = 10 ] || { echo "run.sh: the edit of agnus_copper.v or paula_floppy_fifo.v failed"; exit 1; }
 verilator --cc --exe --build -j "${JOBS:-3}" --threads "$THREADS" -O3 --x-assign fast --x-initial fast --no-timing \
 	-Wno-fatal -Werror-PINMISSING -Werror-IMPLICIT -Wno-lint -Wno-style -Wno-MULTIDRIVEN -Wno-STMTDLY -Wno-TIMESCALEMOD \
-	--top-module tb_kick -GAP080="$AP080" -GDDR3="$DDR3" -GL2="$L2" -GWCOMB="$WC" -GCHIP8M="$CHIP8M" -GHONIG="$HONIG" -GEAGA="$EAGA" -GNATTY="$NATTY" $([ $HONIG = 0 ] || echo +define+XILINX_SIMULATOR) $([ $COH = 0 ] || echo +define+HONIG_COH) $([ $ECOH = 0 ] || echo +define+EAGA_COH) $(grep -qsw chip8m "$C/rtl/ap68080.sv" && echo +define+AP080_CHIP8M || true) --Mdir "$B/obj" -o kick -CFLAGS "-DAP080=$AP080" \
+	--top-module tb_kick -GAP080="$AP080" -GDDR3="$DDR3" -GL2="$L2" -GWCOMB="$WC" -GCHIP8M="$CHIP8M" -GHONIG="$HONIG" -GEAGA="$EAGA" -GNATTY="$NATTY" $([ $HONIG = 0 ] || echo +define+XILINX_SIMULATOR) $([ $COH = 0 ] || echo +define+HONIG_COH) $([ $ECOH = 0 ] || echo +define+EAGA_COH) $(grep -qsw chip8m "$C/rtl/ap68080.sv" && echo +define+AP080_CHIP8M || true) $(grep -qs ipl_v20 "$C/rtl/ap68080.sv" && echo +define+AP080_V20 || true) --Mdir "$B/obj" -o kick -CFLAGS "-DAP080=$AP080" \
 	-MAKEFLAGS "OPT_FAST='-O2 -march=native' OPT_SLOW=-O1 OPT_GLOBAL=-O2" \
 	-I"$C/rtl" -I"$C/rtl/fpu" -I"$C/rtl/gen" -I"$R/rtl/soc" -I"$R/fpga/openaars" \
 	kick.vlt -y "$R/rtl/minimig" -y "$R/rtl/sdram" -y "$R/rtl/rtg" -y "$R/rtl/fifo" -y "$R/rtl/io" -y "$R/rtl/clock" -y "$R/rtl/ddr3" -y "$R/rtl/honig" -y "$R/rtl/natty" -y "$R/rtl/eaga" \

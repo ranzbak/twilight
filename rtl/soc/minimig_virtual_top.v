@@ -1534,6 +1534,7 @@ TG68K #(
     .nt_a(nt_a),
     .nt_busy(nt_busy),
     .nt_q(nt_q),
+    .nt_irq(nt_irq),
     .mg_wr_idle(ddr3_wr_idle),
     .mg_ext_stb(mg_ext_stb),
     .mg_ext_busy(mg_ext_busy | eaga_hold),
@@ -2395,7 +2396,7 @@ end
 natty mynatty (
     .clk(CLK_114), .reset_n(nt_reset_n), .we(nt_we), .lng(mg_long), .a({nt_a, mg_a}), .d(mg_d), .busy(nt_busy), .q(nt_q),
     .c_set(nt_set), .c_clr(nt_clr), .c_new(nt_new), .c_req(nt_req), .c_end(nt_end), .inten(nt_inten),
-    .irq(nt_irq),           // to the core, as level 4 with vector 20, when it can take a vector (doc/natty.md)
+    .irq(nt_irq),           // to the core: level 4 by vector 20 (doc/natty.md)
     .rd_req(rd_req), .rd_addr(rd_addr), .f_we(f_we), .f_idx(f_idx), .f_d(f_d), .f_last(f_last),
     .left(nt_left), .right(nt_right));
 natty_mem #(.DDR3(EAGA), .SIZE_LOG2(z3ram3_size_log2), .EXTRA(ddr3_extra_boards)) mynatty_mem (

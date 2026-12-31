@@ -89,7 +89,7 @@ About 12 minutes on six cores (`JOBS_T=<n>` legs at a time, 4). A leg is 20 to 2
 | `top8` | `CHIP8M=1`: the megabyte at `$700000` lies over the Kickstart | a crash, or no memory there |
 | `tg8` | `CHIP8M=1`: `TG68K.vhd` does not get the option (all goes well, but in 16-bit cycles) | too few accesses above 2 MB in one cycle |
 | `snoop8` | `CHIP8M=1`: the core sees the chipset's writes above 2 MB at an address below it (only with a core that has the port `chip8m`) | test 06 |
-| `nt8` | `CHIP8M=1`, `natty.sh teeth8`: `natty_mem.v` does not get the option, so it reads bank 1 in the slot beside the chipset's | two slots of the SDRAM get one bank |
+| `nt8` | `CHIP8M=1`, `natty.sh nt8`: `natty_mem.v` does not get the option, so it reads bank 1 in the slot beside the chipset's | two slots of the SDRAM get one bank |
 | `hurry` | a chip bus cycle without an answer is not ended | the reset of phase 13 gets no answer |
 | `noack` | the core never answers `rst_req` | PASS: every reset comes after the limit of 4.6 ms |
 
@@ -221,5 +221,7 @@ Core 5e2e655: all milestones, Kickstart 3.1 goes on to the insert-disk screen. F
 ## The audio unit
 
 `natty.c`, built like `honig.c`: the CPU writes a short sample into every memory that the machine has, and Natty (`doc/natty.md`) plays it from there, on channels 15 down
-and on channel 0 with Paula's DMACON and INTREQ. `./natty.sh` compares what goes to the mixer, sample by sample; `./natty.sh chip8m` does it with 8 MB of chip RAM and a sample over `$400000`, `teeth8` then takes the option away from it; `./natty.sh teeth` plants a fault that must be found (`FAULT=ntaddr`:
-the address of the SDRAM's `rtg` port not connected).
+and on channel 0 with Paula's DMACON and INTREQ. `./natty.sh` compares what goes to the mixer, sample by sample; `./natty.sh chip8m` does it with 8 MB of chip RAM and a sample over `$400000`.
+`./natty.sh teeth` plants faults that must be found (`FAULT=ntaddr`: the address of the SDRAM's `rtg` port not connected; `ntv20`: the core never hears of vector 20;
+`ntfirst`: Natty's request hides Paula's; `nthide6`: it hides level 6 only; `nt8`: `natty_mem.v` does not know of the 8 MB).
+Then the interrupts of channels 4 to 15 (vector 20, level 4) beside Paula's level 4: this part needs a core with the input `ipl_v20`.
