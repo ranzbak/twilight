@@ -43,7 +43,7 @@ fi
 t=natty${1:+_$1} f=${1:+FAULT=$1}
 case ${1:-} in chip8m) f="CHIP8M=1 +chip8m=1" ;; nt8) f+=" CHIP8M=1 +chip8m=1" ;; esac
 L=../../build/kick/$t.log; rm -f "$L"
-./run.sh AP080=1 DDR3=1 HONIG=1 NATTY=1 ROM=natty TAG=$t $f +fast=3 +slow=3 +turbo=3 +beat=100000 +w_total=60 | grep "test\|KICK\|FAIL\|rror"
+./run.sh AP080=1 DDR3=1 HONIG=1 NATTY=1 ROM=natty TAG=$t $f ${KICK:-} +fast=3 +slow=3 +turbo=3 +beat=100000 +w_total=60 | grep "test\|KICK\|FAIL\|rror"
 grep -q "^KICK PASS" "$L" && awk '
 	/test 1[0-9a-f]/ {n++}                                       # memories
 	/^NATTY/ && $2 != 0 {if ($3 != -$2) bad++; got[++k] = $2}

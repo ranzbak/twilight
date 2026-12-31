@@ -248,6 +248,7 @@ In `sim/natty`; Verilator 5, Icarus Verilog, yosys and GHDL. Each takes about a 
 | `./twin.sh`, `./twin.sh mutants` | the chipset's whole bus with Natty beside the same chipset without her, clock for clock |
 | `./coh.sh`, `./coh.sh mutants` | `NATTY_COH` beside a model of the cache: no line read after an answer is old; a core that does not answer holds a reading for 4,095 clocks at most; a line that the CPU stores into without a pause |
 | `./fence.sh`, `./fence.sh mutants` | the stores under way, with the real `ddr3_fastram`: all of them are with the controller before Natty reads, the card's memory included |
+| `./post.sh` | the same with `DDR3_POST=1`: `minimig_virtual_top.v`'s `nt_gone`, beside stores without a pause, with the real `ap040_ram_seq` and `ddr3_fastram`: at most 91 clocks, none too early; two wrong ways must be found |
 | `./same.sh` | `NATTY=0` leaves the netlists of `minimig.v` and `minimig_virtual_top.v` as they were, with the board's parameters too; every new input and switch is 0, every new output goes nowhere; `honig_port` and the mixer proven equal, the core's wrapper without the interrupt and `TG68K.vhd` as before |
 | `./size.sh` | the size with yosys |
 | `sim/kick/natty.sh`, `chip8m`, `teeth` | the whole machine: the CPU writes a sample into every memory it has and Natty plays it, down to the mixer; the same with 8 MB of Chip RAM; the interrupts of channels 4-15 by vector 20, beside Paula's and level 6, under masks and enables, in STOP, one entry a request |

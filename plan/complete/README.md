@@ -25,7 +25,7 @@ Start: image m6a, 48,479 LUTs, 121 of 135 block RAMs, 93.3 % of the slices, WNS 
 | S06 | EAGA: programs on the board, old Amiga demos and games too | S05, image | - | - |
 | S07 | EAGA: Apollo's new 32x32 pointer | S05 | 80-150 | 0.5 |
 | S08 | EAGA: pictures in chip RAM; the last part, may be dropped | S05, C01, G02 | 80-160 | 0 |
-| S09 | The Copper to `$DFF4FF`, 16 and 32 bit (FMODE bit 4), and the colour ports it is for; design done (S09-design.md); step 1 (Copper, colour ports) merged 2026-12-31, image i7b; 2 (Natty) in its benches; 3 (Honig) handed in (cc-s09c e198d588), critic running; 4 (pointers) last; as far as they fit | S05, G03, H01, A03 | 113 + 55 + 38 + 44 (yosys) | 0 |
+| S09 | The Copper to `$DFF4FF`, 16 and 32 bit (FMODE bit 4), and the colour ports it is for; design done (S09-design.md); step 1 (Copper, colour ports) merged 2026-12-31, image i7b; 3 (Honig, cc-s09c e198d588) and 2 (Natty, cc-s09n 83062756) handed in, critic running; 4 (pointers) started; as far as they fit | S05, G03, H01, A03 | 113 + 55 + 38 + 44 (yosys) | 0 |
 | A01 | Natty: audio compatible with Apollo's Arne | S01 (memory port) | 500-1,000 | 1-2 |
 | A02 | Interrupt vector 20 for Natty's channels 4-15 (AP68080) | A01, S04 | 5 | 0 |
 | A03 | Natty in step with the CPU's cache: samples in Fast RAM without a flush; merged 2026-12-31 (eef92bb4), off until T089 is in the core (`NATTY_COH=1`) | A01, H01 (its branch), T089 | 50-150 (guess) | 0 |
@@ -37,7 +37,7 @@ Start: image m6a, 48,479 LUTs, 121 of 135 block RAMs, 93.3 % of the slices, WNS 
 | G06 | Repairs in Denise after the list of G04; groups 1 and 2 merged 2026-12-31 (0c98a271, both repairs of the critic in); whole machine passes; waits for an image; open: `sprcoll8`/`8d` miss bit 0 of their photos; group 3 (L2) later as its own task | G04 | small | 0 |
 | G07 | Repairs in Paula and the CIAs after the list of G05; six repairs merged 2026-12-31 (cccda840), critic: all six right; follow-up by the author: the mixer clips, one rare false alarm | G05 | small | 0 |
 | H01 | CPU writes at full speed beside the 3D engine (core task T086); second image | C01, B01, N01-N03 merged | 100-250 | 0-1 |
-| H02 | A whole cache line in one request (core task T045): memory in 52 -> about 145 MB/s (calculated); A (stores gathered) handed in (cc-h02 874c47a1), image i6a and critic running; B (line read) started, C (dirty blocks) follows; each its own switch | S04, H01 | 15 + 91 + 113 | 0 |
+| H02 | A whole cache line in one request (core task T045): memory in 52 -> about 145 MB/s (calculated); A (stores gathered) merged 2026-12-31 (a75c8fe7), ran on the board in i6b, in images i8a and i8b; B (line read) in progress, C (dirty blocks) follows; each its own switch | S04, H01 | 15 + 91 + 113 | 0 |
 | X01 | Other EAGA screen features, one at a time | S01, G01 for the Copper part | 1,150-2,300 | ? |
 | R01 | A repository of its own for the 68080 system, dependencies as submodules, newest working state on `main`; `twilight` (project name Twilight, Paul 2026-12-31), private at first; created when the image from the cleaned-up tree equals i4a | H01 on the board | 0 | 0 |
 | V01 | 128-bit AMMX beside the 64-bit AMMX (core task T087); after all other features; full width if it fits and meets timing, otherwise two passes of the 64-bit unit | all others | 3,000 or 800-1,200 | ? |

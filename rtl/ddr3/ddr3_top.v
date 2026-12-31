@@ -90,6 +90,7 @@ module ddr3_top
     ,output          req_accept
     ,output          resp_valid
     ,output [127:0]  resp_rdata
+    ,output [  1:0]  req_go          // before a second read is sent behind one under way: ddr3_sched p0_go_o
 
     // RTG ports (ddr3_sched only, NEWCTRL = 1; findings/ddr3/step2-scheduler.md).
     // Not wired yet: tie the valids low.  Same clock as the port above.
@@ -500,6 +501,7 @@ u_core
     ,.p0_accept_o(mem_accept_w)
     ,.p0_ack_o(mem_ack_w)
     ,.p0_rdata_o(mem_read_data_w)
+    ,.p0_go_o(req_go)
 
     ,.p1_valid_i(vid_req_valid && !bist_busy_w && !cal_busy_w)
     ,.p1_addr_i(vid_req_addr)
@@ -533,6 +535,7 @@ u_core
     ,.dfi_rddata_dnv_i(dfi_rddata_dnv_w)
 );
 end else begin : g_core
+assign req_go         = 2'b00;       // one request at a time
 assign vid_accept_w   = 1'b0;
 assign vid_resp_valid = 1'b0;
 assign rtg_accept_w   = 1'b0;
