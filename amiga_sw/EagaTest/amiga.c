@@ -276,7 +276,8 @@ static void flip(const char *what, u16 mode, int card, int seconds)
 	if (lost) { skip(what, moved); return; }
 	if (n < 100) { skip(what, clicked); return; }
 	SAY("%-14s mode $%04lx: %4ld pictures, %ld late (%s); the bar takes %ld.%ld ms; ", (LONG)what, mode, n, late, (LONG)mark(late <= (ULONG)n / 100), longest * 1000 / (efreq / 10) / 10, longest * 1000 / (efreq / 10) % 10);
-	SAY("a whole picture written in %ld.%ld ms before, %ld.%ld ms while it is on\n", before / 10, before % 10, during / 10, during % 10);
+	SAY("a whole picture written in %ld.%ld ms before", before / 10, before % 10);
+	SAY(during ? ", %ld.%ld ms while it is on\n" : "\n", during / 10, during % 10);
 }
 static void flips(int seconds)
 {
@@ -361,7 +362,7 @@ static const char *run(int nr, int what, int all, int seconds)
 	there = saga_there();
 	if (board) SAY("Core %ld, board %ld: %s\n", core, board, (LONG)(ours ? "OpenAARS" : "an Apollo card")); else SAY("No Apollo card and no OpenAARS 68080 core with its 3D engine.\n", 0);
 	if (!there && !forced) return "No SAGA screen: $DFF1E6 does not read back at $DFE1E6. Nothing was changed.";
-	if (!there) SAY("No SAGA screen: going on all the same, nothing can be right.\n", 0);
+	if (!there) { wrong++; SAY("No SAGA screen: WRONG, going on all the same.\n", 0); }
 	saga_get(&was);
 
 	me = FindTask(NULL);

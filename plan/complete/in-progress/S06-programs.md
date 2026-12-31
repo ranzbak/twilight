@@ -46,3 +46,13 @@ Fault found there and mended: without a unit `$DFF800-83F` is the chipset's `$DF
 - `amiga_sw/EagaTest` with README, `sim/kick/eagatest.sh`, and Paul's page `plan/complete/eaga-board-test.md`.
 - How a program knows an Apollo card: `$DFF3FC`, high byte = board; ours says 5 with `HONIG=1`, with or without EAGA. Proof of the screen unit is only the read-back at `$DFE1E6`. 
 - Not proven: anything on the board or on a real Vampire; `EagaTest`'s table and flips against a real unit under AmigaOS (the ROM runs the same `pic.c` and `saga.c`, not `amiga.c`); RiVA, Apollo's samples and `vampiregfx.card` on EAGA.
+
+## After the critic (2026-12-31)
+
+- Every picture is made by `pic_make` with the size of its memory; too small a memory gives a picture without pixels, and `box` draws nothing outside a picture. `make test` draws all of them between guard bytes. The bytes of all 164 pictures and of the flip are as before.
+- `POINTER` and `OVER` ask for 450 KB at least. The card's memory is written only under `p96LockBitMap`, and only if the screen has not moved; its rows are counted.
+- Parts not tested are counted and never end in "All right"; a mode left on by a program is switched off at the start and at the end.
+- `WRONG MEMORY` looks in expansion.library's list for $1399 / $11 with serial 3 **and 5 to 7**: the image has four DDR3 boards (128, 64, 32, 16 MB), 4 is SDRAM.
+- Emulator: `OVER` with 1 MB, `11 OVER`, `101 OVER` with 1 MB (900 KB needed, out), `POINTER FLIP` with 1 MB (two parts not tested), Esc in `AUTO`, `FLIP` and `POINTER` from a Shell of priority 3 (it is 3 again), all four parts twice;
+  the board lookup against a board that has the memory and one that has not; and the program against registers pretended in memory with a mode left on. No memory lost in any of them.
+- Two pages: `eaga-board-test.md` for the first morning, `eaga-board-test-long.md` for later.
