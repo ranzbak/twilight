@@ -94,6 +94,8 @@ module minimig_virtual_top #(
     parameter NET_A2065 = 0,
     // 1: the scan-out is EAGA's one pixel path (rtl/eaga, plan/complete/eaga.md), needs RTG_DDR3.  0: rtl/rtg's, as before.
     parameter EAGA = 0,
+    // 1: the audio unit Natty (rtl/natty, doc/natty.md), compatible with Apollo's Arne.  Needs HONIG (the CPU's register port).
+    parameter NATTY = 0,
     parameter cpu_clk_divide = 30,
     parameter integer sdram_clk_lead_x10 = 1215, // amiga_clk_xilinx.v
     // 1: an aligned longword to chip RAM is one chipset cycle, as on the AGA
@@ -678,6 +680,12 @@ assign rtg_addr_mangled[23]=rtg_stripe ? rtg_addr[RTG_STRIPE] : rtg_bank;
 assign rtg_addr_mangled[22:0]=rtg_stripe ? (rtg_addr[22:0] & ~(23'd1 << RTG_STRIPE)) | ({22'd0, rtg_bank} << RTG_STRIPE)
                                          : rtg_addr[22:0];
 
+// NATTY's readers of fast RAM: the SDRAM's RTG port, and with EAGA its second reader of the DDR3
+wire        nt_sd_req;
+wire [25:0] nt_sd_addr;
+wire        nt_x_req, nt_x_accept, nt_x_valid;
+wire [27:4] nt_x_addr;
+
 // RTG_DDR3: the scan-out FIFO is low, the blitter holds off (rtg_fetch_ddr3)
 wire        rtg_vid_low;
 generate if (EAGA != 0 && !(RTG_DDR3 && havertg)) begin : g_eaga_error
@@ -725,10 +733,10 @@ eaga_pixel #(.SIZE_LOG2(z3ram3_size_log2), .EXTRA(ddr3_extra_boards)) mypixel
     .vvalid(DDR3_VID_RESP_VALID),
     .vdata(DDR3_RTG_RESP_RDATA),
     .low(rtg_vid_low),
-    .aux_req(1'b0),     // Natty's (A01)
-    .aux_addr(24'd0),
-    .aux_accept(),
-    .aux_valid(),
+    .aux_req(nt_x_req),
+    .aux_addr(nt_x_addr),
+    .aux_accept(nt_x_accept),
+    .aux_valid(nt_x_valid),
     .adv(e_adv),
     .line_end(rtg_line_end),
     .rgb(eaga_rgb),
@@ -837,6 +845,8 @@ VideoStream myvs
 );
 end
 if (EAGA == 0) begin : g_noeaga
+assign nt_x_accept = 1'b0;
+assign nt_x_valid  = 1'b0;
 assign eaga_rgb   = 24'd0;
 assign eaga_black = 1'b0;
 end
@@ -896,6 +906,13 @@ wire         mg_we, mg_long, mg_reg_busy, mg_busy;
 wire [5:1]   mg_a;
 wire [31:0]  mg_d;
 wire [15:0]  mg_q;
+// NATTY: its part of that port, its channels 0-3 beside Paula, its sound, its place on the SDRAM's sound port
+wire         nt_we, nt_busy, nt_inten, nt_irq;
+wire [10:6]  nt_a;
+wire [15:0]  nt_q;
+wire [3:0]   nt_new, nt_set, nt_clr, nt_req, nt_end;
+wire signed [19:0] nt_left, nt_right;
+wire         chipset_reset;
 // a write of it that the DDR3 controller has taken, a clock late; ext_busy stays until the last one is out
 reg          mg_ext_stb = 1'b0, mg_ext_busy = 1'b0;
 reg  [21:6]  mg_ext_addr = 16'd0;
@@ -1074,8 +1091,11 @@ wire aud_ena_cpu;
 wire aud_clear;
 
 wire [22:0] aud_ramaddr;
-assign aud_ramaddr[15:0]=aud_addr;
-assign aud_ramaddr[22:16]=7'b1101111; // 0x6f0000 in SDRAM, 0x040000 to host, 0xec0000 to Amiga
+wire [22:0] cd_ramaddr;          // CD audio's side of that port; Natty is the other
+wire cd_ramreq;
+wire cd_fill;
+assign cd_ramaddr[15:0]=aud_addr;
+assign cd_ramaddr[22:16]=7'b1101111; // 0x6f0000 in SDRAM, 0x040000 to host, 0xec0000 to Amiga
 
 reg [9:0] aud_ctr;
 always @(posedge CLK_28) begin
@@ -1112,9 +1132,9 @@ VideoStream myaudiostream
     .baseaddr(25'b0),
     // SDRAM interface
     .a(aud_addr),
-    .req(aud_ramreq),
+    .req(cd_ramreq),
     .d(aud_fromram),
-    .fill(aud_fill & haveaudio),
+    .fill(cd_fill & haveaudio),
     // Display interface
     .rdreq(aud_next & haveaudio),
     .q(aud_sample)
@@ -1198,6 +1218,8 @@ assign rtg_blt_a32    = 6'd0;
 assign rtg_blt_d32    = 32'd0;
 assign rtg_crtc_we    = 1'b0;
 assign mg_we          = 1'b0;
+assign nt_we          = 1'b0;
+assign nt_a           = 5'd0;
 assign mg_long        = 1'b0;
 assign mg_a           = 5'd0;
 assign mg_d           = 32'd0;
@@ -1244,7 +1266,8 @@ TG68K #(
     // divider is clk_114's (10) times it.
     .cpu_clk_ratio(cpu_clk_divide/10),
     .chip32(chip32),
-    .honig(HONIG)
+    .honig(HONIG),
+    .natty(NATTY)
 ) tg68k (
     .clk          (CLK_114          ),
     .clk_cpu      (CLK_38           ),
@@ -1355,6 +1378,10 @@ TG68K #(
     .mg_reg_busy(mg_reg_busy),
     .mg_q(mg_q),
     .mg_busy(mg_busy),
+    .nt_we(nt_we),
+    .nt_a(nt_a),
+    .nt_busy(nt_busy),
+    .nt_q(nt_q),
     .mg_wr_idle(ddr3_wr_idle),
     .mg_ext_stb(mg_ext_stb),
     .mg_ext_busy(mg_ext_busy),
@@ -1462,8 +1489,8 @@ sdram_ctrl #(.WCOMB(WCOMB), .BLIT(BLIT != 0 && WCOMB != 0 && havertg && !RTG_DDR
     .chip48       (chip48           ),
 
     // RTG memory
-    .rtgAddr      (rtg_addr_mangled ),
-    .rtgce        (rtg_ramreq       ),   // (RTG_DDR3: 0, the RTG slot prunes)
+    .rtgAddr      (rtg_addr_mangled | nt_sd_addr),
+    .rtgce        (rtg_ramreq | nt_sd_req),   // (RTG_DDR3 without NATTY: 0, the RTG slot prunes)
     .rtgfill      (rtg_fill         ),
     .rtgRd        (rtg_fromram      ),
 
@@ -1850,6 +1877,7 @@ fpga_temp fpga_temp_inst (
 
 minimig #(
     .NTSC(1'b0),
+    .NATTY(NATTY),
     .CORE_CAPS(CORE_CAPS),
     // The third Zorro-III board is offered either way now: SDRAM scraps
     // (2/4 MB) without the DDR3, the DDR3 fast RAM board (16 MB) with it.
@@ -1896,13 +1924,19 @@ minimig #(
     .chip48       (chip48           ), // big chipram read
     //system  pins
     .rst_ext      (!RESET_N         ), // reset from ctrl block
-    .rst_out      (                 ), // minimig reset status
+    .rst_out      (chipset_reset    ), // minimig reset status
     .clk          (CLK_28           ), // output clock c1 ( 28.687500MHz)
     .clk7_en      (clk7_en          ), // 7MHz clock enable
     .clk7n_en     (clk7n_en         ), // 7MHz negedge clock enable
     .c1           (c1               ), // clk28m clock domain signal synchronous with clk signal
     .c3           (c3               ), // clk28m clock domain signal synchronous with clk signal delayed by 90 degrees
     .cck          (cck              ), // colour clock output (3.54 MHz)
+    .natty_new    (nt_new           ),
+    .natty_set    (nt_set           ),
+    .natty_clr    (nt_clr           ),
+    .natty_req    (nt_req           ),
+    .natty_end    (nt_end           ),
+    .natty_inten  (nt_inten         ),
     .eclk         (eclk             ), // 0.709379 MHz clock enable output (clk domain pulse)
     //rs232 pins
     .rxd          (AMIGA_RX         ), // RS232 receive
@@ -2146,6 +2180,7 @@ cfide #(
     .tick_in(aud_tick)
 );
 
+generate if (NATTY == 0) begin : g_audiomix
 AudioMix myaudiomix
 (
     .clk(CLK_28),
@@ -2157,6 +2192,59 @@ AudioMix myaudiomix
     .audio_l(AUDIO_L),
     .audio_r(AUDIO_R)
 );
+assign cd_fill     = aud_fill;
+assign aud_ramreq  = cd_ramreq;
+assign aud_ramaddr = cd_ramaddr;
+assign nt_busy     = 1'b0;
+assign nt_q        = 16'd0;
+assign nt_new      = 4'd0;
+assign nt_req      = 4'd0;
+assign nt_end      = 4'd0;
+assign nt_irq      = 1'b0;
+assign nt_sd_req   = 1'b0;
+assign nt_sd_addr  = 26'd0;
+assign nt_x_req    = 1'b0;
+assign nt_x_addr   = 24'd0;
+end else if (HONIG == 0) begin : g_natty_error
+    NATTY_needs_HONIG stop_here ();
+end else begin : g_natty
+wire         rd_req, f_we, f_last;
+wire [31:4]  rd_addr;
+wire [2:0]   f_idx;
+wire [15:0]  f_d;
+// "Natty reads this 64-byte block": for H01, stores to such a block must not stay in the data cache.  Nothing listens yet (doc/natty.md)
+wire         nt_blk_valid = rd_req;
+wire [31:6]  nt_blk       = rd_addr[31:6];
+reg          nt_reset_n = 1'b0;
+reg  [31:0]  z3_base = 32'd0;           // the boards, as g_honig has them
+reg  [3:0]   z3_ena  = 4'd0;
+reg  [7:0]   sd_base = 8'd0;
+reg          sd_ena  = 1'b0, card_ena = 1'b0;
+always @(posedge CLK_114) begin
+    nt_reset_n <= !chipset_reset;       // the chipset's reset: the CPU's RESET instruction too
+    z3_base    <= {cpu_boards[0 +: 24], cpu_boards[32 +: 8]};
+    z3_ena     <= {cpu_boards[40 +: 3], cpu_boards[46]};
+    card_ena   <= cpu_boards[44];
+    sd_base    <= cpu_boards[24 +: 8];
+    sd_ena     <= cpu_boards[45];
+end
+natty mynatty (
+    .clk(CLK_114), .reset_n(nt_reset_n), .we(nt_we), .lng(mg_long), .a({nt_a, mg_a}), .d(mg_d), .busy(nt_busy), .q(nt_q),
+    .c_set(nt_set), .c_clr(nt_clr), .c_new(nt_new), .c_req(nt_req), .c_end(nt_end), .inten(nt_inten),
+    .irq(nt_irq),           // to the core, as level 4 with vector 20, when it can take a vector (doc/natty.md)
+    .rd_req(rd_req), .rd_addr(rd_addr), .f_we(f_we), .f_idx(f_idx), .f_d(f_d), .f_last(f_last),
+    .left(nt_left), .right(nt_right));
+natty_mem #(.DDR3(EAGA), .SIZE_LOG2(z3ram3_size_log2), .EXTRA(ddr3_extra_boards)) mynatty_mem (
+    .clk(CLK_114), .reset_n(nt_reset_n), .rd_req(rd_req), .rd_addr(rd_addr), .f_we(f_we), .f_idx(f_idx), .f_d(f_d), .f_last(f_last),
+    .cd_req(cd_ramreq), .cd_addr(cd_ramaddr), .cd_fill(cd_fill),
+    .aud_req(aud_ramreq), .aud_addr(aud_ramaddr), .aud_fill(aud_fill), .aud_d(aud_fromram),
+    .sd_req(nt_sd_req), .sd_addr(nt_sd_addr), .sd_fill(rtg_fill), .sd_d(rtg_fromram), .sd_base(sd_base), .sd_ena(sd_ena),
+    .x_req(nt_x_req), .x_addr(nt_x_addr), .x_accept(nt_x_accept), .x_valid(nt_x_valid), .x_data(DDR3_RTG_RESP_RDATA),
+    .z3_base(z3_base), .z3_ena(z3_ena), .card_ena(card_ena));
+natty_mix mynatty_mix (
+    .clk(CLK_28), .l1(aud_amiga_left), .l2(aud_left), .r1(aud_amiga_right), .r2(aud_right), .l3(nt_left), .r3(nt_right),
+    .audio_l(AUDIO_L), .audio_r(AUDIO_R));
+end endgenerate
 
 
 endmodule
