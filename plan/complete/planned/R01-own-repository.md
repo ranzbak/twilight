@@ -1,0 +1,22 @@
+# R01 A repository of its own for the 68080 system
+
+Asked for by Paul, 2026-12-31: this is no longer a classic Amiga core. Own repository, the dependencies as submodules, the newest working state on `main`.
+**Waits for Paul: name, public or private, and the yes to create it on GitHub.**
+
+## Proposal
+- Start from `core-complete` **with its full history** (credits, GPL, merges from upstream stay possible). First step is a second remote on the same local repository: worktrees and running agents notice nothing.
+- `main` = the newest state that has run on the board. Work goes on branches; each board image gets a tag.
+- Submodule: AP68080. Out: the three AP68040 submodules, the 68040 build and the boards we do not build, unless a bench still needs them.
+- To judge one by one, as submodules or left in: OSD CPU, DDR3 controller, HRTmon, our Amiga tools.
+- MinimigAGA_TC64 stays as the classic line (68040), with a line in its README that points here. Paul's old branches are not touched.
+- The name must not be Apollo's or Vampire: those are the names of other people's products.
+
+## To settle first
+- The ap68080 repository is private. A public repository with a private submodule cannot be built by others.
+- Look through files and history for material that must not be published again (ROMs, drivers, demo data).
+
+## Order
+After H01 is merged and its image has run on the board; before S08, X01, V01 and D01.
+
+## Proof
+A fresh clone with `--recurse-submodules` on another folder builds the same firmware, passes the benches, and gives an image whose figures match, from the README's commands only.
