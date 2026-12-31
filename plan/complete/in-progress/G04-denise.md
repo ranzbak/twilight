@@ -8,6 +8,13 @@ simulation (`sim/kick`), UAE as the fast reference, and **the photos of real Ami
 - Compared: the picture (every pixel of a frame) and the collision registers.
 - The picture must be right for ECS and AGA; a program with a photo of an A1200 counts most.
 
+## Plan
+1. `sim/denise_uae`: UAE (patched) writes its picture, the DMA record and the state of the chipset at the start of a frame; Agnus and Denise alone, without CPU, go on from that state
+   and get the CPU's writes from UAE's record. So one program takes seconds, not minutes, and programs that count CPU clocks can be compared too. Checked against `sim/kick`.
+2. All 302 programs, on an A1200 and on an A500+; dot by dot against UAE, and against vAmiga's own picture for ECS; then the photos.
+3. Faults planted in copies of the Denise files, each must be seen.
+
 ## Progress
+2026-12-31: bench works, the first programs show differences of one dot. Runs through the queue in the background.
 
 ## Result
