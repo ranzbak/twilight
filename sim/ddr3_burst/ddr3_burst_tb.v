@@ -2,7 +2,8 @@
 // for when the one before is back and GAP clocks have gone by (today), or four in a row (a burst); before them W writes of
 // 16 bytes in a row (a dirty line) or none.  Clocks from the first request.  The scheduler is the real one, with its own
 // timings and refresh; the memory behind it answers DLAT clocks after dfi_rddata_en (as in ../rtg_ddr3).
-// +burst  +w=<0-4>  +gap=<n>  +scan: the display reads 1280x720 in 32 bit through p1  +blit: a blitter writes through p2 without a pause
+// +rule: with +burst, the second to fourth read wait for p0_go_o, as ddr3_fastram's LINE64 does (+age=<n>: its time limit, 32)
+// +burst  +w=<0-4>  +gap=<n>  +scan: the display reads 1280x720 in 32 bit through p1  +blit: a blitter writes through p2 without a pause, +blr: it reads
 // +pause=<n>: clocks between two lines of the CPU.  Every read is checked.
 `timescale 1ps / 1ps
 `ifndef DLAT
@@ -12,9 +13,10 @@ module ddr3_burst_tb;
 reg clk = 0, rst = 1;
 always #4408 clk = !clk;
 integer w = 0, gap = 17, pause = 40, n = 500, seed = 1;
-reg burst, scan, blit;
+reg burst, scan, blit, blr, rule; integer age = 32, aged = 0; wire [1:0] go;
+integer x1 = 0, x2 = 0, m1 = 0, m2 = 0;      // clocks a request of the display and of the blitter has waited, and the most
 initial begin
-  burst = $test$plusargs("burst"); scan = $test$plusargs("scan"); blit = $test$plusargs("blit");
+  burst = $test$plusargs("burst"); scan = $test$plusargs("scan"); blit = $test$plusargs("blit"); blr = $test$plusargs("blr"); rule = $test$plusargs("rule"); if ($value$plusargs("age=%d", age)) ;
   if ($value$plusargs("w=%d", w)) ; if ($value$plusargs("gap=%d", gap)) ; if ($value$plusargs("pause=%d", pause)) ; if ($value$plusargs("n=%d", n)) ;
   #100000 rst = 0;
 end
@@ -27,9 +29,9 @@ reg  [31:0]  p2_a = 32'h0E000000;
 wire [14:0]  dfi_a; wire [2:0] dfi_ba; wire cas_n, cke, cs_n, odt, ras_n, rst_n, we_n, wd_en, rd_en; wire [31:0] wd; wire [3:0] wm;
 reg  [31:0]  rd = 0; reg rd_valid = 0;
 ddr3_sched dut (.clk_i(clk), .rst_i(rst), .init_done_o(init),
-  .p0_valid_i(p0_v), .p0_wr_i(p0_wr), .p0_addr_i(p0_a), .p0_wdata_i(p0_d), .p0_accept_o(p0_acc), .p0_ack_o(p0_ack), .p0_rdata_o(p0_q),
+  .p0_valid_i(p0_v), .p0_wr_i(p0_wr), .p0_addr_i(p0_a), .p0_wdata_i(p0_d), .p0_accept_o(p0_acc), .p0_ack_o(p0_ack), .p0_rdata_o(p0_q), .p0_go_o(go),
   .p1_valid_i(p1_v), .p1_addr_i(p1_a), .p1_accept_o(p1_acc), .p1_ack_o(p1_ack),
-  .p2_valid_i(blit && init), .p2_wr_i(16'hFFFF), .p2_addr_i(p2_a), .p2_wdata_i(128'd0), .p2_accept_o(p2_acc), .p2_ack_o(p2_ack), .p2_ack_rd_o(), .rdata_o(rdata),
+  .p2_valid_i(blit && init), .p2_wr_i(blr ? 16'd0 : 16'hFFFF), .p2_addr_i(p2_a), .p2_wdata_i(128'd0), .p2_accept_o(p2_acc), .p2_ack_o(p2_ack), .p2_ack_rd_o(), .rdata_o(rdata),
   .dfi_address_o(dfi_a), .dfi_bank_o(dfi_ba), .dfi_cas_n_o(cas_n), .dfi_cke_o(cke), .dfi_cs_n_o(cs_n), .dfi_odt_o(odt), .dfi_ras_n_o(ras_n), .dfi_reset_n_o(rst_n),
   .dfi_we_n_o(we_n), .dfi_wrdata_o(wd), .dfi_wrdata_en_o(wd_en), .dfi_wrdata_mask_o(wm), .dfi_rddata_en_o(rd_en), .dfi_rddata_i(rd), .dfi_rddata_valid_i(rd_valid), .dfi_rddata_dnv_i(2'b00));
 
@@ -70,6 +72,11 @@ always @(posedge clk) if (init) begin
   if (blit && p2_acc) p2_a <= {8'h0E, p2_a[23:0] + 24'd16};
 end
 
+always @(posedge clk) if (init) begin
+  x1 <= p1_v && !p1_acc ? x1 + 1 : 0; if (x1 > m1) m1 = x1;
+  x2 <= blit && !p2_acc ? x2 + 1 : 0; if (x2 > m2) m2 = x2;
+end
+
 // ---- the CPU
 integer i, b, t0, t, s_w = 0, s_1 = 0, s_4 = 0, m_4 = 0, bad = 0, got, t1, wacks;
 reg [19:0] line; reg [23:0] exp [0:3];
@@ -105,13 +112,16 @@ initial begin
       exp[k] = {4'd0, line[19:2], 2'(b + k)};
     end
     for (k = 0; k < 4; k = k + 1) begin
+      if (rule && k > 0) begin            // (the first clock behind the accept is the one in which the front end may look)
+        aged = 0; @(posedge clk); while (!(go[0] && (go[1] || aged >= age))) begin aged = aged + 1; @(posedge clk); end
+      end
       put(0, exp[k][19:0]);
       if (!burst) begin wait (got == k + 1); if (k < 3) repeat (gap) @(posedge clk); end
     end
     wait (got == 4); t = clkn - t0; s_1 = s_1 + t1 - t0; s_4 = s_4 + t; if (t > m_4) m_4 = t;
   end
-  $display("%s w=%0d gap=%0d %s%s: writes taken %0.1f, first 16 bytes %0.1f, the line %0.1f clocks, longest %0d; display FIFO lowest %0d of 128, empty %0d; errors %0d",
-    burst ? "burst " : "single", w, gap, scan ? "scan " : "", blit ? "blit" : "", 1.0 * s_w / n, 1.0 * s_1 / n, 1.0 * s_4 / n, m_4, minl, under, bad);
+  $display("%s w=%0d gap=%0d %s%s: writes taken %0.1f, first 16 bytes %0.1f, the line %0.1f clocks, longest %0d; longest waits display %0d, blitter %0d; display FIFO lowest %0d of 128, empty %0d; errors %0d",
+    rule ? "line  " : burst ? "burst " : "single", w, gap, scan ? "scan " : "", blit ? "blit" : "", 1.0 * s_w / n, 1.0 * s_1 / n, 1.0 * s_4 / n, m_4, m1, m2, minl, under, bad);
   $finish;
 end
 initial begin #40000000000 $display("TIMEOUT %0d", got); $finish; end
