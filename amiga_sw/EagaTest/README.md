@@ -5,6 +5,7 @@ Shows test pictures through the screen registers of Apollo's cards (`$DFF1E6`, `
 How to go through it on the board, step by step: `plan/complete/eaga-board-test.md`.
 
 It is one file for the Shell: copy `EagaTest` anywhere. Needs Kickstart 3.0, a 68020, 4.5 MB of fast RAM (`AUTO`; 8 MB for `AUTO ALL`), and Picasso96 with a mode of 640x360 in 16 bit for the parts with an RTG screen.
+With less memory, or without that mode, it does what it can and counts the rest as `NOT TESTED`; below 450 KB `POINTER` and `OVER` do not start.
 
 | Command | What you see |
 |---|---|
@@ -35,9 +36,13 @@ letters. In the YUV picture the thin coloured lines have wrong colours: two pixe
 
 Under `FLIP`, "late" counts the pictures that stood for longer than one blank (at most 1 in 100 is right), and the two times for writing a whole picture show what a picture on the screen costs the CPU: while one in
 fast RAM is shown, its cache writes everything through to memory.
-The program cannot see the picture: a table full of `right` with a wrong picture is possible, and the eye decides. Return code: 0 all right, 5 something WRONG, 10 no screen unit or no memory.
+The program cannot see the picture: a table full of `right` with a wrong picture is possible, and the eye decides. The last lines: `All right`, or how many checks were `WRONG`, how many parts `NOT TESTED`, and `Stopped before the end`. A picture clicked away before it was measured is `NOT TESTED`.
+Return code: 0 all right, 5 one of the others, 10 no screen unit or no memory.
 
-"WRONG MEMORY" at the top: fast RAM came from the SDRAM board, which EAGA cannot show. Run `DDR3First` (`amiga_sw/DDR3First`) and start again.
+`WRONG MEMORY` at the top: the memory AmigaOS gave is not on one of the DDR3 boards (manufacturer $1399, product $11, serial numbers 3 and 5 to 7), and EAGA cannot show it. Run `DDR3First` (`amiga_sw/DDR3First`) and start again.
+On a machine without such boards, a Vampire, nothing is said.
+
+"Mode ... was on": a program had ended without switching its picture off. EagaTest switches it off, and does not bring it back at the end.
 
 Not restored: the unit's palette, which cannot be read. A 256-colour RTG screen can have wrong colours afterwards until its next change of colours or mode.
 
@@ -54,6 +59,10 @@ Linux with gcc, make, Python 3 with Pillow, and the compiler of the VSCode exten
 The result is the file `EagaTest`. Without VSCode: `make TOOLS=<directory>`, the extension's `bin/linux`.
 
 ## Test on the PC
+
+    make test
+
+draws every picture and the flip into memory of the exact size and looks for a write beside it, and into memory that is a byte too small: there nothing may be drawn.
 
 The pictures alone, as PNG files:
 

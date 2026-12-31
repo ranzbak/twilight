@@ -8,18 +8,21 @@
 #include <workbench/startup.h>
 #include <intuition/intuition.h>
 #include <graphics/modeid.h>
+#include <libraries/configvars.h>
 #include <devices/timer.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
 #include <proto/intuition.h>
 #include <proto/graphics.h>
 #include <proto/timer.h>
+#include <proto/expansion.h>
 #include "pic.h"
 
 struct ExecBase *SysBase;
 struct DosLibrary *DOSBase;
 struct IntuitionBase *IntuitionBase;
 struct GfxBase *GfxBase;
+struct ExpansionBase *ExpansionBase;
 struct Device *TimerBase;
 static struct Library *P96Base;
 __attribute__((used)) static const char ver[] = "$VER: EagaTest 0.1 (31.12.2026)";
@@ -52,13 +55,14 @@ static void p96UnlockBitMap(struct BitMap *b, LONG lock)
 
 /* ----------------------------------------------- the report: printed at the end, when the Shell can be seen again */
 static char report[20000];
-static int report_n, wrong;
+static int report_n, wrong, skipped;
 void put_ch(void);
 __asm__(".text\n.balign 4\nput_ch: move.l (%a3),%a0\n move.b %d0,(%a0)+\n move.l %a0,(%a3)\n rts\n");
 static int format(char *to, const char *f, const LONG *a) { char *at = to; RawDoFmt((STRPTR)f, (APTR)a, (void (*)())put_ch, &at); return at - to - 1; }
 static void say(const char *f, const LONG *a) { if (report_n < (int)sizeof report - 300) report_n += format(report + report_n, f, a); }
 #define SAY(f, ...) do { const LONG a_[] = { __VA_ARGS__ }; say(f, a_); } while (0)
 static const char *mark(int ok) { if (!ok) wrong++; return ok ? "right" : "WRONG"; }
+static void skip(const char *what, const char *why) { skipped++; SAY("%s: NOT TESTED, %s\n", (LONG)what, (LONG)why); }
 
 /* ----------------------------------------------- time and the vertical blank */
 static struct timerequest treq;
@@ -76,14 +80,23 @@ static int serving;
 /* ----------------------------------------------- screens, mouse, keys */
 struct view { struct Screen *scr; struct Window *win; };
 static struct view aga, rtg;
-static struct RenderInfo ri;                    /* the RTG screen's memory */
+static struct RenderInfo ri;                    /* the RTG screen's memory, ... */
+static LONG card_size;                          /* ... so many bytes */
 static UWORD *no_pointer;
 static int quit, next;                          /* right button, Esc, Ctrl-C; left button or Space */
 static int there, ours, forced;                 /* a screen unit; our core and not a Vampire; ANYWAY */
 static struct saga was;
 static int taken;                               /* the registers hold something of ours */
-static APTR mem; static ULONG mem_size; static u8 *room;
+static APTR mem; static LONG mem_size; static u8 *room;
 
+static void remember(int chipset)               /* what is there now is to be given back; chipset: AmigaOS shows a chipset screen */
+{
+	saga_get(&was);
+	if (!there || !(chipset || ours) || !(was.mode >> 8)) return;     /* (behind a Vampire's RTG screen there is a size, its driver's) */
+	SAY("Mode $%04lx was on: left behind by a program.  Switched off.\n", was.mode);
+	was.mode = 0; was.at = 0; was.modulo = 0;
+	saga_put(&was);
+}
 static void listen(struct Window *w)
 {
 	struct IntuiMessage *m;
@@ -129,6 +142,12 @@ static int open_aga(void)                       /* PAL, 320 x 256: the raster of
 	line(70, "EagaTest: the chipset's picture"); line(90, "Between two tests it is right."); line(102, "During a test it is WRONG:"); line(114, "the test picture is not shown.");
 	return 1;
 }
+/* The card's memory is written only between these two.  The unit goes on reading it between them: Picasso96 moves no screen that is in front, and
+   lock_card() looks whether it did.  Not locked for the whole test: AmigaOS could not change a screen in that time, and mouse and keys come from it. */
+static struct RenderInfo now;
+static LONG card_lock;
+static int lock_card(void) { return (card_lock = p96LockBitMap(rtg.scr->RastPort.BitMap, &now)) != 0; }
+static void unlock_card(void) { p96UnlockBitMap(rtg.scr->RastPort.BitMap, card_lock); }
 static const char *open_rtg(int pictures)       /* 640 x 360, 16 bit, so many pictures high */
 {
 	if (!P96Base && !(P96Base = OpenLibrary((STRPTR)"Picasso96API.library", 2))) return "no Picasso96API.library";
@@ -138,26 +157,34 @@ static const char *open_rtg(int pictures)       /* 640 x 360, 16 bit, so many pi
 	rtg.scr = OpenScreenTags(NULL, SA_DisplayID, id, SA_Width, 640, SA_Height, 360 * pictures, SA_Depth, 16, SA_Type, CUSTOMSCREEN, SA_Quiet, TRUE, SA_ShowTitle, FALSE,
 		SA_Draggable, FALSE, SA_AutoScroll, FALSE, SA_Title, (ULONG)"EagaTest", TAG_DONE);
 	if (!rtg.scr || !window(&rtg)) return "the RTG screen does not open";
-	const LONG lock = p96LockBitMap(rtg.scr->RastPort.BitMap, &ri);
-	if (!lock) return "the RTG screen cannot be locked";
-	p96UnlockBitMap(rtg.scr->RastPort.BitMap, lock);        /* it stays where it is: nothing else opens screens now */
+	if (!lock_card()) return "the RTG screen cannot be locked";
+	unlock_card();
+	ri = now;
+	if (ri.RGBFormat != FORMAT_16 || ri.BytesPerRow != 1280) return "the RTG screen has another format, or gaps between its rows";
+	card_size = GetBitMapAttr(rtg.scr->RastPort.BitMap, BMA_HEIGHT) * 1280;
+	if (card_size < (LONG)pic_bytes(112) * pictures) return "the RTG screen has too few rows";
 	WaitTOF(); WaitTOF();
-	saga_get(&was);
-	return ri.RGBFormat == FORMAT_16 && ri.BytesPerRow == 1280 ? 0 : "the RTG screen has another format, or gaps between its rows";
+	remember(0);
+	return 0;
 }
-static void close_rtg(void) { shut(&rtg); WaitTOF(); WaitTOF(); saga_get(&was); }
-static struct pic on_card(int n) { const struct pic p = { ri.Memory + n * 360 * ri.BytesPerRow, ri.BytesPerRow, 640, 360, 2 }; return p; }
+static void close_rtg(void) { shut(&rtg); WaitTOF(); WaitTOF(); remember(1); }
 
 /* ----------------------------------------------- the pictures */
 static void show(u16 mode, const struct pic *p) { taken = 1; saga_show(mode, p); }
+static const char few[] = "not enough fast RAM", moved[] = "the RTG screen cannot be locked or has moved", clicked[] = "clicked away before it was measured";
+static int on_card(struct pic *p, int n) { return pic_make(p, 112, ri.Memory + n * (LONG)pic_bytes(112), card_size - n * (LONG)pic_bytes(112)); }
+static int in_room(struct pic *p, int nr, int n) { return pic_make(p, nr, room + n * (LONG)pic_bytes(nr), mem_size - n * (LONG)pic_bytes(nr)); }
+static int begin(int card) { if (!card) return 1; if (!lock_card()) return 0; if (now.Memory == ri.Memory) return 1; unlock_card(); return 0; }     /* drawing, ... */
+static void end(int card) { if (card) unlock_card(); }                                                                                        /* ... and done */
 static void give_back(void) { if (taken) saga_put(&was); taken = 0; }
-static void make(struct pic *p, int nr, const char *third)
+static int make(struct pic *p, int nr, const char *third)
 {
 	char name[12], text[12];
 	const LONG a[2] = { size[nr / 10].w, size[nr / 10].h }, b[1] = { nr };
-	pic_make(p, nr, room);
+	if (!in_room(p, nr, 0)) return 0;
 	format(name, "%ldX%ld", a); format(text, "NR %ld", b);
 	test_picture(p, name, third ? third : text);
+	return 1;
 }
 static void picture(int nr, int seconds)
 {
@@ -165,8 +192,8 @@ static void picture(int nr, int seconds)
 	struct pic p;
 	struct rate r = { 0, 0, 0 };
 	ULONG t0, t = 0, i0, n = 0, hz = 0;
-	if (pic_bytes(nr) > mem_size) { SAY("%4ld  not enough fast RAM\n", nr); return; }
-	make(&p, nr, 0);
+	char name[12];
+	if (!make(&p, nr, 0)) { format(name, "%4ld", (const LONG[]){ nr }); skip(name, few); return; }
 	next = 0; show(pic_mode(nr), &p);
 	const int back = BACK_W(0x1f4) == pic_mode(nr) && BACK_L(0x1ec) == (ULONG)p.at && BACK_W(0x1e6) == (UWORD)pic_modulo(&p);
 	/* 100 pictures of the raster by the CIA's clock, and the chipset's interrupts in the same time */
@@ -179,10 +206,10 @@ static void picture(int nr, int seconds)
 		if (eclock() - t0 > 6 * efreq) break;
 	}
 	if (t > 100) hz = r.frames * efreq / (t / 100);
-	if (r.frames >= 10 || !next) {
+	if (r.frames < 10 && (next || quit)) { format(name, "%4ld", (const LONG[]){ nr }); skip(name, clicked); }
+	else {
 		const int rate = hz > 4950 && hz < 5050, theirs = hz > s->hz * 98UL && hz < s->hz * 102UL;
 		const int ok = there && back && (ours ? rate && n + 1 >= (ULONG)r.frames && n <= (ULONG)r.frames + 1 && r.top < s->lines && r.top >= s->lines - 4 : rate || theirs);
-		char name[12];
 		const LONG a[2] = { s->w, s->h };
 		format(name, "%ldx%ld", a);
 		SAY("%4ld  %-10s%-12s", nr, (LONG)name, (LONG)kind_name[nr % 10]);
@@ -207,7 +234,7 @@ static ULONG fill(const struct pic *p)          /* a picture written by the CPU:
 {
 	const ULONG t = eclock();
 	volatile ULONG *d = (ULONG *)p->at;
-	for (int n = 640 * 360 * 2 / 32; n; n--) { *d++ = 0; *d++ = 0; *d++ = 0; *d++ = 0; *d++ = 0; *d++ = 0; *d++ = 0; *d++ = 0; }
+	for (int n = p->bpr * p->h / 32; n; n--) { *d++ = 0; *d++ = 0; *d++ = 0; *d++ = 0; *d++ = 0; *d++ = 0; *d++ = 0; *d++ = 0; }
 	return (eclock() - t) * 1000 / (efreq / 10);
 }
 static void flip(const char *what, u16 mode, int card, int seconds)
@@ -217,20 +244,24 @@ static void flip(const char *what, u16 mode, int card, int seconds)
 	ULONG t, last, late = 0, longest = 0, before, during = 0;
 	int n;
 	for (int i = 0; i < 2; i++) {
-		if (card) p[i] = on_card(1 + i);
-		else { p[i] = on_card(0); p[i].at = room + i * 360 * 1280; p[i].bpr = 1280; p[i].w = 640; p[i].h = 360; }
-		p[i].fmt = mode & 7;
+		if (!(card ? on_card(&p[i], 1 + i) : in_room(&p[i], 112, i))) { skip(what, few); return; }
+		p[i].fmt = mode & 7;                    /* (YUV: as many bytes) */
 	}
+	if (!begin(card)) { skip(what, moved); return; }
 	before = fill(&p[1]);
 	flip_start(&p[0], what); flip_start(&p[1], what);
 	flip_draw(&p[0], 0);
+	end(card);
 	next = 0; show(mode, &p[0]);
 	hold(20);
-	SetTaskPri(me, 1);
+	const LONG pri = SetTaskPri(me, 1);
+	int lost = 0;
 	SetSignal(0, blank_sig); Wait(blank_sig); last = eclock();
 	struct rate r = { 0, 0, 0 };
 	for (n = 1; n < seconds * 50 && !stop(); n++) {
+		if (!begin(card)) { lost = 1; break; }
 		t = eclock(); flip_draw(&p[n & 1], n); t = eclock() - t;
+		end(card);
 		if (t > longest) longest = t;
 		if (raster) {                                   /* its address is taken as the blank begins: written before, and drawn after */
 			SAGA_L(0x1ec) = (ULONG)p[n & 1].at;
@@ -238,26 +269,23 @@ static void flip(const char *what, u16 mode, int card, int seconds)
 		} else { SetSignal(0, blank_sig); Wait(blank_sig); SAGA_L(0x1ec) = (ULONG)p[n & 1].at; }     /* taken at the blank's end */
 		t = eclock(); late += (t - last + efreq / 100) / (efreq / 50) > 1; last = t;
 	}
-	SetTaskPri(me, 0);
+	SetTaskPri(me, pri);
 	WaitTOF(); WaitTOF();
-	if (!quit) during = fill(&p[n & 1]);              /* (n: the buffer that is not shown) */
+	if (!quit && !lost && begin(card)) { during = fill(&p[n & 1]); end(card); }     /* (n: the buffer that is not shown) */
 	give_back();
+	if (lost) { skip(what, moved); return; }
+	if (n < 100) { skip(what, clicked); return; }
 	SAY("%-14s mode $%04lx: %4ld pictures, %ld late (%s); the bar takes %ld.%ld ms; ", (LONG)what, mode, n, late, (LONG)mark(late <= (ULONG)n / 100), longest * 1000 / (efreq / 10) / 10, longest * 1000 / (efreq / 10) % 10);
 	SAY("a whole picture written in %ld.%ld ms before, %ld.%ld ms while it is on\n", before / 10, before % 10, during / 10, during % 10);
 }
 static void flips(int seconds)
 {
-	const char *no;
+	static const struct { const char *name; u16 mode, card; } test[] = { {"CARD MEMORY", 0x0b02, 1}, {"RIVA FAST RAM", 0x0006, 0}, {"RIVA CARD", 0x0006, 1} };
 	SAY("\nTwo buffers, 640x360 in 16 bit\n", 0);
-	if (mem_size < 2 * 360 * 1280) { SAY("not enough fast RAM\n", 0); return; }
 	flip("FAST RAM", 0x0b02, 0, seconds);
 	if (quit) return;
-	if ((no = open_rtg(3))) SAY("not tested with an RTG screen: %s\n", (LONG)no);
-	else {
-		flip("CARD MEMORY", 0x0b02, 1, seconds);
-		if (!quit) flip("RIVA FAST RAM", 0x0006, 0, seconds);
-		if (!quit) flip("RIVA CARD", 0x0006, 1, seconds);
-	}
+	const char *no = open_rtg(3);
+	for (int i = 0; i < 3 && !quit; i++) if (no) skip(test[i].name, no); else flip(test[i].name, test[i].mode, test[i].card, seconds);
 	close_rtg();
 }
 
@@ -267,7 +295,7 @@ static void pointers(void)
 	static const struct { short x, y; } at[] = { {320, 40}, {603, 20}, {603, 324}, {21, 324}, {500, 100} };
 	struct pic p;
 	int i;
-	make(&p, 112, "POINTER");
+	if (!make(&p, 112, "POINTER")) { skip("Pointer", few); return; }
 	for (i = 0; i < 5; i++) { box(&p, at[i].x - 2, at[i].y - 2, 20, 20, 0xffffff); box(&p, at[i].x - 1, at[i].y - 1, 18, 18, 0); }
 	next = 0; show(0x0b02, &p);
 	if (there) pointer_image();                     /* without the unit $DFF800 is the chipset's again, DSKLEN and all: writes there start the disk's DMA */
@@ -275,11 +303,11 @@ static void pointers(void)
 	for (i = 0; i < 150 && !stop(); i++) { pointer_at(400 + i, 50 + i / 2); WaitTOF(); }
 	pointer_hide(); hold(75);
 	give_back();
-	SAY("\nPointer: shown; whether it stood in the boxes only you can see.\n", 0);
+	if (!quit) SAY("\nPointer: shown; whether it stood in the boxes only you can see.\n", 0);
 }
 
 /* ----------------------------------------------- over other screens, and given back */
-static void caption(struct pic *p, int nr, const char *step, u16 mode) { make(p, nr, step); saga_palette(); show(mode, p); }
+static void caption(struct pic *p, int nr, const char *step, u16 mode) { if (!make(p, nr, step)) { skip(step, few); return; } saga_palette(); show(mode, p); }
 static void overs(int seconds)
 {
 	const char *no;
@@ -290,8 +318,10 @@ static void overs(int seconds)
 	if (!quit) { caption(&p, 112, "STEP 2", 0x0b02); hold(t); give_back(); note("Step 3"); next = 0; }
 	if (!quit) { hold(t); next = 0; }
 	if (quit) return;
-	if ((no = open_rtg(1))) { SAY("not tested with an RTG screen: %s\n", (LONG)no); close_rtg(); return; }
-	c = on_card(0); test_picture(&c, "RTG SCREEN", "STEP 4 AND 6 AND 8");
+	if ((no = open_rtg(1))) { skip("Over an RTG screen", no); close_rtg(); return; }
+	if (!on_card(&c, 0) || !begin(1)) { skip("Over an RTG screen", moved); close_rtg(); return; }
+	test_picture(&c, "RTG SCREEN", "STEP 4 AND 6 AND 8");
+	end(1);
 	SAY("An RTG screen reads back as mode $%04lx, address $%08lx: ", was.mode, was.at);
 	SAY("%s\n", (LONG)mark(!ours || (was.mode == 2 && was.at == (ULONG)ri.Memory)));
 	hold(t); next = 0;
@@ -306,6 +336,20 @@ static void overs(int seconds)
 }
 
 /* ----------------------------------------------- */
+/* Our unit shows what is in the DDR3: the fast RAM boards $1399 / $11 with the serial numbers 3 and, smaller ones behind it, 5 to 7 (minimig_autoconfig.v;
+   4 is SDRAM).  A Vampire has none of these: then nothing is known. */
+static int can_show(ULONG at)
+{
+	struct ConfigDev *c = 0;
+	int boards = 0;
+	while ((c = FindConfigDev(c, 0x1399, 0x11))) {
+		const ULONG nr = c->cd_Rom.er_SerialNumber;
+		if (nr != 3 && (nr < 5 || nr > 7)) continue;
+		if (at - (ULONG)c->cd_BoardAddr < c->cd_BoardSize) return 1;
+		boards++;
+	}
+	return !boards;
+}
 static const char *run(int nr, int what, int all, int seconds)
 {
 	enum { AUTO = 1, FLIP = 2, POINTER = 4, OVER = 8 };
@@ -328,14 +372,21 @@ static const char *run(int nr, int what, int all, int seconds)
 	blank_sig = 1UL << sigbit;
 	AddIntServer(INTB_VERTB, &vbl); serving = 1;
 
-	mem_size = nr ? pic_bytes(nr) : all ? pic_bytes(185) : pic_bytes(172);
-	while (!(mem = AllocMem(mem_size + 64, MEMF_FAST))) if ((mem_size >>= 1) < 200000) return "Not enough fast RAM.";
+	/* as much as the largest picture and the flip need, or less, but never less than the parts that cannot do without */
+	LONG least = what & (POINTER | OVER) ? pic_bytes(112) : 0, most = what & FLIP ? 2 * pic_bytes(112) : least;
+	if (nr && least < (LONG)pic_bytes(nr)) least = pic_bytes(nr);
+	if (!nr && what & AUTO) most = pic_bytes(all ? 185 : 172);
+	if (most < least) most = least;
+	if (least < (LONG)pic_bytes(12)) least = pic_bytes(12);
+	for (mem_size = most; !(mem = AllocMem(mem_size + 64, MEMF_FAST)); mem_size = mem_size / 2 > least ? mem_size / 2 : least)
+		if (mem_size <= least) { SAY("%ld KB are needed.\n", (least + 1023) >> 10); return "Not enough fast RAM."; }
 	room = (u8 *)(((ULONG)mem + 63) & ~63UL);
-	SAY("Test pictures at $%08lx, %ld KB%s\n", (ULONG)room, mem_size >> 10, (LONG)(ours && (ULONG)room < 0x40000000 ? ": WRONG MEMORY, the screen unit cannot show this address" : ""));
+	SAY("Test pictures at $%08lx, %ld KB\n", (ULONG)room, mem_size >> 10);
+	if (!can_show((ULONG)room)) { wrong++; SAY("WRONG MEMORY: this is not the DDR3, the screen unit cannot show it.  Run DDR3First and start again.\n", 0); }
 	no_pointer = AllocVec(12, MEMF_CHIP | MEMF_CLEAR);
 	if (!open_aga()) return "Cannot open the screen.";
 	hold(25);
-	saga_get(&was);
+	remember(1);
 	if (there) {
 		const int ok = saga_registers(&reg, &want, &got);
 		SAY("Registers $DFF1E6, 1EC, 1D0, 1D2 read back: %s", (LONG)mark(ok));
@@ -385,7 +436,8 @@ int go(void)
 	DOSBase = (struct DosLibrary *)OpenLibrary((STRPTR)"dos.library", 39);
 	IntuitionBase = (struct IntuitionBase *)OpenLibrary((STRPTR)"intuition.library", 39);
 	GfxBase = (struct GfxBase *)OpenLibrary((STRPTR)"graphics.library", 39);
-	if (DOSBase && IntuitionBase && GfxBase) {
+	ExpansionBase = (struct ExpansionBase *)OpenLibrary((STRPTR)"expansion.library", 37);
+	if (DOSBase && IntuitionBase && GfxBase && ExpansionBase) {
 		if (!(ra = ReadArgs((STRPTR)"PICTURE/N,AUTO/S,ALL/S,FLIP/S,POINTER/S,OVER/S,SECONDS/K/N,ANYWAY/S,HELP/S", arg, NULL))) PrintFault(IoErr(), (STRPTR)"EagaTest");
 		else if (arg[8]) { PutStr((STRPTR)help); rc = 0; }
 		else {
@@ -398,11 +450,19 @@ int go(void)
 			cleanup();
 			PutStr((STRPTR)report);
 			if (err) { PutStr((STRPTR)err); PutStr((STRPTR)"\n"); }
-			else { const LONG a[1] = { wrong }; VPrintf((STRPTR)(quit ? "\nStopped.\n" : wrong ? "\n%ld WRONG\n" : "\nAll right\n"), (APTR)a); }
-			rc = err ? 10 : wrong ? 5 : 0;
+			else {
+				const LONG a[2] = { wrong, skipped };
+				PutStr((STRPTR)"\n");
+				if (wrong) VPrintf((STRPTR)"%ld WRONG\n", (APTR)a);
+				if (skipped) VPrintf((STRPTR)"%ld parts NOT TESTED\n", (APTR)(a + 1));
+				if (quit) PutStr((STRPTR)"Stopped before the end\n");
+				if (!(wrong || skipped || quit)) PutStr((STRPTR)"All right\n");
+			}
+			rc = err ? 10 : wrong || skipped || quit ? 5 : 0;
 		}
 		if (ra) FreeArgs(ra);
 	}
+	if (ExpansionBase) CloseLibrary((struct Library *)ExpansionBase);
 	if (GfxBase) CloseLibrary((struct Library *)GfxBase);
 	if (IntuitionBase) CloseLibrary((struct Library *)IntuitionBase);
 	if (DOSBase) CloseLibrary((struct Library *)DOSBase);

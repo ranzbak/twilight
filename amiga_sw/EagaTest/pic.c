@@ -12,13 +12,17 @@ u32 pic_bytes(int nr)
 	const struct size *s = &size[nr / 10];
 	return (s->w * fmt_bytes[kind_fmt[nr % 10]] + (nr % 10 == 7 ? GAP : 0)) * s->h;
 }
-void pic_make(struct pic *p, int nr, u8 *mem)
+/* Every picture is made here and every dot is drawn inside it (box, and loops up to its width and height): no drawing leaves its memory */
+int pic_make(struct pic *p, int nr, u8 *mem, s32 bytes)
 {
-	const struct size *s = &size[nr / 10];
+	static const struct size none = { 0, 0, 0, 0 };
+	const int ok = pic_ok(nr) && bytes >= (s32)pic_bytes(nr);
+	const struct size *s = ok ? &size[nr / 10] : &none;
 	p->w = s->w; p->h = s->h; p->fmt = kind_fmt[nr % 10];
 	p->bpr = p->w * fmt_bytes[p->fmt] + (nr % 10 == 7 ? GAP : 0);
 	p->at = mem;
 	if (nr % 10 == 8) { p->at = mem + (p->h - 1) * p->bpr; p->bpr = -p->bpr; }
+	return ok;
 }
 
 // ---- pixels, big endian; a row's others are copies of the first
@@ -61,7 +65,7 @@ static void copy(const struct pic *p, int x, int w, int from, int to, int rows) 
 void box(const struct pic *p, int x, int y, int w, int h, u32 rgb)
 {
 	const u32 v = enc(p->fmt, rgb);
-	if (w <= 0 || h <= 0) return;
+	if (w <= 0 || h <= 0 || x < 0 || y < 0 || x + w > p->w || y + h > p->h) return;
 	for (int i = 0; i < w; i++) px(p, x + i, y, v);
 	copy(p, x, w, y, y + 1, h - 1);
 }

@@ -39,7 +39,7 @@ static char line3[12], name[12];                // (in Fast RAM: this is a ROM)
 static char *dec(char *d, int n) { int on = 0; for (int k = 1000; k; k /= 10) if (n / k || on) { *d++ = '0' + n / k; n %= k; on = 1; } return d; }
 static void draw(struct pic *p, int nr, u32 at)
 {
-	pic_make(p, nr, (u8 *)at);
+	pic_make(p, nr, (u8 *)at, pic_bytes(nr));
 	char *d = dec(name, p->w); *d++ = 'X'; *dec(d, p->h) = 0;
 	line3[0] = 'N'; line3[1] = 'R'; line3[2] = ' '; *dec(line3 + 3, nr) = 0;
 	test_picture(p, name, line3);
@@ -112,7 +112,7 @@ __attribute__((used)) void tests(void)
 		const u32 at = c ? card : mem;
 		const int from = c ? 160 : 1;                   // (the card's bar begins at the right side)
 		stage(0x20 + c);
-		pic_make(&p, 112, (u8 *)at); pic_make(&q, 112, (u8 *)at + 0x80000);
+		pic_make(&p, 112, (u8 *)at, 0x80000); pic_make(&q, 112, (u8 *)at + 0x80000, 0x80000);
 		flip_start(&p, "FAST RAM"); flip_start(&q, "FAST RAM");
 		saga_show(0x0b02, &p); blank(12);               // (the raster follows after eight pictures)
 		for (int n = from; n < from + 12; n++) {
