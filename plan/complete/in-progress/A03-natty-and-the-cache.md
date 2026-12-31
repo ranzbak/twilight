@@ -48,3 +48,7 @@ Limits for `natty.sh wait`: 1,000 for step 16, 750 for the rest.
 ## Second round, 2026-12-31 16:40
 The critic's findings are repaired on cc-a03: Natty asks for the 16 bytes that are kept open for the CPU's stores (`wr_push`; 28 clocks at most instead of 11,950), one reading waits 4,095 clocks at most, `hurry` no longer comes in a channel's own turn, `natty.sh` can say OK and tells faults from a healthy run.
 With T089's core: `fill` 402,087 samples, 0 wrong, 0 unanswered; `wait` 810 clocks at most.  `NATTY_COH=1` only after T089 is merged.  The critic looks at the repairs.
+
+## Merged 2026-12-31 (eef92bb4)
+
+Critic, second round: no fault in rtl/; push.sh, 12 legs, about 270,000 stores, 0 errors, 9 of 9 planted faults.  `NATTY_COH=1` in an image after T089, and with `DDR3_POST=1` only with `nt_gone` in the `.wr_took` line (sent to H02's author).  Open remark: `judge` in sim/kick/natty.sh takes the LIMIT from the last ASK line before FILL; the order of the two depends on the build (only planted faults are judged by it).
