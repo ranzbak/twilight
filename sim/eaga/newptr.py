@@ -7,6 +7,9 @@ the pictures it wrote down, pixel for pixel.  Both run the same leg; run.sh new 
   p96             over the driver's screen in 8, 15, 16, 32 bit, and an 8-bit one at a pixel a clock and at 1.5
   live            image and palette written anew while they are shown, hidden and shown in mid-picture
   doors           which pointer is shown and where, by hand: P96's, Apollo's old one, the new one
+  demo busy end   a program that only writes the place; P96 changes its own pointer under a program; a program ends
+  hidden mode     hidden by the column or the row alone; a move and a new size in mid-picture
+  load_<size>     the same image and palette written again without a pause: nothing may change
   random_<seed>   all of it in any order against the model, on small screens"""
 import random, sys
 
@@ -61,7 +64,7 @@ class Leg:
         # the pointers
         self.owner = "p96"; self.place = "p96"
         self.px = self.py = self.ena = self.zoom = 0
-        self.ax = self.ay = 0; self.hide = False
+        self.ax = self.ay = 0; self.hides = [False, False]
         self.old = [[0] * 32 for _ in range(32)]; self.col = [None, (0, 0, 0), (0, 0, 0), (0, 0, 0)]
         self.new = [(0, 0)] * 1024; self.pal = [(0, 0, 0)] * 256; self.at = 0; self.no = 0
     def do(self, *c): self.cmd.append(" ".join(str(x) for x in c))
@@ -84,19 +87,15 @@ class Leg:
             self.owner = "old"
         elif a in (0xDFF1D0, 0xDFF1D2):
             s = v - 65536 if v & 0x8000 else v
-            self.hide = not -2048 <= s < 2048; self.place = "apollo"
-            if not self.hide:
-                if a & 2: self.ay = s - 8
-                else: self.ax = s - 16
-            else:                                 # (hidden until the next word of a place: Apollo's drivers write both)
-                t = (v & 0xFFF) - (4096 if v & 0x800 else 0)
-                if a & 2: self.ay = t - 8
-                else: self.ax = t - 16
+            self.hides[a >> 1 & 1] = not -2048 <= s < 2048; self.place = "apollo"      # (either of the two hides)
+            if a & 2: self.ay = s - 8
+            else: self.ax = s - 16
     def drv(self, o, v):
         self.do("D", "%x" % o, "%x" % (v & 0xFFFF)); v &= 0xFFFF
         if 0x180 <= o < 0x200:
-            self.place = "p96"
-            if self.owner == "old": self.owner = "p96"
+            if not self.size:                     # in Apollo's sizes the system's mouse counts for nothing
+                self.place = "p96"
+                if self.owner == "old": self.owner = "p96"
             s = (v & 0xFFF) - (4096 if v & 0x800 else 0)
             if o == 0x180: self.px = s
             if o == 0x182: self.py = s
@@ -107,23 +106,25 @@ class Leg:
         if 0x300 <= o < 0x400:
             r, p, c0 = (o - 0x300) // 8, o >> 2 & 1, 16 if o & 2 else 0
             for c in range(16): self.old[r][c0 + c] = self.old[r][c0 + c] & (1 if p else 2) | (v >> (15 - c) & 1) << p
-            self.owner = "p96"
+            if not self.size or self.owner == "old": self.owner = "p96"
     # ---- the rule: which pointer is there, where, and its pixel: None or (colour, half)
     def pointer(self):
         app = self.size != 0
         if self.owner == "p96":
-            on = self.ena and not app and not (self.hide and self.place == "apollo")
+            its = app and self.place == "apollo"                      # a program that only writes the place moves the system's image
+            on = its or self.ena and not app
+            if self.place == "apollo" and any(self.hides): on = False
             z = 2 if self.zoom else 1
             old = [r[:] for r in self.old]; col = self.col[:]
-            return (self.px, self.py, 32 * z, lambda x, y: (col[old[y // z][x // z]], False) if old[y // z][x // z] else None) if on else None
+            return (self.ax if its else self.px, self.ay if its else self.py, 32 * z, lambda x, y: (col[old[y // z][x // z]], False) if old[y // z][x // z] else None) if on else None
         if self.owner == "old":
             old = [r[:] for r in self.old]; col = self.col[:]
-            if self.hide and self.place == "apollo": return None
+            if any(self.hides) and self.place == "apollo": return None
             return (self.ax, self.ay, 16, lambda x, y: (col[old[y][x]], False) if old[y][x] else None)
         new, pal = self.new[:], self.pal[:]
         f = lambda x, y: (pal[new[32 * y + x][0]], not new[32 * y + x][1]) if new[32 * y + x][0] else None
         f.new, f.pal = new, pal
-        if app or self.place == "apollo": return None if self.hide else (self.ax, self.ay, 32, f)
+        if app or self.place == "apollo": return None if any(self.hides) else (self.ax, self.ay, 32, f)
         return (self.px, self.py, 32, f) if self.ena else None
     # ---- look at the next picture
     def look(self, also=None, step=None):
@@ -137,7 +138,12 @@ class Leg:
     def program(self, size, fmt, base=FAST):
         self.long(0xDFF1EC, base); self.word(0xDFF1E6, 0); self.word(0xDFF1F4, size << 8 | fmt); self.do("S", size)
         self.size, self.fmt, self.base = size, fmt, base
-    def ends(self): self.word(0xDFF1F4, 0); self.do("S", 0); self.size = 0; self.fmt, self.base = self.dfmt, CARD
+    def ends(self): self.word(0xDFF1F4, 0); self.do("S", 0); self.size = 0; self.fmt, self.base = self.dfmt, CARD; self.over()
+    def over(self):                               # the program's pointer goes with it; the old one stays until the driver's next word
+        self.place = "p96"
+        if self.owner == "new": self.owner = "p96"
+    def reset(self):
+        self.do("R"); self.size = self.ena = 0; self.owner = self.place = "p96"
     def p96(self, fmt, w=320, h=40, clut=0, f16=1, pw=1, ctl=1, cpp=2, bpr=640, ht=800):
         self.do("D", "178", 0); self.do("N", 3000); self.do("M", clut, f16, "%x" % pw)
         self.step = bpr
@@ -148,7 +154,7 @@ class Leg:
         self.do("T")
     def move(self, x, y): self.long(0xDFF1D0, (x + 16 & 0xFFFF) << 16 | y + 8 & 0xFFFF)           # ApolloLib: + 16, + 8
     def park(self): self.word(0xDFF1D0, 0x3FFF); self.word(0xDFF1D2, 0x3FFF)
-    def some(self): return (self.r.choice((0, self.r.randrange(256), self.r.randrange(1, 256))) << 8 | self.r.choice((0, 0xFF)))
+    def some(self): return (self.r.choice((0, self.r.randrange(256), self.r.randrange(1, 256))) << 8 | self.r.choice((0, 0xFF, 0, 0xFF, 0xAA, 0x7F, 0x80, 1)))
     def image(self, door=0xDFF394):               # ApolloShowPointer: 256 colours, then 512 longs
         for i in range(256): self.word(0xDFF3A8, i); self.long(0xDFF3AA, self.r.randrange(1 << 24))
         self.shape(door)
@@ -227,10 +233,52 @@ def leg(name):
         l.drv(0x180, 60); see(None); l.move(30, 100); see((30, 100)); l.drv(0x180, 61); see((30, 100))
         l.old_image(); l.move(40, 90); see((40, 90))   # the old pointer, then the new one again
         l.word(0xDFF390, 0); l.long(0xDFF394, 0x05FF0600); see((40, 90))
-        l.ends(); see((40, 90)); l.drv(0x180, 60); see((60, 9))
+        l.ends(); see((61, 9)); l.long(0xDFF394, 0x07FF08AA); see((61, 9)); l.move(20, 6); see((20, 6))      # it is over: P96's; and the new one on the Workbench
+        l.word(0xDFF390, 40); l.word(0xDFF392, 300); l.long(0xDFF394, 0x05FF0680); see((20, 6))              # $DFF392 is nothing
+        l.drv(0x180, 60); see((60, 9))
         l.p96_image(); see((60, 9))                    # the driver sets its image: P96's
         l.word(0xDFF3A8, 1); l.long(0xDFF3AA, 0x123456); see((60, 9))      # a colour alone changes nothing
-        l.long(0xDFD000, 0x01FF0100); see((60, 9)); l.old_image(); see((40, 90)); l.drv(0x180, 7); see((7, 9))
+        l.long(0xDFD000, 0x01FF0100); see((60, 9)); l.old_image(); see((20, 6)); l.drv(0x180, 7); see((7, 9))
+        l.long(0xDFD000, 0x01FF0100); l.move(70, 3); see((70, 3)); l.reset(); l.p96(2); see(None); l.drv(0x184, 1); see((7, 9))      # nothing left of it
+        l.long(0xDFD000, 0x01FF0100); see((7, 9))
+    elif kind in ("demo", "busy", "end"):
+        l.p96(2); l.p96_image()
+        for o, v in ((0x180, 5), (0x182, 4), (0x184, 1), (0x186, 0)): l.drv(o, v)
+        l.do("T"); l.look(); l.end()
+        if kind == "demo":                         # the image the system has shown so far, at the program's place, wherever the system's mouse goes
+            img, col = [r[:] for r in l.old], l.col[:]; f = lambda x, y: (col[img[y][x]], False) if img[y][x] else None
+            l.program(1, 2); l.do("T"); l.look([None]); l.end()
+            l.move(30, 100); l.do("T"); l.look([(30, 100, 32, f)]); l.end()
+            l.drv(0x180, 70); l.drv(0x182, 20); l.do("T"); l.look([(30, 100, 32, f)]); l.end()
+            l.park(); l.do("T"); l.look([None]); l.end()
+            l.ends(); l.do("T"); l.look([(70, 20, 32, f)]); l.end()
+            l.program(1, 2); l.old_image(); l.move(31, 101); l.do("T"); l.look(); l.end(); assert l.pointer()[2] == 16
+            l.drv(0x180, 71); l.do("T"); assert l.pointer()[2] == 16; l.look(); l.end()     # Apollo's old one too
+        else:
+            l.image(); l.program(1, 2); l.move(30, 100); l.do("T"); l.look(); l.end(); p = l.pointer()
+            if kind == "busy": l.p96_image(); l.do("T"); l.look([p]); l.end()
+            else:
+                for i in range(512): l.long(0xDFF394, 0)
+            l.ends(); l.do("T"); assert l.pointer()[:2] == (5, 4); l.look(); l.end()
+            l.drv(0x180, 9); l.do("T"); l.look(); l.end()
+    elif kind == "hidden":
+        l.image(); l.program(1, 2); l.do("T"); l.shots([(30, 100)])
+        for x, y in ((0x3FFF, 108), (0x1010, 108), (0x7FFF, 108), (46, 0x3FFF), (46, 0x1010)):
+            l.word(0xDFF1D0, x); l.word(0xDFF1D2, y); l.do("T"); l.look([None]); l.end()
+        l.word(0xDFF1D2, 108); l.do("T"); l.look(); l.end()
+    elif kind == "load":
+        l.image()
+        for s in arg:
+            l.program(s, 2 if s != 17 else 1); l.move(11, 3); l.do("T"); l.look(); l.do("G"); l.word(0xDFF390, 0)
+            for i in range(1536):
+                (c, s0), (e, s1) = l.new[2 * (i & 511)], l.new[2 * (i & 511) + 1]
+                l.long(0xDFF394, c << 24 | s0 * 255 << 16 | e << 8 | s1 * 255)
+                if i & 1: n = i >> 1 & 255; r, g, b = l.pal[n]; l.word(0xDFF3A8, n); l.long(0xDFF3AA, r << 16 | g << 8 | b)
+            l.end()
+    elif kind == "mode":
+        l.image(); l.program(1, 2); l.do("T"); l.move(290, 5)
+        for s, f in ((17, 1), (2, 6), (18, 2), (16, 1), (20, 3), (9, 5), (13, 4), (3, 2)):
+            l.do("Y", 100); l.move(SIZES[s][0] - 20, -3); l.program(s, f); l.look(); l.end()
     elif kind == "random":
         l.r = random.Random(arg[0]); r = l.r
         l.p96(2); l.p96_image(); l.old_image(); l.image(); l.move(0, 0)

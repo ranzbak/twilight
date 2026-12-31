@@ -124,9 +124,9 @@ declare -A M=(   # test file sed-expression
   [n_mean]="new:doors path s/{mean_r\[8:1\]/{mean_r[7:0]/"
   [n_solid]="new:doors rtg_sprite s/v \& !l\[25\]/v \& l[25]/"
   [n_zero]="new:doors rtg_sprite s/seen  <= |pix\[7:0\]/seen  <= 1'b1/"                           # colour 0 seen
-  [n_app]="new:doors rtg_sprite s/np ? pa || app : ap/np ? pa : ap/"                              # the driver's place in Apollo's size
-  [n_pa]="new:doors rtg_sprite s/np ? pa || app : ap/np || ap/"                                   # never the driver's place
-  [n_hid]="new:doors rtg_sprite s/hid = off \&\& (pa || (np \&\& app))/hid = off \&\& pa/"
+  [n_app]="new:doors rtg_sprite s/np ? pa || app :/np ? pa :/"                              # the driver's place in Apollo's size
+  [n_pa]="new:doors rtg_sprite s/np ? pa || app :/np ? 1'b1 :/"                                   # never the driver's place
+  [n_hid]="new:doors rtg_sprite s/\&\& (pa || (np \&\& app))/\&\& pa/"
   [n_zoom]="new:doors rtg_sprite s/zoom \&\& !ap \&\& !np/zoom \&\& !ap/"
   [n_clut]="new:formats_1_1 rtg_sprite s/clut ? vis1 : v0/v0/"
   [n_clutx]="new:formats_1_1 rtg_sprite s/clut ? rx\[4:0\] : rx_d\[4:0\]/rx_d[4:0]/"
@@ -140,6 +140,20 @@ declare -A M=(   # test file sed-expression
   [n_neg]="new:formats_3_3 eaga_prog s/ \&\& w_d\[15:11\] != 5'h1F//"                              # gone where the hot spot is at a negative place
   [n_win]="new:live honig_port s/np_win <= NOT addr(13)/np_win <= '0'/"
   [n_p10]="new:live honig_port s/natty = 0 AND eaga = 0/natty = 0/"                               # the image's upper half lost without Natty
+  # what the critic of S07 found
+  [n_demo]="new:demo rtg_sprite s/ap || (pa \&\& app)/ap/"                                   # a program without an image has no pointer
+  [n_mouse]="new:demo rtg_sprite s/(reg_we_r \&\& !app) || (app_d/reg_we_r || (app_d/"         # ... or only until the system's mouse moves
+  [n_mouse1]="new:demo rtg_sprite s/(reg_we_r \&\& !app) || img/reg_we_r || img/"              # Apollo's old one too
+  [n_busy]="new:busy rtg_sprite s/(img_we_r \&\& !app) ||/img_we_r ||/"
+  [n_over]="new:end rtg_sprite s/pimg_we_r || (app_d \&\& !app)) np/pimg_we_r) np/"
+  [n_overpa]="new:demo rtg_sprite s/!app) || (app_d \&\& !app)) pa/!app)) pa/"                # hidden after a program that hid it
+  [n_apnp]="new:doors rtg_sprite s/ || img_we_r || np_img) ap/ || img_we_r) ap/"             # the old one back after it
+  [n_offx]="new:hidden rtg_sprite s/(offx || offy)/offy/"
+  [n_offy]="new:hidden rtg_sprite s/(offx || offy)/offx/"
+  [n_alpha]="new:doors rtg_sprite s/{np_d\[7\],/{np_d[0],/"                                      # bit 0 for bit 7
+  [n_nprst]="new:doors rtg_sprite s/if (!reset_n || (img_we_r/if ((img_we_r/"
+  [n_parst]="new:doors rtg_sprite s/if (!reset_n || (reg_we_r \&\& !app) || (app_d/if ((reg_we_r \&\& !app) || (app_d/"
+  [n_392]="new:doors rtg_sprite s/np_a\[5:1\] == 5'h08/np_a[5:2] == 4'h4/"
   # in the cut of minimig_virtual_top.v (t_strobe)
   [early]="strobe path s/(rtg_pal ? rtg_clut_stb : rtg_pixel_d)/(rtg_pixel_d | (rtg_clut_pixel \& rtg_half))/"                                                             # the 256 colours' strobe as in 16 bit
   [sprite]="strobe path s/\.pix_adv(rtg_pixel_d | (rtg_clut_pixel & rtg_half))/.pix_adv(VGA_PIXEL)/"                                                            # the sprite counts with the late strobe
@@ -285,7 +299,7 @@ new_path() {   # show_path with the pointers' doors as ports, for newptr_tb
   sed -i -E '/^assign eg_(spr|np)_we = 0/d; /^wire .* eg_(spr_we|np_we|np_a|np_d)[,;]/d; s/^  input chipset_reset,/  input eg_np_we, eg_np_win, input [10:1] eg_np_a, input [15:0] eg_np_d, input [1:0] eg_spr_we,\n&/' $B/path.v
 }
 # half of the legs with the port as it is with Natty: its address bit 10 comes another way
-NEW="doors live p96 formats_1_2 formats_3_4 formats_5_6 sizes_1_4 sizes_5_8 sizes_9_13 sizes_14_17 sizes_18_21 random_1 random_2 random_3 random_4 random_5 random_6"
+NEW="doors demo busy end hidden mode load_18 load_17 live p96 formats_1_2 formats_3_4 formats_5_6 sizes_1_4 sizes_5_8 sizes_9_13 sizes_14_17 sizes_18_21 random_1 random_2 random_3 random_4 random_5 random_6"
 new_leg() {
   local l=$1 d=$B/new_$1 s=; mkdir -p $d; [[ $l != random* ]] || s=_small
   python3 -I newptr.py gen $l $d && $SLOT $B/newptr_tb$s/Vnewptr_tb +dir=$d > $d/log 2>&1; python3 -I newptr.py check $l $d > $B/new_$l.log 2>&1 || echo "FAIL $l" >> $B/new_$l.log; rm -r $d

@@ -119,7 +119,7 @@ end rtl;
 --   writes at $DFF1C0-$DFF1FF   go to the chipset as before, sel stays 0; the words are shown on eg_we beside it
 --   reads  at $DFE1C0-$DFE1FF, $DFF204-$DFF207   answered with eg_q
 --   $DFF388-$DFF38B (palette), $DFF3A2-$DFF3A7, $DFF800-$DFF83F (old pointer)   sel and sel_ak: Akiko's sequencer answers
---   $DFF390-$DFF397, $DFF3A8-$DFF3AD (the CPU's long at $DFF3AA may come as two words), $DFD000-$DFD7FF (new pointer)   answered, read as 0; a word written is shown on np_we
+--   $DFF390-$DFF397, $DFF3A8-$DFF3AB, a word written to $DFF3AC (the CPU's long at $DFF3AA comes as two), $DFD000-$DFD7FF (new pointer)   answered, read as 0; a word written is shown on np_we
 --   and np_win, nt_a, reg_a, reg_d(15:0).  (So are writes to $DFF204-$DFF207: rtg_sprite takes its own out.)
 library ieee;
 use ieee.std_logic_1164.all;
@@ -188,7 +188,7 @@ architecture rtl of honig_port is
 	SIGNAL in_nt, in_nq, nt_r : std_logic;                 -- the same for natty; nt_r: its strobe
 begin
 	g_eaga : IF eaga /= 0 GENERATE
-		PROCESS(addr, we)
+		PROCESS(addr, we, size)
 			VARIABLE w : natural RANGE 0 TO 4095;            -- the word's address in the page
 		BEGIN
 			e_sel <= '0'; e_ak <= '0'; e_listen <= '0';
@@ -199,7 +199,8 @@ begin
 				WHEN X"00DFF" =>
 					CASE w IS
 						WHEN 16#1C0# TO 16#1FE#                                   => e_listen <= we;
-						WHEN 16#204# TO 16#206# | 16#390# TO 16#396# | 16#3A8# TO 16#3AC# => e_sel <= '1';
+						WHEN 16#204# TO 16#206# | 16#390# TO 16#396# | 16#3A8# TO 16#3AA# => e_sel <= '1';
+						WHEN 16#3AC# => IF size /= "10" THEN e_sel <= we; END IF;    -- the second word of a long at $3AA
 						WHEN 16#388# TO 16#38A# | 16#3A2# TO 16#3A6# | 16#800# TO 16#83E# => e_ak <= '1';
 						WHEN OTHERS                                               => NULL;
 					END CASE;

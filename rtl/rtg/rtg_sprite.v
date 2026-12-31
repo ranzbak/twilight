@@ -23,8 +23,8 @@
 //   $DFF3A2 / 3A4 / 3A6: colours 1 to 3, 0RGB
 //   $DFF1D0 / 1D2: X + 16, Y + 8 (eaga_prog.v); hid: hides the pointer
 // It is this pointer from a write of its image or colours until the driver's
-// next one here; the driver's X, Y, ENA and ZOOM are left as they are.  The driver's
-// pointer is hidden by it too, and in Apollo's screen sizes (app).
+// next one here (in an Apollo size, app: the next one of its image); the driver's X, Y, ENA
+// and ZOOM are left as they are.  The driver's pointer is hidden by it too.
 //
 // And Apollo's new pointer (S07), 32 x 32 of its own 256 colours, with an image and a
 // palette of its own (half a block RAM), one word a clock from honig_port:
@@ -33,9 +33,11 @@
 //              the place goes one up behind its second word
 //   $DFF3A8 W  a colour's number, $DFF3AA L that colour, 0RGB in bytes
 //   $DFD000 + 64 * row + 2 * column: the same image, where older cores had it
-// It is the pointer shown from a write of its image until the next one of another's image.  Its
-// place is $DFF1D0 / 1D2's, or over the driver's screen the last one written, the driver's (with
-// its ENA) or that: one pointer with one place, as on Apollo's card.  No zoom.
+// It is the pointer shown from a write of its image until the next one of another's image, or the
+// end of a program in an Apollo size: then the driver's is back.  Its place is $DFF1D0 / 1D2's, or
+// over the driver's screen the last one written, the driver's (with its ENA) or that.  No zoom.
+// In Apollo's sizes the driver's writes choose nothing: neither its place nor, over the new pointer,
+// its image; and a program that only writes the place moves the driver's image.
 //
 // Alignment: the colour register takes the picture from "stage 0" (the
 // FIFO word VideoStream.vhd holds, rtg_r/g/b) in the HiColor modes and from
@@ -103,24 +105,24 @@ reg        ena = 1'b0, zoom = 1'b0;
 reg [23:0] c1, c2, c3;
 // Apollo's pointer: ap: it is the one shown
 reg [11:0] ax, ay;
-reg        ap = 1'b0, off = 1'b0;
+reg        ap = 1'b0, offx = 1'b0, offy = 1'b0;
 // np: the new one is; pa: Apollo's place was written after the driver's
-reg        np = 1'b0, pa = 1'b0;
+reg        np = 1'b0, pa = 1'b0, app_d = 1'b0;
 wire       np_img = np_we && (np_win || np_a[5:2] == 4'b0101);
 always @(posedge clk)
     if (EAGA != 0) begin
-        if (!reset_n || reg_we_r || img_we_r) ap <= 1'b0;
+        app_d <= app;
+        if (!reset_n || (reg_we_r && !app) || img_we_r || np_img) ap <= 1'b0;
         else if (col_we_r || pimg_we_r)       ap <= 1'b1;
-        if (!reset_n || img_we_r || col_we_r || pimg_we_r) np <= 1'b0;
-        else if (np_img)                                   np <= 1'b1;
-        if (!reset_n || reg_we_r) pa <= 1'b0;
+        if (!reset_n || (img_we_r && !app) || col_we_r || pimg_we_r || (app_d && !app)) np <= 1'b0;
+        else if (np_img)          np <= 1'b1;
+        if (!reset_n || (reg_we_r && !app) || (app_d && !app)) pa <= 1'b0;
         else if (pos_we)          pa <= 1'b1;
-        if (pos_we)               off <= pos_d[13];
-        if (pos_we && !pos_y) ax <= pos_d[11:0];
-        if (pos_we && pos_y)  ay <= pos_d[11:0];
+        if (pos_we && !pos_y) {offx, ax} <= {pos_d[13], pos_d[11:0]};
+        if (pos_we && pos_y)  {offy, ay} <= {pos_d[13], pos_d[11:0]};
     end
-wire        as  = np ? pa || app : ap;              // the place is Apollo's
-wire        hid = off && (pa || (np && app));
+wire        as  = np ? pa || app : ap || (pa && app);              // the place is Apollo's
+wire        hid = (offx || offy) && (pa || (np && app));
 wire [23:0] cd = col_we_r ? {{2{d_r[11:8]}}, {2{d_r[7:4]}}, {2{d_r[3:0]}}} : {d_r[7:0], d_r};
 always @(posedge clk) begin
     if (!reset_n)

@@ -73,21 +73,25 @@ The second condition is mine: moving a hidden P96 screen must not end a program'
 
 ## 2a. The new pointer (S07)
 
-What Apollo says (`ApolloKnowledgeBase/core/saga-registers/pointer.md`, `ApolloLib`, the SDL patch of VCMI, PrismRTG): `$DFF390` W = where the image goes on, 0 to 511 (a long is two pixels, 16 longs a row); `$DFF394` L = two pixels, the place goes one up with each; a pixel is `{colour, transparency}`, colour 0 is transparent, `$FF` solid, `$00` half transparent; `$DFF3A8` W = a colour's number, `$DFF3AA` L = 0RGB; the place at `$DFF1D0/1D2` as for the old one, 16383 in both hides it. No register switches it on.
+What Apollo says (`ApolloKnowledgeBase/core/saga-registers/pointer.md`, `ApolloLib`, the SDL patch of VCMI, PrismRTG): `$DFF390` W = where the image goes on, 0 to 511 (a long is two pixels, 16 longs a row); `$DFF394` L = two pixels, the place goes one up with each; a pixel is `{colour, transparency}`, colour 0 is transparent, `$FF` solid, `$00` half transparent; `$DFF3A8` W = a colour's number, `$DFF3AA` L = 0RGB; the place at `$DFF1D0/1D2` as for the old one, 16383 in both hides it (here in one of them is enough). No register switches it on.
 
 | Left open there | Built, and why |
 |---|---|
-| Which pointer is shown | The one whose image was written last. For the old and the P96 pointer their colours count as before; a colour of the new one alone chooses nothing (`ApolloLib` writes 256 of them before the image) |
+| Which pointer is shown | The one whose image was written last. For the old and the P96 pointer their colours count as before; a colour of the new one alone chooses nothing (`ApolloLib` writes 256 of them before the image). In Apollo's sizes P96's new image does not take the pointer from the program (Intuition goes from busy to arrow when it likes) |
+| A program that writes a place and no image (`ApolloDemo` with `ApolloMouse`) | In Apollo's sizes P96's image stands at its place, as the one pointer of their card would. Without a place written: none |
+| A program ends (Apollo's size to 0) | P96's pointer is back, at its own place, without waiting for the mouse. **A guess against Apollo's card**, where the program's image probably stays until the system writes one; a program that goes through size 0 and on has to write its image again. `ApolloPointer` on the Workbench goes on working |
+| The system's mouse moves under a program | In Apollo's sizes it changes nothing, for the old pointer neither |
 | `$DFF390` or `$DFF392` | `$DFF390`: the only one that worked in their test, and ApolloOS uses it. `$DFF392` is answered and ignored |
 | `$DFD000-7FF` (cores up to about 13012; now nothing is there) | The same image, 2 bytes a pixel, row after row; older `ApolloLib` and VCMI write it |
-| Values between `$00` and `$FF` | Bit 7 = solid; "opaque or 50 %, no real alpha" |
+| Values between `$00` and `$FF` | Bit 7 = solid. **A guess**: the documents say "opaque or 50 %, no real alpha" and name `$FF` and `$00` only. ApolloOS writes `$AA`, which is solid here |
 | 50 % | The mean of the 8-bit colours, rounded down, in every size and format, also at a clock a pixel |
 | Place over a P96 screen | One pointer with one place, as on their card: the last one written, the P96 driver's (with its ENA) or `$DFF1D0`'s. In Apollo's sizes only `$DFF1D0`'s |
 | P96's double size | Not for this one |
 | Hot spot | Not in hardware: `ApolloLib` has the fields and does not use them; a program subtracts it from the place |
 
 - Image and colours count at once, from the next line on; the place at the next picture. Writing 512 longs takes longer than a blank, so a new image can be seen half done for one picture, as on Apollo's card.
-- `$DFF3AC` is the port's too: `$DFF3AA` is not a multiple of four, and a long there leaves the CPU as two words (`sim/ap080_port`, legs `eaga`, `eaga16`). Before S07 the second one reached the chipset, as a mirror of `$DFF1AC`, a colour of AGA's. This is the one difference on the bus with EAGA on.
+- A word written to `$DFF3AC` is the port's too: `$DFF3AA` is not a multiple of four, and a long there leaves the CPU as two words (`sim/ap080_port`, legs `eaga`, `eaga16`). Before S07 the second one reached the chipset, as a mirror of `$DFF1AC`, a colour of AGA's. Reads there and longs at `$DFF3AC` go to the chipset as before.
+  The bus with EAGA on differs from S05 in these writes of a word or a byte and in nothing else; what S05 changed is in section 1.
 - Over a black picture (a format or address not supported) and over the chipset's own screen there is no pointer, as with the old one.
 - P96's image and colours stay untouched, so ours is right again as soon as the driver writes its image.
 

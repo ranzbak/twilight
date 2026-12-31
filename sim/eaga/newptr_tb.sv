@@ -12,6 +12,7 @@
 //   N n             wait n clocks
 //   C name w h cpp  write down the next picture that begins, h lines of the raster (cpp 0: clocks a pixel not even), beside what follows
 //   E               wait until it is written
+//   R               the board's reset
 `timescale 1ns / 1ps
 module newptr_tb;
   logic clk = 0;
@@ -107,6 +108,7 @@ module newptr_tb;
         "S": begin code = $fscanf(fi, "%d", x1); while (int'(u.eaga_cur) != x1) @(posedge clk); end
         "T": begin while (u.rtg_vbl) @(posedge clk); while (!u.rtg_vbl) @(posedge clk); repeat (4) @(posedge clk); end
         "Y": begin code = $fscanf(fi, "%d", x1); while (int'(u.eaga_line) != x1) @(posedge clk); end
+        "R": begin rst_n <= 0; repeat (40) @(posedge clk); rst_n <= 1; repeat (8) @(posedge clk); end
         "G": while (armed != arm) @(posedge clk);
         "N": begin code = $fscanf(fi, "%d", x1); repeat (x1) @(posedge clk); end
         "C": begin code = $fscanf(fi, "%s %d %d %d", name, w, h, cpp); fo = $fopen({dir, "/", name}, "w"); arm = arm + 1; end

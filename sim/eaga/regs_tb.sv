@@ -124,11 +124,12 @@ function logic [15:0] m_read(int n);          // $DFE1C0 + 2 n
 	return last[n];
 endfunction
 // who answers an access that begins at a: 0 the chipset, 1 the port, 2 Akiko's sequencer
-function int m_owner(logic [31:0] a, bit w);
+function int m_owner(logic [31:0] a, bit w, int n);
 	if (a[31:12] == 20'h00DFD) return a[11:0] < 'h800 ? 1 : 0;
 	if (a[31:12] == 20'h00DFE) return a[11:0] >= 'h1C0 && a[11:0] < 'h200 && !w ? 1 : 0;
 	if (a[31:12] != 20'h00DFF) return 0;
-	if (a[11:0] inside {['h204:'h207], ['h390:'h397], ['h3A8:'h3AD]}) return 1;
+	if (a[11:0] inside {['h204:'h207], ['h390:'h397], ['h3A8:'h3AB]}) return 1;
+	if (a[11:0] inside {'h3AC, 'h3AD}) return w && n != 4 ? 1 : 0;       // the second word of a long at $3AA
 	if (a[11:0] inside {['h388:'h38B], ['h3A2:'h3A7], ['h800:'h83F]}) return 2;
 	return 0;
 endfunction
@@ -168,7 +169,7 @@ task ak_body(logic [10:0] a, logic [15:0] d, bit w, bit eg);     // TG68K.vhd's 
 	ak_req <= 0; repeat (2) @(posedge clk);
 endtask
 task cpu_body(logic [31:0] a, int n, bit w, logic [31:0] v);
-	automatic logic [31:0] sh = v << (32 - 8 * n), exp = 0, p = a; automatic int own = m_owner(a, w), left = n, t = 0;
+	automatic logic [31:0] sh = v << (32 - 8 * n), exp = 0, p = a; automatic int own = m_owner(a, w, n), left = n, t = 0;
 	@(posedge clk); req <= 1; cwe <= w; csize <= n == 1 ? 0 : n == 2 ? 1 : 2; caddr <= a; cdata <= v;
 	@(negedge clk);
 	if (sel != (own != 0) || sel_ak != (own == 2)) bad($sformatf("%s %h: sel %b sel_ak %b, must be %0d", w ? "write" : "read", a, sel, sel_ak, own));
@@ -368,7 +369,7 @@ task t_rows();
 	asm_begin(F1); want("a program over it", PROGRAM, 11, 5, F1, 16'h0010); asm_end(); want("and its end", PROGRAM, 5, 2, F0, 16'h0010);
 	ww(32'hDFF1D0, 16383); ww(32'hDFF1D2, 16383); repeat (4) @(posedge clk); if (spr.hid !== 1) bad("16383 hides the pointer");
 	card_ptr(10, 5); if (spr.hid !== 0) bad("shown again"); pointer("moved"); card_ptr(-20, -30); repeat (4) @(posedge clk); if (spr.hid !== 0) bad("hidden at the left and the top"); pointer("half outside");
-	for (int i = 0; i < 65536; i += 97) begin ww(32'hDFF1D0 + 2 * (i % 2), 16'(i)); if (spr.hid !== !(i < 2048 || i >= 65536 - 2048)) begin bad($sformatf("hidden or not at %h", i)); break; end end
+	for (int i = 0; i < 65536; i += 97) begin card_ptr(5, 5); ww(32'hDFF1D0 + 2 * (i % 2), 16'(i)); if (spr.hid !== !(i < 2048 || i >= 65536 - 2048)) begin bad($sformatf("hidden or not at %h", i)); break; end end
 	for (int i = 0; i < 256; i++) wl(32'hDFF388, {8'(i), 24'($urandom)}); palette("$DFF388");
 	for (int i = 0; i < 256; i++) drvl('h400 + 4 * i, {8'd0, 24'($urandom)}); palette("the driver's palette");
 	ww(32'hDFF388, 16'h2A11); ww(32'hDFF38A, 16'h2233); palette("half a palette entry at a time");
