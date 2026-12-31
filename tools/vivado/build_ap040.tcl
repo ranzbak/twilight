@@ -304,7 +304,14 @@ set honig_coh [expr {[info exists ::env(HONIG_COH)] && $::env(HONIG_COH) eq "1"}
 if {$honig_coh && !$honig} { error "build_ap040.tcl: HONIG_COH=1 needs HONIG=1" }
 # FPU_BANK=2: the core's FPU registers 8 to 31 (lib/AP68080 with the parameter FPU_BANK), a define for the same reason
 set fpu_bank [expr {[info exists ::env(FPU_BANK)] && $::env(FPU_BANK) ne "" ? $::env(FPU_BANK) : 0}]
+# The core's input ipl_v20 (Natty's interrupt: vector 20) is connected when lib/AP68080 has it; without it channels 4-15 can only be polled
+set v20 0
+if {[file exists $R/lib/AP68080/rtl/ap68080.sv]} {
+    set f [open $R/lib/AP68080/rtl/ap68080.sv]; set v20 [regexp {\mipl_v20\M} [read $f]]; close $f
+}
+if {$natty && !$v20} { puts "build_ap040.tcl: WARNING: NATTY=1, but lib/AP68080 has no ipl_v20: no interrupt of channels 4-15" }
 set core_defs {}
+if {$v20} { lappend core_defs AP080_V20=1 }
 if {$honig_coh} { lappend core_defs HONIG_COH=1 }
 if {$fpu_bank != 0} { lappend core_defs AP080_FPU_BANK=$fpu_bank }
 set_property verilog_define $core_defs [get_filesets sources_1]

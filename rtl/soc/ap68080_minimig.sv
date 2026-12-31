@@ -63,6 +63,7 @@ module ap68080_minimig (
 	input  wire  [31:0] mem_rdata,
 
 	input  wire   [2:0] ipl_n,          // active low, as the pins are
+	input  wire         irq_v20,        // a second level 4, by vector 20 (Natty, doc/natty.md); on clk, 0 without it.  Used only with AP080_V20 defined (a core with ipl_v20)
 	output wire         nresetout,
 	output wire  [31:0] vbr_out,
 	output wire         cache_maint,
@@ -71,9 +72,16 @@ module ap68080_minimig (
 );
 
 // ipl_n comes from the chipset's logic on dll_28: one register, so its route
-// is not part of a path in the core.
+// is not part of a path in the core.  irq_v20 shows while the chipset asks for
+// less than level 4: its autovector comes first.  Level and vector change together.
 logic [2:0] ipl_r;
+`ifdef AP080_V20
+logic       v20_r;
+wire        v20 = irq_v20 && ipl_n[2];
+always_ff @(posedge clk) begin v20_r <= v20; ipl_r <= v20 ? 3'b011 : ipl_n; end
+`else
 always_ff @(posedge clk) ipl_r <= ipl_n;
+`endif
 
 // The core keeps its border in the image, through placing and routing too: then its own circuit can be taken out of the final
 // checkpoint and compared with the RTL (tools/vivado/core_netlist.tcl, the core's syn/netlist_regress.sh NET=).
@@ -121,6 +129,9 @@ always_ff @(posedge clk) ipl_r <= ipl_n;
 	.snoop_stb    (snoop_stb),
 	.snoop_addr   (snoop_addr),
 	.ipl_n        (ipl_r),
+`ifdef AP080_V20
+	.ipl_v20      (v20_r),
+`endif
 	.cacr_out     (),
 	.vbr_out      (vbr_out),
 	.nresetout    (nresetout),

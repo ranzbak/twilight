@@ -102,7 +102,7 @@ ap68080_minimig dut (
 	.ext_stb(1'b0), .ext_busy(1'b0), .ext_addr(16'd0),
 	.mem_req(mem_req), .mem_write(mem_write), .mem_instr(mem_instr), .mem_size(mem_size), .mem_line(mem_line),
 	.mem_addr(mem_addr), .mem_wdata(mem_wdata), .mem_fc(mem_fc), .mem_ack(mem_ack), .mem_burst(mem_burst),
-	.mem_rdata(mem_rdata), .ipl_n(~ipl),
+	.mem_rdata(mem_rdata), .ipl_n(~ipl), .irq_v20(1'b0),
 	.nresetout(), .vbr_out(), .cache_maint(), .debug_halted(halted), .debug_pc(dbg_pc)
 );
 

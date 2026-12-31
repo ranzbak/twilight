@@ -3,7 +3,7 @@ it, over and over; then both must have the same colours.  Natty's new pins and s
 out of the second, but only after this: switches and inputs are 0, and an output's net goes nowhere else (NEW_*)."""
 import hashlib, json, re, sys
 from collections import Counter
-NEW_IN = re.compile(r"(natty_new|natty_req|natty_end|nt_busy|nt_q|NATTY|natty)$")      # pins and switches of minimig and TG68K
+NEW_IN = re.compile(r"(natty_new|natty_req|natty_end|nt_busy|nt_q|nt_irq|irq_v20|ipl_v20|NATTY|natty)$")      # pins and switches of minimig and TG68K
 NEW_OUT = re.compile(r"(natty_set|natty_clr|natty_inten|nt_we|nt_a|rst_out|aux_accept|aux_valid)$")   # .., and eaga_pixel's; the last three stood open before
 NEW = lambda n: NEW_IN.match(n) or NEW_OUT.match(n)
 def wrong(mod):
