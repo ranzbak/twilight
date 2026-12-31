@@ -38,7 +38,7 @@ Start: image m6a, 48,479 LUTs, 121 of 135 block RAMs, 93.3 % of the slices, WNS 
 | H01 | CPU writes at full speed beside the 3D engine (core task T086); second image | C01, B01, N01-N03 merged | 100-250 | 0-1 |
 | H02 | A whole cache line in one request (core task T045): memory in 52 -> about 145 MB/s (calculated); A (stores gathered), B (line read), C (dirty blocks) are built in this order, each its own switch | S04, H01 | 15 + 91 + 113 | 0 |
 | X01 | Other EAGA screen features, one at a time | S01, G01 for the Copper part | 1,150-2,300 | ? |
-| R01 | A repository of its own for the 68080 system, dependencies as submodules, newest working state on `main`; `Twilight-080` (project name Twilight, Paul 2026-12-31), private at first; created when the image from the cleaned-up tree equals i4a | H01 on the board | 0 | 0 |
+| R01 | A repository of its own for the 68080 system, dependencies as submodules, newest working state on `main`; `twilight` (project name Twilight, Paul 2026-12-31), private at first; created when the image from the cleaned-up tree equals i4a | H01 on the board | 0 | 0 |
 | V01 | 128-bit AMMX beside the 64-bit AMMX (core task T087); after all other features; full width if it fits and meets timing, otherwise two passes of the 64-bit unit | all others | 3,000 or 800-1,200 | ? |
 | D01 | Faster IDE port; **the very last**, only if there is space and Paul calls everything else stable (it can damage disks) | all others, V01 | ? | 0 |
 | I01 | Images: one after C01+B01+N*, one after S01, one after A01, one after G02 | | | |
