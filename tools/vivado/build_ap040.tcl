@@ -915,7 +915,7 @@ if {$sdc_ila} {
 
 set_property generic {} [get_filesets sources_1]
 set_property verilog_define {} [get_filesets sources_1]
-foreach f [concat [get_files -quiet -of_objects [get_filesets sources_1] $P/*] $R/rtl/soc/ap68080_minimig.sv] { set_property IS_ENABLED false $f }
+foreach p [list $P/* $R/rtl/soc/ap68080_minimig.sv] { set_property IS_ENABLED false [get_files -of_objects [get_filesets sources_1] $p] }
 foreach f $board_off { set_property IS_ENABLED true $f }
 foreach f $board_xdc { remove_files -fileset XC7A100T $f }
 hostcpu_restore
