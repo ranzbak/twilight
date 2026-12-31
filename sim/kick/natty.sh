@@ -18,9 +18,9 @@ if [ "${1:-}" = wait ] || [ "${1:-}" = fill ]; then
 		$1 == "ASK" {if (asks) late += $NF; asks += $3; if ($7 > max) max = $7; limit += $(NF - 2)}      # (16 first lines at once are late)
 		$1 == "FILL" && $4 == "samples" {n += $5; bad += $7; steps++}
 		END {printf "%d questions, longest %d clocks; %d lines read without an answer; %d samples late by a pass; %d samples in %d steps, %d wrong\n", asks, max, limit, late, n, steps, bad
-			exit !(pass && (wait ? asks && max <= 750 && late <= 10 : steps == 11 && !bad && !limit))}' "$L"
+			exit !(pass && (wait ? asks && max <= 750 && late <= 10 : steps == 12 && !bad && !limit))}' "$L"
 	r=$?
-	if [ -n "${2:-}" ]; then { grep -q "^FILL.*heard" "$L" || [ "$(grep -c "^ASK.*LATE [1-9][0-9][0-9]" "$L")" -gt 1 ]; } && { echo "=== NATTY OK: $2 found"; exit 0; }; echo "=== NATTY FAILED: $2"; exit 1; fi
+	if [ -n "${2:-}" ]; then { grep -q "^FILL step \([12][0-2]\|30\) samples .* wrong [1-9]" "$L" || { [ $1 = wait ] && [ "$(grep -c "^ASK.*LATE [1-9][0-9][0-9]" "$L")" -gt 1 ]; }; } && { echo "=== NATTY OK: $2 found"; exit 0; }; echo "=== NATTY FAILED: $2"; exit 1; fi
 	[ $r = 0 ] && echo "=== NATTY OK" || { echo "=== NATTY FAILED"; exit 1; }
 	exit 0
 fi
