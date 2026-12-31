@@ -16,6 +16,7 @@ sim/agnus_ab/run.sh long                 # ten seeds with 600 random tests each;
 sim/agnus_ab/run.sh chip8m=1             # the same with the option for 8 MB of chip RAM on
 sim/agnus_ab/mutants.sh                  # the planted faults: each must be found
 LIST=mutants_g02.txt sim/agnus_ab/mutants.sh    # those in the address bits 22 and 21
+LIST=mutants_g03.txt sim/agnus_ab/mutants.sh    # those in the repairs
 sim/agnus_ab/run.sh toggle random=20     # Verilator's line and toggle coverage: what was never touched
 ```
 
@@ -56,7 +57,7 @@ A fixed list of coverage points must be reached, else the run fails: every regis
 minterm, shift, channel set, fill mode and octant, large blits, sizes given as 0, Copper WAIT, SKIP and stops, beam modes, each pointer bit, its carry and its wrap at 2 MB in each
 of the 26 pointers, the pairs of engines that can want the same slot, a Copper slot in every line, and a reset while each register that it clears is set.
 
-Results of 2026-12-30: the usual run is 45.4 million clocks (80 frames) in 40 to 70 seconds, 2407 of 2407 coverage points; all 135 faults of `mutants.txt` are found
+Results of 2026-12-30: the usual run is 45.4 million clocks (80 frames) in 40 to 70 seconds, 2407 of 2407 coverage points; all faults of `mutants.txt` are found
 (11 minutes with `J=11` on 16 cores). 41 of them come from a review that broke the first version of this bench.
 With the first version twelve seeds with 600 random tests each (4.1 thousand million clocks) showed no difference between the two copies; Verilator counted every line and
 branch reached except two default cases that cannot come, and every signal bit toggled except constant ones.
@@ -82,6 +83,16 @@ With the usual run every pointer must have gone up over a 2 MB border, and the b
 The rule says nothing about what the memory does with the address; for that see `sim/agnus_uae/chip8m.sh` and `sim/chip32`.
 
 An Agnus from before the change, `[20:1]` without the option: `G02=0 SRC=<folder> ./run.sh`.
+
+## The repairs (G03)
+
+The new copy is meant to differ from the reference in three things (list in `plan/complete/done/G01-agnus-suite.md`: D1, D4, D5 with D6). Each is written a second time in `ab.sv`,
+in another way than in `rtl/minimig`, and `run.sh` puts that rule into the reference at one place. So the run still compares every output on every clock, and also says that
+nothing else changed. `RULES="d1"` takes only that rule (for an Agnus of that commit), `RULES=none` the reference as it is; then a difference is expected, and the report
+says since which clock a repair counted. Six coverage points say that the place of each repair was reached.
+The rules say what the photos show; whether the photos are read right is not checked here. For that see `sim/agnus_uae/repairs.sv` and the programs of vAmigaTS.
+
+One planted fault changes nothing: a start that is also lost outside $18 to $D8 (there the latch alone decides, in the next step). It is not in the list.
 
 ## Not in it
 

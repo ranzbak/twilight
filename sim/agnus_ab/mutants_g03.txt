@@ -1,0 +1,23 @@
+# Faults in the repairs of G03, as in mutants.txt: <file> <sed command>
+# D1
+agnus_bitplanedma s/ (bplcon0_delayed\[3:0\] > 4'd2) :/ (bplcon0_delayed[3:0] > 4'd3) :/
+agnus_bitplanedma s/&& (bplcon0_delayed\[3:0\] > 4'd4);/\&\& (bplcon0_delayed[3:0] > 4'd5);/
+agnus_bitplanedma s/&& (bplcon0_delayed\[3:0\] > 4'd4);/\&\& (bpu > 4'd4);/
+agnus_bitplanedma s/((hires && bp_fmode0) || (shres && bp_fmode12)) && (bplcon0/(hires \&\& bp_fmode0) \&\& (bplcon0/
+agnus_bitplanedma s/((hires && bp_fmode0) || (shres && bp_fmode12)) && (bplcon0/(hires || (shres \&\& bp_fmode12)) \&\& (bplcon0/
+agnus_bitplanedma s/hpos\[0\] && !bpu_over && (/hpos[0] \&\& (/
+# D4
+agnus_blitter s/if (blt_state\[4\]) \/\/ BLT_L1/if (line) \/\/ BLT_L1/
+agnus_blitter s/else if (bltbdat_wrtn)/else if (enable)/
+agnus_blitter s/else if (bltbdat_wrtn)/else if (bltbdat_wrtn \&\& !line)/
+agnus_blitter s/bltbhold\[15:0\] <= {16{shiftbout\[0\]}};/bltbhold[15:0] <= {16{shiftbout[15]}};/
+# D5 and D6
+agnus_bitplanedma s/else if (soft_stop || !ecs && hard_stop)/else if (soft_stop || hard_stop)/
+agnus_bitplanedma s/softrun <= #1 !soft_stop;/softrun <= #1 !soft_stop || soft_start;/
+agnus_bitplanedma s/!(ddf_open && ddfrun && bp_fmode0)/!(ddf_open \&\& ddfrun)/
+agnus_bitplanedma s/!(ddf_open && ddfrun && bp_fmode0)/1'b1/
+agnus_bitplanedma s/!(ddf_open && ddfrun && bp_fmode0)/!(ddf_open \&\& ddfena \&\& bp_fmode0)/
+agnus_bitplanedma s/softrun <= #1 softena && !soft_stop;/softrun <= #1 1'b0;/
+agnus_bitplanedma s/softrun <= #1 softena && !soft_stop;/softrun <= #1 softena;/
+agnus_bitplanedma s/(ecs ? softrun : softena)/softrun/
+agnus_bitplanedma s/(ecs ? softrun : softena)/softena/
