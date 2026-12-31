@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # EAGA's registers and who is shown (plan/complete/eaga.md, S05): regs_tb.sv.  GHDL 5, Verilator 5; `same` needs yosys.
 #
-#   ./regs.sh                 rows, riva, random, both, same
+#   ./regs.sh                 rows, riva, random, both, reach, same
 #   ./regs.sh rows            the tables of eaga.md sections 2 and 6, by hand
 #   ./regs.sh riva            RiVA 0.55's own sequence, watched on every clock
 #   ./regs.sh random [seed]   against the model
 #   ./regs.sh both            CPU and Copper at once, a flip as the raster takes the address, $DFF204
+#   ./regs.sh reach [seed]    eaga_n and eaga_all, for the marks of the CPU's cache (H01): reach_tb.sv
 #   BASE=<commit or directory> ./regs.sh same    without EAGA honig_port, akiko and rtg_sprite are those of that commit, proven
 #   ./regs.sh mutants [name ..]     planted faults, each in the test named with it, which MUST FAIL (JOBS at a time)
 # The size: ./size.sh regs.   The pointer on the screen: ../rtg_sprite/run.sh
@@ -44,6 +45,30 @@ declare -A M=(   # test file sed-expression
   [rdold]="random eaga_prog.v s/!written \|\| \(on/1'b0 || (on/"                            # a mode from before the driver took the screen
   [rdaddr]="rows eaga_prog.v s/AH\[5:2\] && !wrote/AH[5:2] \&\& 1'b0/"
   [tear]="both eaga_prog.v s/if \(!p_hold\) line_q/line_q/"
+  # n and all (H01): the length
+  [nceil]="reach eaga_prog.v s/ \+ 31'sd65535//"
+  [nblank]="reach eaga_prog.v s/l_r - b_r/l_r/"                                             # the raster's blank lines counted
+  [nmod]="reach eaga_prog.v s/16'd0, modulo\}/32'd0}/"
+  # ... when it cannot be had
+  [nsize]="reach eaga_prog.v s/wire        shown = .*/wire shown = 1'b1;/"
+  [nfresh]="reach eaga_prog.v s/ \|\| fresh != 2'b00//"                                      # the raster has the size, the sum is on its way
+  [nover]="reach eaga_prog.v s/len\[30:23\] != 8'd0 \|\|//"
+  [nback]="reach eaga_prog.v s/ : modulo\[15\]\)/ : 1'b0)/"
+  [nmm]="reach eaga_prog.v s/drv \? !drv_on :/drv ? 1'b0 :/"
+  # ... who named it
+  [ntake]="reach eaga_prog.v s/\(we \&\& a != 7'h3F\)/take/"                                 # the driver taking the screen alone counts
+  [nrst]="reach eaga_prog.v s/other  = !prog_n \|\|/other  =/"
+  [nmmtake]="reach eaga_prog.v s/ena_mm != mm \|\|//"
+  [nlate]="reach eaga_prog.v s/all    <= named/all    <= (named \&\& !young[0])/"             # the driver's word a line late
+  [nyoung]="reach eaga_prog.v s/ \&\& young == 2'b00//"
+  # ... what ends that, and what changes nothing
+  [nlow]="reach eaga_prog.v s/p_we \&\& w_a == AH/p_we \&\& w_a == AL/"
+  [nsame]="reach eaga_prog.v s/ena_mm != mm \|\|/(p_we \&\& w_a == MODE) || (ena_mm != mm) ||/"                       # the CPU's same mode again
+  [nack]="reach eaga_prog.v s/ \&\& a != 7'h3F//"                                             # the interrupt's end
+  [nlist]="reach eaga_prog.v s/\(cop != 6'd0 .*/(cop != 6'd0);/"                             # the Copper's same mode in every picture
+  [ncop]="reach eaga_prog.v s/ \|\| \(cop != 6'd0 .*/;/"                                     # its new mode does not count
+  [ncopaddr]="reach eaga_prog.v s/w_a\[5:2\] == AH\[5:2\] \|\| \(w_a == MODE/1'b0 || (w_a == MODE/"
+  [nfirst]="reach eaga_prog.v s/ \|\| \(w_a == MODE \&\& !scr\)//"
   # CPU and Copper
   [lose]="both eaga_prog.v s/if \(t_we\) t_seen/t_seen/"
   [nodbr]="rows eaga_tap.v s/ && dbr//"                                                     # the CPU's reads taken as writes
@@ -92,6 +117,12 @@ build() {
     regs_tb.sv $B/honig_port.v $B/akiko.v $B/eaga_{tap,prog,regs,pixel,rows,fetch,unpack,yuv}.v $B/rtg_sprite.v > $B/build.log 2>&1 || { grep -A3 "%Error\|error:" $B/build.log | head -30; exit 2; }
 }
 run() { build; $SLOT $B/tb/Vregs_tb +test=$1 +verilator+seed+${2:-1} | tee $B/$1.log; grep -q "TB: PASS" $B/$1.log && ! grep -q "^FAIL" $B/$1.log; }
+t_reach() {   # (the raster takes a size when the bench says: a picture of Apollo's is two million clocks)
+  sed -i -E 's/end else if \(picture\) begin/end else if (reach_tb.pic) begin/' $B/eaga_raster.v; grep -q reach_tb.pic $B/eaga_raster.v
+  $SLOT verilator --binary --timing -j 2 -Wno-fatal -Wno-lint -Wno-style -Werror-IMPLICIT -Werror-PINMISSING --top-module reach_tb --Mdir $B/reach \
+    reach_tb.sv $B/eaga_{prog,regs,raster}.v > $B/build.log 2>&1 || { grep -A3 "%Error\|error:" $B/build.log | head -30; exit 2; }
+  $SLOT $B/reach/Vreach_tb +verilator+seed+${1:-1} | tee $B/reach.log; grep -q "TB: PASS" $B/reach.log
+}
 t_same() {
   local b=${BASE:-ef5f6621} d m rc=0; mkdir -p $B/base
   src() { if [ -d "$b" ]; then cat "$b/$1"; else git show "$b:$1"; fi; }
@@ -108,6 +139,7 @@ t_same() {
 }
 case "${1:-all}" in
   same) t_same;;
-  all) run rows; run riva; run random; run both; t_same;;
+  reach) t_reach $2;;
+  all) run rows; run riva; run random; run both; t_reach; t_same;;
   *) run $1 $2;;
 esac
