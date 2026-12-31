@@ -1,6 +1,6 @@
 # S09 The Copper reaches $DFF000 to $DFF4FF, with 16-bit and 32-bit moves
 
-Asked for by Paul, 2026-12-31.  **Waits for Paul's yes to build.**  Needs G01 and G03 (done): it changes Agnus.
+Asked for by Paul, 2026-12-31.  **Paul's yes, 2026-12-31:** the design starts now; it is built after H01 is merged, and goes into an image only if it fits and meets timing. If not: back to Paul with the figures.  Needs G01 and G03 (done): it changes Agnus.
 
 ## What Apollo's cards do
 Source: ApolloKnowledgeBase, `core/saga-registers/colour-ports.md` ("Copper: 32-bit MOVE"; its rules are marked as told by the core's developer).
