@@ -1876,7 +1876,7 @@ answers that protocol with the fixed BCD time 2026-01-01 00:00:00 (weekday
 `milestones_boot.txt` line; `boot` at SLAT 8 (p4t5e) and the `rtc2` run
 at SLAT 4 (p4t5rtce, both frames) give the same bytes.
 
-**Datasheet minimum: not found.** `doc/rtc` holds `OKI MSM6242B.pdf` (the
+**Datasheet minimum: not found.** `doc/rtc` held `OKI MSM6242B.pdf` (doc/references.md; the
 parallel clock-port RTC the PCF2123 is presented to the Amiga as), a clock
 port manual and HTML pages; no PCF2123 datasheet. The bound is therefore
 0, and the record is the firmware's own spacing. `HandleRTC()` reads the
