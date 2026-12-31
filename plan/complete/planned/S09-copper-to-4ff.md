@@ -1,0 +1,28 @@
+# S09 The Copper reaches $DFF000 to $DFF4FF, with 16-bit and 32-bit moves
+
+Asked for by Paul, 2026-12-31.  **Waits for Paul's yes to build.**  Needs G01 and G03 (done): it changes Agnus.
+
+## What Apollo's cards do
+Source: ApolloKnowledgeBase, `core/saga-registers/colour-ports.md` ("Copper: 32-bit MOVE"; its rules are marked as told by the core's developer).
+- Bit 4 of FMODE (`$DFF1FC`) switches it on. Off: the Copper reaches `$DFF000-1FF` only.
+- On: a move reaches every register up to Arne's last, `$DFF4FF`.
+- Bit 15 of the first word: a 32-bit move, three words: register, high word, low word. `$8380,$00FF,$0000` is the long `$00FF0000` to `$DFF380`.
+Not in the source, to be decided in the design: what the danger bit (COPCON) does above `$1FF`; whether a skipped 32-bit move skips three words; how many slots the third word takes; what an address above `$4FF` does (nothing is the safe answer).
+
+## Ours today
+- `agnus_copper.v` uses bits 8 to 1 of the first word only: `$0400` ends up at `$DFF000`. The third word would be read as the next instruction.
+- Only `$DFF1C0-1FC` reach EAGA (`eaga_tap.v`, which listens on the chipset's register bus). Honig (`$DFF2xx`), the colour ports (`$DFF3xx`) and Natty (`$DFF4xx`) take words from the CPU only.
+
+## Parts
+1. Design, with the open points above, and who wins when the CPU and the Copper write the same unit at once.
+2. `agnus_copper.v`: bits 10 to 9, the three-word move, both only with FMODE bit 4. An address above `$1FF` must not show on the chipset's register bus: there it would be another register.
+3. The way to EAGA's colour ports, Natty and Honig.
+4. H01: a Copper write to Honig or to a sound address names nothing for the CPU's cache; same answer as for pictures (`eaga_all`), or a limit in the text.
+
+## Proof
+- **FMODE bit 4 off: clock for clock as before.** `sim/agnus_ab` with junk in bits 15 to 9 of the moves, `sim/agnus_uae`, all planted faults of G01 and G03.
+- On: a list that writes one register in each of `$0xx` to `$4xx`, 16 and 32 bits, beside bitplanes, sprites and the blitter; a planted fault for each rule.
+- Old programs that write junk into FMODE: look through the vAmigaTS programs and the demos we have for bit 4.
+- Board: `EagaTest` gets a part with colour bars out of the Copper.
+
+Size: with the colour ports 200 to 400 LUTs (estimate of 2026-12-24, not measured). Order: before V01 and D01.
