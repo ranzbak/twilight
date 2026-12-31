@@ -74,12 +74,12 @@ synth() { # TG68K.vhd, Verilog, more generics
 synth "$R/rtl/soc/TG68K.vhd" build/tg68k.v
 CORE=$(cd "$C" && for f in $(bash tools/rtl_files.sh); do echo "$C/$f"; done)
 COH="$(grep -q EXT_WRITER "$C/rtl/ap68080.sv" && echo +define+HONIG_COH || true) $(grep -q EXT_SCREEN "$C/rtl/ap68080.sv" && echo +define+EAGA_COH || true) $(grep -qw chip8m "$C/rtl/ap68080.sv" && echo +define+AP080_CHIP8M || true) $(grep -q ipl_v20 "$C/rtl/ap68080.sv" && echo +define+AP080_V20 || true) $(grep -q EXT_MAP "$C/rtl/ap68080.sv" && echo +define+CORE_MAP +define+NATTY_COH || true)"      # a core with the ports for a unit behind its cache gets them connected
-build() { # name, tg68k.v, wrapper; POST, LINE64, FAST and SCHED (another ddr3_fastram.v, ddr3_sched.v) in the environment
+build() { # name, tg68k.v, wrapper; POST, LINE64, FAST, SCHED and BIU (another ddr3_fastram.v, ddr3_sched.v, ap68080_biu.sv) in the environment
 	local L64=; ! grep -qw LONG_LINE "$C/rtl/ap68080.sv" || L64=+define+CORE_LONG_LINE=${LINE64:-0}
 	verilator --binary --timing -j "${JOBS:-2}" -O3 -Wno-fatal -Werror-PINMISSING -Werror-IMPLICIT \
 		-Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-UNUSEDSIGNAL -Wno-PINCONNECTEMPTY -Wno-DECLFILENAME \
 		--top-module tb_ap080_port -GPOST="${POST:-0}" -GLINE64="${LINE64:-0}" $L64 --Mdir "build/obj_$1" -o tb -I"$C/rtl" -I"$C/rtl/fpu" -I"$C/rtl/gen" -CFLAGS -O1 $COH \
-		$R/rtl/honig/honig_regs.v $R/rtl/eaga/eaga_prog.v $CORE "$3" "$LIB040/ap040_bus16_adapter.v" "$2" ${FAST:-$R/rtl/ddr3/ddr3_fastram.v} ${SCHED:-$R/rtl/ddr3/ddr3_sched.v} \
+		$R/rtl/honig/honig_regs.v $R/rtl/eaga/eaga_prog.v $(sed "s|.*/ap68080_biu.sv$|${BIU:-&}|" <<< "$CORE") "$3" "$LIB040/ap040_bus16_adapter.v" "$2" ${FAST:-$R/rtl/ddr3/ddr3_fastram.v} ${SCHED:-$R/rtl/ddr3/ddr3_sched.v} \
 		store_rules.sv tg68k_rules.sv tb_ap080_port.sv > "build/verilate_$1.log" 2>&1 \
 		|| { grep -A3 "%Error" "build/verilate_$1.log" | head -30; exit 1; }
 }
@@ -138,6 +138,18 @@ if [ "${LEGS:-all}" = all ] || [ "$LEGS" = post ]; then
 		P=lrst SEEDS=2 rnd line_rst$p p$p PASS +resets=60 +eng +stall +hard
 		leg line_full$p p$p PASS +prog=build/t_rate.hex +turbo=1 +scan +eng +engfull +maxwait=${MAXWAIT:-95}
 	done
+	# a core with LONG_LINE where nothing takes 64 bytes: the SDRAM, the 7 MHz bus, 8 MB of chip RAM, the units' registers
+	[ "$COMB" = "0 1" ] || for p in 2 3; do
+		leg ref_chip32_$p p$p PASS +prog=build/t_skel.hex +turbo=0 +aga=1
+		leg ref_chip16_$p p$p PASS +prog=build/t_skel.hex +turbo=0 +aga=0
+		leg ref_hi32_$p   p$p PASS +prog=build/t_chip8m.hex +chip8m +turbo=0 +aga=1 +minhi=400
+		leg ref_hi16_$p   p$p PASS +prog=build/t_chip8m.hex +chip8m +turbo=0 +aga=0
+		leg ref_hi_sd_$p  p$p PASS +prog=build/t_chip8m.hex +chip8m +turbo=1 +aga=1 +minhi=400
+		leg ref_c8_32_$p  p$p PASS +prog=build/t_c8code.hex +chip8m +turbo=0 +aga=1 +maxchip=$(most 20000)
+		leg ref_c8_16_$p  p$p PASS +prog=build/t_c8code.hex +chip8m +turbo=0 +aga=0 +maxchip=$(most 40000)
+		leg ref_c8_sd_$p  p$p PASS +prog=build/t_c8code.hex +chip8m +turbo=1 +aga=1 +maxchip=$(most 4000)
+		leg ref_honig_$p  p$p PASS +prog=build/t_honig.hex +honig +turbo=0 +aga=1
+	done
 	rnd rnd0     p0 PASS
 	rnd rnd1     p1 PASS
 	rnd rnd1load p1 PASS +scan +eng
@@ -171,13 +183,26 @@ if [ "${LEGS:-all}" = all ] || [ "$LEGS" = post ]; then
 			plant lstale "$F" "s/if (!cache_rst) ln_rd /if (1'b0) ln_rd /"
 			plant lage   "$F" "s/ || more_age\[5\]//"
 			plant lturn  "$S" "s/^assign p0_go_o = .*/assign p0_go_o = 2'b11;/"
+			# (the critic's: ../ddr3_line64 has them too, at the ports of ddr3_fastram)
+			plant lwait  "$F" "s/ \&\& !cdc_req \&\& !req_wait;/ \&\& !cdc_req;/"
+			plant lkeep  "$F" "s/if (LINE64 != 0) ln_rd <= #1 1'b0;     .*//"
+			plant lcarry "$F" "s/cdc_addr\[5:4\] <= #1 cdc_addr\[5:4\] + 2'd1;/cdc_addr[6:4] <= #1 cdc_addr[6:4] + 3'd1;/"
+			plant lheld  "$F" "s/rl_la     <= #1 cdc_addr\[27:4\];/if (rl_la[27:6] != cdc_addr[27:6]) rl_la <= #1 cdc_addr[27:4];/"
+			B=$C/rtl/ap68080_biu.sv
+			plant lunc   "$B" "s/l64 <= fill \&\& left == 4'd15;/l64 <= fill;/"                      # 64 bytes for code that is not cached
+			plant lshort "$B" "s/ \&\& (!l64 || left\[3:2\] == 2'd0);/;/"                             # the core stops after 16 bytes of 64
 			g="$BOARDS -ghonig=1 -gddr_post=1 -gddr_line64=1"; export POST=1 LINE64=1
 			for m in lall learly; do SEQ=build/${m}_ap040_ram_seq.vhd synth "$T" build/tg68k_$m.v "$g"; build $m build/tg68k_$m.v "$W"; done
 			synth build/lburst_TG68K.vhd build/tg68k_lburst.v "$g"; build lburst build/tg68k_lburst.v "$W"
 			for m in lorder lage; do FAST=build/${m}_ddr3_fastram.v build $m build/tg68k_p3.v "$W"; done
 			for m in lfly lstale; do POST=0 FAST=build/${m}_ddr3_fastram.v build $m build/tg68k_p2.v "$W"; done
 			SCHED=build/lturn_ddr3_sched.v build lturn build/tg68k_p3.v "$W"
+			for m in lwait lkeep lcarry lheld; do FAST=build/${m}_ddr3_fastram.v build $m build/tg68k_p3.v "$W"; done
+			for m in lunc lshort; do BIU=build/${m}_ap68080_biu.sv build $m build/tg68k_p3.v "$W"; done
 			unset POST LINE64
+			for m in lwait lkeep lcarry lheld; do rnd $m $m FAIL +scan +eng; done
+			leg lunc    lunc   FAIL +prog=build/t_port.hex +turbo=1 +timeout=3000000
+			leg lshort  lshort FAIL +prog=build/t_port.hex +turbo=1 +timeout=3000000
 			leg lall    lall   FAIL +prog=build/t_port.hex +turbo=1 +timeout=3000000
 			leg learly  learly FAIL +prog=build/t_port.hex +turbo=1 +timeout=3000000
 			leg lburst  lburst FAIL +prog=build/t_skel.hex +turbo=1 +timeout=3000000

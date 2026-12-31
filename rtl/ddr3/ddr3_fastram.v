@@ -600,7 +600,7 @@ always @ (posedge sysclk) begin
       more_age <= #1 !ln_next ? 6'd0 : more_age[5] ? more_age : more_age + 6'd1;
       if (!cache_rst) ln_rd <= #1 1'b0;       // the CPU that asked is gone
     end
-    if (writebuffer_req || rtg_wr) begin   // over B_READ's set
+    if (writebuffer_req || rtg_wr || !cache_rst) begin   // over B_READ's set; the CPU's reset: a line's late block is nobody's
       rl_v  <= #1 1'b0;
       rl_ok <= #1 1'b0;
     end
