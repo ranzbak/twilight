@@ -40,7 +40,7 @@ in2(15 downto 0)<=audio_in_l2 when toggle='0' else audio_in_r2;
 sum<=in1+in2;
 overflow<=sum(15) xor sum(16);
 
-clipped<=sum when overflow='0' else (others=>sum(16));
+clipped<=sum when overflow='0' else (16|15=>sum(16),others=>not sum(16));
 
 process(clk)
 begin

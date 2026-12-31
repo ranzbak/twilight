@@ -3,6 +3,7 @@
 //   01 the chip ID and the registers at rest, 1n memory n of the list that config() makes (0 chip, last slow RAM) on channel 15 - n, 20 channel 0 with Paula's bits
 //   3n interrupts: channels 4-15 by vector 20, Paula's level 4 by its autovector (a core with ipl_v20): 30 one request, one entry; 31 the enables and the mask
 //   hold it off; 32 both at once, Paula's first; 33 STOP twice, for the begin and the end of a sample; 34 a handler that ends with the acknowledge and RTE, at many distances;
+//   37 a Copper list switches voice 0 off and on without a pause: the CPU's writes to another channel go on all the same
 //   35 STOP with mask 4 and both level 6 and Natty waiting: level 6 ends it, Natty's comes when the mask goes down
 #define run honig_run
 #include "honig.c"
@@ -84,4 +85,13 @@ void run(void)
 	stage(0x21);
 	interrupts();
 	stage(0x36);
+	stage(0x37);
+	*(volatile u32 *)0xdff400 = 0x60000; *(volatile u32 *)0xdff404 = FRAMES / 2; *(volatile u32 *)0xdff408 = 5; *(volatile u16 *)0xdff40c = 200;     // (volume 0)
+	volatile u16 *l = (u16 *)0xa0000;
+	for (u32 i = 0; i < 6000; i++) { *l++ = 0x96; *l++ = 0x8001; *l++ = 0x96; *l++ = 1; }
+	*l++ = 0x88; *l++ = 0; push();
+	LOW(0xdff080) = 0xa0000; W(0x88) = 0; W(0x96) = 0x8280;
+	for (u32 i = 0; i < 4000; i++) *(volatile u16 *)0xdff4bc = 200 + i;
+	W(0x96) = 0x0081;
+	stage(0x38);
 }

@@ -221,9 +221,9 @@ void fpga_init() {
 	unsigned long time __attribute__((unused)) = GetTimer(0);
 	char ver_beta,ver_major,ver_minor,ver_minion;
 	char ver_magic,ver_caps;
-	unsigned char osd2_ver[4];
+	unsigned char osd2_ver[4], ddr3_cal[3];
 	int i;
-	char rtl_ver[45];
+	char rtl_ver[DDR3_CAL_TEXT];
 
 	EnableOsd();
 	SPI(OSD_CMD_VERSION);
@@ -245,6 +245,9 @@ void fpga_init() {
 		SPI_reply();
 	for (i = 0; i < 4; i++)
 		osd2_ver[i] = SPI_reply();
+	SPI_reply();
+	for (i = 0; i < 3; i++)
+		ddr3_cal[i] = SPI_reply();
 	DisableOsd();
 	core_caps = (ver_magic == (char)0xA4) ? ver_caps : 0;
 	core_version[0] = (unsigned char)ver_beta;
@@ -278,6 +281,8 @@ void fpga_init() {
 	}
 	// the text layer's reply bytes, whatever the core (an old one: MINION_VER)
 	sprintf(rtl_ver, "OSD2: %02X %02X %02X %02X", osd2_ver[0], osd2_ver[1], osd2_ver[2], osd2_ver[3]);
+	BootPrintEx(rtl_ver);
+	ddr3_cal_text(ddr3_cal, rtl_ver);
 	BootPrintEx(rtl_ver);
 	BootPrintEx(" ");
 	BootPrintEx("Minimig AGA by Rok Krajnc.  Original Minimig by Dennis van Weeren");

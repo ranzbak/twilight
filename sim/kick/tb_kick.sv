@@ -58,7 +58,7 @@ minimig_virtual_top #(
 	.RTC_INT_N(1'b1), .RTC_SPI_DATA0(1'b0), .RTC_CLKOUT(1'b0),
 	.SCL_I(1'b1), .SDA_I(1'b1), .I2C_INT(1'b0),
 	.SD_MISO(1'b1), .SD_ACK(1'b1), .SD_CDET_N(1'b1),
-	.DDR3_CLK_MEM(clk_114), .DDR3_INIT_DONE(d_init),
+	.DDR3_CLK_MEM(clk_114), .DDR3_INIT_DONE(d_init), .DDR3_CAL('0),
 	.DDR3_REQ_VALID(d_req), .DDR3_REQ_WR(d_wr), .DDR3_REQ_ADDR(d_addr), .DDR3_REQ_WDATA(d_wdata),
 	.DDR3_REQ_ACCEPT(d_accept), .DDR3_REQ_GO(d_go), .DDR3_RESP_VALID(d_valid), .DDR3_RESP_RDATA(d_rdata),
 	.DDR3_VID_REQ_VALID(v_req), .DDR3_VID_REQ_ADDR(v_addr), .DDR3_VID_REQ_ACCEPT(v_accept), .DDR3_VID_RESP_VALID(v_valid),
@@ -236,6 +236,7 @@ end
 
 // The chipset's buses in every cycle of clk7_en.  The data bus is an OR of all units: with the register bus at rest ($1FE) nobody may drive it, and beside a word that the
 // blitter or the disk writes nobody else.  At a word that the Copper has for $DFF200-7FE (S09) the register bus rests, so that no unit takes it for its own, and the word is the list's
+// (not when a hard reset has stopped the SDRAM within the Copper's fetch: Agnus follows a moment later)
 import "DPI-C" function int kick_chip(input int addr);         // the word that the SDRAM has there
 wire [15:0] cb_or  = vt.minimig.custom_data_out;
 wire        cb_far = vt.minimig.far_we;
@@ -250,7 +251,7 @@ always_comb begin
 end
 always @(posedge clk_28) if (vt.clk7_en && locked) begin
 	n_far <= n_far + 32'(cb_far);
-	if (cb_bad != 2'd0 || (cb_far && 16'(kick_chip({8'd0, vt.minimig.ram_address_out, 1'b0})) != vt.minimig.custom_data_in)) begin
+	if (cb_bad != 2'd0 || (cb_far && vt.sdctl_rst && 16'(kick_chip({8'd0, vt.minimig.ram_address_out, 1'b0})) != vt.minimig.custom_data_in)) begin
 		$display("KICK FAIL: %s: register $%h, bus %h: Agnus %h Paula %h Denise %h userio %h, in %h",
 			cb_bad == 0 ? "not the list's word" : cb_bad == 1 ? "a word above $1FF is not alone" :
 			cb_bad == 2 ? "somebody drives the data bus while no register is named" : "somebody drives the data bus beside a word for the chip RAM",

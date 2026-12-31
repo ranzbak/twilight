@@ -22,6 +22,12 @@ module honig #(
     output             reg_busy,
     output     [15:0]  reg_q,
     output             busy,
+    // Copper (honig_regs.v)
+    input              x_tgl,
+    input              x_hit,
+    input      [5:1]   x_a,
+    input      [15:0]  x_d,
+    output             x_we,
     // honig_mem's surroundings
     input      [31:0]  z3_base,
     input      [3:0]   z3_ena,
@@ -43,7 +49,8 @@ module honig #(
     input              req_accept,
     input              resp_valid,
     input              resp_rd,
-    input      [127:0] resp_rdata
+    input      [127:0] resp_rdata,
+    input              mem_rst
 );
 wire         bad_addr, bad_clr;
 wire         job, job_tex, job_new, job_cont, job_taken, span_busy;
@@ -73,7 +80,7 @@ wire         idle = draw_idle && z_idle && d_idle;
 
 honig_regs u_regs (
     .clk(clk), .reset_n(reset_n), .reg_we(reg_we), .reg_long(reg_long), .reg_a(reg_a), .reg_d(reg_d), .reg_busy(reg_busy), .reg_q(reg_q),
-    .busy(busy), .bad_addr(bad_addr), .bad_clr(bad_clr), .job(job), .job_tex(job_tex), .job_new(job_new), .job_cont(job_cont),
+    .x_tgl(x_tgl), .x_hit(x_hit), .x_a(x_a), .x_d(x_d), .x_we(x_we), .busy(busy), .bad_addr(bad_addr), .bad_clr(bad_clr), .job(job), .job_tex(job_tex), .job_new(job_new), .job_cont(job_cont),
     .job_len(job_len), .job_taken(job_taken), .rd_a(rd_a), .rd_q(rd_q), .span_busy(span_busy));
 
 honig_span #(.MIP(MIP), .ACC_DSP(ACC_DSP)) u_span (
@@ -105,5 +112,5 @@ honig_mem #(.SIZE_LOG2(SIZE_LOG2), .EXTRA(EXTRA)) u_mem (
     .b_req_valid(b_req_valid), .b_req_wr(b_req_wr), .b_req_addr(b_req_addr), .b_req_wdata(b_req_wdata), .b_req_accept(b_req_accept),
     .b_resp_valid(b_resp_valid), .b_resp_rdata(b_resp_rdata),
     .req_valid(req_valid), .req_wr(req_wr), .req_addr(req_addr), .req_wdata(req_wdata), .req_accept(req_accept),
-    .resp_valid(resp_valid), .resp_rd(resp_rd), .resp_rdata(resp_rdata));
+    .resp_valid(resp_valid), .resp_rd(resp_rd), .resp_rdata(resp_rdata), .mem_rst(mem_rst));
 endmodule

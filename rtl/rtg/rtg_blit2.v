@@ -73,7 +73,8 @@ module rtg_blit2 #(
     output     [127:0] req_wdata,
     input              req_accept,
     input              resp_valid,
-    input      [127:0] resp_rdata
+    input      [127:0] resp_rdata,
+    input              mem_rst       // 1: the DDR3 controller is in reset and answers nothing it was asked before
 );
 
 // CPU side: one register stage, one strobe per word write
@@ -321,6 +322,7 @@ wire [63:0]  half = pair >> {sh, 3'b000};
 always @(posedge clk) begin
     if (take && st != S_RD) wpend <= 1'b1;
     else if (resp_valid)    wpend <= 1'b0;
+    if (mem_rst) wpend <= 1'b0;
     hi_wr <= rv;
     if (rv) hi_q <= sw(resp_rdata[127:64]);
     if (bwe) wptr <= wptr + 9'd1;

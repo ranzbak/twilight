@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# natty.sh [chip8m|wait|fill [<fault>]|judge ..|<fault>|teeth]: the audio unit in the whole machine (natty.c, README.md): every sample of every memory comes out, in order, and its interrupts
+# natty.sh [cop [<fault>]|chip8m|wait|fill [<fault>]|judge ..|<fault>|teeth]: the audio unit in the whole machine (natty.c, README.md): every sample of every memory comes out, in order, and its interrupts
 # chip8m: with 8 MB of chip RAM and a sample above 2 MB there; <fault>: must be found; teeth: every fault.  nt8: natty_mem.v does not know of the 8 MB, so two
 # slots of the SDRAM get one bank
 set -uo pipefail
@@ -38,6 +38,16 @@ if [ "${1:-}" = wait ] || [ "${1:-}" = fill ]; then
 	L=../../build/kick/$t.log; rm -f "$L"
 	./run.sh AP080=1 DDR3=1 HONIG=1 COH=1 ECOH=1 CMAP=1 NATTY=1 NCOH=$n ROM=$r TAG=$t $f +fast=3 +slow=3 +turbo=3 +beat=100000 | grep "test\|KICK\|ASK\|FILL\|FAIL\|rror"
 	judge $1 "$L" "${2:-}" && echo "=== NATTY OK${2:+: $2 found}" || { echo "=== NATTY FAILED${2:+: $2}"; exit 1; }
+	exit 0
+fi
+# cop (copnatty.c): the Copper writes the registers and starts the channels.  COH=1: with NATTY_COH, the last samples unflushed; that finds ntask.  Faults: ntxhit, ntxhi, ntxa
+if [ "${1:-}" = cop ]; then
+	t=natty_cop${COH:+coh}${2:+_$2} L=../../build/kick/natty_cop${COH:+coh}${2:+_$2}.log; rm -f "$L"
+	./run.sh AP080=1 DDR3=1 HONIG=1 NATTY=1 ${COH:+COH=1 ECOH=1 CMAP=1 NCOH=1} ROM=copnatty TAG=$t ${2:+FAULT=$2} +fast=3 +slow=3 +turbo=3 +beat=100000 | grep "test\|KICK\|FAIL\|rror"
+	awk -v want=${COH:+8} '/^KICK PASS/ {pass = 1} /^NATTY/ && $2 != 0 {if ($3 != -$2 || $2 != (int(k / 40) + 1) * 256 + k % 40) bad++; k++}
+		END {want += 13; printf "%d samples, %d wrong\n", k, bad; exit !(pass && k == 40 * want && !bad)}' "$L"
+	r=$?; [ -z "${2:-}" ] || { grep -q "^KICK " "$L" && r=$((!r)) || r=1; }
+	[ $r = 0 ] && echo "=== NATTY OK: cop${2:+, $2 found}" || { echo "=== NATTY FAILED: cop ${2:-}"; exit 1; }
 	exit 0
 fi
 t=natty${1:+_$1} f=${1:+FAULT=$1}

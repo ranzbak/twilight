@@ -49,5 +49,6 @@ else
 	tooth noack    0 PASS                          +turbo=3 +param=4 +noack=1 & free   # the reset comes all the same
 fi
 wait
-cat "$L"/mt_*.res | grep -q "^BAD" && { echo "=== MEMTEST FAILED"; exit 1; }
+! grep -q "^BAD" "$L"/mt_*.res || {      # (not cat | grep -q: with pipefail a BAD could get lost)
+  echo "=== MEMTEST FAILED"; exit 1; }
 echo "=== MEMTEST OK"

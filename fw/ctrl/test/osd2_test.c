@@ -90,6 +90,26 @@ int main(void)
 	v[2] = 64;
 	check("detect: version 2", osd2_detect(1, v), 2);
 
+	/* ---- the DDR3's calibration, bytes 15..17 ---- */
+	{
+		static const struct { unsigned char v[3]; const char *want; } t[] = {
+			{ { 0x1B, 0x1B, 0x1B }, "DDR3: unknown (an older core)" },     /* MINION_VER */
+			{ { 0xC0, 51, 54 }, "DDR3: read window 4 (51-54), tries 1" },
+			{ { 0xC2, 49, 51 }, "DDR3: read window 3 (49-51), tries 3" },
+			{ { 0xC0, 55, 56 }, "DDR3: WARNING: narrow read window 2 (55-56), tries 1" },
+			{ { 0xE3, 0, 63 }, "DDR3: WARNING: calibration FAILED, tries 4: no DDR3 memory" },
+			{ { 0x81, 0, 63 }, "DDR3: WARNING: the calibration has not ended" },
+		};
+		char buf[DDR3_CAL_TEXT];
+		unsigned k;
+		for (k = 0; k < sizeof t / sizeof *t; k++) {
+			ddr3_cal_text(t[k].v, buf);
+			if (strcmp(buf, t[k].want))
+				printf("  '%s', not '%s'\n", buf, t[k].want);
+			check("DDR3 calibration line", strcmp(buf, t[k].want), 0);
+		}
+	}
+
 	/* ---- init: the whole palette, then the window off ---- */
 	mock_reset();
 	osd2_init(OSD2_ATTR(OSD2_C_WHITE, OSD2_C_BLACK));

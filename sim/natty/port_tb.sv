@@ -91,7 +91,7 @@ natty_mem #(.DDR3(1), .SIZE_LOG2(25), .EXTRA(1)) mem (.clk(clk), .reset_n(rst), 
   .x_data(vdata), .z3_base(32'h00000810), .z3_ena(4'b1111), .card_ena(1'b1));
 VideoStream cd (.clk(clk), .reset_n(cd_on), .enable(cd_on), .baseaddr(26'd0), .a(cd_a), .req(cd_req), .d(aud_d), .fill(cd_fill), .rdreq(cd_rd), .q(cd_q));
 reg we = 0, lng = 0; reg [10:1] a = 0; reg [31:0] d = 0; wire busy;
-natty dut (.clk(clk), .reset_n(rst), .we(we), .lng(lng), .a(a), .d(d), .busy(busy), .q(), .c_set(4'd0), .c_clr(4'd0), .c_req(), .c_end(), .inten(1'b1), .irq(),
+natty dut (.x_tgl(1'b0), .x_hit(2'b00), .x_a(7'd0), .x_d(16'd0), .x_hi(16'd0), .clk(clk), .reset_n(rst), .we(we), .lng(lng), .a(a), .d(d), .busy(busy), .q(), .c_set(4'd0), .c_clr(4'd0), .c_req(), .c_end(), .inten(1'b1), .irq(),
   .rd_req(rd_req), .rd_addr(rd_addr), .f_we(f_we), .f_idx(f_idx), .f_d(f_d), .f_last(f_last), .left(), .right());
 
 // ---- checks

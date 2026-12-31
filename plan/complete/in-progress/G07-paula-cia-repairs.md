@@ -18,11 +18,13 @@ On the board: Turrican 3, Agony, Forgotten Worlds, Gods; Pit-Fighter, Torvak the
 | P1 | paula_audio_channel.v, state 2: the length is not counted there again | 1 | 0 | `len2` |
 | P2 | paula_audio_channel.v, state 0: the request goes out with the step (`AUDxIR = cck`), as those after `perfin` do | 1 | 0 | `early`, `never` |
 | P4 | paula_audio_mixer.v, paula_audio_volume.v: the volume's seventh bit goes into the multiplier (a DSP in Vivado: report of m6a) | 6 | 0 | `vol63` |
-| C1 | cia_timerd.v: `carry_eq`, the counter is x.000 for a moment between x.FFF and x+1.000 | 4 | C1 to C3 together: | `carry` |
-| C2 | cia_timerd.v: the alarm's low byte no longer starts the clock | 1 | 79 to 81 logic cells, 77 to 78 | `almstart` |
+| C1 | cia_timerd.v: `carry_eq`, the counter is x.000 for a moment between x.FFF and x+1.000; not when a write to the clock takes the count's place | 4 | C1 to C3 together: | `carry`, `carry_write` |
+| C2 | cia_timerd.v: the alarm's low byte no longer starts the clock | 1 | 79 to 83 logic cells, 77 to 78 | `almstart` |
 | C3 | cia_timerd.v: the interrupt comes when the clock becomes the alarm (`match` and not `match_d`), by a count or by a write | 4 | flip-flops, in each of the two CIAs | `wreq`, `level` |
 
-Other than in the trial of G05: P2 there was `intreq = AUDxIR & cck`, which also made the first interrupt of every DMA sound one colour clock later; now only the Copper's own write changes.
+Other than in the trial of G05: P2 there was `intreq = AUDxIR & cck`, which also made the first interrupt of every DMA sound one colour clock later.
+P2 changes two things (found by the critic, `sim/g07_ab`): the Copper's own write, and a word that the Agnus still brings just after a program has switched the channel's DMA off. Both come in the DMA half of the colour clock.
+That word is played now and gives its interrupt: 15, 16 and 17 interrupts in 40 lines where there were 1, 1 and 2. Figure 5-8 of the Hardware Reference Manual says the same: idle, a word arrives, no interrupt pending.
 C1 there needed a subtractor and a second comparator, and would have given a false alarm together with C3 when a program writes x+1.000.
 C3 there, and in the first commit here, gave an interrupt at every TODLO write while the two are equal; the photo of tod3 says that a clock at 0 set to 0 again gives none (commit "the alarm's interrupt comes when the clock becomes the alarm").
 
@@ -36,17 +38,18 @@ New benches, seconds each, nothing of vAmigaTS in them: `sim/paula_audio/run.sh`
 - **C2**: `count_ena` only.
 - Natty stands on Paula's register inputs and on the sound's sum; none of the six touches the register bus or `data_out`.
 
-### What stays of C2
-Any write to CRB with bit 7 clear also starts the clock (AMR's repair for OS 3.1.4's TODA_SAFE); a real 8520 starts at TODLO only. A program that stops the clock, sets the alarm and then clears bit 7 gets a running clock a
-little early. Not on the list, and the OS was settled with it, so left.
-
-### What stays of C3: tod3
+### tod3: two of its six rows are wrong
 G05 counted tod3 as right because it is as UAE's; the photo is different, and UAE is wrong there too.  Six rows, blue = no alarm, yellow = alarm; photo: blue, yellow, yellow, blue, yellow, yellow.
-Before: all blue (2 right).  Now: all yellow (4 right).  The other two come from two more differences, shown in a trial (chips.sh with FAULT, not committed):
-- the real interrupt comes about 15 colour clocks after the write (photo: 45 from the write to the colour, ours 30), so the program's next write goes before it; 8 colour clocks later in a trial: row 1 right;
-- the start of the clock by CRB (above); without it row 4 right too, and all six are as in the photo.
-Both are for Paul: the first 2 or 3 flip-flops for each CIA (the E clock into cia_timerd), the second needs OS 3.1.4's clock watched on the board.
-The edge also sees a clock or an alarm that is equal for a moment while its three bytes are written one by one.  That is how a comparator works, but no photo proves it for the bytes of the alarm.
+Before: all blue (2 right).  Now: all yellow (4 right; 1 and 4 wrong).  A trial with both points of the list below (chips.sh with FAULT, not committed) gives all six rows of the photo.
+
+### For Paul
+Two open points, neither on the list he said yes to:
+1. **The alarm's interrupt comes too early** (tod3, row 1): about 15 colour clocks after the write on the photo's machine, at once here; 8 later was enough in the trial. An estimated 2 or 3 flip-flops for each CIA, with the E clock into cia_timerd.
+   Risk for OS 3.1.4: small. The clock's value and its running do not change, only the interrupt comes about 2 to 4 microseconds later.
+2. **A write to CRB with bit 7 clear starts a stopped clock** (tod3, row 4, together with point 1); a real 8520 starts at TODLO only. It is robinsonb5's repair for OS 3.1.4, whose clock gained time (TODA_SAFE), and he called it experimental.
+   Risk for OS 3.1.4: real. Without it the system's clock may stand still or run wrong again, if the system counts on that start; we do not know why it helped. Only with that system on the board and its clock watched for an hour. Advice: leave it.
+
+Not proven: the comparison also sees a clock or an alarm that is equal for a moment while its three bytes are written one by one. A comparator works like that, but no photo shows it for the bytes of the alarm.
 
 ### Before and after (pictures; lines of 285 that differ from UAE's)
 | Program | Before | After | |
@@ -61,7 +64,7 @@ The edge also sees a clock or an alarm that is equal for a moment while its thre
 | 0alarm, 1alarm | red | green | C1 and C3: two alarms for each pass, the photo; UAE is red |
 | tod3 | 0 | 91 | C3, see above: 2 rows of the photo right before, 4 now |
 | tod1, todint4 | 0, 0 | 236, 131 | C3: no photo. One alarm in each pass now, none before or on UAE; the README of vAmigaTS says of tod1 "trigger an interrupt in each frame" |
-| index2 (floppy drive) | 285 | 0 | C1: Kickstart 1.3 leaves an alarm of 0 on CIA-B's clock switched on; it comes at 1000 (hexadecimal), 13 frames after the start, on UAE too |
+| index2 (floppy drive) | 285 | 0 | C1, but only on this bench: Kickstart 1.3 leaves CIA-B's alarm interrupt switched on and never writes the alarm. UAE's alarm is 0 after a reset, and the bench copies it into our CIA, so it comes at the carry to 1000 (hexadecimal). In our chip the alarm is FFFFFF after a reset, and this interrupt does not come. Leave the reset value |
 The other 273 programs with a picture are as before.  memspeed1 and 2 have never ended on this bench, before or after.
 
 P4 is not in a picture; `sim/paula_audio` proves it.
