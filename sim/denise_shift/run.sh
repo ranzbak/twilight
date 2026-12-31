@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# The Denise sprite and bitplane shifters against the ones of commit bda2bf99; those take the sprite's words one
-# lores pixel earlier here, as ours do since G04 L3.
+# The Denise sprite and bitplane shifters against the ones of commit bda2bf99; as ours
+# since G04 L3 and L4, those take the sprite's words one lores pixel earlier here (tb.v: spres_o) and
+# only the odd sprite's attach bit counts.
 #   ./run.sh [seed]
 #   MUT=1 ./run.sh    a pixel count that starts one late: MUST fail
 set -e
@@ -12,6 +13,7 @@ for f in $F; do
 done
 sed -i -e 's/load_del <= load;/load_del <= load; hela <= datla; helb <= datlb;/' -e 's/^reg    load_del;/&\nreg [63:0] hela, helb;/' \
   -e 's/shifta\[63:0\] <= datla/shifta[63:0] <= hela/; s/shiftb\[63:0\] <= datlb/shiftb[63:0] <= helb/' build/o_denise_sprites_shifter.v
+sed -i 's/ || (!aga \&\& attach[0246])//' build/o_denise_sprites.v
 [ "${MUT:-0}" = 1 ] && sed -i "s/cnt <= 7'd0/cnt <= 7'd1/" build/denise_sprites_shifter.v
 verilator --binary --timing -Wno-fatal -Wno-lint -Wno-style -Wno-MULTIDRIVEN -O3 --x-initial 0 --top-module tb --Mdir build/obj \
   tb.v build/denise_*.v build/o_denise_*.v > build/vl.log 2>&1 || { tail -20 build/vl.log; exit 1; }

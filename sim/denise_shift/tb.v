@@ -3,12 +3,13 @@
 // outputs equal on every clock.
 module tb;
 reg clk = 0, clk7_en = 0, reset = 1, c1 = 0, c3 = 0, aga = 1, hires = 0, shres = 0, sprena = 1;
-reg [1:0] ph = 0, spres = 0;
+reg [1:0] ph = 0, spres = 0; reg [7:0] spres_o = 0;   // ours shifts one lores pixel earlier and shows it later
+always @(posedge clk) spres_o <= {spres_o[5:0], spres};
 reg [8:1] ra = 0; reg [8:0] hpos = 0; reg [15:0] d = 0; reg [47:0] c48 = 0;
 reg [3:0] es = 1, os = 2;
 wire [7:0] ns, nso, sd, sdo, bd, bdo;
 denise_sprites    s (clk, clk7_en, reset, c1, c3, aga, ra, hpos, d, c48, sprena, es, os, spres, ns, sd);
-o_denise_sprites  so(clk, clk7_en, reset, c1, c3, aga, ra, hpos, d, c48, sprena, es, os, spres, nso, sdo);
+o_denise_sprites  so(clk, clk7_en, reset, c1, c3, aga, ra, hpos, d, c48, sprena, es, os, spres_o[7:6], nso, sdo);
 denise_bitplanes   b(clk, clk7_en, reset, c1, c3, aga, ra, d, c48, hires, shres, hpos, bd);
 o_denise_bitplanes bo(clk, clk7_en, reset, c1, c3, aga, ra, d, c48, hires, shres, hpos, bdo);
 always #5 clk = ~clk;

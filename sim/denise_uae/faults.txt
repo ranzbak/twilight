@@ -15,3 +15,12 @@ bplam    | A1200 | bplam1    | denise s/plfdata \^ bplxor/plfdata/
 ehb      | A500+ | killehb   | denise s/!killehb \&\& //
 brdblnk  | A1200 | brdrblnk1 | denise s/brdrblnk = bplcon3\[5\]/brdrblnk = bplcon3[4]/
 shres    | A500+ | shpattern1 | denise_bitplane_shifter s/aga \? 3'b110 : 3'b011/aga ? 3'b110 : 3'b010/
+# the repairs of G06 (L numbers of plan/complete/done/G04-denise.md), each one taken out again
+L1       | A500+ | reenable1 | denise s/^wire \[2:1\] nplayfield_masked = .*/wire [2:1] nplayfield_masked = nplayfield;/; s/^ +nplayfield\[1\] \& \(~bplcon2.*//
+L3       | A1200 | manual6   | denise_sprites_shifter s/clk7_en \&\& load\)/clk7_en \&\& ld)/; s/^reg    load; .*/reg load, ld; always @(posedge clk) if (clk7_en) ld <= load;/; s/= dly\[7:6\]/= cnt[6] ? 2'b00 : {shadowb[~cnt[5:0]], shadowa[~cnt[5:0]]}/
+L4       | A500+ | attached1 | denise_sprites s/if \(attach1\)/if (attach1 || !aga \&\& sps0.attach)/
+L5       | A1200 | diwswitch1 | denise s/DIWSTRT\[8:1\] \|\| reg_address_in\[8:1\]==DIWSTOP\[8:1\]\) \/\/.*/DIWSTRT[8:1])/
+L6       | A1200 | rdram     | denise_colortable s/rd_adr = ehb_en/rd_adr = rdram ? wr_adr : ehb_en/
+L15      | A500+ | dualpf11  | denise_playfields s/bplcon2\[2:0\] > 3'd4/1'b0/
+L15half  | A500+ | invprio0  | denise_playfields s/\{2'b00,bpldata\[6\],5'b10000\}/8'b00010000/
+L16      | A500+ | killehb   | denise s/\(aga \| ehb_en\)/1'b1/
