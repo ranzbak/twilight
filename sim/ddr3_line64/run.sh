@@ -16,7 +16,7 @@ leg() { # name, build, must, plusargs
 free() { while (( $(jobs -rp | wc -l) >= ${J:-2} )); do wait -n; done; }
 N=${N:-200000}
 case ${1:-legs} in
-legs)      # rst* and hard* FAIL now and then until ddr3_fastram forgets a read that a CPU reset orphaned: FAST=<another ddr3_fastram.v> ./run.sh legs tries a repair
+legs)      # FAST=<another ddr3_fastram.v> ./run.sh legs tries a change
 	for c in 11 10 01 00; do build b$c ${c:0:1} ${c:1:1}; done
 	for c in 11 10 01 00; do
 		leg rnd$c b$c PASS +n=$N & free
@@ -43,6 +43,9 @@ mutants)
 	f rlany  "s/rl_v  <= #1 1'b0;/;/" & free
 	f rlla   "s/rl_la     <= #1 cdc_addr\[27:4\];/if (rl_la[27:6] != cdc_addr[27:6]) rl_la <= #1 cdc_addr[27:4];/" & free
 	f lnlate "s/if (!cache_rst) ln_rd <= #1 1'b0;/;/" "+rst=400 +stall" & free
+	f heldrst "s/ || !cache_rst) begin /) begin /" "+rst=400 +stall" & free      # a line's late block, after the CPU's reset, answers the new CPU
+	P=0 f heldrst0 "s/ || !cache_rst) begin /) begin /" "+rst=400 +stall" & free
+	f flykeep "s/inflight <= #1 1'b0; fly <= #1 3'd0; end/inflight <= #1 1'b0; end/" "+rst=600 +hard" & free
 	q nbk    "s/nblk   <= (OTHERS => blk(0));/nblk   <= blk(0) \& '0';/" & free
 	( plant lturn $S "s/^assign p0_go_o = .*/assign p0_go_o = 2'b11;/"; SCHED=build/lturn_ddr3_sched.v build lturn 1 1; leg m_lturn lturn FAIL +n=20000 +lines=0 +p2=3 +w2=0 +minfifo=90 ) & free
 	for g in 2 1; do ( GAP=$g build gap$g 1 1; leg m_gap$g gap$g PASS +n=$N ) & free; done ;;       # the core's three clocks between two lines are more than these parts need

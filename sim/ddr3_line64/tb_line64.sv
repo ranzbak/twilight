@@ -10,7 +10,9 @@
 // which the controller took the requests; no hang; ddr3_fastram does not    //
 // change a request that waits; the fly counter against the bench's own.     //
 // +n=<requests> +rst=<n>: every n-th request (mean) a CPU reset in it       //
-// +hard: every fourth of them the front end's too   +stall: p0's accept is  //
+// +hard: every fourth of them the front end's and the controller's too, as  //
+// minimig_virtual_top and ddr3_top (answers and writes under way are lost, //
+// the DRAM keeps what it has; no calibration: sim/ddr3_hard)   +stall: p0's accept is  //
 // held back at random   +dlat=<n>: read latency   +p2=<0 off|1 mixed|2 reads|//
 // 3 writes>   +lines=<d>: only lines, d dirty blocks written before each    //
 // +bank: port 2 and the CPU's lines all in bank 0, each in another row     //
@@ -64,7 +66,10 @@ ddr3_fastram #(.SYNC(1), .RTG_WIN(4'hF), .L2(0), .POST(POST), .LINE64(LINE64)) f
 	.cpu_ack(u_ack), .cpu_hit(), .line_req(l_req), .line_ack(l_ack16), .line_rdat(l_rdat), .line_all(m_blk[0]), .line_go(go), .line_beat(l_beat), .clk_mem(clk), .init_done(init),
 	.req_valid(req_v), .req_wr(req_wr), .req_addr(req_a), .req_wdata(req_d), .req_accept(req_acc), .resp_valid(rsp_v), .resp_rdata(rsp_d));
 wire [14:0] fa; wire [2:0] fba; wire cas_n, cs_n, ras_n, we_n, wd_en, rd_en; wire [31:0] wd; wire [3:0] wm; logic [31:0] rd = 0; logic rd_valid = 0;
-ddr3_sched #(.DDR_MHZ(1)) sch (.clk_i(clk), .rst_i(t < 10), .init_done_o(init),
+logic [3:0] rs = '1; logic crst = 1, crst_q = 1;       // ddr3_top's rst_sync_q and core_rst_q
+always @(posedge clk or negedge sysn) if (!sysn) rs <= '1; else rs <= {rs[2:0], 1'b0};
+always @(posedge clk) begin crst <= rs[2]; crst_q <= crst; end
+ddr3_sched #(.DDR_MHZ(1)) sch (.clk_i(clk), .rst_i(crst), .init_done_o(init),
 	.p0_valid_i(req_vs), .p0_wr_i(req_wr), .p0_addr_i(req_a), .p0_wdata_i(req_d), .p0_accept_o(sacc), .p0_ack_o(rsp_v), .p0_rdata_o(rsp_d), .p0_go_o(go),
 	.p1_valid_i(p1_v), .p1_addr_i(p1_a), .p1_accept_o(p1_acc), .p1_ack_o(p1_ack),
 	.p2_valid_i(p2_v), .p2_wr_i(p2_wr), .p2_addr_i(p2_a), .p2_wdata_i(p2_d), .p2_accept_o(p2_acc), .p2_ack_o(p2_ack), .p2_ack_rd_o(p2_rd), .rdata_o(rdata),
@@ -86,8 +91,10 @@ always @(posedge clk) begin
 		v = dget(wqa[wq_r]); for (int k = 0; k < 4; k++) if (!wm[k]) v[32 * wb + 8 * k +: 8] = wd[8 * k +: 8];
 		dm[int'(wqa[wq_r])] = v; wb <= wb + 1; if (wb == 3) wq_r <= wq_r + 1;
 	end
+	if (crst) begin wq_w <= 0; wq_r <= 0; rq_w <= 0; rq_r <= 0; wb <= 0; rb <= 0; en_d <= 0; rd_valid <= 0; end else begin
 	en_d <= {en_d[30:0], rd_en}; rd_valid <= en_d[dlat - 1];
 	if (en_d[dlat - 1]) begin rd <= rqd[rq_r][32 * rb +: 32]; rb <= rb + 1; if (rb == 3) rq_r <= rq_r + 1; end
+	end
 end
 
 // ---- what memory holds in the order in which the controller took the writes; the values a line had
@@ -107,22 +114,26 @@ endfunction
 logic [127:0] e1 [$], e2 [$]; int fly = 0; logic hv_q = 0; logic [176:0] hf_q = 0;
 int maxfly = 0, nbeat = 0;
 always @(posedge clk) begin
+	if (crst) begin fly = 0; e1.delete(); e2.delete(); if (rsp_v && crst_q) bad("an answer in the reset"); if (crst_q && !rs[2]) begin mm.delete(); foreach (dm[l]) mm[l] = dm[l]; end end else begin
 	if (rsp_v) fly = fly - 1; if (req_v && req_acc) fly = fly + 1; if (fly < 0) bad("an answer to nobody"); if (fly > maxfly) maxfly = fly;
 	if (hv_q && !(req_v && hf_q == {1'b0, req_wr, req_a, req_d})) if (sysn && !hard_q[3]) bad("a request changed while it waited");
+	end
 	hv_q <= req_v && !req_acc; hf_q <= {1'b0, req_wr, req_a, req_d};
 	// reads and writes that go in, one a clock
+	if (!crst) begin
 	if (req_v && req_acc && req_wr != 0) mput(req_a[27:4], req_wr, req_d);
 	if (p1_v && p1_acc) e1.push_back(mget(p1_a[27:4]));
 	if (p2_v && p2_acc) if (p2_wr != 0) mput(p2_a[27:4], p2_wr, p2_d); else e2.push_back(mget(p2_a[27:4]));
 	if (p1_ack) begin if (e1.size() == 0) bad("p1: an answer to nobody"); else if (rdata_h() != e1[0]) bad("p1 data"); void'(e1.pop_front()); end
 	if (p2_ack && p2_rd) begin if (e2.size() == 0) bad("p2: an answer to nobody"); else if (rdata_h() != e2[0]) bad("p2 data"); void'(e2.pop_front()); end
+	end
 end
 function automatic logic [127:0] rdata_h(); return rdata; endfunction
 logic [3:0] hard_q = 0; always @(posedge clk) hard_q <= {hard_q[2:0] | {3{!sysn}}, !sysn};
 
 // ---- port 1: the screen, 320 blocks in 2560 of 3008 clocks, 8 under way, a FIFO of 128; the longest wait, the longest way of a block
 int lvl = 128, minl = 128, f1 = 0, hc = 0, w1 = 0, maxw1 = 0, maxl1 = 0, n1 = 0; longint a1 [$];
-always @(posedge clk) if (init && (p1m != 0 || p1_v || f1 != 0)) begin
+always @(posedge clk) if (crst) begin p1_v <= 0; f1 = 0; w1 <= 0; a1.delete(); lvl = 128; end else if (init && (p1m != 0 || p1_v || f1 != 0)) begin
 	hc <= hc == 3007 ? 0 : hc + 1; if (p1m == 1 && hc < 2560 && hc % 8 == 7 && lvl != 0) lvl--;
 	if (p1_ack) begin lvl++; f1--; n1++; if (int'(t - a1[0]) > maxl1) maxl1 = int'(t - a1[0]); void'(a1.pop_front()); end
 	if (p1_v && w1 == 0) a1.push_back(t);
@@ -133,7 +144,7 @@ always @(posedge clk) if (init && (p1m != 0 || p1_v || f1 != 0)) begin
 end
 // ---- port 2
 int w2c = 0, maxw2 = 0, w2w = 0, n2 = 0;
-always @(posedge clk) if (init && (p2m != 0 || p2_v)) begin
+always @(posedge clk) if (crst) begin p2_v <= 0; w2w <= 0; end else if (init && (p2m != 0 || p2_v)) begin
 	w2w <= p2_v && !p2_acc ? w2w + 1 : 0; if (w2w > maxw2) maxw2 = w2w; if (p2_v && p2_acc) n2++;
 	if (p2_acc || !p2_v) begin
 		p2_v <= p2m != 0 && (w2 == 0 || rnd(w2) == 0); p2_wr <= p2m == 2 || (p2m == 1 && rnd(2) == 0) ? 16'd0 : lines >= 0 || rnd(2) == 0 ? 16'hFFFF : 16'(rnd(65535) + 1);
@@ -194,6 +205,7 @@ initial begin
 	for (int i = 0; i < n; i++) begin
 		if (kill) begin
 			x_req <= 0; wait (nreset); @(posedge clk); kill = 0; repeat (rnd(4) == 0 ? rnd(200) : 1 + rnd(8)) @(posedge clk);
+			if (lines < 0 && rnd(2) == 0) for (int j = 0; j < 2 && !kill; j++) begin access(0, 0, {j == 0 ? la : pool(rnd(32)), 4'(rnd(16))}, 2, 0, 0); low(1 + rnd(4)); end   // in the line that the reset met, then elsewhere
 		end
 		gap = 1 + (rnd(3) == 0 ? rnd(20) : rnd(3));
 		if (lines >= 0) begin                             // a miss with `lines` dirty blocks; every line in a row of its own
