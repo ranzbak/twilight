@@ -24,6 +24,7 @@ T=../../../vAmigaTS
 
 - A program starts from a ROM (`../agnus_uae/mkrom.py`). With `KS=1` it starts from its disk under Kickstart 1.3, five times slower: for programs that use what Kickstart leaves
   (`all.sh` knows them). The two ways give other phases: never compare a picture of one with a picture of the other; delete `build/*/<name>.*` first.
+- UAE's A500 has the old Agnus (OCS). Programs whose Copper writes below $40 (txirq) need `X='-c uae_chipset=ecs_agnus'`, or the picture stays empty on both sides and looks "same".
 - The log (`uae.patch`, `g05_log`) has a line for every change: frame since the program's start, line, colour clock, what, number, value. `I` INTREQ, `L` interrupt level,
   `S` a channel's sample, `R` and `W` the CPU's custom registers, `r` and `w` the CIAs' (number: CIA and register), `H` and `V` the TOD inputs, `T` the serial output.
 - `own.sh <name>` makes a disk of a program of our own (`restart.s`, `loops.s`); `volume.sv` checks the mixer in seconds.
