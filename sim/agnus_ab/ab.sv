@@ -12,6 +12,7 @@ module ab(
 	input  logic        disk_dmal, disk_dmas, bls, ntsc, a1k, ecs, aga, floppy_speed,
 	input  logic        chip8m,              // the option of G02; only a G02 build has it
 	output logic        bad, bad_width,
+	output logic [25:0] hi_up, hi_down,      // pointers seen to go over a 2 MB border by stepping (P below)
 	output logic [127:0] ro, no,             // the outputs, packed: OUT in ab.cpp has the fields
 	output logic [15:0] data_out,
 	output logic [20:1] address_out,
@@ -49,11 +50,63 @@ ref_agnus r(`AGNUS_IN, .data_out(r_do), .address_out(r_ad), .reg_address_out(r_r
 	.hsyncpol(r_hp), ._vsync(r_vs), .vsyncpol(r_vp), ._csync(r_cs), .blank(r_bl), .sol(r_sl), .sof(r_sf), .vbl_int(r_vi), .strhor_denise(r_sd),
 	.strhor_paula(r_sp), .htotal(r_ht), .harddis(r_hd), .varbeamen(r_vb), .int3(r_i3), .rtg_ena(r_rt), .hblank_out(r_hb));
 
-// G02 widens address_out to [22:1] and adds an option input.  With the option off bits 22 and 21 must be 0; with it on they are free.
+// G02 widens address_out to [22:1] and adds an option input.  The reference has no bits 22 and 21, so they are checked by a rule: a pointer gets them from
+// the word written to its high register, and when it steps, it steps by as much as its lower 20 bits do in the reference (always less than 1 MB).
 `ifdef G02
 wire [22:1] n_ad;
-wire        hi_bad = !chip8m && n_ad[22:21] != 2'b00;
+logic [22:1] P [26], Pq [26];                 // the pointers of the new copy, now and before the last clk7_en: disk, audio 0-3, bitplanes 1-8, sprites 0-7, Copper, blitter
+logic [20:1] R [26], Rq [26];                 // the same of the reference
+logic [25:0] wr, wrq = '0, nostep;            // the high register is written; the pointer does not step
+logic  [6:5] hd [26], hq [26], audh [4], cop1h, cop2h;     // bits 22-21 to be loaded; the high words that wait in a register
+always_comb begin
+	P[0] = n.dsk1.address_out; R[0] = r.dsk1.address_out; P[21] = n.cp1.address_out; R[21] = r.cp1.address_out;
+	for (int i = 0; i < 4; i++) begin
+		P[1 + i] = n.aud1.audpt[i];                                                             R[1 + i] = r.aud1.audpt[i];
+		P[22 + i] = {n.bl1.address_generator_1.bltpth[i], n.bl1.address_generator_1.bltptl[i]}; R[22 + i] = {r.bl1.address_generator_1.bltpth[i], r.bl1.address_generator_1.bltptl[i]};
+	end
+	for (int i = 0; i < 8; i++) begin
+		P[5 + i]  = {n.bpd1.bplpth[i], n.bpd1.bplptl[i]}; R[5 + i]  = {r.bpd1.bplpth[i], r.bpd1.bplptl[i]};
+		P[13 + i] = {n.spr1.sprpth[i], n.spr1.sprptl[i]}; R[13 + i] = {r.spr1.sprpth[i], r.spr1.sprptl[i]};
+	end
+	nostep = {{4{!r.bl1.address_generator_1.enaptr}}, 1'b1, {8{!r.spr1.ackdma}}, {8{!r.bpd1.dma}}, 4'hF, !r.dsk1.dma};
+	wr = '0;
+	for (int i = 0; i < 26; i++) hd[i] = data_in[6:5];
+	case ({r_ra, 1'b0}) inside
+		9'h020:                         wr[0] = 1'b1;
+		[9'h0E0:9'h0FF]:                wr[5 + r_ra[4:2]] = !r_ra[1];
+		[9'h120:9'h13F]:                wr[13 + r_ra[4:2]] = !r_ra[1];
+		9'h048, 9'h04C, 9'h050, 9'h054: wr[22 + {r_ra[4], r_ra[2]}] = 1'b1;
+		default: ;
+	endcase
+	wr &= nostep;
+	if (r.aud1.dmal && r.aud1.dmas) begin wr[1 + r.aud1.channel] = 1'b1; hd[1 + r.aud1.channel] = audh[r.aud1.channel]; end
+	if (r.cp1.dma_ack && r.cp1.copper_state == r.cp1.RESET && (r.cp1.strobe1 || r.cp1.strobe2)) begin wr[21] = 1'b1; hd[21] = r.cp1.strobe1 ? cop1h : cop2h; end
+end
+initial begin for (int i = 0; i < 26; i++) begin Pq[i] = '0; Rq[i] = '0; hq[i] = '0; end for (int i = 0; i < 4; i++) audh[i] = '0; cop1h = '0; cop2h = '0; end
+always_ff @(posedge clk) if (clk7_en) begin
+	Pq <= P; Rq <= R; wrq <= wr; hq <= hd;
+	if (r_ra[8:4] inside {5'h0A, 5'h0B, 5'h0C, 5'h0D} && r_ra[3:1] == 3'd0) audh[{!r_ra[5], r_ra[4]}] <= data_in[6:5];
+	if (reset) cop1h <= '0; else if ({r_ra, 1'b0} == 9'h080) cop1h <= data_in[6:5];
+	if (reset) cop2h <= '0; else if ({r_ra, 1'b0} == 9'h084) cop2h <= data_in[6:5];
+end
+logic [25:0] ptr_bad, up, down;
+logic [22:1] want, step [26];
+always_comb begin
+	for (int i = 0; i < 26; i++) begin
+		automatic logic [20:1] d = R[i] - Rq[i];
+		step[i]    = Pq[i] + {{2{d[20]}}, d};
+		ptr_bad[i] = P[i][22:21] != (wrq[i] ? hq[i] : step[i][22:21]);
+		up[i]      = !wrq[i] && !d[20] && P[i][22:21] != Pq[i][22:21];
+		down[i]    = !wrq[i] &&  d[20] && P[i][22:21] != Pq[i][22:21];
+	end
+	want = t_ack[0] ? P[0] : t_ack[2] ? P[1 + r.aud1.channel] : t_ack[3] ? P[5 + r.bpd1.plane[2:0]] : t_ack[4] ? P[13 + r.spr1.sprite] : t_ack[5] ? P[21] :
+	       t_ack[6] ? P[22 + r.bl1.address_generator_1.bltptr_sel] : '0;
+end
+initial begin hi_up = '0; hi_down = '0; end
+always_ff @(posedge clk) begin hi_up <= hi_up | up; hi_down <= hi_down | down; end
+wire        hi_bad = ptr_bad != '0 || n_ad[22:21] != (want[22:21] & {2{chip8m}});
 `else
+assign hi_up = '1, hi_down = '1;
 wire [20:1] n_ad;
 wire        hi_bad = 1'b0;
 `endif

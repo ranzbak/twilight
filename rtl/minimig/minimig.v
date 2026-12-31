@@ -375,7 +375,7 @@ wire  user_sdo; //userio spi data out
 
 //local signals for address bus
 wire  [23:1] cpu_address_out; //cpu address out
-wire  [20:1] dma_address_out; //agnus address out
+wire  [22:1] dma_address_out; //agnus address out
 wire  [23:1] ram_address_out; //ram address out
 
 //local signals for control bus
@@ -665,6 +665,7 @@ agnus AGNUS1
   .data_in(custom_data_in),
   .data_out(agnus_data_out),
   .address_in(cpu_address_out[8:1]),
+  .chip8m(chip8m),
   .address_out(dma_address_out),
   .reg_address_out(reg_address),
   .cpu_custom(cpu_custom),
@@ -1154,7 +1155,7 @@ gary GARY1
 (
   .clk(clk),
   .cpu_address_in(cpu_address_out),
-  .dma_address_in({2'b00, dma_address_out}), // Agnus: 2 MB still
+  .dma_address_in(dma_address_out),
   .ram_address_out(ram_address_out),
   .cpu_data_out(cpu_data_out),
   .cpu_data_in(gary_data_out),

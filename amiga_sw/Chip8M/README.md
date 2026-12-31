@@ -27,8 +27,8 @@ A reset forgets the memory; the Startup-Sequence adds it again. Programs get chi
 | (none) Kickstart older than 2.04 | 20 |
 
 The blitter message comes from every core whose Agnus still ends at 2 MB: screens and sound
-above that would show and play what lies in the low 2 MB. The state on 2026-12-30: the CPU's
-side is built, Agnus is not (`plan/complete/chip8m.md`, task 6).
+above that would show and play what lies in the low 2 MB. A core of ours that offers the menu entry
+has an Agnus for 8 MB (`plan/complete/chip8m.md`).
 
 A few old programs write rubbish into the upper bits of a chip address, which a real Amiga
 ignores. If a program shows garbage or crashes with 8 MB, set Chip RAM back to 2.0 MB.
