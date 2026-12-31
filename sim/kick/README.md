@@ -34,7 +34,7 @@ On the simulation VM (`tools/cloud/hzsim.sh run`, which leaves out `lib/AP68040*
 | `COH=0\|1` | the unit's writes go to the core's data cache (`HONIG_COH`); needs a core with the parameter `EXT_WRITER`, `CORE080=<folder>` |
 | `EAGA=0\|1` | Apollo's screen is built in, with its registers; with `HONIG=1`. `ECOH=1` has it too |
 | `ECOH=0\|1` | the same cache knows of the screen unit too (`EAGA_COH`); with `COH=1` and a core with the parameter `EXT_SCREEN` |
-| `ROM=<path>\|memtest\|chip8m\|honig\|honig_coh\|natty\|eaga\|earegs`, `TAG=<name>` | the ROM, or one of the tests below; the name of the log, `build/kick/<TAG>.log` |
+| `ROM=<path>\|memtest\|chip8m\|honig\|honig_coh\|natty\|eaga\|eagatest\|earegs`, `TAG=<name>` | the ROM, or one of the tests below; the name of the log, `build/kick/<TAG>.log` |
 | `FAULT=<name>` | a fault planted in a copy of the RTL (below) |
 | `BUILD=0`, `RUN=0`, `THREADS=n` | skip the build or the run; Verilator threads (1 is the fastest) |
 | `+stop=<n>` | pass at milestone n (8); 9 goes on to the boot screen, with `+w_ms=6000` |
@@ -135,6 +135,16 @@ CORE080=<core with EXT_SCREEN> bash sim/kick/honig.sh earegs earegsteeth
 ```
 
 It does not look at the pixels: `sim/eaga/run.sh show` does.
+
+## The test pictures, pixel by pixel
+
+`eagatest.c`: the pictures, registers, flips and pointer of `amiga_sw/EagaTest`, in a ROM of our own. `+shots=<folder>` writes what the FPGA's picture output shows, before the scaler, as PPM files;
+`amiga_sw/EagaTest/look.py` compares every pixel with its own decoding of the same picture.
+
+```
+CORE080=<core with EXT_SCREEN> bash sim/kick/eagatest.sh        # four legs at a time, about an hour; one leg: eagatest.sh 2
+bash sim/kick/eagatest.sh look                                  # only compare the pictures that are there
+```
 
 ## Milestones, in order, with the times of AP080=0
 

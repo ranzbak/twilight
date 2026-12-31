@@ -225,10 +225,31 @@ static std::vector<int> spi;                         // SPI frames to send
 static int own_end = 0; static u64 own_end_at = 0;   // the verdict: read what the program left a little later, the controller may still hold it
 static bool scr_look();
 static void see_start(), see();
+// eagatest.c: whole pictures of the screen unit as files, shot_<number>_<i>.ppm in +shots=<folder>
+static std::vector<uint8_t> pic_now; static int pic_w = 0, pic_n = 0, shots = 0, shot_i = 0; static bool pic_skip = true;
+void kick_pix(int rgb, svBit row) {
+	if (row && !pic_w) pic_w = pic_n;                    // the first row's end
+	pic_n++;
+	if (shots) { pic_now.push_back(rgb >> 16); pic_now.push_back(rgb >> 8); pic_now.push_back(rgb); }
+}
+void kick_picture() {                                        // a new one begins
+	if (shots && !pic_skip && pic_n) {
+		const std::string f = arg("shots", ".") + "/shot_" + std::to_string(peek(0x458)) + "_" + std::to_string(shot_i++) + ".ppm";
+		FILE *o = fopen(f.c_str(), "wb");
+		if (!o) { fail("cannot write %s", f.c_str()); return; }
+		const int w = pic_w ? pic_w : pic_n;
+		fprintf(o, "P6\n%d %d\n255\n", w, pic_n / w); fwrite(pic_now.data(), 1, pic_now.size(), o); fclose(o);
+		say("%s: %d x %d, %d pixels left over", f.c_str(), w, pic_n / w, pic_n % w);
+		sdram[0x466 / 2] = --shots;                          // the program waits for it
+	}
+	pic_skip = false; pic_now.clear(); pic_n = pic_w = 0;
+}
+void kick_screen(int cur, svBit on) { if (own) say("screen: %s, size %d", on ? "the screen unit's" : "the chipset's", cur); }
 static void own_color(int d) {
 	if ((d == 0x0F0 || d == 0xF00) && !own_end) { own_end = d; own_end_at = cyc + 3000; }
 	else if (d >> 8 == 0xA) { own_reset = d & 0xFF; own_at = cyc + 500 + rand() % 3000; }
 	else if (d == 0xB00) scr_look();
+	else if (d >> 8 == 0xC && !arg("shots", "").empty()) { shots = d & 0xFF; shot_i = 0; pic_skip = true; }      // eagatest.c; earegs.c has two of these colours for itself
 	else if (d == 0xC01) see_start();
 	else if (d == 0xC00) see();
 	else if (!own_end) { say("test %02x", d); if (d > 0x10) { if (d != own_phase) own_seen += d < 0x19; own_phase = d; } }
@@ -276,14 +297,15 @@ static void own_verdict(int d) {
 	if (d == 0x0F0 && num("fmode", 0) && own_fmode != (int)num("fmode", 0)) { fail("FMODE holds %04x", own_fmode); return; }
 	if (d == 0x0F0 && nhi32 < num("minhi", 0)) { fail("%d long words written above 2 MB in one cycle, not %d", nhi32, (int)num("minhi", 0)); return; }
 	if (d == 0x0F0) {
+		const bool resets = (num("param", 7) & 4) && arg("shots", "").empty();       // (eagatest.c's param is another)
 		char t[600]; int l = 0; const u32 n = peek(0x428), want = num("boards", 0);
 		for (u32 i = 0; i < n && i < 12; i++) l += snprintf(t + l, sizeof t - l, " %08x+%x", peek(0x480 + 16 * i), peek(0x484 + 16 * i));
 		say("%d memories:%s", n, t);
 		if (nhi32) say("%d long words written above 2 MB in one cycle", nhi32);
 		if (want && n != want) { fail("%d memories, not %d", n, want); return; }
-		if ((num("param", 7) & 4) && own_seen != 8) { fail("%d resets, not 8", own_seen); return; }
-		if (AP080 && (num("param", 7) & 4) && !own_halted) { fail("the CPU did not halt before reset 17"); return; }
-	if (AP080 && (num("param", 7) & 4) && own_flushes != 6) { fail("%d resets waited for the dirty lines, not 6", own_flushes); return; }
+		if (resets && own_seen != 8) { fail("%d resets, not 8", own_seen); return; }
+		if (AP080 && resets && !own_halted) { fail("the CPU did not halt before reset 17"); return; }
+	if (AP080 && resets && own_flushes != 6) { fail("%d resets waited for the dirty lines, not 6", own_flushes); return; }
 		if (num("pictures", 0) != (u64)scr_done) { fail("%d pictures looked at", scr_done); return; }
 		done = passed = true;
 	}
