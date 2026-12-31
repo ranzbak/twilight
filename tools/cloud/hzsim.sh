@@ -92,6 +92,10 @@ cmd_run() { # worktree subdir -- cmd
   [ -n "$(st NAME)" ] || die "no VM up"
   [ -d "$wt/$sub" ] || die "no $wt/$sub"
   local r=/root/wt/$(basename "$wt")
+  # two folders of the same name would overwrite each other on the VM (2026-12-31: "core2" of two agents)
+  local own; own=$D/wt-$(st NAME)-$(basename "$wt")
+  [ -f "$own" ] || echo "$wt" >"$own"
+  [ "$(<"$own")" = "$wt" ] || die "$(basename "$wt") on this VM belongs to $(<"$own"); give your copy another name"
   # one run per worktree: the rsync --delete below would wipe a running leg's build dir (12-20: xsim hung 70 min)
   local lk; exec {lk}>"$SHARED/run-$(basename "$wt").lock"
   flock -n $lk || { echo "hzsim run: waiting for the other run on $(basename "$wt")" >&2; flock $lk; }
@@ -181,7 +185,7 @@ cmd_down() {
   for i in $(seq 1 10); do api DELETE "/firewalls/$(st FID)" >/dev/null 2>&1 && break; sleep 3; done
   local h cost; h=$(( ($(date +%s) - $(st CREATED) + 3599) / 3600 )); cost=$(awk -v p="$(st PRICE)" -v h=$h 'BEGIN{printf "%.2f",p*h}')
   awk -F'\t' -v OFS='\t' -v n="$n" -v t="$(date -Is)" -v c="$cost" '$1==n && $5==""{$5=t; $6=c} {print}' "$LEDGER" >"$LEDGER.tmp" && mv "$LEDGER.tmp" "$LEDGER"
-  rm -f "$STATE"; echo "deleted $n (verified), $h h, EUR $cost; spent EUR $(spent) of $BUDGET_EUR"
+  rm -f "$STATE" "$D/wt-$n-"*; echo "deleted $n (verified), $h h, EUR $cost; spent EUR $(spent) of $BUDGET_EUR"
 }
 
 case ${1:-} in up|run|status|down|extend|watch|vivado|snapshot|reap) c=$1; shift; "cmd_$c" "$@";; *) sed -n 2,17p "$SELF"; exit 1;; esac
