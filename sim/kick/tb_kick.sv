@@ -208,6 +208,14 @@ always @(posedge clk_114) if (vt.sdram.sdram_state == vt.sdram.ph2 && vt.sdram.s
 	$fatal(1);
 end
 
+// The strobe for the CPU's data cache comes every second clock at most (doc/MEMORY.md section 4 of the core, T088): with two in clocks one behind the other
+// a line may stay in the cache that the unit has written.  In every leg with HONIG=1, the cache listening or not
+logic ext_q = 1'b0;
+always @(posedge clk_114) begin
+	ext_q <= vt.mg_ext_stb;
+	if (ext_q && vt.mg_ext_stb) begin $display("KICK FAIL: mg_ext_stb in two clocks running"); $fatal(1); end
+end
+
 //--------------------------------------------------------------------------
 // eaga.c: the CPU or the Copper has written a mode or an address for EAGA
 //--------------------------------------------------------------------------

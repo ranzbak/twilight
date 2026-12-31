@@ -22,13 +22,16 @@ teeth)
 	# FAULT=mgfence survives here (README.md): sim/honig/port finds it
 	leg x_push  "test (0[45]|1)"  HONIG=1 ROM=honig_coh & free ;;          # no push, and the cache knows nothing
 coh) leg coh PASS HONIG=1 COH=1 ROM=honig_coh & free ;;
-cohteeth) leg x_stb "test (05|1)" HONIG=1 COH=1 ROM=honig_coh FAULT=mgstb & free ;;
+cohteeth)
+	leg x_stb   "test (05|1)"  HONIG=1 COH=1 ROM=honig_coh FAULT=mgstb & free
+	leg x_close "two clocks running"  HONIG=1 COH=1 ROM=honig_coh FAULT=mgclose & free ;;       # a strobe while the write waits
 eaga) leg eaga PASS HONIG=1 COH=1 ECOH=1 ROM=eaga & free ;;
 eagateeth)
 	leg x_scroff  "test 11"  HONIG=1 COH=1 ECOH=1 ROM=eaga FAULT=scroff & free         # no store names a picture
 	leg x_scrany  "test 10"  HONIG=1 COH=1 ECOH=1 ROM=eaga FAULT=scrany & free         # any value does
 	leg x_scrlow  "test 15"  HONIG=1 COH=1 ECOH=1 ROM=eaga FAULT=scrlow & free         # the address never counts
-	leg x_scrhold "test 12"  HONIG=1 COH=1 ECOH=1 ROM=eaga FAULT=scrhold & free ;;     # write-through ends 1.2 ms after the name
+	leg x_scrhold "test 12"  HONIG=1 COH=1 ECOH=1 ROM=eaga FAULT=scrhold & free        # write-through ends 1.2 ms after the name
+	leg x_eclose  "two clocks running"  HONIG=1 COH=1 ECOH=1 ROM=eaga FAULT=mgclose & free ;;     # the strobe's rule is watched here too
 earegs) leg earegs PASS HONIG=1 COH=1 ECOH=1 ROM=earegs & free ;;
 earegsteeth)                                                                         # a wire each in minimig_virtual_top.v
 	w() { leg x_$1 "test $2" HONIG=1 COH=1 ECOH=1 ROM=earegs FAULT=$1 & free; }
