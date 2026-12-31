@@ -20,4 +20,10 @@ UAE with its own, and the reference (vAmiga's picture, and the photo, which deci
 
 ## Progress
 
+- 2026-12-31: `sim/paula_uae` works: UAE with our Paula, CIAs and ports in it, half a minute for each program, twice (UAE alone, then ours). Pictures beside vAmiga's and
+  the photos. The two logs of a sample's bytes are alike but for a fixed 3 colour clocks (1 to 2 of those are the way of measuring).
+- The lead from the 8 MB task (audio channel restarted, "one word further"): **ours is wrong, UAE is right**. `restart.s` and `loops.s`: the restart itself is right (same
+  line, same first word), but the first pass of every sample is one word short: `paula_audio_channel.v` counts the length down in state 1 (the word that is thrown away)
+  and again in state 2. In the manual's state diagram (figure 5-8) the transition 101 to 010 has no `lencount`. Later passes have the right length. Not the DMACON timing.
+
 ## Result
