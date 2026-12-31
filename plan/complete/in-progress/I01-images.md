@@ -90,6 +90,8 @@ i4a is the one to load, md5 a4910c938efd19bcf145bbe187ebb75f, after its processo
 **i4a on the board since 2026-12-31 10:31** (JTAG), in place of i3a.  Before: 100 random programs and 728 runs of the fixed set on its CPU netlist, no difference; the 12 runs of `t_extw`, `t_screen` and `t_scroff` fail as in i3a, by design.
 Boots as i3a did: SD card, Kickstart, hard disk, the HDMI chip answers.  T088 (can two writes of the 3D engine come so close together that the CPU's cache misses one?): no.  They are 3 clocks apart at least, by the RTL and in 261,133 measured ones, and a drop waits 1 clock at most; the test that failed gave them in consecutive clocks.
 
+Paul's runs on i4a: Ink 20 fps as before, no crash, no glitch, sound right.
+
 ## Board test of the first image with Natty (NATTY=1)
 | What | Right when |
 |-|-|
