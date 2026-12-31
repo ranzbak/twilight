@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # NATTY = 0 changes nothing, and Natty silent changes no sound.  yosys and ghdl, about two minutes.
-#   ./same.sh [commit [commit]]   against that commit (default: core-complete, the last without Natty's bit for 8 MB of Chip RAM), and for the wrapper and TG68K.vhd
-#                          the second (the last without vector 20); they must have all other changes to these files, so give newer ones after the next merge
+#   ./same.sh [commit [commit]]   against that commit (default: core-complete, the last without vector 20; it must have all other changes to these files,
+#                          so give a newer one after the next merge), and natty_mem.v against the second (the last without the bit for 8 MB of Chip RAM)
 # 1  minimig.v and minimig_virtual_top.v with NATTY = 0: the netlist of each module by itself, its instances left as they are, is the
 #    one of the commit, up to the names of wires; the new inputs and switches are 0, the new outputs go nowhere (netcmp.py)
 #    The core's wrapper with irq_v20 = 0: the same (the core with ipl_v20 = 0: tb/run_same.sh there); so TG68K.vhd (GHDL's Verilog) with
 #    natty = 0 and nothing given for nt_irq
 # 2  honig_port (TG68K.vhd) with natty = 0, and natty_mix with zeros beside AudioMix.vhd: proven by induction
-# 3  NATTY = 1 with 2 MB of Chip RAM: natty_mem with chip8m = 0 is the one of the commit, every register and output (yosys equiv)
+# 3  NATTY = 1 with 2 MB of Chip RAM: natty_mem with chip8m = 0 is the one of the second commit, every register and output (yosys equiv)
 cd "$(dirname "$0")"; mkdir -p build
 S=$HOME/.cache/simslot.sh; [ ! -x $S ] || [ -n "$INSLOT" ] || INSLOT=1 exec $S "$PWD/${0##*/}" "$@"
-BASE=${1:-a96492a4}; V20BASE=${2:-bf2c57f8}; R=../../rtl; rc=0
+BASE=${1:-c2da638f}; MEMBASE=${2:-a96492a4}; R=../../rtl; rc=0
 # BASEDIR=<folder> with <commit>/rtl/.. of both, where there is no git
 base() { if [ -n "$BASEDIR" ]; then cat "$BASEDIR/${2:-$BASE}/$1"; else git show "${2:-$BASE}:$1"; fi; }
 say() { if [ "$1" = 0 ]; then echo "same:  $2"; else echo "FAIL:  $2 differs"; rc=1; fi; }
@@ -26,13 +26,13 @@ netsame minimig minimig "$BOARD -chparam Z3RAM3_DDR3 1 -chparam Z3RAM3_DDR3_LOG2
 netsame minimig minimig
 V20="; proc; opt_expr; opt_dff"               # (the constant register goes)
 wrap() { sed 's/= irq_v20 /= 1'"'"'b0 /' $R/soc/ap68080_minimig.sv | sed "${1:-}" | sed '1i `define AP080_V20' > build/wrap.sv; net build/wrap.sv ap68080_minimig build/wrap.json "$V20" && python3 -I netcmp.py build/base_wrap.json build/wrap.json; }
-base rtl/soc/ap68080_minimig.sv $V20BASE > build/base_wrap.sv; net build/base_wrap.sv ap68080_minimig build/base_wrap.json "$V20" && wrap; say $? "ap68080_minimig, irq_v20 = 0"
+base rtl/soc/ap68080_minimig.sv > build/base_wrap.sv; net build/base_wrap.sv ap68080_minimig build/base_wrap.json "$V20" && wrap; say $? "ap68080_minimig, irq_v20 = 0"
 # nt_irq, which the commit may not have, becomes a constant with the value the port has when nothing is connected
 tg() { # name, honig; TG68K.vhd on stdin, or of the commit
   rm -rf build/w_$1; mkdir -p build/w_$1; sed '/^\t\tnt_irq /{h;d}; /^ARCHITECTURE logic OF TG68K IS/{G;s/\n\t\tnt_irq *: in /\nconstant nt_irq : /}' > build/w_$1/TG68K.vhd
   ghdl --synth --std=08 -fsynopsys --workdir=build/w_$1 --out=verilog -gap040_free_core=1 -gap040_has_mmu=0 -gcpu_clk_ratio=1 -gap080=1 -ghonig=$2 -gnatty=0 -ghavertg=true -ghaveaudio=false -ghavec2p=false \
     $R/soc/ap040_ram_seq.vhd $R/akiko/cornerturn.vhd $R/akiko/akiko.vhd build/w_$1/TG68K.vhd -e TG68K > build/$1.v 2> build/$1.ghdl && net build/$1.v TG68K build/$1.json "; flatten; proc; opt"; }
-for h in 0 1; do base rtl/soc/TG68K.vhd $V20BASE | tg tg_a$h $h && tg tg_b$h $h < $R/soc/TG68K.vhd && python3 -I netcmp.py build/tg_a$h.json build/tg_b$h.json; say $? "TG68K, natty = 0, honig = $h"; done
+for h in 0 1; do base rtl/soc/TG68K.vhd | tg tg_a$h $h && tg tg_b$h $h < $R/soc/TG68K.vhd && python3 -I netcmp.py build/tg_a$h.json build/tg_b$h.json; say $? "TG68K, natty = 0, honig = $h"; done
 port() { sed -n '/^-- BEGIN honig_port/,/^-- END honig_port/p' > build/$1.vhd; ghdl --synth --std=08 --out=verilog build/$1.vhd -e honig_port 2> build/$1.ghdl | sed "s/\bhonig_port\b/$1/" > build/$1.v; }
 base rtl/soc/TG68K.vhd | port port_a; port port_b < $R/soc/TG68K.vhd
 # (the state's wires become ports, so that the induction may use that they are equal; -gnatty: nothing given, 0)
@@ -63,8 +63,8 @@ prove mix "build/AudioMix.v $R/natty/natty_mix.v" w:toggle; say $? "the mixer wi
 P8="input clk, reset_n, rd_req, input [31:4] rd_addr, output f_we, output [2:0] f_idx, output [15:0] f_d, output f_last, input cd_req, input [22:0] cd_addr, output cd_fill, aud_req, input aud_fill,
   input [15:0] aud_d, output sd_req, output [25:0] sd_addr, input sd_fill, input [15:0] sd_d, input [7:0] sd_base, input sd_ena, output x_req, output [27:4] x_addr, input x_accept, x_valid,
   input [127:0] x_data, input [31:0] z3_base, input [3:0] z3_ena, input card_ena, output [23:0] aud_addr"
-base rtl/natty/natty_mem.v | sed 's/module natty_mem/module nm_old/' > build/nm_old.v
-grep -q "chip8m," build/nm_old.v && { echo "FAIL:  $BASE has the 8 MB in natty_mem.v already"; exit 1; }
+base rtl/natty/natty_mem.v $MEMBASE | sed 's/module natty_mem/module nm_old/' > build/nm_old.v
+grep -q "chip8m," build/nm_old.v && { echo "FAIL:  $MEMBASE has the 8 MB in natty_mem.v already"; exit 1; }
 mem8() { # natty_mem.v, value of chip8m
   sed 's/module natty_mem/module nm_new/' $1 > build/nm_new.v
   printf 'module gold (%s); nm_old #(.DDR3(1), .SIZE_LOG2(27), .EXTRA(3)) u (.aud_addr(aud_addr[22:0]), .*); assign aud_addr[23] = 1'"'b0"'; endmodule

@@ -33,7 +33,7 @@ module pixel_tb;
   wire [31:0]   vaddr;
   wire [127:0]  vdata;
   wire [23:0]   rgb;
-  eaga_pixel dut (.clk(clk), .reset_n(rst_n), .z3_base(z3b), .z3_ena(ena), .card_ena(card), .base(base), .fmt(fmt), .dense(dense), .width(width), .unit(unit),
+  eaga_pixel dut (.clk(clk), .reset_n(rst_n), .z3_base(z3b), .z3_ena(ena), .card_ena(card), .base(base), .in_drv(1'b0), .in_board(), .in_card(), .fmt(fmt), .dense(dense), .width(width), .unit(unit),
     .step_own(own), .step(step), .split(split), .sbase(sbase), .twice(twice), .vreq(vreq), .vaddr(vaddr), .vaccept(vacc), .vvalid(vval), .vdata(vdata), .low(low),
     .aux_req(aux_req), .aux_addr(aux_addr), .aux_accept(aux_acc), .aux_valid(aux_val), .adv(adv), .line_end(line_end), .rgb(rgb), .black(black));
   vid_mem m (.clk(clk), .fill(fill), .fillw(fillw), .rate(rate), .vreq(vreq), .vaddr(vaddr), .vaccept(vacc), .vvalid(vval), .vdata(vdata));

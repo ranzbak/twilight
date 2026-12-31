@@ -14,8 +14,9 @@ module tb_kick #(
 	parameter int L2    = 1,                   // SDRAM_L2
 	parameter int WCOMB = 1,                   // SDRAM_WCOMB
 	parameter int CHIP8M = 0,                  // the core can have 8 MB of chip RAM (+chip8m switches it on)
-	parameter int NATTY = 0,                  // the audio unit, and EAGA for its reader of the DDR3 (with HONIG)
-	parameter int HONIG = 0                   // the span unit, the RTG blitter and the real DDR3 scheduler (with AP080, DDR3)
+	parameter int HONIG = 0,                  // the span unit, the RTG blitter and the real DDR3 scheduler (with AP080, DDR3)
+	parameter int NATTY = 0,                  // the audio unit (with HONIG, and EAGA for its reader of the DDR3)
+	parameter int EAGA = 0                     // Apollo's screen (with HONIG)
 )(
 	input logic clk_114, clk_cpu, clk_28,      // rising edges aligned, as the MMCM's
 	input logic locked,
@@ -39,7 +40,7 @@ wire  [31:0]  v_addr, r_addr;
 wire  [127:0] r_wdata, r_rdata;
 
 minimig_virtual_top #(
-	.havertg(HONIG), .HONIG(HONIG), .NATTY(NATTY), .EAGA(NATTY), .haveaudio(0), .havec2p(0), .havespirtc(0), .havei2c(0), .SD_ENGINE(0), .CHIP8M(CHIP8M),
+	.havertg(HONIG), .HONIG(HONIG), .NATTY(NATTY), .EAGA(EAGA), .haveaudio(0), .havec2p(0), .havespirtc(0), .havei2c(0), .SD_ENGINE(0), .CHIP8M(CHIP8M),
 	.haveddr3(DDR3), .z3ram3_size_log2(DDR3 ? 27 : 24), .ddr3_extra_boards(DDR3 ? 3 : 0), .RTG_DDR3(DDR3), .DDR3_L2(0), .SDRAM_L2(L2), .SDRAM_WCOMB(WCOMB),
 	.ap040_has_mmu(AP080 ? 0 : 1), .ap040_free_core(1), .ap040_faster(AP080 ? 0 : 1), .ap080(AP080), .cpu_clk_divide(AP080 ? 10 : 20)
 ) vt (
@@ -207,29 +208,11 @@ always @(posedge clk_114) if (vt.sdram.sdram_state == vt.sdram.ph2 && vt.sdram.s
 	$fatal(1);
 end
 
-// what Natty gives to the mixer
-generate if (NATTY != 0) begin : g_nt
-logic [39:0] nt_o = 0;
-always @(posedge clk_114) begin
-	nt_o <= {vt.nt_left, vt.nt_right};
-	if (nt_o != {vt.nt_left, vt.nt_right}) $display("NATTY %0d %0d", $signed(vt.nt_left), $signed(vt.nt_right));
-end
-end endgenerate
-
 //--------------------------------------------------------------------------
-// In the place of EAGA's registers (S05; eaga.c): mode and address as the CPU or the Copper wrote them, and what the data cache wants to know of them
+// eaga.c: the CPU or the Copper has written a mode or an address for EAGA
 //--------------------------------------------------------------------------
 import "DPI-C" function void kick_scr();
-logic [15:0] e_mode = '0;
-logic [31:0] e_ptr = '0;
-wire         e_scr  = e_mode[15:8] >= 8'd1 && e_mode[15:8] <= 8'd21 && e_mode[7:4] == 4'd0 && e_mode[3:0] inside {[4'd1:4'd6], [4'd8:4'd11], 4'd14};
-wire         e_hold = e_scr && e_ptr[31:27] == 5'b01001;             // $48000000: the first DDR3 Fast RAM board
-always_ff @(posedge clk_28) if (own && vt.clk7_en && (ra == 9'h1F4 || ra == 9'h1EC || ra == 9'h1EE)) begin
-	if (ra == 9'h1F4) e_mode <= vt.minimig.custom_data_in;
-	if (ra == 9'h1EC) e_ptr[31:16] <= vt.minimig.custom_data_in;
-	if (ra == 9'h1EE) e_ptr[15:0] <= vt.minimig.custom_data_in;
-	kick_scr();
-end
+always_ff @(posedge clk_28) if (own && vt.clk7_en && (ra == 9'h1F4 || ra == 9'h1EC || ra == 9'h1EE)) kick_scr();
 
 // +bus=1: a sum over the chipset's bus, its picture and the SDRAM's pins, every 2**20 clocks, to compare two builds clock for clock
 bit          bus = 1'b0;
@@ -243,6 +226,28 @@ always_ff @(posedge clk_114) if (bus) begin
 	bus_n <= bus_n + 1;
 	bus_114 <= {bus_114[62:0], ^{bus_114[63], bus_114[62], bus_114[60], bus_114[59]}} ^ {dq, sa, ba, dqm, we_n, cas_n, ras_n, cs_n};
 	if (bus_n[19:0] == '1) $display("BUS %0d %h %h", bus_n + 1, bus_28, bus_114);
+end
+
+// what Natty gives to the mixer
+generate if (NATTY != 0) begin : g_nt
+logic [39:0] nt_o = 0;
+always @(posedge clk_114) begin
+	nt_o <= {vt.nt_left, vt.nt_right};
+	if (nt_o != {vt.nt_left, vt.nt_right}) $display("NATTY %0d %0d", $signed(vt.nt_left), $signed(vt.nt_right));
+end
+end endgenerate
+
+// earegs.c: each line of 16 bytes that the scan-out asks for, and the pointer's pixels: row, clocks after the blank, colour
+import "DPI-C" function void kick_vid(input int addr);
+import "DPI-C" function void kick_ptr(input int row, input int clock, input int rgb);
+int          p_row = 0, p_clk = 0;
+logic        p_blank = 1'b0;
+always_ff @(posedge clk_114) if (own && EAGA != 0) begin
+	p_blank <= vt.rtg_blank;
+	p_clk   <= vt.rtg_blank ? 0 : p_clk + 1;
+	p_row   <= vt.rtg_vbl ? 0 : p_row + 32'(vt.rtg_blank && !p_blank);
+	if (v_req && v_accept) kick_vid(v_addr);
+	if (vt.crtc_on && vt.spr_on) kick_ptr(p_row, p_clk, {8'd0, vt.spr_rgb});
 end
 
 // Shortcut: one frame of reset instead of four (minimig_syscontrol counts frames)

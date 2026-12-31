@@ -10,7 +10,9 @@ entity akiko is
         -- the RTG video memory is the Zorro III RTG card only (RTG_DDR3,
         -- findings/rtg-review/rtg-ddr3.md): ID bit 0, so minimig.card does
         -- not fall back to Zorro II RAM the scan-out cannot read
-        rtg_card_only : boolean := false
+        rtg_card_only : boolean := false;
+        -- Apollo's palette and old pointer, eg below (plan/complete/eaga.md, S05)
+        eaga      : boolean := false
     );
     port(
         clk            : in  std_logic;
@@ -19,6 +21,11 @@ entity akiko is
         req            : in  std_logic;
         wr             : in  std_logic;
         ack            : out std_logic;
+        -- eaga: addr is $DFFxxx's, not $B8xxxx's: $DFF388 L the palette [number, R, G, B],
+        -- $DFF3A2-3A7 and $DFF800-83F the old pointer (rtl/rtg/rtg_sprite.v): eg_spr_we,
+        -- bit 0 its colours, bit 1 its image; level while req
+        eg             : in  std_logic := '0';
+        eg_spr_we      : out std_logic_vector(1 downto 0);
         d              : in  std_logic_vector(15 downto 0);
         q              : out std_logic_vector(15 downto 0);
         -- Host interface
@@ -76,6 +83,9 @@ architecture rtl of akiko is
     signal blt_sel    : std_logic;
     signal clut_wr    : std_logic;
     signal clut_idx_w : std_logic_vector(7 downto 0);
+    signal eg_on      : std_logic;
+    signal pal_sel    : std_logic;
+    signal pal_no     : std_logic_vector(7 downto 0);
     signal clut_high  : std_logic_vector(7 downto 0);
     type clutarray is array (0 to 255) of std_logic_vector(31 downto 0);
     signal clut       : clutarray;
@@ -92,13 +102,13 @@ begin
 
     -- ID Register
 
-    id_sel <= '1' when addr(7 downto 2) = X"0" & "00" else '0';
+    id_sel <= '1' when addr(7 downto 2) = X"0" & "00" and eg_on = '0' else '0';
     id_q   <= X"C0CA" when addr(1) = '0' else X"CAFE";
     id_ack <= req and id_sel;
 
     -- Cornerturn for Chunky to Planar
 
-    ct_sel <= '1' when addr(7 downto 2) = X"3" & "10" else '0'; -- Cornerturn at 0xb80038
+    ct_sel <= '1' when addr(7 downto 2) = X"3" & "10" and eg_on = '0' else '0'; -- Cornerturn at 0xb80038
 
     c2p : if havec2p generate
         myc2p : entity work.cornerturn
@@ -120,12 +130,12 @@ begin
     -- Host interface
     -- Defer any requests not handled by the Cornerturn or RTG to the host CPU
 
-    host_sel <= not (rtg_sel or clut_sel or ahi_sel or ct_sel or spr_sel or img_sel or blt_sel);
+    host_sel <= not (rtg_sel or clut_sel or ahi_sel or ct_sel or spr_sel or img_sel or blt_sel or eg_on);
     host_req <= req and host_sel;
 
     -- Audio registers
 
-    ahi_sel <= '1' when addr(10 downto 8) = "010" else '0'; -- Audio registers at 0xb802xx
+    ahi_sel <= '1' when addr(10 downto 8) = "010" and eg_on = '0' else '0'; -- Audio registers at 0xb802xx
 
     process(clk)
     begin
@@ -162,18 +172,23 @@ begin
 
     -- RTG registers and CLUT
 
-    rtg_sel    <= '1' when addr(10 downto 7) = "0010" else '0'; -- RTG registers at 0xb80100 - 17f
+    rtg_sel    <= '1' when addr(10 downto 7) = "0010" and eg_on = '0' else '0'; -- RTG registers at 0xb80100 - 17f
     -- the blitter (R8) takes 0xb801c0 - 1df out of the sprite window, which
     -- decodes addr(4:1) only (rtg_sprite.v uses 0xb80180 - 193)
-    blt_sel    <= '1' when addr(10 downto 5) = "001110" and havertg else '0'; -- blitter registers at 0xb801c0 - 1df
-    spr_sel    <= '1' when addr(10 downto 7) = "0011" and blt_sel = '0' else '0'; -- sprite registers at 0xb80180 - 1ff
-    crtc_sel   <= '1' when addr(10 downto 5) = "001011" else '0'; -- of them the CRTC at 0xb80160 - 17f
-    img_sel    <= '1' when addr(10 downto 8) = "011" else '0'; -- sprite image at 0xb80300 - 3ff
-    clut_sel   <= '1' when addr(10) = '1' else '0'; -- RTG CLUT at 0xb80400 - 7ff
-    clut_idx_w <= addr(9 downto 2);     -- 256 CLUT entries mapped from b80400 - b807ff
+    blt_sel    <= '1' when addr(10 downto 5) = "001110" and havertg and eg_on = '0' else '0'; -- blitter registers at 0xb801c0 - 1df
+    spr_sel    <= '1' when addr(10 downto 7) = "0011" and blt_sel = '0' and eg_on = '0' else '0'; -- sprite registers at 0xb80180 - 1ff
+    crtc_sel   <= '1' when addr(10 downto 5) = "001011" and eg_on = '0' else '0'; -- of them the CRTC at 0xb80160 - 17f
+    img_sel    <= '1' when addr(10 downto 8) = "011" and eg_on = '0' else '0'; -- sprite image at 0xb80300 - 3ff
+    clut_sel   <= '1' when addr(10) = '1' and eg_on = '0' else '0'; -- RTG CLUT at 0xb80400 - 7ff
+    eg_on      <= eg when eaga and havertg else '0';
+    pal_sel    <= '1' when eg_on = '1' and addr(10 downto 2) = "011100010" else '0';     -- $DFF388
+    eg_spr_we(0) <= '1' when (req and wr and eg_on) = '1' and addr(10 downto 3) = "01110100" else '0';     -- $DFF3A2 - 3A7
+    eg_spr_we(1) <= '1' when (req and wr and eg_on) = '1' and addr(10 downto 6) = "00000" else '0';        -- $DFF800 - 83F
+    clut_idx_w <= pal_no when eg_on = '1' else
+                  addr(9 downto 2);     -- 256 CLUT entries mapped from b80400 - b807ff
     clut_wr    <= wr and addr(1);       -- Write 32-bit clut entry on write to lower word.
 
-    rtg_ack <= req and (rtg_sel or clut_sel or spr_sel or img_sel or blt_sel);
+    rtg_ack <= req and (rtg_sel or clut_sel or spr_sel or img_sel or blt_sel or eg_on);
 
     rtg_spr_we(0) <= req and wr and spr_sel when havertg else '0';
     rtg_spr_we(1) <= req and wr and img_sel when havertg else '0';
@@ -214,11 +229,14 @@ begin
                                 null;
                         end case;
                     end if;
-                    if clut_sel = '1' then
+                    if (clut_sel or pal_sel) = '1' then
                         if clut_wr = '1' then
                             clut(to_integer(unsigned(clut_idx_w))) <= X"00" & clut_high & d;
                         else
                             clut_high <= d(7 downto 0);
+                            if eaga then
+                                pal_no <= d(15 downto 8);
+                            end if;
                         end if;
                     end if;
                 end if;

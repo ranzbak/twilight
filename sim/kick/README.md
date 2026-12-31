@@ -32,8 +32,9 @@ On the simulation VM (`tools/cloud/hzsim.sh run`, which leaves out `lib/AP68040*
 | `HONIG=0\|1` | the Honig 3D span unit, the RTG blitter and the real DDR3 scheduler with a memory behind it (with `AP080=1 DDR3=1`) |
 | `NATTY=0\|1` | the audio unit Natty and EAGA (with `HONIG=1`) |
 | `COH=0\|1` | the unit's writes go to the core's data cache (`HONIG_COH`); needs a core with the parameter `EXT_WRITER`, `CORE080=<folder>` |
+| `EAGA=0\|1` | Apollo's screen is built in, with its registers; with `HONIG=1`. `ECOH=1` has it too |
 | `ECOH=0\|1` | the same cache knows of the screen unit too (`EAGA_COH`); with `COH=1` and a core with the parameter `EXT_SCREEN` |
-| `ROM=<path>\|memtest\|chip8m\|honig\|honig_coh\|natty\|eaga`, `TAG=<name>` | the ROM, or one of the tests below; the name of the log, `build/kick/<TAG>.log` |
+| `ROM=<path>\|memtest\|chip8m\|honig\|honig_coh\|natty\|eaga\|earegs`, `TAG=<name>` | the ROM, or one of the tests below; the name of the log, `build/kick/<TAG>.log` |
 | `FAULT=<name>` | a fault planted in a copy of the RTL (below) |
 | `BUILD=0`, `RUN=0`, `THREADS=n` | skip the build or the run; Verilator threads (1 is the fastest) |
 | `+stop=<n>` | pass at milestone n (8); 9 goes on to the boot screen, with `+w_ms=6000` |
@@ -116,13 +117,24 @@ Not in it: an RTG screen, whose scan-out takes DDR3 time from the unit.
 ## The screen unit and the CPU's cache
 
 `eaga.c`: pictures are drawn through the copyback cache and shown by a store to the screen unit's registers, `$DFF1EC` and `$DFF1F4`, or by the Copper. `kick.cpp` compares DDR3 with the drawing 256
-clocks after each such store: all of it must be there, or, behind a store that shows nothing, nothing of it. The registers are a stand-in in `tb_kick.sv` until S05 brings the real ones. The head of the file lists the steps.
+clocks after each such store: all of it must be there, or, behind a store that shows nothing, nothing of it. The head of the file lists the steps.
 
 ```
 CORE080=<core with EXT_SCREEN> bash sim/kick/honig.sh eaga eagateeth
 ```
 
 `eaga.c` turns copyback on (DTT0). `honig.c` does not: its Fast RAM is write-through, as the core comes out of reset.
+
+## The screen unit's registers
+
+`earegs.c`: what the wiring in `minimig_virtual_top.v` can get wrong. Each picture is one long word over and over; `kick.cpp` looks at every line of 16 bytes that the scan-out reads (each must hold that word) and at the pointer's colour and place.
+Pictures in the card and in all four DDR3 boards, `$DFE1F4`, `$DFF204`, both pointers, reads at `$DFF1xx`, and five kinds of reset with a picture on: the CPU's RESET, Ctrl-Amiga-Amiga, the OSD's two, the board's. The head of the file lists the steps.
+
+```
+CORE080=<core with EXT_SCREEN> bash sim/kick/honig.sh earegs earegsteeth
+```
+
+It does not look at the pixels: `sim/eaga/run.sh show` does.
 
 ## Milestones, in order, with the times of AP080=0
 

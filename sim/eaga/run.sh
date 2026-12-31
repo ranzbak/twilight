@@ -12,6 +12,10 @@
 #   ./run.sh raster        S03: the raster with the pixel path behind it, beside Agnus's beam counter (raster_tb.sv), and its
 #                          table (raster_table.py); LEGS="flip modes_0_2" for some of it, JOBS at a time.  Into the HDMI scaler:
 #                          ../hdmi_upsample/eaga_run.sh
+#   ./run.sh show          S05: who is shown and with what, from the registers to the pixels: a program's address and format over a
+#                          P96 screen, its own size, both ways back (show_tb.sv)
+#   ./run.sh ends          how a program ends: the split line, NOCRTC, a new screen's first picture; ptr: the pointer over Apollo's sizes;
+#                          storm: writes by all three without a rule, each picture must be of one moment
 #   ./run.sh driver        S03: with no Apollo size the raster is rtl/rtg/rtg_crtc.v clock for clock, proven by yosys
 #   ./run.sh decode        the address translation against TG68K.vhd's (ghdl)
 #   BASE=<commit or file> ./run.sh zero   EAGA = 0 is the scan-out of minimig_virtual_top.v in that commit, proven by yosys: every
@@ -56,7 +60,7 @@ declare -A M=(   # test file sed-expression
   [round]="pixel eaga_yuv s/ + 19'sd128//"
   [clamp]="pixel eaga_yuv s/x\[17:16\] != 2'b00 ? 8'hFF : //"
   [board]="decode eaga_pixel s/OFF\[3:0\] |/(OFF[3:0] ^ {3'd0, g == 2}) |/"
-  [show]="pixel eaga_pixel s/(hit != 4'd0 || in_card) \&\& //"                     # an address outside the DDR3 read all the same
+  [show]="pixel eaga_pixel s/(in_board || in_card || in_drv) \&\& //"                     # an address outside the DDR3 read all the same
   [dense]="pixel eaga_pixel s/ \&\& !(f32 \&\& dense)//"
   # S03, raster:leg
   [size0]="driver eaga_raster s/wire        want    = .*/wire        want    = 1'b1;/"                   # the driver's raster put in step too
@@ -71,21 +75,20 @@ declare -A M=(   # test file sed-expression
   [atonce]="raster:sizes_10_11 eaga_raster s/end else if (picture) begin/end else begin/"                     # a size taken in the middle of a picture
   [row]="raster:sizes_9_9 eaga_raster s/row( 304,  224/row( 304,  223/"
   [first]="raster:sizes_18_18 path s/eaga_app \&\& !rtg_pal ? rtg_blank_d :/1'b0 ? rtg_blank_d :/"            # the first column black at a clock a pixel
-  [held]="raster:sizes_10_11 path s/if (EAGA != 0 \&\& eaga_take \&\& rtg_blank_d2)/if (1)/"           # modulo and format changed in a running picture
-  [lastpal]="raster:sizes_18_19 path s/eaga_take \&\& rtg_blank_d2)/eaga_take)/"                        # a new format under the last pixel of a palette picture
+  [held]="raster:sizes_10_11 path s/if (EAGA != 0 \&\& (eaga_first || (eaga_open \&\& rtg_blank_d2)))/if (1)/"           # modulo and format changed in a running picture
+  [lastpal]="raster:sizes_18_19 path s/(eaga_open \&\& rtg_blank_d2)/eaga_open/"                        # a new format under the last pixel of a palette picture
   [late8]="raster:sizes_18_18 path s/(rtg_pal ? rtg_clut_stb : rtg_pixel_d)/rtg_pixel_d/"             # Apollo's 8 bit a pixel to the right
   # what the critic of S03 found
-  [mix]="raster:mix path s/eaga_size == eaga_cur ? eaga_fmt : 3'd0/eaga_fmt/"                              # the old size with the new address and format
+  # (the old size with the new address or format, the program's address in the driver's last picture: eaga_prog.v has them now, regs.sh garble, and [use] below)
   [late]="same eaga_raster s/: hblank \&\& !hblank_d \&\& !first) frame_n/: h == ha \&\& v == va) frame_n/"   # the driver's address taken late too
-  [asked]="raster:mix path s/\.base(eaga_app ?/.base(eaga_size != 0 ?/"                                     # the program's address in the driver's last picture
   [relock]="raster:jit eaga_raster s/goods == 3'd7/goods[0]/"                                              # in step again at once
   [line311]="raster:dual eaga_raster s/len\[21:13\] == 9'h100/len[21:13] == 9'h100 || len[21:13] == 9'h0FF/"     # 311 lines followed, and what is shorter than the raster
   [ext]="raster:sizes_18_18 path s/ \&\& rtg_ext \&\& !eaga_app/ \&\& rtg_ext/"                             # the driver's extend bit: a pixel more
   # the driver's screen beneath
   [disp]="raster:sizes_9_9 eaga_raster s/drv_disp || apollo/drv_disp/"
   [half]="raster:sizes_9_9 path s/rtg_clut \&\& !eaga_app;/rtg_clut;/"
-  [palsel]="raster:sizes_9_9 path s/eaga_app ? eaga_fmt_q == 3'd1 : rtg_clut;/rtg_clut || (eaga_app \&\& eaga_fmt_q == 3'd1);/"
-  [dsplit]="raster:sizes_9_9 path s/\.split(eaga_app ? 12'hfff : e_split)/.split(e_split)/"
+  [palsel]="raster:sizes_9_9 path s/eaga_own ? eaga_fmt_q == 3'd1 : rtg_clut;/rtg_clut || (eaga_own \&\& eaga_fmt_q == 3'd1);/"
+  [dsplit]="raster:sizes_9_9 path s/\.split(eaga_app || eaga_use_q ? 12'hfff : e_split)/.split(e_split)/"
   [ddense]="raster:sizes_9_9 path s/\.dense(rtg_pw == 4'd0)/.dense(rtg_pixelwidth == 4'd0)/"
   [yuvrow]="raster:sizes_6_6 path s/eaga_fmt_q == 3'd5 ? 2'd3 : 2'd1)/eaga_fmt_q >= 3'd5 ? 2'd3 : 2'd1)/"      # YUV rows of 4 bytes a pixel
   [lineno]="raster:sizes_9_9 eaga_raster s/assign line = v;/assign line = {v[10:0], 1'b0};/"
@@ -95,7 +98,21 @@ declare -A M=(   # test file sed-expression
   [z_sprite]="zero path s/(rtg_clut_pixel & rtg_half)/rtg_clut_pixel/;s/\.clut(rtg_pal)/.clut(1'b0)/"
   [z_frame]="zero path s/crtc_fstart || crtc_l0 ||/crtc_l0 ||/"
   [no2x]="raster:sizes_16_16 eaga_raster s/cur == 5'd16/1'b0/"
-  [alpha]="same eaga_pixel s/base\[0\] | f32_r/base[0]/"
+  [alpha]="same eaga_pixel s/ base\[0\] | f32_r/ base[0]/"
+  # S05's wiring (t_show)
+  [use]="show path s/eaga_use ? eaga_base\[23:0\] : //"                          # the driver's place in the program's board
+  [drv]="show path s/\.in_drv(!eaga_use)/.in_drv(1'b0)/"                            # the driver's picture looked for at the program's address
+  [ownfmt]="show path s/\.fmt(eaga_own ?/.fmt(eaga_app ?/"                         # RiVA's format
+  [ownpal]="show path s/rtg_pal  = eaga_own/rtg_pal  = eaga_app/"
+  [ownstb]="show path s/(rtg_half || !eaga_own)/1'b1/"          # two samples of each 8-bit pixel over a 16-bit screen
+  [ownsplit]="show path s/eaga_app || eaga_use_q/eaga_app/"                         # the driver's lower half under a program's picture
+  [moving]="show path s/(eaga_moving || eaga_cutoff)/1'b0/"                          # a picture begun in the clock of a write
+  [cutoff]="show path s/eaga_cutoff ? 3'd7 : eaga_fmt/eaga_fmt/"                 # after 16 clocks of writes a picture of whatever is there
+  [nolimit]="show path s/ \&\& !eaga_late\[4\]//"                                     # as long as the writes go on
+  [first3]="ends path s/wire        eaga_first = .*/wire        eaga_first = 1'b0;/"      # an ended program's format in the first picture of a new screen
+  [nocrtc]="ends eaga_prog s/{mm, ena_mm}/{mm, 1'b0}/"                          # its address under a screen on the chipset's raster
+  [lower]="ends eaga_prog s/ \&\& !(on \&\& same)//"                               # the split line lost after its end
+  [opened]="storm path s/wire        eaga_first = .*/wire        eaga_first = 1'b0;/"
   # in the cut of minimig_virtual_top.v (t_strobe)
   [early]="strobe path s/(rtg_pal ? rtg_clut_stb : rtg_pixel_d)/(rtg_pixel_d | (rtg_clut_pixel \& rtg_half))/"                                                             # the 256 colours' strobe as in 16 bit
   [sprite]="strobe path s/\.pix_adv(rtg_pixel_d | (rtg_clut_pixel & rtg_half))/.pix_adv(VGA_PIXEL)/"                                                            # the sprite counts with the late strobe
@@ -125,9 +142,18 @@ vl() {   # top files..
   $SLOT $B/$1/V$1 $ARGS | tee $B/$1.log
   grep -q "TB: PASS" $B/$1.log && ! grep -q "^FAIL\|ERROR" $B/$1.log
 }
-raster_path() {   # the same with the ties of S05's registers as ports, for raster_tb
+raster_path() {   # the same with what eaga_prog.v drives there as ports, for raster_tb
   cut_path
-  sed -i -E '/^assign eaga_(size|base|modulo|fmt) /d; /^wire .* eaga_(size|base|modulo|fmt);/d; s/^  input \[1:0\] spr_we/  input [4:0] eaga_size, input [31:0] eaga_base, input [15:0] eaga_modulo, input [2:0] eaga_fmt,\n&/' $B/path.v
+  sed -i -E '/^assign eaga_(size|base|modulo|fmt|use) =/d; /^wire .* eaga_(size|base|modulo);/d; s/^  input \[1:0\] spr_we/  input [4:0] eaga_size, input [31:0] eaga_base, input [15:0] eaga_modulo, input [2:0] e_fmt,\n&/
+    s/^assign rgb = /assign eaga_use = eaga_size != 5'"'"'d0 \&\& eaga_size == eaga_cur, eaga_fmt = eaga_use ? e_fmt : 3'"'"'d0;\n&/' $B/path.v
+}
+show_path() {   # the same with eaga_prog.v as it stands in minimig_virtual_top.v, for show_tb
+  cut_path
+  sed -n '/^generate if (EAGA != 0) begin : g_eaga_prog/,/^end endgenerate/p' $R/soc/minimig_virtual_top.v > $B/prog.v
+  sed -i -E '/^assign eaga_(size|base|modulo|fmt|use|moving) =/d; s/^(assign eg_spr_we = 0), .*/\1;/; /^wire \[46:0\] cpu_boards/d; s/^  input \[1:0\] spr_we/  input chipset_reset, eg_we, eg_hold, eaga_t_tgl, input [6:1] eg_ra, input [5:1] mg_a, eaga_t_a, input [31:0] mg_d, input [15:0] eaga_t_d, input [46:0] cpu_boards, output [15:0] eg_q, output eaga_scr, eaga_hold,\n&/' $B/path.v
+  sed -i "/^assign rgb = /{
+    r $B/prog.v
+    N }" $B/path.v
 }
 cut_path() {   # the scan-out of minimig_virtual_top.v as module path, with what stands around it there as ports
   local T=${1:-$R/soc/minimig_virtual_top.v}
@@ -137,6 +163,7 @@ module path #(parameter EAGA = 0, havertg = 1, RTG_DDR3 = 1, z3ram3_size_log2 = 
   input [1:0] spr_we, input [7:0] tg68_host_addr, input [15:0] tg68_host_d, input [3:0] rtg_pixelwidth,
   output DDR3_VID_REQ_VALID, output [31:0] DDR3_VID_REQ_ADDR, input DDR3_VID_REQ_ACCEPT, DDR3_VID_RESP_VALID, input [127:0] DDR3_RTG_RESP_RDATA,
   output VGA_PIXEL, output [23:0] rgb, output blank);
+wire [46:0] cpu_boards = 1 << 44;   // the card
 wire _15khz = 1, cs = 0, vs = 0, hs = 0; reg cs_reg, vs_reg, hs_reg; wire [7:0] red = 0, green = 0, blue = 0; reg [7:0] red_reg, green_reg, blue_reg;'
     sed -n '/^\/\/ RTG support\.\.\./,/^\/\/ R11 write combining/p' $T |
       sed -E '/^wire (rtg_clut|rtg_16bit|rtg_ext);/d; /^wire \[3:0\] rtg_pixelwidth;/d'
@@ -145,6 +172,14 @@ wire _15khz = 1, cs = 0, vs = 0, hs = 0; reg cs_reg, vs_reg, hs_reg; wire [7:0] 
     echo 'assign rtg_ena_mm = ena_mm, hblank_out = hbl, vblank_out = vbl, rtg_vbend = 0, rtg_crtc_we = crtc_we, rtg_spr_we = {reg_we, spr_we}, rtg_baseaddr = 0, rtg_fromram = 0, rtg_fill = 0;
 reg [23:0] pal; always @(posedge CLK_114) pal <= {rtg_clut_idx, ~rtg_clut_idx, rtg_clut_idx[3:0], rtg_clut_idx[7:4]};   // akiko.vhd: a clock
 assign {rtg_clut_r, rtg_clut_g, rtg_clut_b} = pal;
+'; ! grep -q 'nt_x_req,' $T || echo "assign nt_x_req = 0, nt_x_addr = 0;                 // Natty, the second reader, is silent"
+    ! grep -q 'wire .*eaga_use;' $T || echo "assign eg_spr_we = 0, eg_ptr_we = 0, eg_ptr_y = 0, eg_ptr_d = 0;   // no program (rtl/eaga/eaga_prog.v)
+assign eaga_size = 5'd0;
+assign eaga_base = 32'd0;
+assign eaga_modulo = 16'd0;
+assign eaga_fmt = 3'd0;
+assign eaga_use = 1'd0;
+assign eaga_moving = 1'd0;"; echo '
 assign rgb = {red_reg, green_reg, blue_reg}; assign blank = rtg_blank_d3x; reg rtg_blank_d3x; always @(posedge CLK_114) rtg_blank_d3x <= !rtg_show;
 endmodule'; } > $B/path.v
   [ "$f" != path ] || mutate $B/path.v
@@ -202,10 +237,18 @@ t_raster() {
   for l in $legs; do grep -h "^FAIL\|^RASTER" $B/raster_$l.log; grep -q "TB: PASS" $B/raster_$l.log || { echo "$l: FAIL"; rc=1; }; done
   grep -q PASS $B/table.log && [ $rc = 0 ] && echo "RASTER TB: PASS" || { echo "RASTER TB: FAIL"; return 1; }
 }
+t_show()   { show_path; vl show_tb show_tb.sv vid_mem.sv $B/path.v $RTG $SRC; }
+t_ends()   { ARGS=+test=ends t_show; }
+t_ptr()    { ARGS=+test=ptr t_show; }
+t_storm()  {   # two of the sizes made small, never in step with the chipset: 300 pictures in minutes
+  show_path
+  sed -i -E "s/row\( 320,  200, 16, 10208,  222\)/row( 320, 20, 2, 800, 48)/; s/row\( 320,  240, 16,  8784,  258\)/row( 320, 24, 2, 800, 52)/
+    s/wire        fits  = .*/wire        fits  = 1'b0;/; s/wire        lock  = .*/wire        lock  = 1'b0;/" $B/eaga_raster.v
+  ARGS=+test=storm vl show_tb show_tb.sv vid_mem.sv $B/path.v $RTG $SRC; }
 t_pixel()  { vl pixel_tb pixel_tb.sv vid_mem.sv $SRC; }
 t_decode() {
   sed -n '/^-- BEGIN z3_ddr3_decode/,/^-- END z3_ddr3_decode/p' $R/soc/TG68K.vhd > $B/z3_ddr3_decode.vhd
   ghdl --synth --std=08 --workdir=$B --out=verilog -gsize_log2=27 -gextra=3 $B/z3_ddr3_decode.vhd -e z3_ddr3_decode > $B/z3_ddr3_decode.v 2> $B/ghdl.log
   vl decode_tb decode_tb.sv $B/z3_ddr3_decode.v $SRC
 }
-for t in ${*:-driver same pixel strobe raster decode}; do t_$t; done
+for t in ${*:-driver same pixel strobe show ends ptr storm raster decode}; do t_$t; done
