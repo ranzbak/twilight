@@ -93,7 +93,7 @@ Boots as i3a did: SD card, Kickstart, hard disk, the HDMI chip answers.  T088 (c
 Paul's runs on i4a: Ink 20 fps as before, no crash, no glitch, sound right.  Masagin 27.6 fps (27.1 on the earlier image it was measured on), no glitch, sound right.
 
 **EagaTest on the board, i4a, 2026-12-31 11:10** (Paul's photo): `All right`.  Registers right; all 30 pictures right at 49.92 Hz, 100 of 100 pictures, lines as wanted, from 304x224 to 1920x1080 and in all formats; back to the RTG screen (mode $0002, $40000000) right.
-By eye all correct but one thing: under the two flips in the driver's raster (RIVA FAST RAM, RIVA CARD) the picture comes a second time, greenish and distorted.  Suspected: no 640x360 mode on this Amiga, so a raster of 480 lines shows what lies behind the picture; being checked (cc-s06b).
+By eye all correct but one thing: under the two flips in the driver's raster (RIVA FAST RAM, RIVA CARD) the picture comes a second time, greenish and distorted.  By a photo the raster is 640x480 (360 of 480 lines are right): Picasso96 gave that mode for the 640x360 asked for, and EagaTest did not look. So the 120 lines beneath show the other buffer and the memory behind it. The program is being repaired (cc-s06b).
 | Flip, 250 pictures, 0 late | The bar | Whole picture written before | While it is on |
 |-|-|-|-|
 | FAST RAM, $0B02 | 0.7 ms | 21.3 ms | 12.1 ms |
