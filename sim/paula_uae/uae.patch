@@ -1,0 +1,466 @@
+--- a/src/custom.cpp	2026-12-30 19:16:51.341344916 +0100
++++ b/src/custom.cpp	2026-12-31 02:31:14.766080288 +0100
+@@ -4974,6 +4974,126 @@
+ 	}
+ }
+ 
++
++// G05: Paula and both CIAs from our RTL (a shared object, named by CHIPS) in the place of UAE's, and a log of what a program sees of them (G05_LOG,
++// frames G01_FROM to G01_TO after the program's start): frame, line, colour clock, what, number, value
++#include <dlfcn.h>
++#include "chips.h"
++extern int cia_ephase (void);
++chips_api *g05;
++static FILE *g05f;
++static bool g05_started;
++int g05_frame;
++static int g05_from, g05_late, g05_ipl = -1, g05_ipldelay;
++static long g05_now (void) { return get_cycles () / CYCLE_UNIT; }
++void g05_log (int what, int num, int val)
++{
++	if (g05f && g05_frame >= g05_from)
++		fprintf (g05f, "%d %d %d %c %x %x\n", g05_frame, vpos, current_hpos (), what, num, val);
++}
++static void g05_ec (void)
++{
++	g05->eclock (g05_now () - cia_ephase () / CYCLE_UNIT);
++}
++static void g05_align (int hpos)
++{
++	const long n = g05_now ();
++	g05->reg (n - 1, 0x2A, (lof_store ? 0x8000 : 0) | vpos >> 8, 1, 0);
++	g05->reg (n, 0x2C, (vpos & 0xff) << 8 | (hpos + 6), 1, 1);
++}
++// called at every access by the CPU: a program of vAmigaTS starts at $70000, and only from there on the simulation runs along
++extern void cia_g05_replay (void);
++void g05_begin (void)
++{
++	if (g05_started || ((munge24 (m68k_getpc ()) >> 16) != 7))
++		return;
++	g05_started = true;
++	{
++		const char *n = getenv ("CHIPS"), *l = getenv ("G05_LOG"), *d = getenv ("CHIPS_IPL");
++		g05_from = atoi (getenv ("G01_FROM") ? getenv ("G01_FROM") : "0");
++		g05_ipldelay = d ? atoi (d) : 0;
++		if (l)
++			g05f = fopen (l, "w");
++		if (n && *n) {
++			void *h = dlopen (n, RTLD_NOW);
++			if (!h || !(g05 = (chips_api *) dlsym (h, "chips"))) {
++				write_log (_T("CHIPS: %s\n"), dlerror ());
++				abort ();
++			}
++		}
++	}
++	if (g05) {
++		g05->start ((currprefs.chipset_mask & CSMASK_ECS_AGNUS) != 0, g05_now ());
++		g05_ec ();
++		g05_align (current_hpos ());
++		const long t = g05_now () - 1;
++		g05->reg (t, 0x96, 0x8000 | dmacon, 1, 0);
++		g05->reg (t, 0x9A, 0x8000 | intena, 1, 0);
++		g05->reg (t, 0x9C, 0x8000 | intreq, 1, 0);
++		g05->reg (t, 0x9E, 0x8000 | adkcon, 1, 0);
++		cia_g05_replay ();
++	}
++}
++// after every colour clock
++static void g05_step (void)
++{
++	static chips_state o;
++	static int ring[32];
++	static unsigned r;
++	chips_state s;
++	if (!g05)
++		return;
++	g05->step (g05_now () - 1);
++	g05->get (&s);
++	ring[r++ & 31] = s.ipl;
++	g05_ipl = ring[(r - 1 - g05_ipldelay) & 31];
++	regs.ipl_pin = g05_ipl ? g05_ipl : -1;
++	if (g05_ipl > regs.intmask)
++		set_special (SPCFLAG_INT);
++	if (s.intreq != o.intreq)
++		g05_log ('I', 0, s.intreq);
++	if (s.ipl != o.ipl)
++		g05_log ('L', 0, s.ipl);
++	for (int i = 0; i < 4 && s.smp != o.smp; i++)
++		if ((s.smp ^ o.smp) >> i * 8 & 255)
++			g05_log ('S', i, s.smp >> i * 8 & 255);
++	if (s.tick_b != o.tick_b)
++		g05_log ('H', 0, s.tick_b);
++	if (s.tick_a != o.tick_a)
++		g05_log ('V', 0, s.tick_a);
++	if (s.txd != o.txd)
++		g05_log ('T', 0, s.txd);
++	o = s;
++}
++int g05_cia (int num, int reg, int val, int write)
++{
++	g05_begin ();
++	if (g05)
++		val = g05->cia (g05_now () - 1, num, reg, val, write, DISK_status_ciaa () >> 2 & 15);
++	g05_log (write ? 'w' : 'r', num << 4 | reg, val);
++	return val;
++}
++// the picture and the end
++void g05_end (void)
++{
++	const char *n = getenv ("G05_PIC");
++	if (g05f)
++		fclose (g05f);
++	if (n) {
++		FILE *f = fopen (n, "w");
++		const struct vidbuffer *b = &gfxvidinfo.drawbuffer;
++		fprintf (f, "P6\n%d %d\n255\n", b->outwidth, b->outheight);
++		for (int y = 0; y < b->outheight; y++)
++			for (int x = 0; x < b->outwidth; x++) {
++				const uae_u8 *p = b->bufmem + y * b->rowbytes + x * b->pixbytes;
++				fputc (p[2], f); fputc (p[1], f); fputc (p[0], f);
++			}
++		fclose (f);
++	}
++	if (g05)
++		write_log (_T("CHIPS: set right %d times\n"), g05_late);
++}
++
+ static int irq_nmi;
+ 
+ void NMI_delayed (void)
+@@ -4985,6 +5105,8 @@
+ 
+ int intlev (void)
+ {
++	if (g05)
++		return g05_ipl ? g05_ipl : -1;
+ 	uae_u16 imask = intreq_internal & intena_internal;
+ 	if (irq_nmi) {
+ 		irq_nmi = 0;
+@@ -5050,6 +5172,11 @@
+ static void send_intreq_do (uae_u32 v)
+ {
+ 	setclr (&intreq_internal, v);
++	if (g05f) {
++		static int o;
++		if (o != intlev ())
++			g05_log ('L', 0, o = intlev ());
++	}
+ 	int_recursive++;
+ 	rethink_intreq ();
+ 	int_recursive--;
+@@ -5081,8 +5208,17 @@
+ #endif
+ }
+ 
++// what UAE's blitter and drives send to Paula; all the rest is done in the RTL
++static bool g05_irq (uae_u16 v)
++{
++	if (g05 && (v & 0x8000))
++		g05->pulse ((v & 0x40 ? 1 : 0) | (v & 2 ? 2 : 0) | (v & 0x1000 ? 4 : 0));
++	return g05 != NULL;
++}
+ static void INTREQ_nodelay (uae_u16 v)
+ {
++	if (g05_irq (v))
++		return;
+ 	setclr (&intreq, v);
+ 	setclr (&intreq_internal, v);
+ 	doint ();
+@@ -5090,6 +5226,8 @@
+ 
+ void INTREQ_f (uae_u16 v)
+ {
++	if (g05_irq (v))
++		return;
+ 	if (use_eventmode (v)) {
+ 		setclr (&intreq, v);
+ 		send_intreq_do (v);
+@@ -5104,12 +5242,16 @@
+ 
+ bool INTREQ_0 (uae_u16 v)
+ {
++	if (g05_irq (v))
++		return false;
+ #if 0
+ 	if (!(v & 0x8000) && (v & (0x80 | 0x100 | 0x200 | 0x400) != 0x0780))
+ 		write_log (_T("audirq clear %04x %04x\n"), v, intreq);
+ #endif
+ 	uae_u16 old = intreq;
+ 	setclr (&intreq, v);
++	if (old != intreq)
++		g05_log ('I', 0, intreq & 0x7fff);
+ 
+ 	if ((old & 0x0800) && !(intreq & 0x0800))
+ 		serial_rbf_clear();
+@@ -7911,6 +8053,8 @@
+ 			debug_wgetpeekdma_chipram(pt, dat, MW_MASK_AUDIO_0 << nr, 0xaa + nr * 16);
+ #endif
+ 		last_custom_value1 = dat;
++		if (g05)
++			g05->reg (g05_now (), 0xAA + nr * 16, dat, 1, 1);
+ 		AUDxDAT (nr, dat, pt);
+ 	} else {
+ 		uae_u16 dat;
+@@ -7977,10 +8121,31 @@
+ 	}
+ }
+ 
++static void events_dmal_g05 (uae_u32 v)
++{
++	chips_state s;
++	g05->step (g05_now () - 1);
++	g05->get (&s);
++	audio_dmal ();
++	dmal = disk_dmal ();
++	for (int i = 0; i < 4; i++)
++		if (s.dmal >> i & 1)
++			dmal |= (s.dmas >> i & 1 ? 3 : 1) << (6 + 2 * i);
++	dmal_hpos = 0;
++	for (int i = 0; i < 6 + 8; i += 2)
++		if (dmal & (3 << i))
++			alloc_cycle_ext (i + 7, CYCLE_MISC);
++	events_dmal (4);
++}
++
+ static void events_dmal_hsync (void)
+ {
+ 	if (dmal)
+ 		write_log (_T("DMAL error!? %04x\n"), dmal);
++	if (g05) {
++		event2_newevent_xx (-1, 3 * CYCLE_UNIT, 0, events_dmal_g05);     // our Paula takes its requests over in colour clock 1
++		return;
++	}
+ 	dmal = audio_dmal ();
+ 	dmal <<= 6;
+ 	dmal |= disk_dmal ();
+@@ -8100,9 +8265,22 @@
+ }
+ 
+ // this prepares for new line
++static int g05_realign;
+ static void hsync_handler_post (bool onvsync)
+ {
+ 	last_copper_hpos = 0;
++	if (g05) {
++		chips_state s;
++		g05->step (g05_now () - 1);
++		g05->get (&s);
++		const int l = onvsync ? 0 : vpos;
++		if (s.line != l || s.cck != current_hpos () + 5) {
++			if (!g05_late++)
++				write_log (_T("CHIPS: line %d colour clock %d, here %d %d\n"), s.line, s.cck, l, current_hpos ());
++			g05_realign = 1;
++		}
++		g05_ec ();
++	}
+ #ifdef CPUEMU_13
+ 	if (currprefs.cpu_memory_cycle_exact || currprefs.blitter_cycle_exact) {
+ 		memset (cycle_line, 0, sizeof cycle_line);
+@@ -8182,6 +8360,12 @@
+ 		vsync_handler_post ();
+ 		vpos_count = 0;
+ 	}
++	if (onvsync && g05_started)
++		g05_frame++;
++	if (g05_realign) {
++		g05_realign = 0;
++		g05_align (current_hpos ());
++	}
+ 	// A1000 DIP Agnus (8361): vblank interrupt is triggered on line 1!
+ 	if (currprefs.cs_dipagnus) {
+ 		if (vpos == 1)
+@@ -8833,9 +9017,13 @@
+ 	uae_u16 v;
+ 	int missing;
+ 	addr &= 0xfff;
+-#if CUSTOM_DEBUG > 2
+-	write_log (_T("%d:%d:wget: %04X=%04X pc=%p\n"), current_hpos(), vpos, addr, addr & 0x1fe, m68k_getpc ());
+-#endif
++	const int g05r = addr & 0x1fe;
++	g05_begin ();
++	if (g05 && ((g05r >= 0x00A && g05r <= 0x01E && g05r != 0x00E && g05r != 0x01A))) {
++		v = g05->reg (g05_now () - 1, g05r, 0, 0, 0);
++		g05_log ('R', g05r, v);
++		return v;
++	}
+ 	switch (addr & 0x1fe) {
+ 	case 0x002: v = DMACONR (hpos) | (honig_busy () ? 0x4000 : 0); break;
+ 	case 0x004: v = VPOSR (); break;
+@@ -8939,6 +9127,8 @@
+ 			return v;
+ 		}
+ 	}
++	if (g05r >= 0x00A && g05r <= 0x01E)
++		g05_log ('R', g05r, v);
+ 	return v;
+ }
+ 
+@@ -8999,6 +9189,12 @@
+ {
+ 	addr &= 0x1FE;
+ 	value &= 0xffff;
++	if (!copper_access)
++		g05_begin ();
++	if (g05)
++		g05->reg (g05_now () - (copper_access ? 0 : 1), addr, value, 1, copper_access);
++	if (addr != 0x180 && !copper_access)
++		g05_log ('W', addr, value);
+ #ifdef ACTION_REPLAY
+ #ifdef ACTION_REPLAY_COMMON
+ 	ar_custom[addr+0]=(uae_u8)(value>>8);
+@@ -9064,7 +9260,7 @@
+ 	case 0x096: DMACON (hpos, value); break;
+ 	case 0x098: CLXCON (value); break;
+ 	case 0x09A: INTENA (value); break;
+-	case 0x09C: INTREQ (value); break;
++	case 0x09C: if (!g05) INTREQ (value); break;
+ 	case 0x09E: ADKCON (hpos, value); break;
+ 
+ 	case 0x0A0: AUDxLCH (0, value); break;
+@@ -10228,6 +10424,7 @@
+ 		if (bltstate != BLT_done)
+ 			decide_blitter (hpos);
+ 		do_cycles (1 * CYCLE_UNIT);
++		g05_step ();
+ 		cycles -= CYCLE_UNIT;
+ 	}
+ 	extra_cycle = cycles;
+--- a/src/cia.cpp	2026-12-29 15:33:55.279808912 +0100
++++ b/src/cia.cpp	2026-12-31 02:04:55.087864180 +0100
+@@ -58,6 +58,9 @@
+ 
+ #define DONGLE_DEBUG 0
+ #define KB_DEBUG 0
++#include "chips.h"
++extern chips_api *g05;
++extern int g05_cia (int num, int reg, int val, int write);
+ #define CLOCK_DEBUG 0
+ 
+ #define TOD_HACK
+@@ -483,6 +486,8 @@
+ 
+ void cia_diskindex (void)
+ {
++	if (g05)
++		g05->pulse (8);
+ 	ciabicr |= 0x10;
+ 	RethinkICRB ();
+ }
+@@ -990,7 +995,7 @@
+ 	*tod = bintod;
+ }
+ 
+-static uae_u8 ReadCIAA (unsigned int addr)
++static uae_u8 ReadCIAA0 (unsigned int addr)
+ {
+ 	unsigned int tmp;
+ 	int reg = addr & 15;
+@@ -1147,7 +1152,7 @@
+ 	return 0;
+ }
+ 
+-static uae_u8 ReadCIAB (unsigned int addr)
++static uae_u8 ReadCIAB0 (unsigned int addr)
+ {
+ 	unsigned int tmp;
+ 	int reg = addr & 15;
+@@ -1290,7 +1295,7 @@
+ 	return 0;
+ }
+ 
+-static void WriteCIAA (uae_u16 addr, uae_u8 val)
++static void WriteCIAA0 (uae_u16 addr, uae_u8 val)
+ {
+ 	int reg = addr & 15;
+ 
+@@ -1488,7 +1493,7 @@
+ 	}
+ }
+ 
+-static void WriteCIAB (uae_u16 addr, uae_u8 val)
++static void WriteCIAB0 (uae_u16 addr, uae_u8 val)
+ {
+ 	int reg = addr & 15;
+ 
+@@ -1762,6 +1767,27 @@
+ 	return currprefs.cs_ide || currprefs.cs_pcmcia;
+ }
+ 
++// G05, custom.cpp
++int cia_ephase (void) { return (get_cycles () - eventtab[ev_cia].oldcycles + div10) % DIV10; }
++static uae_u8 ReadCIAA (unsigned int addr) { uae_u8 v = ReadCIAA0 (addr); return g05_cia (0, addr & 15, v, 0); }
++static uae_u8 ReadCIAB (unsigned int addr) { uae_u8 v = ReadCIAB0 (addr); return g05_cia (1, addr & 15, v, 0); }
++static void WriteCIAA (uae_u16 addr, uae_u8 val) { g05_cia (0, addr & 15, val, 1); WriteCIAA0 (addr, val); }
++static void WriteCIAB (uae_u16 addr, uae_u8 val) { g05_cia (1, addr & 15, val, 1); WriteCIAB0 (addr, val); }
++
++void cia_g05_replay (void)
++{
++	const unsigned r[2][11] = {{ciaapra, ciaaprb, ciaadra, ciaadrb, (unsigned) ciaala, (unsigned) ciaalb, ciaaimask, ciaacra, ciaacrb, (unsigned) ciaatod, (unsigned) ciaaalarm},
++		{ciabpra, ciabprb, ciabdra, ciabdrb, (unsigned) ciabla, (unsigned) ciablb, ciabimask, ciabcra, ciabcrb, (unsigned) ciabtod, (unsigned) ciabalarm}};
++	for (int n = 0; n < 2; n++) {
++		const unsigned *p = r[n];
++		const unsigned w[][2] = {{0, p[0]}, {1, p[1]}, {2, p[2]}, {3, p[3]}, {4, p[4] & 255}, {5, p[4] >> 8}, {6, p[5] & 255}, {7, p[5] >> 8},
++			{15, 0x80}, {10, p[10] >> 16}, {9, p[10] >> 8 & 255}, {8, p[10] & 255}, {15, 0}, {10, p[9] >> 16}, {9, p[9] >> 8 & 255}, {8, p[9] & 255},
++			{13, 0x80 | p[6]}, {14, p[7] | 16}, {15, p[8] | 16}};
++		for (auto &i : w)
++			g05->cia (get_cycles () / CYCLE_UNIT - 1, n, i[0], i[1], 1, 15);
++	}
++}
++
+ static void cia_wait_pre (int cianummask)
+ {
+ 	if (currprefs.cachesize || currprefs.cpu_thread)
+@@ -1776,7 +1802,7 @@
+ 	}
+ 
+ #ifndef CUSTOM_SIMPLE
+-	int div = (get_cycles () - eventtab[ev_cia].oldcycles) % DIV10;
++	int div = cia_ephase ();     // UAE left div10 out: the E clock moved with every access
+ 	int cycles;
+ 
+ 	if (div >= DIV10 * ECLOCK_DATA_CYCLE / 10) {
+--- a/src/audio.cpp	2026-12-29 15:33:55.272106069 +0100
++++ b/src/audio.cpp	2026-12-31 02:19:48.494071466 +0100
+@@ -1301,8 +1301,12 @@
+ 	INTREQ_0 (0x8000 | (0x80 << nr));
+ }
+ 
++extern void g05_log (int, int, int);
++extern struct chips_api *g05;
+ static void newsample (int nr, sample8_t sample)
+ {
++	if (!g05)
++		g05_log ('S', nr, sample & 0xff);
+ 	struct audio_channel_data *cdp = audio_channel + nr;
+ #if DEBUG_AUDIO > 0
+ 	if (!debugchannel (nr))
+--- a/src/debug.cpp	2026-12-30 19:22:54.789193458 +0100
++++ b/src/debug.cpp	2026-12-31 02:04:55.092691562 +0100
+@@ -1083,6 +1083,8 @@
+ // G01: the use of every DMA slot, frames G01_FROM to G01_TO (counted from the first vertical blank), to the file G01_DMA; of the frames before
+ // them only the blitter's, as BLT; then the emulator ends
+ extern int lof_store;
++extern void g05_end (void);
++extern int g05_frame;
+ static void g01_dump (void)
+ {
+ 	static int frame;
+@@ -1091,7 +1093,9 @@
+ 	if (!n || !debug_dma)
+ 		return;
+ 	const int from = atoi (getenv ("G01_FROM")), to = atoi (getenv ("G01_TO"));
+-	frame++;
++	frame = g05_frame;
++	if (!frame)
++		return;
+ 	if (!f && !(f = fopen (n, "w")))
+ 		return;
+ 	static const char *kind[] = {"?", "ref", "cpu", "cpu", "cop", "aud", "blt", "blt", "blt", "bpl", "spr", "dsk"};
+@@ -1102,6 +1106,7 @@
+ 				fprintf (f, "%d %d %d %s %03x %06x %04x\n", frame, v, h, frame < from ? "BLT" : kind[dr->type], dr->reg & 0xfff, dr->addr & 0xffffff, dr->dat);
+ 	if (frame >= to) {
+ 		fclose (f);
++		g05_end ();
+ 		fflush (NULL);
+ 		_exit (0);
+ 	}
