@@ -724,7 +724,9 @@ generate if (NATTY != 0) begin : g_natty
     .clk(clk), .clk7_en(clk7_en), .reset(reset), .ra(reg_address), .d(custom_data_in),
     .p_ra(paula_reg_address), .p_d(paula_data_in), .gone(gone), .inten(natty_inten),
     .clk_114(clk_114), .c_new(natty_new), .c_set(natty_set), .c_clr(natty_clr), .c_req(natty_req), .c_end(natty_end));
-  assign paula_data_out   = paula_q;
+  // Paula answers a write to INTREQ with FFFF.  In a cycle that natty_paula took for its own write that must not reach the bus:
+  // the CPU's read of the chip RAM is ORed with it, and the blitter's word goes to the memory from there
+  assign paula_data_out   = paula_reg_address == reg_address ? paula_q : 16'd0;
   assign natty_agnus_mask = {12'd0, gone & {4{reg_address == 8'h01}}};     // DMACONR
   assign natty_user_or    = {14'd0, reg_address == 8'h0B, 1'b0};           // POTGOR: chip ID 1, Paula's is 0
 end else begin : g_no_natty
