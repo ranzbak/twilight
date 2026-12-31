@@ -11,6 +11,7 @@
 module tb_kick #(
 	parameter int AP080 = 0,
 	parameter int DDR3  = 0,
+	parameter int POST  = 0,                   // DDR3_POST
 	parameter int L2    = 1,                   // SDRAM_L2
 	parameter int WCOMB = 1,                   // SDRAM_WCOMB
 	parameter int CHIP8M = 0,                  // the core can have 8 MB of chip RAM (+chip8m switches it on)
@@ -41,7 +42,7 @@ wire  [127:0] r_wdata, r_rdata;
 
 minimig_virtual_top #(
 	.havertg(HONIG), .HONIG(HONIG), .NATTY(NATTY), .EAGA(EAGA), .haveaudio(0), .havec2p(0), .havespirtc(0), .havei2c(0), .SD_ENGINE(0), .CHIP8M(CHIP8M),
-	.haveddr3(DDR3), .z3ram3_size_log2(DDR3 ? 27 : 24), .ddr3_extra_boards(DDR3 ? 3 : 0), .RTG_DDR3(DDR3), .DDR3_L2(0), .SDRAM_L2(L2), .SDRAM_WCOMB(WCOMB),
+	.haveddr3(DDR3), .z3ram3_size_log2(DDR3 ? 27 : 24), .ddr3_extra_boards(DDR3 ? 3 : 0), .RTG_DDR3(DDR3), .DDR3_L2(0), .DDR3_POST(POST), .SDRAM_L2(L2), .SDRAM_WCOMB(WCOMB),
 	.ap040_has_mmu(AP080 ? 0 : 1), .ap040_free_core(1), .ap040_faster(AP080 ? 0 : 1), .ap080(AP080), .cpu_clk_divide(AP080 ? 10 : 20)
 ) vt (
 	.CLK_IN(1'b0), .RESET_N(locked && !r_hard), .MENU_BUTTON(1'b1), .RESET_BUTTON_N(1'b1),
@@ -159,6 +160,12 @@ always_ff @(posedge clk_114) if (locked) begin
 	end
 end
 end endgenerate
+
+`ifdef STORE_RULES                             // run.sh: AP080=1 DDR3=1 (TG68K has no such address without the DDR3)
+store_rules stores (.clk(clk_114), .on(d_init && vt.sdctl_rst), .nreset(vt.cpu_rst), .wr_idle(vt.ddr3_wr_idle),
+	.s_ack(vt.tg68k.x_ack_r && vt.tg68k.x_we && vt.tg68k.x_ddr), .s_size(vt.tg68k.x_size), .s_addr(vt.tg68k.ddraddr), .s_data(vt.tg68k.x_wdata),
+	.w_ack(d_req && d_accept && d_wr != 0), .w_be(d_wr), .w_addr(d_addr), .w_data(d_wdata));
+`endif
 
 //--------------------------------------------------------------------------
 // What kick.cpp watches in the chipset

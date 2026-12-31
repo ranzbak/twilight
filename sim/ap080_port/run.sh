@@ -2,8 +2,8 @@
 #-----------------------------------------------------------------------------
 # sim/ap080_port -- the AP68080 (lib/AP68080) behind rtl/soc/ap68080_minimig.sv
 # in the real rtl/soc/TG68K.vhd (ap080 = 1, cpu_clk_ratio = 1), GHDL's Verilog
-# of it under Verilator, on models of the SDRAM and DDR3 ports and of the
-# chipset bus (tb_ap080_port.sv).
+# of it under Verilator, on models of the SDRAM port and of the chipset bus,
+# and on the real ddr3_fastram and ddr3_sched (tb_ap080_port.sv).
 #
 #   sdram    the core's t_skel through the SDRAM unit port:        must PASS
 #   chip16   the same through the 7 MHz bus and 16-bit adapter:    must PASS
@@ -33,6 +33,18 @@
 #   mut_addr   the check that TG68K.vhd's `addr` moves only after ena7WRreg
 #              (what cpu_r1.xdc rests on), given the wrong strobe:  MUST FAIL
 #
+#   post     (LEGS=post: only these) DDR3_POST = 1: t_port; rnd_store.py's
+#            random stores and reads, alone and beside a screen and a unit on
+#            the DDR3; far: each to other 16 bytes; the CPU reset at any time,
+#            by a memory that is held up (+stall).  rnd0: with 0: must PASS
+#            rate: t_rate, what stores and lines cost, 0 and 1
+#   xpend    Natty's wait for the stores without the one in the sequencer;
+#   xidle    the fence without the combine buffer;  xrst: a reset that does
+#            not wait for the store in the sequencer;  xread, xline: the combine
+#            buffer not written before a read, a line read;  xsame: a store to
+#            another 16 bytes put into it (SEEDS=<n>: random programs a leg, 3):
+#                                                              MUST FAIL
+#
 # Needs GHDL 5, Verilator 5, vasmm68k_mot (VASM=...), lib/AP68080 and
 # lib/AP68040's 16-bit adapter (LIB040=<dir>, default lib/AP68040/rtl, else the
 # copy tools/vivado/image_080.sh prep makes).  About two minutes.
@@ -52,17 +64,18 @@ for t in "$C/tb/asm/t_skel.s" asm/t_port.s asm/t_honig.s asm/t_eaga.s asm/t_chip
 done
 synth() { # TG68K.vhd, Verilog, more generics
 	ghdl --synth --std=08 -fsynopsys --out=verilog -gap080=1 -gcpu_clk_ratio=1 -gap040_free_core=1 -gap040_has_mmu=0 -gz3ram_stripe=8 ${3:-} \
-		"$R/rtl/soc/ap040_ram_seq.vhd" "$R/rtl/akiko/cornerturn.vhd" "$R/rtl/akiko/akiko.vhd" "$1" -e TG68K \
+		"${SEQ:-$R/rtl/soc/ap040_ram_seq.vhd}" "$R/rtl/akiko/cornerturn.vhd" "$R/rtl/akiko/akiko.vhd" "$1" -e TG68K \
 		> "$2" 2> build/ghdl.log || { tail build/ghdl.log; exit 1; }
 }
 synth "$R/rtl/soc/TG68K.vhd" build/tg68k.v
 CORE=$(cd "$C" && for f in $(bash tools/rtl_files.sh); do echo "$C/$f"; done)
 COH="$(grep -q EXT_WRITER "$C/rtl/ap68080.sv" && echo +define+HONIG_COH || true) $(grep -q EXT_SCREEN "$C/rtl/ap68080.sv" && echo +define+EAGA_COH || true) $(grep -qw chip8m "$C/rtl/ap68080.sv" && echo +define+AP080_CHIP8M || true) $(grep -q ipl_v20 "$C/rtl/ap68080.sv" && echo +define+AP080_V20 || true) $(grep -q EXT_MAP "$C/rtl/ap68080.sv" && echo +define+CORE_MAP +define+NATTY_COH || true)"      # a core with the ports for a unit behind its cache gets them connected
-build() { # name, tg68k.v, wrapper
+build() { # name, tg68k.v, wrapper; POST and FAST (another ddr3_fastram.v) in the environment
 	verilator --binary --timing -j "${JOBS:-2}" -O3 -Wno-fatal -Werror-PINMISSING -Werror-IMPLICIT \
 		-Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-UNUSEDSIGNAL -Wno-PINCONNECTEMPTY -Wno-DECLFILENAME \
-		--top-module tb_ap080_port --Mdir "build/obj_$1" -o tb -I"$C/rtl" -I"$C/rtl/fpu" -I"$C/rtl/gen" -CFLAGS -O1 $COH \
-		$R/rtl/honig/honig_regs.v $R/rtl/eaga/eaga_prog.v $CORE "$3" "$LIB040/ap040_bus16_adapter.v" "$2" tg68k_rules.sv tb_ap080_port.sv > "build/verilate_$1.log" 2>&1 \
+		--top-module tb_ap080_port -GPOST="${POST:-0}" --Mdir "build/obj_$1" -o tb -I"$C/rtl" -I"$C/rtl/fpu" -I"$C/rtl/gen" -CFLAGS -O1 $COH \
+		$R/rtl/honig/honig_regs.v $R/rtl/eaga/eaga_prog.v $CORE "$3" "$LIB040/ap040_bus16_adapter.v" "$2" ${FAST:-$R/rtl/ddr3/ddr3_fastram.v} "$R/rtl/ddr3/ddr3_sched.v" \
+		store_rules.sv tg68k_rules.sv tb_ap080_port.sv > "build/verilate_$1.log" 2>&1 \
 		|| { grep -A3 "%Error" "build/verilate_$1.log" | head -30; exit 1; }
 }
 leg() { # leg, build, must, plusargs
@@ -75,6 +88,50 @@ leg() { # leg, build, must, plusargs
 most() { [[ $COH == *CHIP8M* ]] && echo $1 || echo 0; }      # a core without the port: no limit (17,295, 33,389 and 2,774 with it; tied to 0 28,307, 55,405, ..)
 rc=0
 W=$R/rtl/soc/ap68080_minimig.sv
+if [ "${LEGS:-all}" = all ] || [ "$LEGS" = post ]; then
+	SEEDS=${SEEDS:-3}
+	"$VASM" -quiet -Fbin -m68040 -no-opt -o build/t_rate.bin asm/t_rate.s; python3 "$C/tb/bin2hex.py" build/t_rate.bin build/t_rate.hex
+	for s in $(seq $SEEDS); do for f in rnd far; do python3 rnd_store.py $s 6000 $f > build/$f$s.s
+		"$VASM" -quiet -Fbin -m68040 -no-opt -o build/$f$s.bin build/$f$s.s; python3 "$C/tb/bin2hex.py" build/$f$s.bin build/$f$s.hex; done; done
+	rnd() { # leg, build, must, plusargs: every program; one that fails is enough for a mutant
+		local n=$1 b=$2 must=$3 s got=PASS; shift 3
+		for s in $(seq $SEEDS); do "build/obj_$b/tb" +prog=build/${P:-rnd}$s.hex +turbo=1 +verilator+seed+$s "$@" > build/$n$s.log 2>&1 || true
+			grep -q "^AP080 PORT: PASS" build/$n$s.log || { got=FAIL; break; }; done
+		echo "$n: $got (must $must) $(grep -h "RULE\|^test\|ERROR" build/$n$s.log | head -n 1)$([ $got = FAIL ] || grep -h "store rules\|held up" build/$n$s.log | paste -sd " ")"
+		[ $got = $must ] || rc=1
+	}
+	synth "$R/rtl/soc/TG68K.vhd" build/tg68k_p0.v "-ghonig=1"
+	synth "$R/rtl/soc/TG68K.vhd" build/tg68k_p1.v "-ghonig=1 -gddr_post=1"
+	POST=0 build p0 build/tg68k_p0.v "$W"
+	POST=1 build p1 build/tg68k_p1.v "$W"
+	for p in 0 1; do for a in "" +scan; do
+		leg rate$p$a p$p PASS +prog=build/t_rate.hex +turbo=1 $a
+		awk '/^mark/ {k = $2 + 0; if (k == 10 || k >= 13) m = m " " int($3 / 102.4) / 10} END {print "   clocks a store; a line read, .. and written, .. with four dirty blocks out, a store that does so, a read with one block out:" m}' build/rate$p$a.log
+	done; done
+	leg post_port p1 PASS +prog=build/t_port.hex +turbo=1 +minline=100
+	leg post_mix  p1 PASS +prog=build/t_port.hex +turbo=0 +aga=0 +minline=100
+	rnd rnd0     p0 PASS
+	rnd rnd1     p1 PASS
+	rnd rnd1load p1 PASS +scan +eng
+	P=far rnd far1     p1 PASS +scan +eng
+	P=far rnd rnd0rst  p0 PASS +resets=200 +eng +stall
+	P=far rnd rnd1rst  p1 PASS +resets=200 +eng +stall
+	if [ "${MUT:-1}" = 1 ]; then
+		plant() { # name, file, sed: build/<name>_<file>
+			sed "$3" "$2" > "build/$1_$(basename "$2")"; ! cmp -s "$2" "build/$1_$(basename "$2")" || { echo "$1: the edit found nothing"; exit 1; }; }
+		F=$R/rtl/ddr3/ddr3_fastram.v
+		# (the fence without wr_pend is not found: a store in the sequencer has one in ddr3_fastram before it, or is there in the
+		# clock behind its answer.  Natty's own wait, natty_mem.v, does need it)
+		P=far rnd xpend p1 FAIL +eng +stall +nopend
+		plant xrst "$R/rtl/soc/TG68K.vhd" "s/c_rst_ack AND NOT rd_wpend;/c_rst_ack;/"
+		synth build/xrst_TG68K.vhd build/tg68k_xrst.v "-ghonig=1 -gddr_post=1"; POST=1 build xrst build/tg68k_xrst.v "$W"; P=far rnd xrst xrst FAIL +resets=200 +eng +stall
+		plant xidle "$F" "s/ && bstate != B_WRITE && !wc_v;/ \&\& bstate != B_WRITE;/"
+		plant xread "$F" "s/(wb_new || cache_req || line_req/(wb_new || line_req/"
+		plant xline "$F" "s/(wb_new || cache_req || line_req/(wb_new || cache_req/"
+		plant xsame "$F" "s/(!wc_v || wc_la == writebufferAddr\[27:4\])/1'b1/"
+		for m in xidle xread xline xsame; do FAST=build/${m}_ddr3_fastram.v POST=1 build $m build/tg68k_p1.v "$W"; rnd $m $m FAIL; done
+	fi
+fi
 if [ "${LEGS:-all}" = all ]; then
 build pass build/tg68k.v "$W"
 leg sdram  pass PASS +prog=build/t_skel.hex +turbo=1
@@ -89,6 +146,7 @@ leg code32 pass PASS +prog=build/t_c8code.hex +chip8m +turbo=0 +aga=1 +maxchip=$
 leg code16 pass PASS +prog=build/t_c8code.hex +chip8m +turbo=0 +aga=0 +maxchip=$(most 40000)
 leg code_sd pass PASS +prog=build/t_c8code.hex +chip8m +turbo=1 +aga=1 +maxchip=$(most 4000)
 fi
+[ "${LEGS:-all}" = post ] && { [ $rc = 0 ] && echo "=== AP080 PORT BENCH OK (post)" || echo "=== AP080 PORT BENCH FAILED"; exit $rc; }
 # LEGS=honig in the environment: only these
 synth "$R/rtl/soc/TG68K.vhd" build/tg68k_mg.v -ghonig=1
 build mg build/tg68k_mg.v "$W"

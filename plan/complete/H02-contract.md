@@ -48,8 +48,8 @@ Places are in `ap68080_dcache.sv` (dc), `ap68080_biu.sv` (biu), `ddr3_fastram.v`
 | Victim before fill; stores before reads | dc 743 (`!dw_pend`), biu 112 | the fill waits until the bus unit has the write; the buffer holds the data |
 | CPUSH, CINV: "done" means written | dc 668-673, `dw_busy` | `dw_busy` stays high until the buffer is empty; CINV drops lines without reading them, as today |
 | T089: Natty is answered between two ways of a push, when `!dw_busy` | cc-t089, `K_ANS`, `K_PART` | unchanged; writing a full line for the answer takes about 70 instead of 252 clocks |
-| Natty, Honig and the blitter start behind the CPU's stores | ff 430 `wr_idle` | **A must add the store that the wrapper has answered but not yet passed on.**  Without it a job can start with old data |
-| No store lost at a reset | `ap68080_minimig.sv`, `ap68080_reset` | **A: `rst_ack` waits for `wr_idle` too** |
+| Natty, Honig and the blitter start behind the CPU's stores | ff 430 `wr_idle` | **A adds the store that the wrapper has answered but not yet passed on** (built).  For the fence no test can miss it: a store in the sequencer has an older one in the front end, or is there itself a clock behind its answer.  What a job would really miss is the combine buffer, and `wr_idle` has that; Natty's wait does need it |
+| No store lost at a reset | `ap68080_minimig.sv`, `ap68080_reset` | **A: `rst_ack` waits for the store in the sequencer** (built; `ddr3_fastram` is not reset with the CPU, so what it has is written anyway).  With today's core and memory it never strikes: the core goes through its whole cache before `rst_ack`, and its last four stores are one block |
 | A read sees every write before it (retry included: a killed access is asked again from the start) | ff: buffer out before any read; sch 249 | unchanged; the combine buffer goes out before any line |
 | Screen, Honig, Natty wait one burst more at most | sch 169, fixed order | **not fully kept**, see below.  New: a continued read goes in only if at most one read is queued, and not twice in a row while another port waits; after 32 clocks of waiting it no longer looks at the queue |
 
@@ -99,7 +99,7 @@ The trial with H01 (i5t) has 472 free slices (97.0 % taken) and +0.047 ns.  220 
 - **B:** the DDR3 answer, `line_beat`, to the clock enables of the 32 data bits and the beat counter in the same clock; today a register lies between.  The data itself is taken half a clock after it appears, as today, with the same multiplexer.  This is the path I fear most.
 - **B:** `p0_cont` one gate deeper in the scheduler's accept, which steers its input multiplexer.  The other ports' requests come through a register for that reason.
 - **C:** `mem_ack` to the enable of 32 data bits in the bus unit; the buffer's output takes the place of `ld_q` in the same multiplexer.
-- **A:** the address decode to the answer; the same decode already ends in the sequencer's first state.
+- **A:** the address decode to the answer; the same decode already ends in the sequencer's first state.  As built: section 6.
 
 ## 5. Order, each step can be dropped
 | Step | LUTs | Gain | For each 10 LUTs | Verdict |
@@ -128,3 +128,37 @@ An image after A alone is useful: it shows the gain on the board with next to no
 ## Questions for Paul
 1. A, B and C, or A alone first with an image of its own?  I would build A at once, and B and C behind it on the same branch.
 2. The gather register: may it wait until A to C have run on the board?  It would give Gravity another 11 % and Masagin 2 to 3 fps for 121 LUTs.
+
+## 6. Step A as built
+Switch `DDR3_POST=1` in `tools/vivado/build_ap040.tcl` (needs `AP080=1`, `DDR3_L2=0`); without it the netlist is today's.  The core is unchanged.  Results and tests: `in-progress/H02-long-bursts.md`.
+
+- **Simpler than the sketch.**  The sequencer (`ap040_ram_seq`, `post`) raises its answer when it latches a store, one state earlier than any answer today; the way from there to the core is the one that was there.  The sketch's answer past `cpu_ph` is not needed: 8.1 clocks a store either way.
+- **The front end** (`ddr3_fastram`, `POST`) puts every store into the combine buffer of the card's window (`wc_*`): out before any read, any store to another 16 bytes, or after 15 clocks without one.
+- **`wpend`** is high from the answer until the front end has the store.  It goes into the fence (`ddr3_wr_idle`: blitter, Honig, Natty's registers) and holds `rst_ack`.
+
+**Paths**, under `openaars_virtual_top/`:
+| From | To |
+|---|---|
+| the core's `mem_req`, `mem_write`, `mem_addr`, and `clkena_r`, `x_fresh`, through the address decode | `tg68k/g_ddr_seq.ram_seq_ddr/done_r_reg`, `wpend_r_reg` (new ends; the same start and decode as `st`, `u_we_r` today) |
+| `ram_seq_ddr/wpend_r_reg` with `g_ddr3_fastram.ddr3_fastram_i/{wc_v,bstate,g_front.wreq}` | through `ddr3_wr_idle`: Honig's port `g_mg.mg_port/*`, the blitter's `g_blit2.myblit2/st` (one input more) |
+| `ram_seq_ddr/wpend_r_reg` | `g_rst080.rst080/{nreset,n}` |
+| `ddr3_fastram_i/g_front.{wadr,wreq}`, compare with `wc_la` | `wc_d`, `wc_be`, `wc_la`, `wc_age`, `writebuffer_ack` (there today; the compare with the window's address goes away) |
+
+**Who reads memory behind the CPU**
+| Reader | With A |
+|---|---|
+| Honig, the blitter, Natty's register writes | wait for `ddr3_wr_idle`, which now covers sequencer, write buffer, combine buffer and the write to the controller |
+| Natty's wait for the CPU's stores on `cc-a03` (c4b252bf) | counts what the front end has taken and written: **must see the store in the sequencer**, one line, see below |
+| EAGA's and RTG's screen | no order rule today either: reads every picture again; a last store shows about 15 clocks later, as in the card's window today |
+| the RTG card's window | already combined; unchanged but for the earlier answer |
+| the RISC-V host | reads the SDRAM only (`host_bridge`); the DDR3 has no port for it |
+| HRTmon's freeze | code on the CPU; it reads through the same port, behind its own stores |
+| CPUSH, NOP | "done" now means answered.  The CPU's own next DDR3 access waits in the sequencer; for others the fence decides.  Stores to the SDRAM and chip RAM are not touched |
+| the reset | waits for the sequencer; the front end keeps its stores over a CPU reset |
+
+**Merging with `cc-a03`** (tried on e8131053): conflicts are only neighbouring lines, and one line has to be written by whoever comes second, in `minimig_virtual_top.v`: `.wr_took({ddr3_wr_took && !tg68_ddr_wr_pend, sdr_wr_took})`.
+`wr_sent` with `!wc_v` and the new `wr_push` are already right for A; `wr_push` also ends the first limit below for Natty.
+
+**Limits.**  Stores to the same 16 bytes without a pause and without a read stay in the buffer until the next interrupt (`shortcut:` in the source).  A job's start waits up to 15 clocks and one write longer for a last store.
+
+**B, the path I fear.**  In the state that waits for a line the 32 data bits need no enable at all: they may load every clock, and the DDR3's answer then only steers the beat counter and one flag, five or six flip-flops in place of 32 enables.  `x_rdata_r` takes the data a clock later, from registers.

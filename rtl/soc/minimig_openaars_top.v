@@ -103,6 +103,8 @@ module minimig_openaars_top #(
   parameter AP080 = 0,
   // 1: the second-level cache (cpu_cache_new) in front of the DDR3 fast RAM
   parameter DDR3_L2 = 1,
+  // 1: the AP68080's stores to the DDR3 are answered at once and combined (H02 part A); needs DDR3_L2 = 0
+  parameter DDR3_POST = 0,
   parameter SDRAM_L2 = 1,
   parameter SDRAM_WCOMB = 1,
   // 1: the Honig 3D span unit (minimig_virtual_top HONIG); needs AP080 and RTG_DDR3
@@ -700,6 +702,7 @@ minimig_virtual_top
   .ap040_fast_ammx(AP040_FAST_AMMX),
   .ap080(AP080),
   .DDR3_L2(DDR3_L2),
+  .DDR3_POST(DDR3_POST),
   .SDRAM_L2(SDRAM_L2),
   .SDRAM_WCOMB(SDRAM_WCOMB),
   .HONIG(HONIG),

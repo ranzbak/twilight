@@ -124,7 +124,10 @@ module ddr3_fastram #(
   // through the line port: single reads and writes go straight to the backend,
   // and reads inside the last line read are answered from the line the
   // controller holds (port_rdata).
-  parameter L2 = 1
+  parameter L2 = 1,
+  // 1: every CPU store goes through the RTG window's write combining, not only
+  // the window's (H02 part A; for L2 = 0).  0: the window's only.
+  parameter POST = 0
 ) (
   // ---- system, clk_sys (113.4375 MHz) -------------------------------------
   input  wire           sysclk,
@@ -405,6 +408,10 @@ wire [3-1:0] deliver_idx = burst_first + burst_cnt;   // wraps in the line
 // acked at once) and go out as one masked write when a store to another line
 // or outside the window comes, on any read (program order), or after 15 idle
 // clocks.  wr_idle covers the buffer, so the blitter's fence waits for it.
+// POST = 1: the same for every store.
+// shortcut: stores to one line without a pause and without a read keep it here
+// (until the next interrupt); count wc_age from the line's first store if
+// someone must see such a line sooner.
 reg           wc_v = 1'b0;
 reg  [27:4]   wc_la;
 reg  [16-1:0] wc_be;
@@ -412,8 +419,7 @@ reg  [128-1:0] wc_d;
 reg  [ 4-1:0] wc_age;
 // sdr_write_req is still up in the clock after an ack (the same store)
 wire          wb_new  = writebuffer_req && !writebuffer_ack;
-wire          wc_take = RTG_WIN != 4'h0 && wb_new &&
-                        writebufferAddr[27:24] == RTG_WIN &&
+wire          wc_take = (POST != 0 || (RTG_WIN != 4'h0 && writebufferAddr[27:24] == RTG_WIN)) && wb_new &&
                         (!wc_v || wc_la == writebufferAddr[27:4]);
 reg  [128-1:0] wc_merged;
 integer        wc_i;

@@ -525,6 +525,10 @@ entity TG68K is
 		-- bridge asserts TBI, as before.  0: every line as four long-word
 		-- transfers.  findings/rtg-review/cpu-path.md.
 		ddr_burst        : integer := 1;
+		-- 1 (AP68080): the CPU's stores to the DDR3 are answered before
+		-- ddr3_fastram has them; ddr_wr_pend covers the time between
+		-- (plan/complete/H02-contract.md, part A).
+		ddr_post         : integer := 0;
 		-- 1: with the AGA chipset, an aligned longword to chip RAM -- or a
 		-- longword READ of the Kickstart ROM with Turbo kick off -- is ONE 7 MHz
 		-- chipset cycle carrying both words, as on the A1200/A4000's 32-bit chip
@@ -610,6 +614,7 @@ entity TG68K is
 		-- the line address on ddr_wadr(27:4); ddr_line_rdat the whole line
 		-- (ddr3_fastram's line_*)
 		ddr_line_req    : out    std_logic;
+		ddr_wr_pend     : out    std_logic;                      -- ddr_post: an answered store that ddr3_fastram's wr_idle does not know yet
 		ddr_line_ack    : in     std_logic                     := '0';
 		ddr_line_rdat   : in     std_logic_vector(127 downto 0) := (others => '0');
 		-- the DDR3 island's init-done flag: before it an access is held
@@ -1056,6 +1061,7 @@ ARCHITECTURE logic OF TG68K IS
 	SIGNAL rs_rdata   : std_logic_vector(31 downto 0);
 	SIGNAL rd_ack     : std_logic;
 	SIGNAL rd_rdata   : std_logic_vector(31 downto 0);
+	SIGNAL rd_wpend   : std_logic;                      -- ddr_post
 
 	-- The Akiko sequencer (decision D3b): the adapter's split, one Akiko
 	-- register cycle per 16-bit sub-cycle, with akiko_req low between them.
@@ -1714,7 +1720,7 @@ BEGIN
 		ddr_gate  <= '1' WHEN ddr_gate_free /= 0 ELSE unit_gate;
 
 		ram_seq_ddr : entity work.ap040_ram_seq
-			GENERIC MAP(aw => 28, line_burst => ddr_burst)
+			GENERIC MAP(aw => 28, line_burst => ddr_burst, post => ddr_post)
 			PORT MAP(
 				clk    => clk,
 				reset  => reset,
@@ -1725,6 +1731,7 @@ BEGIN
 				addr   => ddraddr,
 				wdata  => x_wdata,
 				ack    => rd_ack,
+				wpend  => rd_wpend,
 				rdata  => rd_rdata,
 				gate   => ddr_gate,
 				hit    => ddr_hit,
@@ -1753,6 +1760,7 @@ BEGIN
 		ddr_bs   <= (OTHERS => '0');
 		ddr_wdat <= (OTHERS => '0');
 		rd_ack   <= '0';
+		rd_wpend <= '0';
 		rd_rdata <= (OTHERS => '0');
 		ddr_line_req <= '0';
 		rd_burst <= '0';
@@ -1884,6 +1892,7 @@ BEGIN
 		END IF;
 	END PROCESS;
 
+	ddr_wr_pend <= rd_wpend;
 	x_done <= rs_ack OR rd_ack OR ak_done OR c32_done OR mg_done;
 
 	-- CHIP32's completion level: set when the chipset cycle it started is
@@ -2376,13 +2385,17 @@ BEGIN
 		-- not from the holder above.
 		g_080 : IF ap080 /= 0 GENERATE
 			SIGNAL f_pc : std_logic_vector(31 downto 0);
+			SIGNAL c_rst_ack : std_logic;
 		BEGIN
+			-- ddr_post: the last store is out of the sequencer, which the reset clears
+			-- (ddr3_fastram, behind it, keeps what it has over a reset of the CPU)
+			rst_ack <= c_rst_ack AND NOT rd_wpend;
 			cpu : COMPONENT ap68080_minimig
 				PORT MAP(
 					clk          => clk_cpu,
 					nreset       => reset,
 					rst_req      => rst_req,
-					rst_ack      => rst_ack,
+					rst_ack      => c_rst_ack,
 					z2ram_ena    => cz2_ena,
 					z3ram_base0  => "01000",
 					z3ram_ena0   => cz3_ena0,
@@ -2875,6 +2888,9 @@ BEGIN
 		SEVERITY failure;
 	ASSERT (ap080 /= 0) = (cpu_clk_ratio = 1)
 		REPORT "TG68K: ap080 = 1 and cpu_clk_ratio = 1 (CPU_CLK_DIVIDE 10) go together"
+		SEVERITY failure;
+	ASSERT ddr_post = 0 OR ap080 /= 0
+		REPORT "TG68K: ddr_post needs ap080 (only its reset waits for the stores)"
 		SEVERITY failure;
 	ASSERT ap080 = 0 OR (ap040_free_core /= 0 AND ap040_faster = 0)
 		REPORT "TG68K: ap080 = 1 needs ap040_free_core = 1 and ap040_faster = 0"

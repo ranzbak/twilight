@@ -7,6 +7,7 @@
 # The parameters are the image's (tools/vivado/build_ap040.tcl); NATTY=0 without the audio unit, CHIP8M=1 with 8 MB of chip RAM, on both sides.
 #   EAGA=1 BASE=<commit> ./whole.sh         ... with EAGA on both sides, for a change that must not show until its new inputs (tied to 0) do something;
 #                              S07: with SED for the one difference on purpose (\$DFF3AC, eaga.md section 2a)
+#   BASE=<commit> ./whole.sh ddr3_fastram   the front end of the DDR3, not with the others: for H02 (DDR3_POST = 0)
 #   BASE=<commit> ./whole.sh faults     one at an input of a module below: each MUST FAIL
 set -e; export LC_ALL=C NATTY=${NATTY:-1} CHIP8M=${CHIP8M:-0} EAGA=${EAGA:-0}
 cd "$(dirname "$0")"; mkdir -p build/whole
@@ -32,6 +33,7 @@ side() {   # gold|gate, the directory with its rtl, module: build/whole/<module>
       -gddr3_extra_boards=3 -grtg_ddr3=1 -gz3ram_stripe=0 $T/rtl/soc/ap040_ram_seq.vhd $T/rtl/akiko/cornerturn.vhd $T/rtl/akiko/akiko.vhd $T/rtl/soc/TG68K.vhd -e TG68K > $o.v 2> $o.ghdl.log || { tail $o.ghdl.log; exit 2; }
     python3 whole.py $T/rtl/soc/TG68K.vhd ap68080_minimig ap040_bus16_adapter > $o.lib.v; libs=$o.lib.v ;;
   minimig) cp $T/rtl/minimig/minimig.v $o.v; python3 whole.py $T/rtl/audio/AudioMix.vhd AudioMix > $o.lib.v; { for f in toccata/toccata pcf2123/rtc_spi_clock; do sed -n '/^module /,/^ *);/p' $T/rtl/openaars/$f.sv; echo endmodule; done; } >> $o.lib.v; libs="$o.lib.v $T/rtl/net/a2065.v $(ls $T/rtl/{minimig,natty,eaga}/*.v | grep -v /minimig.v)"; p=(-set NATTY $NATTY -set NET_A2065 1 -set RTG_DDR3 1 -set Z3RAM3 1 -set Z3RAM3_DDR3 1 -set Z3RAM3_DDR3_LOG2 27 -set Z3RAM3_EXTRA 3 -set SD_ENGINE 1 -set CHIP8M $CHIP8M) ;;
+  ddr3_fastram) cp $T/rtl/ddr3/ddr3_fastram.v $o.v; libs="$T/rtl/ddr3/ddr3_cdc.v $T/rtl/sdram/cpu_cache_new.v"; p=(-set L2 0 -set RTG_WIN "4'hF") ;;
   minimig_virtual_top) cp $T/rtl/soc/minimig_virtual_top.v $o.v
     { python3 whole.py $T/rtl/soc/TG68K.vhd TG68K; python3 whole.py $T/rtl/host/cfide.vhd cfide; python3 whole.py $T/rtl/audio/AudioMix.vhd AudioMix; python3 whole.py $T/rtl/rtg/VideoStream.vhd VideoStream; python3 whole.py $T/rtl/host/host_bridge.vhd host_bridge; sed -n '/^module ap68080_reset/,/^endmodule/p' $T/rtl/soc/ap68080_minimig.sv; } > $o.lib.v
     libs="$o.lib.v $T/rtl/clock/amiga_clk.v $T/rtl/sdram/sdram_ctrl.v $T/rtl/soc/fpga_temp.v $T/rtl/host/sdcard_spi.v $(ls $T/rtl/minimig/minimig.v $T/rtl/{rtg,eaga,ddr3,honig,natty}/*.v)"; p=(-set NATTY $NATTY -set EAGA $EAGA -set havertg 1 -set HONIG 1 -set RTG_DDR3 1 -set haveddr3 1 -set ap080 1

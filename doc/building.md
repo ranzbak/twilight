@@ -190,6 +190,7 @@ the script quietly builds the pipelined core instead (section 2).
 | `FAST_DUAL=0`, `FAST_DC1ATC=0`, `FAST_BTIC=0`, `FAST_ICHIP=0` | the faster core without dual issue, the data ATC's own port, the BTIC, or code from chip RAM and ROM in the instruction cache (A/B legs; all default 1) |
 | `FAST_AMMX=1` | the faster core with the 68080's AMMX subset (`lib/AP68040-faster/doc/AMMX.md`; default 0: those instructions take the line F trap) |
 | `DDR3_L2=0` | no second-level cache in front of the DDR3 fast RAM (the CPU's own caches fill through the line port): about 850 LUTs and 10 block RAM tiles less |
+| `DDR3_POST=1` | with `AP080=1` and `DDR3_L2=0`: the CPU's stores to the DDR3 (fast RAM and the RTG card) are answered at once and written in blocks of 16 bytes; about 15 LUTs more |
 | `AREA_BLOCKS=1` | the FPU, AMMX and small I/O blocks of `fpga/openaars/aars_v5.0/xc7a100t/area_blocks.xdc` synthesised for area: about 1,800 LUTs less, 2 block RAM tiles more |
 | `SYNTH_DIRECTIVE=<d>`, `OPT_DIRECTIVE=<d>` | `synth_design`'s and `opt_design`'s directive (default `Default`). `OPT_DIRECTIVE=ExploreArea` saves about 700 LUTs; `AreaOptimized_*` for the whole design misses timing by 1.7 ns |
 | `RV_DEBUG=1`                                                  | the LAB bitstream: the OSD host CPU with its RISC-V debug module                                                                                        |

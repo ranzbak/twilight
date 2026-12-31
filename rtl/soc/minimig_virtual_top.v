@@ -84,6 +84,7 @@ module minimig_virtual_top #(
     parameter ap040_fast_ammx = 0,
     parameter ap080 = 0,
     parameter DDR3_L2 = 1,    // second-level cache on the DDR3 (ddr3_fastram L2)
+    parameter DDR3_POST = 0,  // 1: the CPU's stores to the DDR3 are answered at once and combined (TG68K ddr_post, ddr3_fastram POST; needs ap080, DDR3_L2 = 0)
     parameter SDRAM_L2 = 1,   // the same on the SDRAM (cpu_cache_new WAYS); 0 keeps its line buffer and write combining
     parameter SDRAM_WCOMB = 1, // write combining there (WCOMB below); 0 needs RTG_DDR3 for the RTG blitter
     // 1: the Honig 3D span unit (rtl/honig, plan/honig/README.md), registers at $DFF250-$DFF28F, on the island's rtg_*
@@ -329,7 +330,9 @@ wire [7:0]     z3ram3_base;
 wire [7:0]     z3ram2_base;    // RTG_DDR3: the SDRAM Zorro III board's base
 wire [23:0]    z3ram3x_base;   // ddr3_extra_boards: their bases ...
 wire [2:0]     z3ram3x_cfg;    // ... and configured bits
-wire           ddr3_wr_idle;   // ddr3_fastram: no CPU write pending (the blitter's fence)
+wire           fr_wr_idle;     // ddr3_fastram: no CPU write pending there
+wire           tg68_ddr_wr_pend;   // TG68K: a store that the CPU has been told is done, and ddr3_fastram does not have (DDR3_POST)
+wire           ddr3_wr_idle = fr_wr_idle && !tg68_ddr_wr_pend;     // the fence of the blitter, Honig and Natty
 wire [ 47-1:0] cpu_boards;     // the fast RAM boards as the CPU sees them (below; up here for g_honig)
 // The first ZIII board (SDRAM) is offered as RTG video memory (OSD System,
 // "SDRAM Z3 board"); minimig_autoconfig.v, TG68K.vhd.
@@ -1386,6 +1389,7 @@ assign tg68_ddr_req  = 1'b0;
 assign tg68_ddr_we   = 1'b0;
 assign tg68_ddr_ir   = 1'b0;
 assign tg68_ddr_line_req = 1'b0;
+assign tg68_ddr_wr_pend  = 1'b0;
 assign tg68_ddr_wadr = 27'd0;
 assign tg68_ddr_bs   = 4'd0;
 assign tg68_ddr_wdat = 32'd0;
@@ -1415,6 +1419,7 @@ TG68K #(
     .z3ram_stripe (RTG_STRIPE       ),
     .rtg_ddr3     (RTG_DDR3         ),
     .ddr3_extra_boards(haveddr3 ? ddr3_extra_boards : 0),
+    .ddr_post     (DDR3_POST        ),
     .ap040_has_mmu(ap040_has_mmu),
     .ap040_has_fpu(ap040_has_fpu),
     .ap040_enable_cache(ap040_enable_cache),
@@ -1495,6 +1500,7 @@ TG68K #(
     .ddr_ack      (tg68_ddr_ack     ),
     .ddr_hit      (tg68_ddr_hit     ),
     .ddr_line_req (tg68_ddr_line_req),
+    .ddr_wr_pend  (tg68_ddr_wr_pend ),
     .ddr_line_ack (tg68_ddr_line_ack),
     .ddr_line_rdat(tg68_ddr_line_rdat),
     .ddr_ready    (tg68_ddrready    ),
@@ -1714,14 +1720,14 @@ sdram_ctrl #(.WCOMB(WCOMB), .BLIT(BLIT != 0 && WCOMB != 0 && havertg && !RTG_DDR
 generate
 if (haveddr3) begin : g_ddr3_fastram
 
-ddr3_fastram #(.SYNC(DDR3_CLK114), .L2(DDR3_L2), .RTG_WIN(RTG_DDR3 ? 4'hF : 4'h0)) ddr3_fastram_i (
+ddr3_fastram #(.SYNC(DDR3_CLK114), .L2(DDR3_L2), .POST(DDR3_POST), .RTG_WIN(RTG_DDR3 ? 4'hF : 4'h0)) ddr3_fastram_i (
     .sysclk         (CLK_114          ),
     .reset_in       (sdctl_rst        ),
     .cache_rst      (tg68_rst_114     ),
     .cacheline_clr  (cacheline_clr    ),
     .cpu_cache_ctrl (tg68_CACR_out    ),
     .ddr_ready      (tg68_ddrready    ),
-    .wr_idle        (ddr3_wr_idle     ),
+    .wr_idle        (fr_wr_idle       ),
     .rtg_wr         (DDR3_RTG_REQ_VALID && DDR3_RTG_REQ_ACCEPT && DDR3_RTG_REQ_WR != 16'd0),
 
     // Amiga CPU
@@ -1780,7 +1786,7 @@ assign tg68_ddr_hit   = 1'b0;
 assign tg68_ddr_line_ack  = 1'b0;
 assign tg68_ddr_line_rdat = 128'd0;
 assign tg68_ddrready  = 1'b0;
-assign ddr3_wr_idle   = 1'b1;
+assign fr_wr_idle     = 1'b1;
 assign DDR3_REQ_VALID = 1'b0;
 assign DDR3_REQ_WR    = 16'h0000;
 assign DDR3_REQ_ADDR  = 32'h00000000;

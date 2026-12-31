@@ -49,7 +49,11 @@ ENTITY ap040_ram_seq IS
 		-- to the master as four done beats, critical word first and wrapping,
 		-- advanced by take (findings/rtg-review/cpu-path.md, line bursts).
 		-- 0: line is ignored, a line read is its first long word, as before.
-		line_burst : integer := 0
+		line_burst : integer := 0;
+		-- 1: a write is answered as soon as it is latched; wpend is high until
+		-- its last unit has been acknowledged.  Whoever reads memory behind
+		-- the CPU's back, and a reset, must wait for that (H02).
+		post : integer := 0
 	);
 	PORT (
 		clk      : IN  std_logic;                        -- memory clock
@@ -62,6 +66,7 @@ ENTITY ap040_ram_seq IS
 		addr     : IN  std_logic_vector(aw-1 downto 0);    -- MAPPED byte address
 		wdata    : IN  std_logic_vector(31 downto 0);    -- right-aligned
 		ack      : OUT std_logic;                        -- level, until req drops
+		wpend    : OUT std_logic;                        -- post: an answered write is still here
 		rdata    : OUT std_logic_vector(31 downto 0);    -- right-aligned
 		-- D3 placement gate: a unit may only be LAUNCHED while this is high,
 		-- so every unit of a split access lands on the grid, not just the first
@@ -110,6 +115,7 @@ ARCHITECTURE rtl OF ap040_ram_seq IS
 	SIGNAL rbuf   : std_logic_vector(31 downto 0);  -- read operand, left-aligned
 	SIGNAL sz_r   : std_logic_vector(1 downto 0);
 	SIGNAL done_r : std_logic;
+	SIGNAL wpend_r : std_logic;
 	SIGNAL armed  : std_logic;                  -- this unit's fields are out
 	SIGNAL l_req_r : std_logic;
 	SIGNAL bidx   : unsigned(1 downto 0);       -- line burst: A3:A2 of the beat out
@@ -205,6 +211,7 @@ BEGIN
 			rbuf     <= (OTHERS => '0');
 			sz_r     <= (OTHERS => '0');
 			done_r   <= '0';
+			wpend_r  <= '0';
 			armed    <= '0';
 			l_req_r  <= '0';
 			bidx     <= (OTHERS => '0');
@@ -262,6 +269,10 @@ BEGIN
 						u_wdat_r <= wd_v;
 						armed  <= '1';
 						st     <= RS_LAUNCH;
+						IF post /= 0 AND we = '1' THEN
+							done_r  <= '1';
+							wpend_r <= '1';
+						END IF;
 						IF line_burst /= 0 AND line = '1' AND we = '0' THEN
 							-- the line port instead of the unit port (no gate: the
 							-- DDR3 sequencer runs ungated, ddr_gate_free)
@@ -344,7 +355,10 @@ BEGIN
 						-- access; with the 1:3 quantisation that is often a
 						-- whole clk_38 period).
 						IF left = to_unsigned(ncov, 3) THEN
-							done_r <= '1';
+							IF post = 0 OR u_we_r = '0' THEN
+								done_r <= '1';
+							END IF;
+							wpend_r <= '0';
 							st     <= RS_IDLE;
 						ELSE
 							st     <= RS_GAP;
@@ -379,6 +393,7 @@ BEGIN
 	u_wdat <= u_wdat_r;
 
 	ack   <= done_r;
+	wpend <= wpend_r;
 
 	-- right-align the read operand again for the core
 	rdata <= x"000000" & rbuf(31 downto 24) WHEN sz_r = "00" ELSE

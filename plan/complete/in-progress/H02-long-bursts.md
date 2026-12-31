@@ -192,3 +192,37 @@ Tight places: `mem_wdata` gets one more source in the bus unit; `line_ack` to th
 Coordinator, 2026-12-31: "with Honig in use the write side gives nothing" holds for the core of today, where every store is written through then.  H01 limits that to the blocks that Honig uses; the write side has to be judged again with it.
 
 **Paul's yes to step 2, the contract between core and controller, 2026-12-31 ("go 1,2,3").** RTL only after image i5a shows the space, and after Paul has seen the design's size.
+
+## Step A: built, 2026-12-31 (branch `cc-h02`, the core unchanged)
+
+`DDR3_POST=1` (off by default): what it does, its paths, who reads memory behind the CPU and its limits are in [H02-contract.md](../H02-contract.md), section 6.
+
+**Off is today's netlist**, proven with yosys (sequential equivalence, the image's parameters, base a7f83091): `ddr3_fastram` 828 cells, `TG68K` with the sequencer 8,374, `minimig_virtual_top` 3,272, none unproven.
+
+**Speed**, simulated, clocks (`sim/ap080_port`, real `TG68K`, `ddr3_fastram`, `ddr3_sched`), in brackets with a 1280x720x32 screen:
+| | off | on |
+|---|---:|---:|
+| a store, long word | 12.1 (12.1) | **8.1** (8.0) |
+| a line read | 153 (155) | 153 (155) |
+| a read with one dirty block out | 221 (242) | 210 (225) |
+| a read with four dirty blocks out | 386 (419) | 331 (341) |
+
+**Size**, by hand about 10 LUTs and one flip-flop, no block RAM; yosys' own differences are larger than that and have both signs.
+
+**Tests** (simulated)
+- `sim/ap080_port`, `LEGS=post`: random programs with stores of every size, misaligned ones too, beside reads of the same 16 bytes, not cached, written through and copyback; alone, beside a screen and an engine, with resets at any time.  The DDR3 model of this bench is now the real front end and scheduler, for all its legs.
+- `store_rules.sv`, in this bench and in every DDR3 run of `sim/kick`: every byte that the CPU was told is written must reach the controller; the fence may be up only when none is left; a reset loses none; none stays for ever.
+- Whole machine with `POST=1` and the map (`CORE_MAP`) on: `honig.sh` plain, coh, eaga, map, mapc, earegs; `natty.sh`; `memtest.sh` with the DDR3 (six legs, without Honig and the map): all pass.
+
+| Planted fault | Found |
+|---|---|
+| `postidle`, `xidle`: the fence without the combine buffer | yes, in the port bench and in the whole machine |
+| `xrst`: a reset that does not wait for the sequencer | yes, but only with a memory that takes nothing for up to 4,000 clocks (`+stall`) |
+| `xpend`: Natty's wait without the store in the sequencer (a model of `cc-a03`'s wait in the port bench) | yes, with the same memory; in the whole machine (`fill`) not |
+| `ntwc`: Natty's wait without the combine buffer (trial merge with `cc-a03`, whole machine) | yes |
+| `xread`, `xline`: a read or a line read that does not send the buffer out first; `xsame`: a store to other 16 bytes put into it | yes |
+
+- **The reset and Natty's wait: both are belts.**  The core says "ready" at least seven clocks after its last store's answer, and before a reset it goes through its whole cache; with a memory that answers as ours does the store is gone by then.  900 resets without the held-up memory never needed the wait.
+- **The fence without `wpend` cannot be missed by any test** (reason in the contract, section 2); it stays because it costs one input and does not rest on clock counts.
+- Trial merge with `cc-a03` (e8131053, and the core of `cc-t089` as it lay there uncommitted at 15:00): `natty.sh fill` reads two of 107,294 lines without an answer from the core, both in steps on the SDRAM, and 4 of 401,074 samples are wrong.  **With `DDR3_POST=0` the same: one line, 4 samples.**  So that is left over from A03 and T089, not from A; the longest answer is 1,049 clocks with A, 1,119 without.
+- The core cuts misaligned stores into aligned pieces, so the sequencer never has a second half to write.  `store_rules` stops the run when that changes: then a reset between two halves needs its own planted fault.
