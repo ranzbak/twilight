@@ -566,12 +566,16 @@ reg         eaga_use_q = 1'b0;
 reg         eaga_wait = 1'b0;
 reg  [4:0]  eaga_late = 5'd0;
 wire        eaga_cutoff = &eaga_late[3:1];
-wire        eaga_open = eaga_take || (eaga_wait && !eaga_late[4] && (eaga_moving || eaga_cutoff));
+// (and as the RTG picture is switched on, in the middle of the raster: what is on their way until then belongs to a program that has ended)
+reg  [3:0]  eaga_ena = 4'd0;
+wire        eaga_first = EAGA != 0 && !eaga_ena[3];
+wire        eaga_open = eaga_take || eaga_first || (eaga_wait && !eaga_late[4] && (eaga_moving || eaga_cutoff));
 always @(posedge CLK_114) if (EAGA != 0) begin
+    eaga_ena  <= rtg_ena ? {eaga_ena[2:0], 1'b1} : 4'd0;
     eaga_wait <= eaga_open;
-    eaga_late <= eaga_open && !eaga_take ? eaga_late + 5'd1 : 5'd0;
+    eaga_late <= eaga_open && !eaga_take && !eaga_first ? eaga_late + 5'd1 : 5'd0;
 end
-always @(posedge CLK_114) if (EAGA != 0 && eaga_open && rtg_blank_d2) {eaga_mod_q, eaga_fmt_q, eaga_use_q} <= {eaga_modulo, eaga_cutoff ? 3'd7 : eaga_fmt, eaga_use};
+always @(posedge CLK_114) if (EAGA != 0 && (eaga_first || (eaga_open && rtg_blank_d2))) {eaga_mod_q, eaga_fmt_q, eaga_use_q} <= {eaga_modulo, eaga_cutoff ? 3'd7 : eaga_fmt, eaga_use};
 // the picture's format is a program's; in the driver's raster too (size 0, RiVA).
 // shortcut: there no more bytes a pixel than the driver's screen has, whose bytes a row are read; count pixels once a program needs more
 wire        eaga_own = eaga_app || eaga_fmt_q != 3'd0;
@@ -649,7 +653,7 @@ always @(posedge CLK_114) begin
     else if (crtc_hblank && !crtc_hb_d) crtc_l0 <= 1'b0;   // line 1 starts
 end
 // EAGA: an Apollo picture's address is taken late, a line before the picture
-wire rtg_frame_n = (crtc_on ? !(crtc_fstart || crtc_l0 || eaga_open) : !vblank_out) & rtg_ena;
+wire rtg_frame_n = (crtc_on ? !(crtc_fstart || crtc_l0 || eaga_open) : !vblank_out) & rtg_ena & !eaga_first;
 
 // clocks a pixel - 1, and the driver's palette modes with two pixels a fetch
 wire [3:0] rtg_pw   = eaga_app ? eaga_pw : rtg_pixelwidth;
@@ -1036,13 +1040,15 @@ wire         eaga_t_tgl;
 wire [5:1]   eaga_t_a;
 wire [15:0]  eaga_t_d;
 generate if (EAGA != 0) begin : g_eaga_prog
+reg          prog_n = 1'b0;             // the chipset's reset takes a program's mode as well: the CPU's RESET instruction too, as Natty's
+always @(posedge CLK_114) prog_n <= tg68_rst_114 && !chipset_reset;
 eaga_prog myprog
 (
     .clk(CLK_114),
-    .reset_n(tg68_rst_114),
+    .reset_n(tg68_rst_114), .prog_n(prog_n),
     .p_we(eg_we), .p_a(mg_a), .p_d(mg_d[15:0]), .p_ra(eg_ra), .p_hold(eg_hold), .q(eg_q),
     .t_tgl(eaga_t_tgl), .t_a(eaga_t_a), .t_d(eaga_t_d),
-    .we(rtg_spr_we[2]), .a(tg68_host_addr[7:1]), .d(tg68_host_d), .start(eaga_start), .clut(rtg_clut), .f16(rtg_16bit), .fmt32(rtg_fmt32),
+    .we(rtg_spr_we[2]), .a(tg68_host_addr[7:1]), .d(tg68_host_d), .start(eaga_start), .clut(rtg_clut), .f16(rtg_16bit), .fmt32(rtg_fmt32), .ena_mm(rtg_ena_mm),
     .cur(eaga_cur), .line(eaga_line), .in_board(eaga_in_board), .in_card(eaga_in_card),
     .addr(eaga_base), .use_addr(eaga_use), .size(eaga_size), .fmt(eaga_fmt), .modulo(eaga_modulo), .moving(eaga_moving),
     .scr(eaga_scr), .hold(eaga_hold),

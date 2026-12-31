@@ -15,11 +15,15 @@
 //
 // The driver takes the screen when it writes ON = 1 or, while ON is 1, the low
 // word of its start address: then the mode is 0 and the program's address counts no more.
-// So does a mode without a format (0, or an unlisted one).
+// So does a mode without a format (0, or an unlisted one).  Its screen switched on in
+// Minimig's register (NOCRTC, on the chipset's raster) counts as ON = 1.
+// A program that ends by writing back the address it had read has the driver's screen shown
+// again: a picture at the driver's own address is the driver's, with its split line.
 `default_nettype none
 module eaga_prog (
   input  wire        clk,          // CLK_114
-  input  wire        reset_n,
+  input  wire        reset_n,      // as eaga_raster's, whose ON stays over the CPU's RESET instruction
+  input  wire        prog_n,       // 0: the program's mode and address go: that reset, or the chipset's
   input  wire        p_we,         // one clock a word
   input  wire [5:1]  p_a,
   input  wire [15:0] p_d,
@@ -35,6 +39,7 @@ module eaga_prog (
   input  wire [15:0] d,
   input  wire [23:1] start,
   input  wire        clut, f16, fmt32,
+  input  wire        ena_mm,       // its screen is on without ON (NOCRTC)
   // eaga_raster
   input  wire [4:0]  cur,          // the size shown
   input  wire [11:0] line,
@@ -72,11 +77,14 @@ module eaga_prog (
   always @(posedge clk) if (w_we) last[w_a] <= w_d;
 
   // ---- the driver
-  reg         on = 1'b0;
-  wire        take = we && ((a == 7'h01 && on) || (a == 7'h3C && d[0]));
-  always @(posedge clk)
-    if (!reset_n)                on <= 1'b0;
-    else if (we && a == 7'h3C)   on <= d[0];
+  reg         drv_on = 1'b0, mm = 1'b0, mm_d = 1'b0;
+  wire        on   = drv_on || mm;
+  wire        take = (we && ((a == 7'h01 && on) || (a == 7'h3C && d[0]))) || (mm && !mm_d);
+  always @(posedge clk) begin
+    {mm_d, mm} <= {mm, ena_mm};
+    if (!reset_n)                drv_on <= 1'b0;
+    else if (we && a == 7'h3C)   drv_on <= d[0];
+  end
 
   // ---- the program
   wire        w_mode  = w_we && w_a == MODE;
@@ -94,7 +102,7 @@ module eaga_prog (
     if (w_we && w_a == AH)  ah     <= w_d;
     if (w_we && w_a == AL)  addr   <= {ah, w_d};
     if (w_we && w_a == MOD) modulo <= w_d;
-    if (!reset_n || take || (w_mode && !ok)) begin
+    if (!prog_n || take || (w_mode && !ok)) begin
       m_size <= 5'd0;
       m_fmt  <= 3'd0;
       own    <= 1'b0;
@@ -105,9 +113,9 @@ module eaga_prog (
       end
       if (w_we && w_a == AL) own <= 1'b1;
     end
-    if (!reset_n || take || (w_we && w_a == AL)) half <= 1'b0;
+    if (!prog_n || take || (w_we && w_a == AL) || (w_mode && !ok)) half <= 1'b0;
     else if (w_we && w_a == AH) half <= 1'b1;
-    if (!reset_n || take) written <= 1'b0;
+    if (!prog_n || take) written <= 1'b0;
     else if (w_mode)      written <= 1'b1;
   end
 
@@ -118,8 +126,10 @@ module eaga_prog (
 
   // ---- who is shown.  Its own address counts, or, over the driver's screen, that one's until it has written one
   reg         board_r, card_r;     // about the address a clock ago
-  always @(posedge clk) {board_r, card_r} <= {in_board, in_card};
-  wire        mine   = own || !on;
+  reg         same;                // it is the driver's
+  always @(posedge clk) {board_r, card_r, same} <= {in_board, in_card, addr == {8'h40, start, 1'b0}};
+  wire        wrote  = own || !on;
+  wire        mine   = wrote && !(on && same);
   wire        can    = board_r || card_r || !mine;
   assign size        = can ? m_size : 5'd0;
   // While the raster is not yet the one asked for: black in Apollo's sizes, the driver's own picture in its
@@ -139,7 +149,7 @@ module eaga_prog (
       q <= p_ra[1] ? {line_q[7:0], 8'd0} : {12'd0, line_q[11:8]};
     else if (p_ra[5:1] == MODE && (!written || (on && m_fmt == 3'd0)))
       q <= {13'd0, drv_fmt};
-    else if (p_ra[5:2] == AH[5:2] && !mine)
+    else if (p_ra[5:2] == AH[5:2] && !wrote)
       q <= p_ra[1] ? {start[15:1], 1'b0} : {8'h40, start[23:16]};
     else
       q <= last[p_ra[5:1]];

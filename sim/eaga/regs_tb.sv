@@ -37,7 +37,8 @@ eaga_regs drv (.clk, .reset_n(rst), .we(spr_we[2]), .a(ak_a[7:1]), .d(ak_d), .st
 
 logic [4:0] cur = 0; logic [11:0] line = 0;
 wire in_board, in_card, use_addr, scr, hold, ptr_we, ptr_y; wire [31:0] addr; wire [4:0] size; wire [2:0] fmt; wire [15:0] modulo; wire [13:0] ptr_d;
-eaga_prog dut (.clk, .reset_n(rst), .p_we(eg_we), .p_a(reg_a), .p_d(reg_d[15:0]), .p_ra(eg_ra), .p_hold(eg_hold), .q(eg_q), .moving(), .t_tgl, .t_a, .t_d,
+logic prog_n = 1, ena_mm = 0;                      // the chipset's reset alone; the driver's screen on the chipset's raster (NOCRTC)
+eaga_prog dut (.clk, .reset_n(rst), .prog_n(rst && prog_n), .ena_mm, .p_we(eg_we), .p_a(reg_a), .p_d(reg_d[15:0]), .p_ra(eg_ra), .p_hold(eg_hold), .q(eg_q), .moving(), .t_tgl, .t_a, .t_d,
 	.we(spr_we[2]), .a(ak_a[7:1]), .d(ak_d), .start, .clut, .f16, .fmt32, .cur, .line, .in_board, .in_card, .addr, .use_addr, .size, .fmt, .modulo, .scr, .hold, .ptr_we, .ptr_y, .ptr_d);
 
 logic take = 1;     // the raster's: the picture's address may change
@@ -53,12 +54,12 @@ typedef struct {int size, fmt; bit listed;} mode_t;           // fmt 7: listed, 
 typedef enum {CHIPSET, P96, PROGRAM} who_t;
 typedef struct {who_t who; int size, fmt; logic [31:0] addr; logic [15:0] mod;} pic_t;
 logic [15:0] last [0:31];                                     // $1C0 + 2 n: the last value written
-bit          m_on; logic [23:0] m_start; logic [15:0] m_ctl, m_ctl2; logic [23:0] m_pal [0:255]; logic [7:0] m_no, m_red;
+bit          m_on, m_drv_on, m_mm = 0; logic [23:0] m_start; logic [15:0] m_ctl, m_ctl2; logic [23:0] m_pal [0:255]; logic [7:0] m_no, m_red;
 bit          mode_wr, addr_wr;                                // a program has written its mode, its address, since the driver took the screen
 logic [31:0] m_addr;
 logic [15:0] m_img [0:3][0:31]; logic [23:0] m_c [1:3]; logic [13:0] m_x, m_y;
 bit m_half = 0;                                // the address's high word is written, the low word not
-function void m_reset(); m_half = 0; mode_wr = 0; addr_wr = 0; m_on = 0; m_ctl2[2] = 0; endfunction
+function void m_reset(); m_half = 0; mode_wr = 0; addr_wr = 0; m_drv_on = 0; m_on = m_mm; m_ctl2[2] = 0; endfunction
 function mode_t parse(logic [15:0] v);        // eaga.md section 1: size 0 to 21, a format of Apollo's list, else 0
 	mode_t m; m.size = v >> 8; m.fmt = v & 255; m.listed = m.size <= 21 && (m.fmt inside {1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 14});
 	if (!m.listed) begin m.size = 0; m.fmt = 0; end
@@ -84,7 +85,7 @@ function void m_prog(int n, logic [15:0] v);  // a word to $1C0 + 2 n by CPU or 
 	last[n] = v;
 	if (n == 23) begin m_addr = {last[22], v}; addr_wr = 1; end
 	if (n == 22 || n == 23) m_half = n == 22;
-	if (n == 26) begin mode_wr = 1; if (!parse(v).listed) addr_wr = 0; end            // given back
+	if (n == 26) begin mode_wr = 1; if (!parse(v).listed) begin addr_wr = 0; m_half = 0; end end            // given back
 	if (n == 8) m_x = v[13:0];
 	if (n == 9) m_y = v[13:0];
 endfunction
@@ -94,7 +95,7 @@ function void m_drv(int o, logic [15:0] v);   // a word to $B80000 + o
 	if (o == 'h102) begin m_start[15:0] = v & 16'hFFFE; if (m_on) m_take(); end
 	if (o == 'h104) m_ctl = v;
 	if (o == 'h106) m_ctl2 = v;
-	if (o == 'h178) begin m_on = v[0]; if (v[0]) m_take(); end
+	if (o == 'h178) begin m_drv_on = v[0]; m_on = m_drv_on || m_mm; if (v[0]) m_take(); end
 	if (o >= 'h300 && o < 'h400) m_img[(o >> 1) & 3][(o >> 3) & 31] = v;
 	if (o == 'h188 || o == 'h18C || o == 'h190) m_c[1 + (o - 'h188) / 4][23:16] = v[7:0];
 	if (o == 'h18A || o == 'h18E || o == 'h192) m_c[1 + (o - 'h18A) / 4][15:0] = v;
@@ -192,6 +193,8 @@ task rw(logic [31:0] a, output logic [15:0] v); cpu(a, 2, 0); v = got[15:0]; end
 task rl(logic [31:0] a, output logic [31:0] v); cpu(a, 4, 0); v = got; endtask
 task drvw(int o, logic [15:0] v); ak_cycle(11'(o), v, 1, 0); endtask              // the driver's card, $B80000 + o
 task drvl(int o, logic [31:0] v); drvw(o, v[31:16]); drvw(o + 2, v[15:0]); endtask
+task mm(bit v); ena_mm <= v; repeat (4) @(posedge clk); if (v && !m_mm) m_take(); m_mm = v; m_on = m_drv_on || m_mm; endtask
+task chip_reset(); prog_n <= 0; repeat (3) @(posedge clk); prog_n <= 1; m_take(); endtask      // the CPU's RESET instruction
 task dma_body(logic [8:1] r, logic [15:0] v);
 	while (ph != 1) @(posedge clk);
 	dbr <= 1; ra <= r; rd <= v; repeat (16) @(posedge clk); dbr <= 0; ra <= 8'hFF; rd <= 16'hDEAD;
@@ -223,6 +226,7 @@ task frame_body(string s);
 	p = now_shown(); e = m_shown(); checks++; seen[e.who]++;
 	if (e.who == P96 && e.addr != m_daddr()) n_sz0++;
 	if (!same(p, e)) bad($sformatf("%s: %s, must be %s", s, show(p), show(e)));
+	if (e.who == P96 && e.addr == m_daddr() && use_addr) bad({s, ": the driver's picture as a program's: no split line"});
 	a = m_on && !addr_wr ? m_daddr() : m_addr;
 	if (scr != (m_on || m_mode().size != 0)) bad({s, ": scr"});
 	if (hold != ((m_on || m_mode().size != 0) && (m_half || (a < 32'h1F000000 && a >= 32'h10000000)))) bad({s, ": hold"});
@@ -304,6 +308,14 @@ task t_rows();
 	// reset
 	asm_begin(F0); want("program", PROGRAM, 11, 5, F0); rst <= 0; m_reset(); repeat (5) @(posedge clk); rst <= 1; want("reset", CHIPSET);
 	p96_open(C, 2); rst <= 0; m_reset(); repeat (5) @(posedge clk); rst <= 1; want("reset on P96", CHIPSET);
+	// the RESET instruction: the driver's ON is not touched by it
+	asm_begin(F0); want("program", PROGRAM, 11, 5, F0); chip_reset(); want("RESET", CHIPSET); if (scr || hold) bad("RESET: scr, hold");
+	p96_open(C + 32'h900, 2); asm_begin(F0); want("program over P96", PROGRAM, 11, 5, F0); ww(32'hDFF1EC, F1[31:16]); chip_reset(); want("RESET", P96, 0, 2, C + 32'h900); if (!scr || hold) bad("RESET over P96: scr, hold");
+	// half an address and the end: no hold
+	ww(32'hDFF1EC, F1[31:16]); want("half an address over P96", P96, 0, 2, C + 32'h900); if (!hold) bad("half an address: no hold"); ww(32'hDFF1F4, 0); want("and the end", P96, 0, 2, C + 32'h900); if (hold) bad("half an address: hold after the end");
+	// the driver's screen on the chipset's raster
+	p96_close(); asm_begin(F0); ww(32'hDFF1F4, 0); want("a program's end", CHIPSET); mm(1); want("NOCRTC: the driver's address", P96, 0, 2, C + 32'h900); flip(F1); want("a program's over it", P96, 0, 2, F1);
+	p96_pan(C + 32'hA00); want("NOCRTC: the driver moves its screen", P96, 0, 2, C + 32'hA00); asm_begin(F0); mm(0); want("NOCRTC off: still the program", PROGRAM, 11, 5, F0); mm(1); want("NOCRTC on: the driver's", P96, 0, 2, C + 32'hA00); mm(0);
 	// addresses that cannot be shown
 	ww(32'hDFF1F4, 16'h0505); flip(32'h00100000); want("chip RAM", CHIPSET); flip(32'h41000000); want("SDRAM board", CHIPSET); flip(0); want("address 0", CHIPSET);
 	flip(C + 2); want("the card", PROGRAM, 5, 5, C + 2);
@@ -454,12 +466,13 @@ endfunction
 function logic [15:0] any_mode();
 	case (rnd(5)) 0: return 0; 1: return 16'(rnd(6)); 2: return 16'($urandom); 3: return 16'h0B05; default: return {8'(rnd(22)), 8'(rnd(15))}; endcase
 endfunction
+function logic [31:0] any_or(); return rnd(9) == 0 ? m_daddr() : any_addr(); endfunction      // the driver's own too
 task t_random(int n);
 	for (int i = 0; i < n && errors < 12; i++) begin
-		automatic int k = rnd(23); automatic logic [31:0] a;
+		automatic int k = rnd(24); automatic logic [31:0] a;
 		case (k)
 			0, 1: ww(32'hDFF1F4, any_mode());
-			2, 3: flip(any_addr());
+			2, 3: flip(any_or());
 			4: cop(26, any_mode());
 			5: copl(22, any_addr());
 			6: cop(rnd(30), 16'($urandom));
@@ -476,6 +489,7 @@ task t_random(int n);
 			20: dma(8'(rnd(8'hDF)), 16'($urandom));
 			21: begin wl(32'hDFF388, $urandom); if (rnd(1) != 0) drvl('h400 + 4 * rnd(255), $urandom); end
 			22: if (rnd(1) != 0) wl(32'hDFF800 + rnd(60), $urandom); else drvw('h180 + 2 * rnd(9), 16'($urandom));
+			23: if (rnd(4) == 0) mm(1'(rnd(1))); else if (rnd(4) == 0) chip_reset();
 			default: if (rnd(20) == 0) begin rst <= 0; m_reset(); repeat (3) @(posedge clk); rst <= 1; end
 		endcase
 		if (rnd(3) != 0) frame($sformatf("step %0d (%0d)", i, k));

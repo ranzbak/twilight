@@ -31,6 +31,25 @@ Then the wiring, after merging `cc-s03` again: whole TG68K, `sim/kick` twice.
 - `core-complete` with S03 and Natty merged (`ef5f6621`). `honig_port` serves all three units; Natty's part looks only at accesses that are not EAGA's: `$DFD400-7FF`, swallowed for the new pointer, has the address bit of Natty's channels.
 - **The hold starts with the high word of an address** (S04's critic): the core pushes for that one and not for a low word of 0. One flip-flop; `eaga.md` section 4.
 
+### After the critic (2026-12-31), on the merge with `core-complete` `6d79ea05`
+
+- **R1.** `eaga_prog` has a second reset, `prog_n`: `tg68_rst_114` and not `chipset_reset`, one flip-flop on CLK_114 (the term is made of flip-flops of CLK_28 and CLK_114, as Natty's). One of the two terms covers each of the five resets (`earegs.c`). ON is not touched by it, since the raster's is not either: a P96 screen stays on over a RESET instruction as in the images before EAGA, with its own address and split line.
+- **F1.** An address equal to the driver's start is the driver's picture (one 32-bit compare, registered).
+- **F2.** `rtg_ena_mm`, the driver's screen on the chipset's raster, counts as ON, and its rise as ON = 1.
+- **F3.** While no RTG picture is on, and for four clocks more, the held modulo, format and use follow; the first picture begins behind that.
+- **N5.** A mode without a format ends the hold of half an address. **N3** stays (reason in `eaga.md` section 2): ending the address with the mode would not even help, `StaticCube` writes the old one after it.
+- N1, N2, N4, N6 and the three suspicions about the pointer, all three true: `eaga.md`.
+
+### For H01: `eaga_n`, `eaga_all` (branch `cc-h01`, not merged; not built here)
+
+Both can be made in `eaga_prog` beside `hold`, from registers it has:
+- **When to add up again** (`sum`): `w_mode && ok` with size or format other than `m_size`, `m_fmt`; `w_we` at `$1E6` with a value other than `modulo`; `take`; and, in the driver's raster (size 0), its stride, lines or pixels written. The compare is what keeps RiVA's same mode every picture silent, and `$1EC/1EE` is not in it.
+- **`eaga_n`**: bytes from line to line = pixels x bytes + `modulo` (size 0: the driver's stride), added once for each line, a line a clock: one 23-bit adder and a line counter, at most 1,080 clocks (10 us). `n` = bits 22-16, + 1 if a lower bit is set.
+  Pixels and lines must be those of `m_size`, the size **asked for**; `eaga_raster`'s table is read with `cur`, the size shown. So a small second table of 21 rows (width / 16, lines / 8: 7 + 8 bits). A black format (`m_fmt` 7) has lost its bytes a pixel: `eaga_all`.
+- **`eaga_all`** = `hold` and (adding, or carry over 127 blocks, or a negative step, or `cop`). `cop` is a flip-flop: set by `t_we` at address, mode or modulo and by `take`, cleared by `p_we` at `$1EC`.
+- Both follow the repairs by themselves: they count only under `hold`, which falls with the reset (`prog_n`), with a mode without a format and when the driver takes the screen; and a picture at the driver's address lies in the card, where there is no hold.
+- Guess: 60 to 80 LUTs, 45 flip-flops. The selectors for size 0 (stride, lines) are the uncertain part; `eaga_all` = 1 there instead costs RiVA the push, so they are needed.
+
 ## Tests
 
 | Command | Shows |
@@ -41,6 +60,8 @@ Then the wiring, after merging `cc-s03` again: whole TG68K, `sim/kick` twice.
 | `BASE=<commit> [NATTY=1] sim/eaga/whole.sh` | without EAGA `TG68K.vhd`, `minimig.v` and `minimig_virtual_top.v` are what they were, whole, the modules below turned inside out; `faults`: one at an input of such a module each |
 | `sim/kick/run.sh AP080=1 DDR3=1 HONIG=1 COH=1 EAGA=0\|1 +bus=1` | Kickstart, clock for clock the same with EAGA and without |
 | `sim/kick/honig.sh eaga` | S04's cache with the real registers |
+| `sim/eaga/run.sh ends ptr storm` | how a program ends, a screen's first picture, NOCRTC, the chipset's reset alone; the pointer; writes by all three without a rule (the critic's benches) |
+| `sim/kick/honig.sh earegs earegsteeth` | the wiring in the whole machine, `earegs.c`: board and card addresses, `$DFE1F4`, `$DFF204`, both pointers, reads at `$DFF1xx`, five kinds of reset with a picture on; ten planted faults |
 
 ## Result
 

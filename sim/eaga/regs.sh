@@ -34,10 +34,15 @@ declare -A M=(   # test file sed-expression
   [blink]="riva eaga_prog.v s/^        m_fmt  <= black/        m_fmt <= m_fmt == 0 || w_d[2:0] != m_fmt ? w_d[2:0] : 3'd0; if (0) m_fmt  <= black/"      # ... or is black for every second picture
   [stale]="riva eaga_prog.v s/assign hold        = scr \&\& /assign hold        = /"                     # hold after the end
   [halfhold]="rows eaga_prog.v s/half <= 1'b1/half <= 1'b0/"                                 # the hold waits for the address's low word
+  [halfend]="rows eaga_prog.v s/ \|\| \(w_mode && !ok\)\) half/) half/"                       # ... and does not end with the mode
+  [lower]="rows eaga_prog.v s/ && !\(on && same\)//"                                            # the driver's own address as a program's: its split line is off
+  [mm]="rows eaga_prog.v s/ \|\| mm;/;/"                                                    # a screen without ON
+  [mmtake]="rows eaga_prog.v s/ \|\| \(mm && !mm_d\)//"
+  [prgrst]="rows eaga_prog.v s/if \(!prog_n \|\| take \|\| \(w_mode/if (!reset_n || take || (w_mode/"      # the RESET instruction leaves the mode
   # reads
   [rdmode]="rows eaga_prog.v s/\(!written \|\| \(on && m_fmt == 3'd0\)\)/!written/"
   [rdold]="random eaga_prog.v s/!written \|\| \(on/1'b0 || (on/"                            # a mode from before the driver took the screen
-  [rdaddr]="rows eaga_prog.v s/AH\[5:2\] && !mine/AH[5:2] \&\& 1'b0/"
+  [rdaddr]="rows eaga_prog.v s/AH\[5:2\] && !wrote/AH[5:2] \&\& 1'b0/"
   [tear]="both eaga_prog.v s/if \(!p_hold\) line_q/line_q/"
   # CPU and Copper
   [lose]="both eaga_prog.v s/if \(t_we\) t_seen/t_seen/"

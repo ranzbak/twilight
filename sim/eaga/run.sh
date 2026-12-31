@@ -14,6 +14,8 @@
 #                          ../hdmi_upsample/eaga_run.sh
 #   ./run.sh show          S05: who is shown and with what, from the registers to the pixels: a program's address and format over a
 #                          P96 screen, its own size, both ways back (show_tb.sv)
+#   ./run.sh ends          how a program ends: the split line, NOCRTC, a new screen's first picture; ptr: the pointer over Apollo's sizes;
+#                          storm: writes by all three without a rule, each picture must be of one moment
 #   ./run.sh driver        S03: with no Apollo size the raster is rtl/rtg/rtg_crtc.v clock for clock, proven by yosys
 #   ./run.sh decode        the address translation against TG68K.vhd's (ghdl)
 #   BASE=<commit or file> ./run.sh zero   EAGA = 0 is the scan-out of minimig_virtual_top.v in that commit, proven by yosys: every
@@ -73,8 +75,8 @@ declare -A M=(   # test file sed-expression
   [atonce]="raster:sizes_10_11 eaga_raster s/end else if (picture) begin/end else begin/"                     # a size taken in the middle of a picture
   [row]="raster:sizes_9_9 eaga_raster s/row( 304,  224/row( 304,  223/"
   [first]="raster:sizes_18_18 path s/eaga_app \&\& !rtg_pal ? rtg_blank_d :/1'b0 ? rtg_blank_d :/"            # the first column black at a clock a pixel
-  [held]="raster:sizes_10_11 path s/if (EAGA != 0 \&\& eaga_open \&\& rtg_blank_d2)/if (1)/"           # modulo and format changed in a running picture
-  [lastpal]="raster:sizes_18_19 path s/eaga_open \&\& rtg_blank_d2)/eaga_open)/"                        # a new format under the last pixel of a palette picture
+  [held]="raster:sizes_10_11 path s/if (EAGA != 0 \&\& (eaga_first || (eaga_open \&\& rtg_blank_d2)))/if (1)/"           # modulo and format changed in a running picture
+  [lastpal]="raster:sizes_18_19 path s/(eaga_open \&\& rtg_blank_d2)/eaga_open/"                        # a new format under the last pixel of a palette picture
   [late8]="raster:sizes_18_18 path s/(rtg_pal ? rtg_clut_stb : rtg_pixel_d)/rtg_pixel_d/"             # Apollo's 8 bit a pixel to the right
   # what the critic of S03 found
   # (the old size with the new address or format, the program's address in the driver's last picture: eaga_prog.v has them now, regs.sh garble, and [use] below)
@@ -107,6 +109,10 @@ declare -A M=(   # test file sed-expression
   [moving]="show path s/(eaga_moving || eaga_cutoff)/1'b0/"                          # a picture begun in the clock of a write
   [cutoff]="show path s/eaga_cutoff ? 3'd7 : eaga_fmt/eaga_fmt/"                 # after 16 clocks of writes a picture of whatever is there
   [nolimit]="show path s/ \&\& !eaga_late\[4\]//"                                     # as long as the writes go on
+  [first3]="ends path s/wire        eaga_first = .*/wire        eaga_first = 1'b0;/"      # an ended program's format in the first picture of a new screen
+  [nocrtc]="ends path s/\.ena_mm(rtg_ena_mm)/.ena_mm(1'b0)/"                          # its address under a screen on the chipset's raster
+  [lower]="ends eaga_prog s/ \&\& !(on \&\& same)//"                               # the split line lost after its end
+  [takes]="storm path s/(eaga_moving || eaga_cutoff)/1'b0/"
   # in the cut of minimig_virtual_top.v (t_strobe)
   [early]="strobe path s/(rtg_pal ? rtg_clut_stb : rtg_pixel_d)/(rtg_pixel_d | (rtg_clut_pixel \& rtg_half))/"                                                             # the 256 colours' strobe as in 16 bit
   [sprite]="strobe path s/\.pix_adv(rtg_pixel_d | (rtg_clut_pixel & rtg_half))/.pix_adv(VGA_PIXEL)/"                                                            # the sprite counts with the late strobe
@@ -144,7 +150,7 @@ raster_path() {   # the same with what eaga_prog.v drives there as ports, for ra
 show_path() {   # the same with eaga_prog.v as it stands in minimig_virtual_top.v, for show_tb
   cut_path
   sed -n '/^generate if (EAGA != 0) begin : g_eaga_prog/,/^end endgenerate/p' $R/soc/minimig_virtual_top.v > $B/prog.v
-  sed -i -E '/^assign eaga_(size|base|modulo|fmt|use|moving) =/d; s/^(assign eg_spr_we = 0), .*/\1;/; /^wire \[46:0\] cpu_boards/d; s/^  input \[1:0\] spr_we/  input eg_we, eg_hold, eaga_t_tgl, input [6:1] eg_ra, input [5:1] mg_a, eaga_t_a, input [31:0] mg_d, input [15:0] eaga_t_d, input [46:0] cpu_boards, output [15:0] eg_q, output eaga_scr, eaga_hold,\n&/' $B/path.v
+  sed -i -E '/^assign eaga_(size|base|modulo|fmt|use|moving) =/d; s/^(assign eg_spr_we = 0), .*/\1;/; /^wire \[46:0\] cpu_boards/d; s/^  input \[1:0\] spr_we/  input chipset_reset, eg_we, eg_hold, eaga_t_tgl, input [6:1] eg_ra, input [5:1] mg_a, eaga_t_a, input [31:0] mg_d, input [15:0] eaga_t_d, input [46:0] cpu_boards, output [15:0] eg_q, output eaga_scr, eaga_hold,\n&/' $B/path.v
   sed -i "/^assign rgb = /{
     r $B/prog.v
     N }" $B/path.v
@@ -232,10 +238,17 @@ t_raster() {
   grep -q PASS $B/table.log && [ $rc = 0 ] && echo "RASTER TB: PASS" || { echo "RASTER TB: FAIL"; return 1; }
 }
 t_show()   { show_path; vl show_tb show_tb.sv vid_mem.sv $B/path.v $RTG $SRC; }
+t_ends()   { ARGS=+test=ends t_show; }
+t_ptr()    { ARGS=+test=ptr t_show; }
+t_storm()  {   # two of the sizes made small, never in step with the chipset: 300 pictures in minutes
+  show_path
+  sed -i -E "s/row\( 320,  200, 16, 10208,  222\)/row( 320, 20, 2, 800, 48)/; s/row\( 320,  240, 16,  8784,  258\)/row( 320, 24, 2, 800, 52)/
+    s/wire        fits  = .*/wire        fits  = 1'b0;/; s/wire        lock  = .*/wire        lock  = 1'b0;/" $B/eaga_raster.v
+  ARGS=+test=storm vl show_tb show_tb.sv vid_mem.sv $B/path.v $RTG $SRC; }
 t_pixel()  { vl pixel_tb pixel_tb.sv vid_mem.sv $SRC; }
 t_decode() {
   sed -n '/^-- BEGIN z3_ddr3_decode/,/^-- END z3_ddr3_decode/p' $R/soc/TG68K.vhd > $B/z3_ddr3_decode.vhd
   ghdl --synth --std=08 --workdir=$B --out=verilog -gsize_log2=27 -gextra=3 $B/z3_ddr3_decode.vhd -e z3_ddr3_decode > $B/z3_ddr3_decode.v 2> $B/ghdl.log
   vl decode_tb decode_tb.sv $B/z3_ddr3_decode.v $SRC
 }
-for t in ${*:-driver same pixel strobe show raster decode}; do t_$t; done
+for t in ${*:-driver same pixel strobe show ends ptr storm raster decode}; do t_$t; done

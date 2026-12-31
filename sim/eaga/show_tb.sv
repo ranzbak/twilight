@@ -1,19 +1,22 @@
 // EAGA's registers (rtl/eaga/eaga_prog.v) with the raster and the pixel path behind them, as minimig_virtual_top.v joins
 // them (cut out by run.sh): each step writes what a program, the Copper and the P96 driver write and compares every
 // pixel of a whole picture.  The rules themselves are regs_tb.sv's, the sizes raster_tb.sv's.
+// +test=ends   how a program ends and what is shown then: the split line, the chipset's raster (NOCRTC), a screen that has just opened
+// +test=ptr    the pointer over Apollo's sizes and over the driver's screen
+// +test=storm  CPU, Copper and driver write anything around the end of eaga_take: each picture is of one moment (needs t_storm's short sizes)
 `timescale 1ns / 1ps
 module show_tb;
   logic clk = 0;
   always #4.4 clk = ~clk;
   logic [1:0] div = 0;
   always @(posedge clk) div <= div + 1;
-  logic rst_n = 0, we = 0, crtc_we = 0, clut = 0, f16 = 1, eg_we = 0, tgl = 0, vbl = 0, ext = 0;
+  logic rst_n = 0, we = 0, crtc_we = 0, clut = 0, f16 = 1, eg_we = 0, tgl = 0, vbl = 0, ext = 0, ena_mm = 0, creset = 0;
   logic [3:0] pw = 1;
   logic [7:0] a = 0; logic [15:0] d = 0, td = 0; logic [5:1] ea = 0, ta = 0; logic [31:0] ed = 0;
   wire stb, blank, vreq, vacc, vval, scr, hold; wire [23:0] rgb; wire [31:0] vaddr; wire [127:0] vdata; wire [15:0] q;
   localparam logic [46:0] BOARDS = {1'b1, 1'b0, 1'b1, 1'b0, 3'b000, 8'h48, 32'd0};     // the card, and the first DDR3 board at $48000000
   path #(.EAGA(1)) u (.CLK_114(clk), .CLK_28(div[1]), .tg68_rst_114(rst_n), .tg68_host_addr(a), .tg68_host_d(d), .spr_we(2'b00), .reg_we(we), .crtc_we(crtc_we),
-    .ena_mm(1'b0), .rtg_clut(clut), .rtg_16bit(f16), .rtg_ext(ext), .rtg_pixelwidth(pw), .hbl(1'b0), .vbl(vbl), .cpu_boards(BOARDS),
+    .ena_mm(ena_mm), .chipset_reset(creset), .rtg_clut(clut), .rtg_16bit(f16), .rtg_ext(ext), .rtg_pixelwidth(pw), .hbl(1'b0), .vbl(vbl), .cpu_boards(BOARDS),
     .eg_we(eg_we), .eg_hold(1'b0), .eg_ra(6'd0), .mg_a(ea), .mg_d(ed), .eg_q(q), .eaga_t_tgl(tgl), .eaga_t_a(ta), .eaga_t_d(td), .eaga_scr(scr), .eaga_hold(hold),
     .DDR3_VID_REQ_VALID(vreq), .DDR3_VID_REQ_ADDR(vaddr), .DDR3_VID_REQ_ACCEPT(vacc), .DDR3_VID_RESP_VALID(vval), .DDR3_RTG_RESP_RDATA(vdata), .VGA_PIXEL(stb), .rgb(rgb), .blank(blank));
   vid_mem m (.clk(clk), .fill(1'b0), .fillw(0), .rate(5'd16), .vreq(vreq), .vaddr(vaddr), .vaccept(vacc), .vvalid(vval), .vdata(vdata));
@@ -36,7 +39,12 @@ module show_tb;
 
   // ---- the picture: where, which format, bytes from row to row, its size
   logic [31:0] base; logic [2:0] fmt; int step, w, h, x, y, split; logic [31:0] sbase;
-  function automatic logic [23:0] want(); return colour(base, fmt, split); endfunction
+  int px = -100, py = -100; bit spr_en = 0; logic [1:0] im [0:15][0:15];      // the pointer
+  function automatic logic [23:0] want();
+    if (spr_en && x >= px && x < px + 16 && y >= py && y < py + 16 && im[y - py][x - px] != 0)
+      return im[y - py][x - px] == 1 ? 24'h112233 : im[y - py][x - px] == 2 ? 24'h00FF00 : 24'hEE00DD;
+    return colour(base, fmt, split);
+  endfunction
   function automatic logic [23:0] colour(input logic [31:0] base, input logic [2:0] fmt, input int split);
     logic [31:0] b0; logic [27:0] p; logic [7:0] b [0:3];
     b0 = y >= split ? sbase + (y - split) * step : base + y * step;
@@ -130,10 +138,111 @@ module show_tb;
   endtask
   task pan(input logic [31:0] at); drv(8'h00, {8'd0, at[23:16]}); drv(8'h02, at[15:0]); endtask
 
+  task image(); for (int r = 0; r < 16; r++) begin logic [15:0] a0, a1; a0 = $urandom; a1 = $urandom; u.myspr.m0[r] = a0; u.myspr.m2[r] = a1; for (int c = 0; c < 16; c++) im[r][c] = {a1[15-c], a0[15-c]}; end
+    u.myspr.c1 = 24'h112233; u.myspr.c2 = 24'h00FF00; u.myspr.c3 = 24'hEE00DD; u.myspr.ap = 1; endtask
+  task ptr(input int nx, ny); px = nx; py = ny; prg(9'h1D0, 16'(nx + 16)); prg(9'h1D2, 16'(ny + 8)); u.myspr.ap = 1; endtask
+  // the change-overs, storms of writes: what a picture is made of was, all of it, true at one moment
+  typedef struct packed {logic [31:0] addr; logic [15:0] md; logic [4:0] sz; logic [2:0] f; logic own, on; logic [23:1] st;} h_t;
+  h_t hist [0:63]; logic fn_q = 1; int nlat = 0, nblk = 0, nprog = 0, ndrv = 0, nsz = 0; bit chk = 0;
+  function automatic bit fits(input h_t e, input logic [4:0] cur);
+    logic mine, brd, crd, hitx, can, now, use_; logic [4:0] s; logic [2:0] f; logic [31:0] a;
+    brd = e.addr[31:27] == 5'b01001; crd = !brd && e.addr[31:30] == 1 && e.addr[26:24] == 0; hitx = brd || crd;
+    mine = !e.on || (e.own && e.addr != {8'h40, e.st, 1'b0});
+    can = hitx || !mine; s = can ? e.sz : 0; now = s == cur; f = can && now ? e.f : 0; use_ = mine && now && hitx;
+    a = use_ ? e.addr : {8'h40, e.st, 1'b0};
+    if (u.eaga_fmt_q != f || u.eaga_use_q != use_ || (cur != 0 && u.eaga_mod_q != e.md)) return 0;
+    if (cur != 0 && f == 0) return 1;            // black
+    if (u.g_eaga.mypixel.card != !(use_ && brd)) return 0;
+    if ({u.g_eaga.mypixel.low24[23:1]} != a[23:1]) return 0;
+    if (use_ && brd && u.g_eaga.mypixel.top != {1'b0, a[26:24]}) return 0;
+    return 1;
+  endfunction
+  always @(posedge clk) begin bit ok;
+    for (int i = 63; i > 0; i--) hist[i] <= hist[i-1];
+    hist[0] <= '{u.g_eaga_prog.myprog.addr, u.g_eaga_prog.myprog.modulo, u.g_eaga_prog.myprog.m_size, u.g_eaga_prog.myprog.m_fmt, u.g_eaga_prog.myprog.own, u.g_eaga_prog.myprog.on, u.eaga_start};
+    fn_q <= u.rtg_frame_n;
+    if (chk && u.crtc_on && u.rtg_frame_n && !fn_q) begin
+      nlat++; ok = 0;
+      if (u.eaga_fmt_q == 7) begin nblk++; ok = 1; end
+      for (int i = 0; i < 24 && !ok; i++) if (fits(hist[i], u.eaga_cur)) ok = 1;
+      if (u.eaga_use_q) nprog++; else ndrv++; if (u.eaga_cur != 0) nsz++;
+      if (!ok) bad($sformatf("a picture of no one moment: cur %0d fmt %0d use %b mod %h card %b top %h low %h; now %h", u.eaga_cur, u.eaga_fmt_q, u.eaga_use_q, u.eaga_mod_q, u.g_eaga.mypixel.card, u.g_eaga.mypixel.top, u.g_eaga.mypixel.low24, hist[0]));
+    end
+  end
+  function automatic logic [31:0] ra(); case ($urandom % 9) 8: return {8'h40, u.eaga_start, 1'b0}; 0: return 32'h00100000 | $urandom % 65536; 1: return 0; 2, 3: return 32'h40000000 | ($urandom & 32'hFFFFFE); default: return 32'h48000000 | ($urandom & 32'h7FFFFFE); endcase endfunction
+  function automatic logic [15:0] rm(); case ($urandom % 8) 0: return 0; 1: return $urandom; 2, 3: return 16'(1 + $urandom % 6); default: return {7'd0, 1'($urandom % 2), 5'd0, 3'(1 + $urandom % 6)} + 16'h0100; endcase endfunction
+  // the time of the next fall of eaga_take, guessed: wait for its rise, then for some of its length
+  int tl = 0, tr = 0;  logic tkq = 0; always @(posedge clk) begin tkq <= u.eaga_take; if (u.eaga_take && !tkq) tr <= t; if (!u.eaga_take && tkq) tl <= t - tr; end
+  task near(); if ($urandom % 3 != 0) begin @(posedge u.eaga_take); repeat (tl > 40 ? tl - 30 + $urandom % 36 : 1) @(posedge clk); end else repeat ($urandom % 3000) @(posedge clk); endtask
+  task storm(input int n); bit stop; stop = 0; chk = 1;
+    fork
+      begin while (nlat < n) @(posedge clk); stop = 1; end
+      while (!stop) begin near(); case ($urandom % 5)       // the CPU: longs are two clocks one after the other
+        0, 1: begin logic [31:0] v; v = ra(); @(posedge clk); ea <= 5'h16; ed <= v >> 16; eg_we <= 1; @(posedge clk); ea <= 5'h17; ed <= v & 65535; @(posedge clk); eg_we <= 0; end
+        2, 3: begin @(posedge clk); ea <= 5'h1A; ed <= rm(); eg_we <= 1; @(posedge clk); eg_we <= 0; end
+        4: begin @(posedge clk); ea <= 5'h13; ed <= $urandom % 64; eg_we <= 1; @(posedge clk); eg_we <= 0; end endcase end
+      while (!stop) begin near(); if ($urandom % 2) begin logic [31:0] v; v = ra(); @(posedge clk); if ($urandom % 2) begin ta <= 5'h16; td <= v >> 16; tgl <= !tgl; repeat (16) @(posedge clk); ta <= 5'h17; td <= v; tgl <= !tgl; end else begin ta <= 5'h1A; td <= rm(); tgl <= !tgl; end repeat (16) @(posedge clk); end end
+      while (!stop) begin near(); case ($urandom % 8) 0: drv(8'h78, 1); 1, 2: pan(32'h40000000 | ($urandom & 32'hFFFFFE)); 3: if ($urandom % 4 == 0) begin drv(8'h78, 0); repeat (3000) @(posedge clk); drv(8'h78, 1); end default: ; endcase end
+    join
+    chk = 0; $display("STORM: %0d pictures, %0d black by the limit, %0d a program's, %0d the driver's, %0d in Apollo's sizes, %0d errors", nlat, nblk, nprog, ndrv, nsz, errs);
+  endtask
+  task ends();
+      p96(A, 2, 17);                   look("P96 with a lower half", A, 2, 800, 0, 17);
+      adr(B); prg(9'h1F4, 16'h0002);   look("a program over it", B, 2, 800);
+      adr(A); prg(9'h1F4, 16'h0002);   look("it ends with the values it had read", A, 2, 800, 0, 17);
+      pan(A);                          look("P96 pans", A, 2, 800, 0, 17);
+      p96(A, 2);                       look("P96, no lower half", A, 2, 800);
+      adr(B); prg(9'h1F4, 16'h0002); adr(A); prg(9'h1F4, 16'h0002);    look("a program, and its end", A, 2, 800);
+      drv(8'h0E, 16'(S >> 16)); drv(8'h10, 16'(S)); drv(8'h0C, 17);   look("the screen is dragged (SetSplitPosition)", A, 2, 800, 0, 17);
+    begin        // NOCRTC: ON is not written, the picture is on the chipset's raster
+      drv(8'h78, 0);
+      adr(F); prg(9'h1F4, 16'h0102); repeat (100) @(posedge clk); prg(9'h1F4, 16'h0000); repeat (100) @(posedge clk);
+      ena_mm <= 1; clut <= 0; f16 <= 1; drv(8'h06, 1); drv(8'h08, 800); drv(8'h0A, 320); drv(8'h0C, 16'hFFF); pan(A);
+      repeat (2) begin wait (u.rtg_frame_n); wait (!u.rtg_frame_n); end wait (u.rtg_frame_n); repeat (4) @(posedge clk);
+      $display("DUAL: the picture is at %s %h.%h, the driver's %h, use %b", u.g_eaga.mypixel.card ? "card" : "board", u.g_eaga.mypixel.top, u.g_eaga.mypixel.low24, A, u.eaga_use);
+      if (!u.g_eaga.mypixel.card || u.g_eaga.mypixel.low24[23:1] != A[23:1]) bad("DUAL: a program's old address in the driver's picture");
+      ena_mm <= 0;
+    end
+    begin        // the chipset's reset alone (the CPU's RESET instruction): the driver's ON stays, the program's mode goes
+      p96(A, 2, 17); adr(F); prg(9'h1F4, 16'h0102); look("a program over P96", F, 2, 640, 1);
+      prg(9'h1EC, F[31:16]); creset <= 1; repeat (40) @(posedge clk); creset <= 0; look("after a RESET", A, 2, 800, 0, 17);
+      adr(F); drv(8'h78, 0); prg(9'h1F4, 16'h0102); settle(1); creset <= 1; repeat (40) @(posedge clk); if (scr || hold) bad("RESET: scr, hold"); creset <= 0; settle(0);
+      repeat (100) @(posedge clk); if (u.crtc_on || scr || hold) bad("RESET: the chipset is not shown");
+    end
+    begin       // the first picture of a screen opened after RiVA has ended
+      p96(A, 2); adr(F); prg(9'h1F4, 16'h0006); aim(0); aim(0); prg(9'h1F4, 16'h0002); aim(0); drv(8'h78, 0);
+      repeat (5000) @(posedge clk);
+      pan(A); clut <= 1; pw <= 3; repeat (100) @(posedge clk); drv(8'h78, 1); repeat (10) @(posedge clk);
+      $display("FIRST: opened at line %0d: format taken %0d, the program's address %b, rtg_frame_n %b", u.eaga_line, u.eaga_fmt_q, u.eaga_use_q, u.rtg_frame_n);
+      if (u.eaga_fmt_q != 0 || u.eaga_use_q) bad("FIRST: the ended program's format under the new screen until its next picture");
+    end
+  endtask
+  task pointer();
+      prg(9'h1E6, 0); image();
+      adr(F); prg(9'h1F4, 16'h0102); spr_en = 1;
+      ptr(3, 5);        look("pointer, 320x200", F, 2, 640, 1);
+      ptr(-7, -3);      look("pointer, corner", F, 2, 640, 1);
+      prg(9'h1F4, 16'h0101); ptr(311, 190); look("pointer, 8 bit, other corner", F, 1, 320, 1);
+      prg(9'h1F4, 16'h0A02); ptr(1270, 710); look("pointer, 1280x720", F, 2, 2560, 10);
+      prg(9'h1F4, 16'h0A01); ptr(0, 0); look("pointer, 1280x720, 8 bit", F, 1, 1280, 10);
+      prg(9'h1F4, 16'h0A06); ptr(100, 100);
+      prg(9'h1F4, 16'h1202); ptr(0, 0); look("pointer, 1280x1024, 16 bit at a clock a pixel", F, 2, 2560, 18);
+      ptr(1, 9); look("pointer, 1280x1024, 16 bit at a clock a pixel, 1", F, 2, 2560, 18);
+      prg(9'h1F4, 16'h1201); ptr(0, 0); look("pointer, 1280x1024, 8 bit at a clock a pixel", F, 1, 1280, 18);
+      ptr(1275, 1020); look("pointer, 1280x1024, 8 bit, corner", F, 1, 1280, 18);
+      spr_en = 0; prg(9'h1F4, 0); settle(0);
+      ext = 0; p96(A, 2); adr(B); prg(9'h1F4, 1); image(); spr_en = 1; ptr(5, 5); look("pointer, a program's 8 bit over 16 bit", B, 1, 800);
+      p96(A, 1); image(); ptr(5, 5); look("pointer, over P96 8 bit", A, 1, 800); spr_en = 0;
+  endtask
+
   initial forever begin vbl = 1; repeat (3000) @(posedge clk); vbl = 0; repeat (2273632 - 3000) @(posedge clk); end
   initial begin repeat (2273632 + 100) @(posedge clk); u.g_raster.myraster.goods = 3'd7; end      // (in step from the third pulse on, not the ninth)
   initial begin
     repeat (20) @(posedge clk); rst_n <= 1; repeat (8) @(posedge clk);
+    if ($value$plusargs("test=%s", where)) begin
+      if (where == "ends") ends(); else if (where == "ptr") pointer(); else storm(300);
+      $display("SHOW TB: %s, %0d errors", errs == 0 ? "PASS" : "FAIL", errs); $finish;
+    end
     for (int c = 0; c < 2; c++) begin
       copper = c[0];
       p96(A, 2);                       look("P96, 16 bit", A, 2, 800);

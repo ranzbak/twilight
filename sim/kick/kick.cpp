@@ -224,10 +224,13 @@ static int own_reset = 0, own_seen = 0, own_flushes = 0; static u64 own_at = 0;
 static std::vector<int> spi;                         // SPI frames to send
 static int own_end = 0; static u64 own_end_at = 0;   // the verdict: read what the program left a little later, the controller may still hold it
 static bool scr_look();
+static void see_start(), see();
 static void own_color(int d) {
 	if ((d == 0x0F0 || d == 0xF00) && !own_end) { own_end = d; own_end_at = cyc + 3000; }
 	else if (d >> 8 == 0xA) { own_reset = d & 0xFF; own_at = cyc + 500 + rand() % 3000; }
 	else if (d == 0xB00) scr_look();
+	else if (d == 0xC01) see_start();
+	else if (d == 0xC00) see();
 	else if (!own_end) { say("test %02x", d); if (d > 0x10) { if (d != own_phase) own_seen += d < 0x19; own_phase = d; } }
 }
 // eaga.c: the picture in the note must be in DDR3 (1), or next to nothing of it (2; a store or two may have gone past the cache), 256 clocks after the last change of the screen's registers
@@ -246,6 +249,27 @@ static bool scr_look() {
 	return true;
 }
 void kick_scr() { scr_at = cyc + 256; }
+// earegs.c: between COLOR00 = $C01 and $C00 every line of a picture must hold the note's long word (0: no picture), the pointer be of its colour and where it says
+static u32 vid_n, vid_bad, vid_at, vid_got, ptr_n, ptr_rgb, ptr_row, ptr_clk; static bool ptr_two;
+static void see_start() { vid_n = vid_bad = ptr_n = 0; ptr_two = false; ptr_row = ptr_clk = ~0u; }
+void kick_vid(int a) {
+	const u32 *l = (const u32 *)(ddr + (a & 0x0FFFFFF0)), w = peek(0x458);
+	vid_n++;
+	for (int i = 0; i < 4; i++) if ((l[i] << 16 | l[i] >> 16) != w && !vid_bad++) { vid_at = a; vid_got = l[i] << 16 | l[i] >> 16; }
+}
+void kick_ptr(int row, int clock, int rgb) {
+	if (ptr_n++ && (u32)rgb != ptr_rgb) ptr_two = true;
+	ptr_rgb = rgb;
+	if ((u32)row < ptr_row) ptr_row = row;
+	if ((u32)clock < ptr_clk) ptr_clk = clock;
+}
+static void see() {
+	const u32 w = peek(0x458), c = peek(0x460), row = peek(0x464), clk = peek(0x468) + 1;
+	say("picture %08x: %d lines read; pointer: %d clocks, %06x, row %d, clock %d", w, vid_n, ptr_n, ptr_n ? ptr_rgb : 0, (int)ptr_row, (int)ptr_clk);
+	if (vid_bad) fail("test %02x: %d long words of %d lines are not %08x, the first %08x at %08x of the DDR3", peek(0x400), vid_bad, vid_n, w, vid_got, vid_at);
+	else if (!vid_n != !w) fail("test %02x: %s", peek(0x400), w ? "no picture" : "a picture that nobody asked for");
+	else if (c == ~0u ? ptr_n != 0 : !ptr_n || ptr_two || ptr_rgb != c || ptr_row != row || ptr_clk != clk) fail("test %02x: the pointer", peek(0x400));
+}
 static int own_fmode = 0;
 static void own_verdict(int d) {
 	static const char *mode[] = {"caches off", "write-through", "copyback", "data not cached"};
