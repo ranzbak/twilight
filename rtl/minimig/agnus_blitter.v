@@ -403,21 +403,14 @@ agnus_blitter_barrelshifter barrel_shifter_B
 	.out(shiftbout)
 );
 
-//channel B holding register
+//channel B holding register: the barrel shifter works once, when BLTBDAT is written, with the shift that BLTCON1 has then (photos of vAmigaTS
+//undocumented1).  A later write of BLTCON1 leaves it alone, and so does the read half of a 68000's CLR.W BLTCON1, which puts $FFFF into that register
+//for a moment (Contraz "Domination", MiSTer #182): the line texture goes in only while a line is being drawn, not whenever LINE is set.
 always @(posedge clk)
   if (clk7_en) begin
-  	if (line)
+  	if (blt_state[4]) // BLT_L1 to BLT_L4
   		bltbhold[15:0] <= {16{shiftbout[0]}}; // in line mode only one selected bit of BLTBDAT register (LSB) is used for texturing
-  	// Every enabled blitter cycle, not only the cycles that wrote BLTBDAT.
-  	// `clr.w bltcon1' is a read-modify-write, and the read half of it is a
-  	// phantom read of a write-only register: the decode sees line mode
-  	// asserted for that moment and the branch above overwrites bltbhold with
-  	// {16{shiftbout[0]}}, wiping the B texture in the middle of a blit.
-  	// Keying the reload off `enable' instead means the correct value is put
-  	// back on the next cycle rather than being held until the next BLTBDAT
-  	// write.  MiSTer b4787057 (#182), shipping since January 2025;
-  	// findings/aga-chipset/mister-fixes.md 1.6.  bltbdat_wrtn is now unused.
-  	else if (enable)
+  	else if (bltbdat_wrtn)
   		bltbhold[15:0] <= shiftbout[15:0];
   end
 	
