@@ -116,7 +116,7 @@
 #    "rtl/akiko/akiko.vhd"
 #    "rtl/audio/audiofilter.vhd"
 #    "rtl/host/cfide.vhd"
-#    "rtl/chameleonv1/gen_reset.vhd"
+#    "rtl/soc/gen_reset.vhd"
 #    "rtl/openaars/adv7511/i2c_sender.vhd"
 #    "rtl/soc/TG68K.vhd"
 #    "rtl/soc/minimig_openaars_top.v"
@@ -305,7 +305,7 @@ proc checkRequiredFiles { origin_dir} {
  "[file normalize "$origin_dir/rtl/akiko/akiko.vhd"]"\
  "[file normalize "$origin_dir/rtl/audio/audiofilter.vhd"]"\
  "[file normalize "$origin_dir/rtl/host/cfide.vhd"]"\
- "[file normalize "$origin_dir/rtl/chameleonv1/gen_reset.vhd"]"\
+ "[file normalize "$origin_dir/rtl/soc/gen_reset.vhd"]"\
  "[file normalize "$origin_dir/rtl/openaars/adv7511/i2c_sender.vhd"]"\
  "[file normalize "$origin_dir/rtl/soc/TG68K.vhd"]"\
  "[file normalize "$origin_dir/rtl/soc/minimig_openaars_top.v"]"\
@@ -617,7 +617,7 @@ set files [list \
  [file normalize "${origin_dir}/rtl/akiko/akiko.vhd"] \
  [file normalize "${origin_dir}/rtl/audio/audiofilter.vhd"] \
  [file normalize "${origin_dir}/rtl/host/cfide.vhd"] \
- [file normalize "${origin_dir}/rtl/chameleonv1/gen_reset.vhd"] \
+ [file normalize "${origin_dir}/rtl/soc/gen_reset.vhd"] \
  [file normalize "${origin_dir}/rtl/openaars/adv7511/i2c_sender.vhd"] \
  [file normalize "${origin_dir}/rtl/soc/TG68K.vhd"] \
  [file normalize "${origin_dir}/rtl/soc/minimig_openaars_top.v"] \
@@ -1098,7 +1098,7 @@ set file_obj [get_files -of_objects [get_filesets sources_1] [list "*$file"]]
 set_property -name "file_type" -value "VHDL" -objects $file_obj
 set_property -name "library" -value "work" -objects $file_obj
 
-set file "$origin_dir/rtl/chameleonv1/gen_reset.vhd"
+set file "$origin_dir/rtl/soc/gen_reset.vhd"
 set file [file normalize $file]
 set file_obj [get_files -of_objects [get_filesets sources_1] [list "*$file"]]
 set_property -name "file_type" -value "VHDL" -objects $file_obj
