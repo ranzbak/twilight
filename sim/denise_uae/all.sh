@@ -17,4 +17,7 @@ if [ "$what" = sum ]; then
 fi
 [ "$what" != both ] || what="uae sim"
 export what
-split -l 40 --filter='${SIM:-} bash -c '"'"'while read -r m a; do for w in $what; do SIM= ./run.sh "$w" "$m" "$a" < /dev/null; done; done'"'" "$l"
+mapfile -t p < "$l"
+for ((i = 0; i < ${#p[@]}; i += 40)); do
+	printf '%s\n' "${p[@]:i:40}" | ${SIM:-} bash -c 'while read -r m a; do for w in $what; do SIM= ./run.sh "$w" "$m" "$a" < /dev/null; done; done'
+done

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """picture.py <out/machine/program> [-p PICTURE.png] [-v] [-c LINE,LINES,DOT,DOTS[,ZOOM]]: our picture against UAE's, dot by dot (super hires dots).
-Prints one line: "same", or how many dots differ on how many lines, and the first place.  -v: the places, by line.  -p: UAE's picture, ours, and the difference (white),
+Prints one line: "same", or how many dots differ on how many lines, and the first place.  "Edges": only one dot aside.  -v: the places (only those that are more, if there are any), by line.  -p: UAE's picture, ours, and the difference (white),
 below each other; -c only a part of it, ZOOM times larger.  Lines as UAE counts them (26 is the first one shown), dots from the start of UAE's picture.
 Exit code 1 when something differs."""
 import argparse, sys
@@ -42,6 +42,12 @@ def vamiga(name, u):
     out = np.full(u.shape, -1); out[VY:VY + 285, VX:VX + 1432] = np.repeat(c[i], 2, 1)
     return out
 
+def more(u, o, s):
+    """where the pictures differ by more than one super hires dot sideways (on AGA UAE's bitplane and window edges are 35 ns apart from ours)"""
+    d = (u != o) & s
+    for k in (1, -1): d &= (np.roll(u, k, 1) != o)
+    return d
+
 def rgb(a): return np.stack([a >> 16 & 255, a >> 8 & 255, a & 255], -1).astype('u1')
 
 if __name__ == '__main__':
@@ -51,14 +57,16 @@ if __name__ == '__main__':
     a = p.parse_args()
     fields = pair(a.name); bad = False
     if a.a:                         # from here on: the dots where ours and UAE's differ, and who has vAmiga on its side
-        u, o, s = fields[-1]; v = vamiga(a.a, u); d = (u != o) & s & (v >= 0)
+        u, o, s = fields[-1]; v = vamiga(a.a, u); d = more(u, o, s) & (v >= 0)
         print(f'{a.name.split("/")[-1]}: {d.sum()} dots differ inside; vAmiga has UAE\'s {(d & (v == u)).sum()}, ours {(d & (v == o)).sum()}; elsewhere vAmiga differs at {((u == o) & s & (v >= 0) & (v != u)).sum()}')
     for i, (u, o, s) in enumerate(fields):
         d = (u != o) & s; ln = np.flatnonzero(d.any(1)); bad |= len(ln) > 0
         t = f'{a.name.split("/")[-1]}{f" field {i}" if len(fields) > 1 else ""}: '
         if not len(ln): print(t + 'same'); continue
         x = np.flatnonzero(d.any(0))
-        print(t + f'{d.sum()} dots differ on {len(ln)} lines, {ln[0] + DY} to {ln[-1] + DY}, between dots {x[0]} and {x[-1]}')
+        m = more(u, o, s); r = f'{m.sum()} more than edges' if m.any() else 'edges only'
+        if m.any(): d = m; ln = np.flatnonzero(d.any(1)); x = np.flatnonzero(d.any(0))
+        print(t + f'{((u != o) & s).sum()} dots differ, {r}, on {len(ln)} lines, {ln[0] + DY} to {ln[-1] + DY}, between dots {x[0]} and {x[-1]}')
         seen = None
         for l in ln if a.v else []:
             x = np.flatnonzero(d[l]); k = np.flatnonzero(np.diff(x) > 1); runs = list(zip(np.r_[x[0], x[k + 1]], np.r_[x[k], x[-1]]))
