@@ -43,6 +43,9 @@ module eaga_prog (
   // eaga_raster
   input  wire [4:0]  cur,          // the size shown
   input  wire [11:0] line,
+  input  wire [11:0] vt, va,       // its last line and last blank line
+  input  wire [11:0] width,        // pixels of an Apollo size
+  input  wire [15:1] stride,       // the driver's bytes from line to line (eaga_regs)
   // eaga_pixel, about addr
   input  wire        in_board, in_card,
   // to the raster and the pixel path
@@ -55,6 +58,8 @@ module eaga_prog (
   // the CPU's data cache (S04)
   output wire        scr,          // a mode or the driver's screen is on, as written
   output wire        hold,         // ... and names a picture outside the card, or half of an address is written
+  output wire [6:0]  n,            // the length of the picture written, in blocks of 64 KB, rounded up ...
+  output reg         all = 1'b1,   // ... if this is 0.  1 for longer than needed is slow, never wrong
   // rtg_sprite: the old pointer's place
   output wire        ptr_we,
   output wire        ptr_y,
@@ -139,6 +144,61 @@ module eaga_prog (
   assign scr         = on || m_size != 5'd0;
   // (the cache pushes for the high word, and for a low word of 0 it does not: held from the one to the other, wherever it leads)
   assign hold        = scr && (half || (mine && board_r));
+
+  // ---- how far the picture written reaches (H01): lines x (pixels x bytes + modulo), or the driver's lines x stride.
+  // Lines and pixels are the raster's, so a new size counts once it is shown.  Two DSPs, their registers and adders;
+  // five clocks.  A black format (7) is taken as 4 bytes; 640x200 as the 400 lines it is shown in
+  wire               drv = m_size == 5'd0;
+  reg         [2:0]  bytes;
+  reg         [15:0] w_r, s_r;
+  reg  signed [15:0] m_r;
+  (* use_dsp = "yes" *) reg         [18:0] row;         // (three bits wide: Vivado would take LUTs)
+  (* use_dsp = "yes" *) reg         [15:0] step;
+  reg  signed [12:0] l_r, b_r;
+  (* use_dsp = "yes" *) reg  signed [30:0] area, len;
+  always @(posedge clk) begin
+    if (drv) {w_r, s_r, m_r} <= {16'd0, stride, 1'b0, 16'd0};
+    else     {w_r, s_r, m_r} <= {4'd0, width, 16'd0, modulo};
+    bytes <= drv || m_fmt == 3'd1 ? 3'd1 : m_fmt == 3'd4 ? 3'd3 : m_fmt == 3'd5 || m_fmt == BLACK ? 3'd4 : 3'd2;
+    l_r   <= {1'b0, vt};
+    b_r   <= {1'b0, va};
+    row   <= (w_r + s_r) * bytes;
+    step  <= row + m_r;
+    area  <= (l_r - b_r) * $signed({1'b0, step});
+    len   <= area + 31'sd65535;
+  end
+  assign n = len[22:16];
+  // over 127 blocks; the chipset's lines under the driver's picture (NOCRTC); any skipping back, for a last row is then longer than its step
+  wire        bad = len[30:23] != 8'd0 || (drv ? !drv_on : modulo[15]);
+
+  // Who named it.  The core marks n + 1 blocks from the upper half of an address that the CPU writes.  Others end that until the CPU
+  // writes the next: the driver by any word but the interrupt's end; the Copper by an address, the first mode, or a mode
+  // or modulo that makes another length or size (seen 1 to 6 clocks later) - a list that writes the same with every picture does not.
+  // The CPU's own new length is left to the core, which knows of the write.
+  wire        shown = can && now;
+  reg  [6:0]  n_d;
+  reg         bad_d;
+  reg  [5:0]  cop    = 6'd0;       // the Copper has written mode or modulo
+  reg         line_d = 1'b0;
+  wire        eol    = line[0] != line_d;
+  reg         named  = 1'b1;
+  reg  [1:0]  young  = 2'b11;      // for a line at least: an address of the CPU's that was on its way by then does not count
+  reg  [1:0]  fresh  = 2'b11;      // so long after the raster has taken the size
+  wire        other  = !prog_n || (we && a != 7'h3F) || ena_mm != mm ||
+                       (t_we && (w_a[5:2] == AH[5:2] || (w_a == MODE && !scr))) || (cop != 6'd0 && (fresh[0] || {bad, n} != {bad_d, n_d}));
+  always @(posedge clk) begin
+    {bad_d, n_d} <= {bad, n};
+    cop    <= {cop[4:0], t_we && (w_a == MODE || w_a == MOD)};
+    line_d <= line[0];
+    if (other)                                    {named, young} <= 3'b111;
+    else begin
+      if (p_we && w_a == AH && young == 2'b00)    named <= 1'b0;
+      if (eol)                                    young <= {young[0], 1'b0};
+    end
+    if (!shown)                                   fresh <= 2'b11;
+    else if (eol)                                 fresh <= {fresh[0], 1'b0};
+    all    <= named || !shown || fresh != 2'b00 || bad;
+  end
 
   // ---- reads
   reg  [11:0] line_q;

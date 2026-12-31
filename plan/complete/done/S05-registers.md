@@ -40,22 +40,39 @@ Then the wiring, after merging `cc-s03` again: whole TG68K, `sim/kick` twice.
 - **N5.** A mode without a format ends the hold of half an address. **N3** stays (reason in `eaga.md` section 2): ending the address with the mode would not even help, `StaticCube` writes the old one after it.
 - N1, N2, N4, N6 and the three suspicions about the pointer, all three true: `eaga.md`.
 
-### For H01: `eaga_n`, `eaga_all` (branch `cc-h01`, not merged; not built here)
+### For H01: `eaga_n`, `eaga_all` (built 2026-12-31, not wired to the core)
 
-Both can be made in `eaga_prog` beside `hold`, from registers it has:
-- **When to add up again** (`sum`): `w_mode && ok` with size or format other than `m_size`, `m_fmt`; `w_we` at `$1E6` with a value other than `modulo`; `take`; and, in the driver's raster (size 0), its stride, lines or pixels written. The compare is what keeps RiVA's same mode every picture silent, and `$1EC/1EE` is not in it.
-- **`eaga_n`**: bytes from line to line = pixels x bytes + `modulo` (size 0: the driver's stride), added once for each line, a line a clock: one 23-bit adder and a line counter, at most 1,080 clocks (10 us). `n` = bits 22-16, + 1 if a lower bit is set.
-  Pixels and lines must be those of `m_size`, the size **asked for**; `eaga_raster`'s table is read with `cur`, the size shown. So a small second table of 21 rows (width / 16, lines / 8: 7 + 8 bits). A black format (`m_fmt` 7) has lost its bytes a pixel: `eaga_all`.
-- **`eaga_all`** = `hold` and (adding, or carry over 127 blocks, or a negative step, or `cop`). `cop` is a flip-flop: set by `t_we` at address, mode or modulo and by `take`, cleared by `p_we` at `$1EC`.
-- Both follow the repairs by themselves: they count only under `hold`, which falls with the reset (`prog_n`), with a mode without a format and when the driver takes the screen; and a picture at the driver's address lies in the card, where there is no hold.
-- Guess: 60 to 80 LUTs, 45 flip-flops. The selectors for size 0 (stride, lines) are the uncertain part; `eaga_all` = 1 there instead costs RiVA the push, so they are needed.
+`eaga_prog` gives `n` and `all`, `minimig_virtual_top.v` has them as `eaga_n[6:0]` and `eaga_all` (`EAGA=0`: 0 and 1). `cc-h01` drops its two constants of these names when it merges.
+
+- **`eaga_n`** = `ceil(lines x bytes from line to line / 65536)` of the registers as written: pixels x bytes + modulo, or over the driver's raster (size 0) its lines x stride. Two DSPs with their adders, five clocks; lines and pixels come from `eaga_raster`'s table, no second table.
+  Two cases count too much, never too little: 640x200 as the 400 lines it is shown in, a black format as 4 bytes a pixel.
+- **`eaga_all` = 0 means: the CPU named this picture and `eaga_n` is its length.** It does not depend on `eaga_hold`. It is 1:
+  - while the raster has not taken the size written (up to a picture, 20 ms) and a line after that; an address outside the memory;
+  - over 127 blocks; any negative modulo, not only a negative step (the last row is then longer than its step); the driver's picture on the chipset's lines (NOCRTC);
+  - since another than the CPU named the picture, until the CPU writes `$DFF1EC`: any word of the driver at `$B80100-17F` but the interrupt's end (`$B8017E`), NOCRTC on or off, a reset, a RESET instruction, the Copper.
+- **The Copper counts** with any write of the address, with the first mode, and with a mode or modulo that changes size or length. The same mode or modulo with every picture does not, nor a format of the same length: the marks fit it.
+  It counts all the same if it repeats its mode while a new size of the CPU's waits for the raster, or in the line after: one more flip.
+- **An address of the CPU's that arrives within a line (18 to 90 us) after such a naming does not end it.** The core asked before the other's write was there, and a pulse of a few clocks could fall into its walk, its push or a waiting interrupt and be missed.
+- **When it rises:** two clocks after the driver's word; at most 9 after the Copper's, 3 after a new size of the CPU's. **For a new format or modulo of the CPU's it need not rise at all**: `eaga_n` is right 6 clocks later, inside the 16 of grace.
+- **For the core:** `flp <= ext_scr && !scr_all` looks as the address leaves the core, so the flip that ends "named by others" still finds 1, and only the next one ends write-through. A program that names its picture once, and never flips, stays at S04's speed. Slow, not wrong.
+
+Size (yosys): `eaga_prog` 111 to 131 LUTs, **+20**, 75 flip-flops more and 2 DSPs (133 of 240 were used), `eaga_raster` unchanged; the DSPs hold most of those flip-flops in Vivado. What the rules cost by the letter, instead of the safe short form:
+
+| Version | LUTs more |
+|---|---:|
+| as built | 20 |
+| the Copper's address counts only if it is another one | 34 |
+| its mode and modulo compared as values, not by the length they make | 47 |
+| both | 60 |
+| both, and a table of the sizes of its own, so that a new size counts after 5 clocks instead of at the next picture | 79 |
 
 ## Tests
 
 | Command | Shows |
 |---|---|
 | `sim/eaga/regs.sh all` | port, tap, registers, Akiko, pointer: every row of section 2, RiVA, both writers at once, at random against a model |
-| `sim/eaga/regs.sh mutants` | 48 planted faults |
+| `sim/eaga/regs.sh reach [seed]` | `eaga_n`, `eaga_all`: 29 million clocks of words by CPU, Copper, driver and resets against rules of its own |
+| `sim/eaga/regs.sh mutants` | 68 planted faults, 20 of them for `reach` |
 | `sim/eaga/run.sh show` (faults: `run.sh mutants use drv ownfmt ownpal ownstb ownsplit moving cutoff nolimit first3 nocrtc lower opened`) | from the registers to the pixels, as wired: over a P96 screen, Apollo's sizes, both ways back, by CPU and Copper; writes in each clock around the end of the take; writes without a pause |
 | `BASE=<commit> [CHIP8M=1] sim/eaga/whole.sh` | without EAGA `TG68K.vhd`, `minimig.v` and `minimig_virtual_top.v` are what they were, whole, the modules below turned inside out; `faults`: one at an input of such a module each |
 | `sim/kick/run.sh AP080=1 DDR3=1 HONIG=1 COH=1 EAGA=0\|1 +bus=1` | Kickstart, clock for clock the same with EAGA and without |

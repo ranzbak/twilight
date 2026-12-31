@@ -74,7 +74,7 @@ wire eg_we, eg_hold; wire [6:1] eg_ra; wire [15:0] eg_q, h_d; wire [1:0] eg_spr;
 wire [31:0] eg_addr; wire [4:0] eg_size; wire [2:0] eg_fmt; logic [7:0] eg_idx = 0; wire [7:0] eg_r, eg_g, eg_b;
 int neg = 0, nspr = 0, ncol = 0; logic [1:0] spr_q = 0; logic [15:0] img [32], col [4];
 eaga_prog prog_regs (.clk, .reset_n(reset), .prog_n(reset), .ena_mm(1'b0), .p_we(eg_we), .p_a(mg_a), .p_d(mg_d[15:0]), .p_ra(eg_ra), .p_hold(eg_hold), .q(eg_q), .moving(), .t_tgl(1'b0), .t_a(5'd0), .t_d(16'd0),
-	.we(1'b0), .a(7'd0), .d(16'd0), .start(23'd0), .clut(1'b0), .f16(1'b0), .fmt32(1'b0), .cur(eg_size), .line(12'h123), .in_board(1'b1), .in_card(1'b0),
+	.we(1'b0), .a(7'd0), .d(16'd0), .start(23'd0), .clut(1'b0), .f16(1'b0), .fmt32(1'b0), .cur(eg_size), .line(12'h123), .vt(12'd0), .va(12'd0), .width(12'd0), .stride(15'd0), .n(), .all(), .in_board(1'b1), .in_card(1'b0),
 	.addr(eg_addr), .use_addr(), .size(eg_size), .fmt(eg_fmt), .modulo(), .scr(), .hold(), .ptr_we(), .ptr_y(), .ptr_d());
 always @(posedge clk) begin
 	spr_q <= eg_spr; if (eg_we) neg++;
