@@ -29,7 +29,7 @@ REF=${REF:-ef5f6621}
 if [ "$1" = prep ]; then rm -rf ref; mkdir ref; git -C ../.. archive "$REF" rtl | tar x -C ref; exit; fi
 [ -d ref/rtl ] || { echo "ref/ is missing: ./proof.sh prep"; exit 1; }
 N=../../rtl
-ADAPTER=${LIB040:-../../lib/AP68040/rtl}/ap040_bus16_adapter.v
+ADAPTER=$N/soc/ap040_bus16_adapter.v
 cat > build/boxes.v <<'E'
 (* blackbox *) module toccata #(parameter CLK_FREQUENCY = 0)(input clk, rst, hsync, input [15:0] data_in, output [15:0] data_out,
 	input [15:1] addr, input rd, hwr, lwr, sel, output toc_int, output [15:0] out_left, out_right);

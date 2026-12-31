@@ -3,32 +3,29 @@
 The real chipset, the real CPU wrapper with its core and a memory model run an unmodified Kickstart 3.1 (40.68, A1200).
 The run prints milestones in simulated time and ends in `KICK PASS` or `KICK FAIL`, never silently.
 
-- `AP080=0`: AP68040-faster at clk_114/2, as in the shipping image
-- `AP080=1`: AP68080 at clk_114; the same milestones, the same order
+The core is the AP68080 at clk_114: `AP080=1`, which `run.sh` still wants to be told. `AP080=0`, the 68040, stayed in the repository MinimigAGA_TC64.
 
 ## Build and run on a fresh Ubuntu 24.04
 
 ```
 sudo apt update
 sudo apt install -y git ghdl verilator g++ make python3
-git clone https://github.com/ranzbak/MinimigAGA_TC64.git
-cd MinimigAGA_TC64
-git checkout kicksim
-git submodule update --init lib/AP68040 lib/AP68040-faster      # and lib/AP68080 for AP080=1
-bash sim/kick/run.sh AP080=0 ROM=/path/to/your/A1200-40.68.rom
+git clone --recurse-submodules https://github.com/ranzbak/OpenAARS-080.git
+cd OpenAARS-080
+bash sim/kick/run.sh AP080=1 ROM=/path/to/your/A1200-40.68.rom
 ```
 
 The ROM is a 512 KB image that you must own; the reference is sha1 `e21545723fe8374e91342617604f1b3d703094f1`. It is never part of the repository.
 Used here: Verilator 5.032 and GHDL 5.0.1 (Ubuntu 25.10 and the like). Ubuntu 24.04 brings Verilator 5.020 and GHDL 4.1; not tried.
 
-On the simulation VM (`tools/cloud/hzsim.sh run`, which leaves out `lib/AP68040*` and `build/`): put copies of the cores in `vm_lib/` and the ROM in
-`vm_rom/` (both in `.git/info/exclude`); `run.sh` looks there when `lib/` or the default ROM path is empty.
+On the simulation VM (`tools/cloud/hzsim.sh run`, which leaves out `build/`): put the ROM in
+`vm_rom/`; `run.sh` looks there when the default ROM path is empty, and in `vm_lib/AP68080` when `lib/AP68080` is empty.
 
 ## Options
 
 | Argument | Meaning |
 |---|---|
-| `AP080=0\|1`, `DDR3=0\|1` | the core; the DDR3 port with its boards (use with `+fast=3`) |
+| `AP080=1`, `DDR3=0\|1` | the core; the DDR3 port with its boards (use with `+fast=3`) |
 | `HONIG=0\|1` | the Honig 3D span unit, the RTG blitter and the real DDR3 scheduler with a memory behind it (with `AP080=1 DDR3=1`) |
 | `NATTY=0\|1` | the audio unit Natty and EAGA (with `HONIG=1`) |
 | `COH=0\|1` | the unit's writes go to the core's data cache (`HONIG_COH`); needs a core with the parameter `EXT_WRITER`, `CORE080=<folder>` |
@@ -67,8 +64,8 @@ bash sim/kick/memtest.sh teeth                       # the planted faults: each 
 bash sim/kick/run.sh AP080=1 DDR3=1 ROM=memtest +fast=3 +slow=3 +turbo=0 +param=4      # one leg
 ```
 
-About 12 minutes on six cores (`JOBS_T=<n>` legs at a time, 4). A leg is 20 to 240 ms of Amiga time. Only for the AP68080: with
-`AP080=0` it fails. It sets the cache mode for the whole address space, custom registers and blitter memory too, and leaves the choice of what may be cached to the core.
+About 12 minutes on six cores (`JOBS_T=<n>` legs at a time, 4). A leg is 20 to 240 ms of Amiga time.
+It sets the cache mode for the whole address space, custom registers and blitter memory too, and leaves the choice of what may be cached to the core.
 
 | Argument | Meaning |
 |---|---|
@@ -146,9 +143,9 @@ CORE080=<core with EXT_SCREEN> bash sim/kick/eagatest.sh        # five legs at a
 bash sim/kick/eagatest.sh look                                  # only compare the pictures that are there
 ```
 
-## Milestones, in order, with the times of AP080=0
+## Milestones, in order, with the times of the 68040
 
-| # | Milestone | How the bench sees it | AP080=0 |
+| # | Milestone | How the bench sees it | 68040 |
 |---|---|---|---|
 | 1 | reset vectors read | first instruction completed at the ROM's reset PC | 20.05 ms, PC 00f800d2 |
 | 2 | ROM overlay off | the chipset's overlay signal | 711.83 ms |
@@ -173,7 +170,7 @@ Other ends of a run, each KICK FAIL: no commit, no milestone, total time, halt (
 
 One Verilator thread is the fastest: 400 kHz (16-core VM: 1 thread 443, 4 threads 269, 8 threads 111 kHz on the same 5 million cycles).
 The run to milestone 8 is 176 million cycles: 7 to 8 minutes alone, 11 to 13 with others beside it (200 to 270 kHz). To the boot screen: 292 million.
-AP080=1 does 150 to 190 kHz with two runs at a time, as the core is clocked twice as often. The build takes half a minute.
+These are figures of the 68040; the AP68080 does 150 to 190 kHz with two runs at a time, as the core is clocked twice as often. The build takes half a minute.
 
 ## Shortcuts
 
@@ -196,9 +193,9 @@ Three files are compiled from an edited copy in the build folder; `run.sh` stops
 
 ## Planted faults
 
-`bash sim/kick/teeth.sh [AP080=0|1]`; `JOBS_T=n` runs at a time (4).
+`bash sim/kick/teeth.sh`; `JOBS_T=n` runs at a time (4).
 
-| Fault | Planted | End of the run, AP080=0 |
+| Fault | Planted | End of the run, 68040 |
 |---|---|---|
 | `rom` | one bit of one ROM word | FAIL at 3: the ROM's own checksum stops with a red screen |
 | `vec` | the level 3 vector at $6C reads with one bit wrong, from milestone 5 | FAIL at 6: the wrong handler runs away, no blank is ever acknowledged |
@@ -207,7 +204,7 @@ Three files are compiled from an edited copy in the build folder; `run.sh` stops
 
 `vec` from reset on is found earlier, by the ROM's chip RAM test (green screen, FAIL at 3).
 
-## AP080=1
+## The AP68080
 
 Core 5e2e655: all milestones, Kickstart 3.1 goes on to the insert-disk screen. First disk access at 1052.88 ms with `+ide=0`, at 819.61 ms with `DDR3=1 +fast=3`.
 `+attn=<mask>` is for a core that shall set other AttnFlags than 68040 and FPU ($4F).

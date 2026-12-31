@@ -33,17 +33,13 @@
 #   mut_addr   the check that TG68K.vhd's `addr` moves only after ena7WRreg
 #              (what cpu_r1.xdc rests on), given the wrong strobe:  MUST FAIL
 #
-# Needs GHDL 5, Verilator 5, vasmm68k_mot (VASM=...), lib/AP68080 and
-# lib/AP68040's 16-bit adapter (LIB040=<dir>, default lib/AP68040/rtl, else the
-# copy tools/vivado/image_080.sh prep makes).  About two minutes.
+# Needs GHDL 5, Verilator 5, vasmm68k_mot (VASM=...) and lib/AP68080.
+# About two minutes.
 #-----------------------------------------------------------------------------
 set -euo pipefail
 cd "$(dirname "$0")"
 R=$(cd ../.. && pwd) C=$R/lib/AP68080
 VASM=${VASM:-/opt/vbcc/bin/vasmm68k_mot}
-LIB040=${LIB040:-$R/lib/AP68040/rtl}
-[ -f "$LIB040/ap040_bus16_adapter.v" ] || LIB040=$R/project_1/vm_lib/AP68040/rtl
-[ -f "$LIB040/ap040_bus16_adapter.v" ] || LIB040=$R/vm_lib/AP68040/rtl
 mkdir -p build
 for t in "$C/tb/asm/t_skel.s" asm/t_port.s asm/t_honig.s asm/t_eaga.s asm/t_chip8m.s asm/t_c8code.s; do
 	b=build/$(basename "$t" .s)
@@ -62,7 +58,7 @@ build() { # name, tg68k.v, wrapper
 	verilator --binary --timing -j "${JOBS:-2}" -O3 -Wno-fatal -Werror-PINMISSING -Werror-IMPLICIT \
 		-Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-UNUSEDSIGNAL -Wno-PINCONNECTEMPTY -Wno-DECLFILENAME \
 		--top-module tb_ap080_port --Mdir "build/obj_$1" -o tb -I"$C/rtl" -I"$C/rtl/fpu" -I"$C/rtl/gen" -CFLAGS -O1 $COH \
-		$R/rtl/honig/honig_regs.v $R/rtl/eaga/eaga_prog.v $CORE "$3" "$LIB040/ap040_bus16_adapter.v" "$2" tg68k_rules.sv tb_ap080_port.sv > "build/verilate_$1.log" 2>&1 \
+		$R/rtl/honig/honig_regs.v $R/rtl/eaga/eaga_prog.v $CORE "$3" "$R/rtl/soc/ap040_bus16_adapter.v" "$2" tg68k_rules.sv tb_ap080_port.sv > "build/verilate_$1.log" 2>&1 \
 		|| { grep -A3 "%Error" "build/verilate_$1.log" | head -30; exit 1; }
 }
 leg() { # leg, build, must, plusargs

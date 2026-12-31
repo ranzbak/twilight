@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# teeth.sh [AP080=0|1]: the planted faults, one thread each, in parallel (JOBS_T at once, default 4).
+# teeth.sh: the planted faults, one thread each, in parallel (JOBS_T at once, default 4).
 # Each must end in KICK FAIL at the milestone given here.
 set -uo pipefail
 cd "$(dirname "$0")"
-A=${1:-AP080=0}
+A=AP080=1
 ./run.sh "$A" RUN=0 || exit 1
 leg() { # name, first milestone missing, plusargs
 	local n=$1 m=$2 got; shift 2

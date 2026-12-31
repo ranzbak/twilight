@@ -71,8 +71,7 @@ if [ "$AP080" = 1 ]; then
 	[ "$FAULT" != scrany ] || CORE=${CORE/$C\/rtl\/ap68080_dcache.sv/$D}
 	[ -n "$FAULT" ] || CORE="$CORE ../ap080_port/tg68k_rules.sv"
 else
-	C=$(lib AP68040-faster) G="-gap040_faster=1 -gcpu_clk_ratio=2"
-	CORE="$C/rtl/ap68040_pkg.sv $C/rtl/gen/ap68040_upkg.sv $(ls "$C"/rtl/*.sv "$C"/rtl/fpu/*.v | grep -v _pkg.sv) $R/rtl/soc/ap68040_minimig.sv tap040.sv"
+	echo "run.sh: say AP080=1; the 68040 (AP080=0) stayed in the repository MinimigAGA_TC64"; exit 2
 fi
 [ "$DDR3" = 1 ] && G="$G -ghaveddr3=true -gz3ram3_size_log2=27 -gddr3_extra_boards=3 -grtg_ddr3=1 -gz3ram_stripe=0" \
 	|| G="$G -ghaveddr3=false -gz3ram3_size_log2=24 -gz3ram_stripe=8"
@@ -134,7 +133,7 @@ verilator --cc --exe --build -j "${JOBS:-3}" --threads "$THREADS" -O3 --x-assign
 	-I"$C/rtl" -I"$C/rtl/fpu" -I"$C/rtl/gen" -I"$R/rtl/soc" -I"$R/fpga/openaars" \
 	kick.vlt -y "$R/rtl/minimig" -y "$R/rtl/sdram" -y "$R/rtl/rtg" -y "$R/rtl/fifo" -y "$R/rtl/io" -y "$R/rtl/clock" -y "$R/rtl/ddr3" -y "$R/rtl/honig" -y "$R/rtl/natty" -y "$R/rtl/eaga" \
 	-y "$R/rtl/openaars/pcf2123" +libext+.v+.sv "$R/rtl/openaars/pcf2123/spi_master.v" "$R/rtl/soc/openaars_defines.vh" \
-	"$R/rtl/sdram/dpram_inf_generic.v" "$R/rtl/minimig/minimig_autoconfig_rom.v" $CORE "$(lib AP68040)/rtl/ap040_bus16_adapter.v" \
+	"$R/rtl/sdram/dpram_inf_generic.v" "$R/rtl/minimig/minimig_autoconfig_rom.v" $CORE "$R/rtl/soc/ap040_bus16_adapter.v" \
 	"$B/tg68k.v" "$B/top.v" "$B/agnus_copper.v" "$B/paula_floppy_fifo.v" $MOD ${EXTRA:-} tb_kick.sv kick.cpp > "$B/verilate.log" 2>&1 || { grep -A4 "%Error\|error:" "$B/verilate.log" | head -60; exit 1; }
 exec 8>&-
 fi
