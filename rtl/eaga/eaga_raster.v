@@ -4,22 +4,24 @@
 //
 //   size    Apollo's size, 1 to 21, or 0: the driver's raster.  Taken at a frame
 //           start, so no picture is made of two sizes; cur is the one shown.
-//   vbl     the chipset's vertical blank (vbl_int, CLK_28).  While its pictures
-//           take 312 or 313 lines an Apollo raster is put to its start by it and
-//           changes to and from Apollo's sizes happen there.  Programs time
-//           themselves by that interrupt.  Else the raster runs by itself.
-//           The driver's raster always does.
+//   vbl     the chipset's vertical blank (vbl_int, CLK_28).  Once eight pictures in
+//           a row took 312 or 313 lines, and as long as they do, an Apollo raster is
+//           put to its start by it and changes to and from Apollo's sizes happen
+//           there.  Programs time themselves by that interrupt.  Else the raster runs
+//           by itself.  The driver's raster always does.
 //   on      the RTG picture is shown: the driver's ON, or an Apollo size
 //   frame_n low from the frame start until a line before the picture: the pixel
 //           path takes the picture's address as this rises (eaga_pixel reset_n).
 //           So "wait for the blank, write the address, draw" is right as well as
-//           "write, wait, draw".
+//           "write, wait, draw".  In the driver's raster it is low for line 0 and a
+//           clock, as rtg_crtc's frame start in minimig_virtual_top.v.
 //   line    the line the raster is at, 0 = the blank's first ($DFF204, S05)
 //   pw, width, twice   of Apollo's size: clocks a pixel - 1, pixels, each row shown twice
 //
 // The table's rasters are 0 to 1392 clocks shorter than 312 chipset lines, so one
 // in step has begun its next blank when the pulse starts it again (313 lines: 7264
-// clocks later).  Its vsync must not come before that: in line 5.
+// clocks later, and 928 more are let through).  Its vsync must not come before
+// that: in line 5.
 `default_nettype none
 module eaga_raster (
   input  wire        clk,          // CLK_114
@@ -44,7 +46,7 @@ module eaga_raster (
   output reg         vs      = 1'b0,
   output reg         hblank  = 1'b1,
   output reg         vblank  = 1'b1,
-  output reg         frame_n = 1'b0,
+  output reg         frame_n = 1'b1,
   output reg         irq     = 1'b0
 );
   // ---- the driver's registers (rtg_crtc.v)
@@ -133,22 +135,25 @@ module eaga_raster (
   assign on    = drv_on || apollo;
   assign disp  = drv_disp || apollo;
 
-  // ---- the chipset's picture length: 312 (2266368 clocks) and 313 lines, no other
-  // number, are 138 in the upper bits
+  // ---- the chipset's picture length.  From 312 lines (2266368 clocks; never shorter than
+  // a raster of the table, or its last line would be cut) to 313 lines and 928 clocks the
+  // upper bits of len are $100, since it starts at 2^22 + 2^21 - 2266367
+  localparam [21:0] LEN0 = 22'd4025089;
   reg         vbl_d = 1'b0, vbl_dd = 1'b0;
-  reg  [21:0] len = 22'd0;
-  reg         good = 1'b0, follow = 1'b0;    // the last one was 312 or 313 lines / the last two
+  reg  [21:0] len    = LEN0;
+  reg  [2:0]  goods  = 3'd0;           // the pictures of that length in a row, up to 7
+  reg         follow = 1'b0;           // eight or more
   wire        pulse = vbl_d && !vbl_dd;
-  wire        fits  = len[21:14] == 8'd138;
-  wire        over  = len[21:14] == 8'd139;
-  wire        lock  = pulse && fits && good;
+  wire        fits  = len[21:13] == 9'h100;
+  wire        over  = len[21:13] == 9'h101;
+  wire        lock  = pulse && fits && goods == 3'd7;
   always @(posedge clk) begin
     vbl_d  <= vbl;
     vbl_dd <= vbl_d;
-    if (pulse)      len <= 22'd0;
+    if (pulse)      len <= LEN0;
     else if (!over) len <= len + 22'd1;
-    if (pulse)      good <= fits;
-    else if (over)  good <= 1'b0;
+    if (over || (pulse && !fits)) goods <= 3'd0;
+    else if (pulse && !lock)      goods <= goods + 3'd1;
     if (pulse)      follow <= lock;
     else if (over)  follow <= 1'b0;
   end
@@ -156,6 +161,7 @@ module eaga_raster (
   // ---- the raster
   reg  [13:0] h = 14'd0;
   reg  [11:0] v = 12'd0;
+  reg         first = 1'b0, hblank_d = 1'b0;   // the first clock of a frame; hblank a clock ago
   wire        eol     = h >= ht;
   wire        eof     = eol && v >= vt;
   wire        want    = apollo || size != 5'd0;
@@ -174,8 +180,10 @@ module eaga_raster (
     else if (eol) v <= v + 12'd1;
     if (start)                vblank <= 1'b1;
     else if (eol && v == va)  vblank <= 1'b0;
+    first    <= start;
+    hblank_d <= hblank;
     if (start)                frame_n <= 1'b0;
-    else if (h == ha && v == va) frame_n <= 1'b1;
+    else if (apollo ? h == ha && v == va : hblank && !hblank_d && !first) frame_n <= 1'b1;
     // vsync switches at the hsync's start, as Agnus's programmable sync
     if (h == hs0) begin
       hs <= 1'b1;

@@ -118,7 +118,7 @@ vl() {   # top files..
 raster_path() {   # the same with what eaga_prog.v drives there as ports, for raster_tb
   cut_path
   sed -i -E '/^assign eaga_(size|base|modulo|fmt|use) =/d; /^wire .* eaga_(size|base|modulo);/d; s/^  input \[1:0\] spr_we/  input [4:0] eaga_size, input [31:0] eaga_base, input [15:0] eaga_modulo, input [2:0] e_fmt,\n&/
-    s/^assign rgb = /assign eaga_use = eaga_size != 5'"'"'d0, eaga_fmt = eaga_use ? e_fmt : 3'"'"'d0;\n&/' $B/path.v
+    s/^assign rgb = /assign eaga_use = eaga_size != 5'"'"'d0 \&\& eaga_size == eaga_cur, eaga_fmt = eaga_use ? e_fmt : 3'"'"'d0;\n&/' $B/path.v
 }
 show_path() {   # the same with eaga_prog.v as it stands in minimig_virtual_top.v, for show_tb
   cut_path

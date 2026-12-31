@@ -128,7 +128,8 @@ module show_tb;
   endtask
   task pan(input logic [31:0] at); drv(8'h00, {8'd0, at[23:16]}); drv(8'h02, at[15:0]); endtask
 
-  initial forever begin repeat (2273632 - 3000) @(posedge clk); vbl = 1; repeat (3000) @(posedge clk); vbl = 0; end
+  initial forever begin vbl = 1; repeat (3000) @(posedge clk); vbl = 0; repeat (2273632 - 3000) @(posedge clk); end
+  initial begin repeat (2273632 + 100) @(posedge clk); u.g_raster.myraster.goods = 3'd7; end      // (in step from the third pulse on, not the ninth)
   initial begin
     repeat (20) @(posedge clk); rst_n <= 1; repeat (8) @(posedge clk);
     for (int c = 0; c < 2; c++) begin

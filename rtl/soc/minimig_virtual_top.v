@@ -543,14 +543,16 @@ wire        eaga_in_board, eaga_in_card;   // where eaga_base lies
 wire [23:1] eaga_start;     // the driver's
 // ... and what S05 needs of the raster
 wire [4:0]  eaga_cur;       // the size shown, 0: the driver's picture or the chipset's
-wire        eaga_take;      // 1 from a picture's start until a line before its first: address, modulo and format may change
+wire        eaga_take;      // 1 from a picture's start until a line before its first (the driver's raster: for its line 0): address,
+                            // modulo and format may change.  All three and the size must stand still in its last two clocks and one more
 wire [11:0] eaga_line;      // the raster's line, 0 = the blank's first ($DFF204)
 wire [3:0]  eaga_pw;
 wire [11:0] eaga_width;
 wire        eaga_twice;
 wire        eaga_app = EAGA != 0 && eaga_cur != 5'd0;   // Apollo's raster is on
 // modulo and format stand still while a picture is shown, as its address does in the pixel path (rtg_blank_d2: a
-// palette picture's last pixel is still on its way as eaga_take rises)
+// palette picture's last pixel is still on its way as eaga_take rises).  A size written in the blank comes a picture later than
+// the rest, that picture is black (format 0, from eaga_prog)
 reg  [15:0] eaga_mod_q;
 reg  [2:0]  eaga_fmt_q = 3'd0;
 reg         eaga_use_q = 1'b0;
@@ -641,7 +643,7 @@ always @(posedge CLK_114) begin
     if (crtc_fstart)                    crtc_l0 <= 1'b1;
     else if (crtc_hblank && !crtc_hb_d) crtc_l0 <= 1'b0;   // line 1 starts
 end
-// EAGA: until a line before the picture, so that its address is taken late
+// EAGA: an Apollo picture's address is taken late, a line before the picture
 wire rtg_frame_n = (crtc_on ? !(crtc_fstart || crtc_l0 || eaga_open) : !vblank_out) & rtg_ena;
 
 // clocks a pixel - 1, and the driver's palette modes with two pixels a fetch
@@ -649,7 +651,7 @@ wire [3:0] rtg_pw   = eaga_app ? eaga_pw : rtg_pixelwidth;
 wire       rtg_half = rtg_clut && !eaga_app;
 
 // RTG data fetch strobe
-assign rtg_pixel=(rtg_ena && (!rtg_blank || (!rtg_blank_d && rtg_ext)) &&
+assign rtg_pixel=(rtg_ena && (!rtg_blank || (!rtg_blank_d && rtg_ext && !eaga_app)) &&
         rtg_pixelctr==rtg_pw) ? 1'b1 : 1'b0;
 
 // R10 / R12 (findings/rtg-review/r10-r12-stride-format.md): 1 = the scan-out
