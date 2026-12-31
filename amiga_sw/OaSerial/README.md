@@ -35,8 +35,10 @@ Term and others: the same device name and unit.  Choose large blocks and no carr
   program open it.  A new version of the file works after a reset.
 - One program at a time, unless both open it shared.
 - When the PC does not answer (program stopped, cable out), the terminal program waits; it gets no error.  Its transfer goes on when the PC is back, and it can cancel as always.
-  When `openaars-net` itself was started again, what was on its way between the two is gone.
+  When `openaars-net` itself was started again in the middle of a transfer, what was on its way between the two is gone.
+- A program that leaves without taking its requests back (AbortIO) gets no answer to them any more once the device is closed.
 - What a program on the PC writes while no program on the Amiga has the device open waits, and arrives at the next one that opens it.
+  After a reset of the Amiga it is thrown away.
 - A break, parity, 7 bits, XON/XOFF and the baud rate are accepted and change nothing.  Carrier, CTS and DSR always read as ready.
 - 32 KB wait in the driver each way.  `SDCMD_QUERY` never says more than the program's own buffer size (`io_RBufLen`).
 - A frame that is damaged on the line costs half a second and no byte.
@@ -78,6 +80,7 @@ It needs a built FS-UAE source tree as `sim/net_uae/README.md` describes it, in 
     test/fsuae/run.py slow abort
     test/fsuae/run.py reset
     test/fsuae/run.py gone
+    test/fsuae/run.py again
     test/fsuae/run.py --freeze stream=700000
     test/fsuae/run.py --lose 10 stream=500000
     test/fsuae/run.py --roadshow <Roadshow directory> stream=3000000             # TCP/IP beside it

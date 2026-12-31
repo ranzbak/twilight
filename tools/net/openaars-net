@@ -556,7 +556,7 @@ class Bridge:
             os.close(self.tap)
             self.tap = None
             return
-        if self.up:
+        if self.up and data[12:14] != Serial.TYPE:      # those are ours
             if 14 <= len(data) <= 1514 and self.line.send(encode(ETHER, data)):
                 self.eth_out += 1
             else:

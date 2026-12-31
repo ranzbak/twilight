@@ -21,8 +21,8 @@ u32, u8, ptr = ctypes.c_uint32, ctypes.c_uint8, ctypes.POINTER(ctypes.c_uint8)
 
 class Oa(ctypes.Structure):
     _fields_ = [(n, u32) for n in 'me peer left'.split()] + [('tx', ptr), ('rx', ptr)] + [(n, u32) for n in (
-        'txsize rxsize una nxt high end limit short_end rd got told t_sent t_moved t_heard t_owed').split()] + [
-        (n, u8) for n in 'probe ack_now owed'.split()]
+        'txsize rxsize una nxt high end limit short_end rd got told t_sent t_moved t_heard t_owed opened base').split()] + [
+        (n, u8) for n in 'probe ack_now owed fresh'.split()]
 
 
 def build(*flags):
@@ -44,6 +44,9 @@ class C:
         self.buf = (u8 * 65536)()
         self.lib.oa_init(ctypes.byref(self.o), u32(session), self.mem[0], u32(size), self.mem[1], u32(size), u32(0))
 
+    def open(self):
+        self.lib.oa_open(ctypes.byref(self.o))
+
     ms = staticmethod(lambda now: u32(int(now * 1000)))
 
     def receive(self, f, now):
@@ -64,7 +67,7 @@ class C:
         return self.o.got - self.o.rd & 0xFFFFFFFF
 
     def shift(self, mine, other):
-        for n in 'una nxt high end short_end'.split():
+        for n in 'una nxt high end short_end opened'.split():
             setattr(self.o, n, getattr(self.o, n) + mine)
         self.o.limit += mine
         for n in 'rd got told'.split():

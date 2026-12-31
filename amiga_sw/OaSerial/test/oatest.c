@@ -1,5 +1,5 @@
 /* oatest LEG...: tests oaserial.device on the Amiga; agent.py is at the other end of the PC's virtual serial port.
-   One line a check, "RESULT ok" at the end.  Legs: cmds blocks slow abort reset gone stream=<bytes> down=<bytes> up=<bytes> */
+   One line a check, "RESULT ok" at the end.  Legs: cmds blocks slow abort reset gone again stream=<bytes> down=<bytes> up=<bytes> */
 #include <exec/types.h>
 #include <exec/memory.h>
 #include <exec/execbase.h>
@@ -176,12 +176,26 @@ static void commands(void)
 	ended(a, 1); ended(b, 1);
 	check("with IOERR_ABORTED", a->IOSer.io_Error == IOERR_ABORTED && b->IOSer.io_Error == IOERR_ABORTED);
 
-	ask("hex 4F4C44\n");
-	comes(3);
-	CloseDevice((struct IORequest *)rd);
+	memcpy(buf2, "hex ", 4); memset(buf2 + 4, '4', 40000); buf2[40004] = '\n'; buf2[40005] = 0;
+	check("a write of length -1, longer than the driver's buffer", !cmd(a, CMD_WRITE, buf2, -1) && a->IOSer.io_Actual == 40005);
+	check("arrives", !cmd(a, CMD_READ, buf, 20000) && buf[0] == 0x44 && buf[19999] == 0x44);
+	check("CMD_WRITE up to a zero byte leaves io_Length alone", !cmd(a, CMD_WRITE, "hex ", -1) && a->IOSer.io_Length == ~0ul && a->IOSer.io_Actual == 4);
+	a->IOSer.io_Data = "4F4C44\n"; a->IOSer.io_Flags = 0;	/* the same request once more, as with serial.device */
+	SendIO((struct IORequest *)a);
+	check("the same request again writes all of another text", ended(a, 250) && a->IOSer.io_Actual == 7);
+	check("and it arrives", comes(3));
+	rd->io_Baud = 31250; rd->io_RBufLen = 1024; rd->io_StopBits = 2; rd->io_ReadLen = 8;
+	check("SDCMD_SETPARAMS once more", !cmd(rd, SDCMD_SETPARAMS, 0, 0));
+	cmd(c, CMD_STOP, 0, 0);
+	buf[0] = 0x55;
+	start(a, CMD_READ, buf, 50); start(b, CMD_WRITE, "hex 4F4C44\n", -1);
+	CloseDevice((struct IORequest *)rd);			/* a program that leaves without AbortIO */
+	check("closed: what still waits is dropped, without a message", !CheckIO((struct IORequest *)a) && !CheckIO((struct IORequest *)b));
 	check("closed and opened: the buffer is empty", !open_as(rd, 0, 0) && !waiting());
+	check("the parameters are those of a fresh start", rd->io_Baud == 115200 && rd->io_RBufLen == 4096 && rd->io_StopBits == 1);
+	check("SDCMD_SETPARAMS: nothing under way", !cmd(rd, SDCMD_SETPARAMS, 0, 0));
 	ask("hex 4E4557\n");
-	check("and it works", !cmd(a, CMD_READ, buf, 3) && equal(buf, "NEW", 3));
+	check("and it works", !cmd(c, CMD_READ, buf + 100, 3) && equal(buf + 100, "NEW", 3) && buf[0] == 0x55);
 	DeleteIORequest((struct IORequest *)a); DeleteIORequest((struct IORequest *)b); DeleteIORequest((struct IORequest *)c);
 }
 
@@ -264,6 +278,18 @@ static void gone(void)
 	transfer("the PC is there again: both ways, nothing of the old bytes", 100000, 100000, 8192, 0, 0);
 }
 
+/* the terminal program is closed when the PC's program starts again, and writes at once when it opens */
+static void again(void)
+{
+	ask("stop\n");
+	Delay(25);
+	CloseDevice((struct IORequest *)rd);
+	Delay(1000);
+	open_as(rd, 0, 0);
+	ask("hex 4F4B\n");
+	check("the first line after opening arrives at a PC program that has started again", ended((start(rd, CMD_READ, buf, 2), rd), 250) && equal(buf, "OK", 2));
+}
+
 static int run(void)
 {
 	static char arg[256]; char *a = arg, *w; LONG v; int i;
@@ -296,6 +322,7 @@ static int run(void)
 		} else if (equal(w, "abort", 6)) transfer("AbortIO all the time: every byte once", 150000, 150000, 20000, 1, 0);
 		else if (equal(w, "reset", 6)) reset_leg();
 		else if (equal(w, "gone", 5)) gone();
+		else if (equal(w, "again", 6)) again();
 		else if (equal(w, "stream=", 7) && StrToLong(w + 7, &v) > 0) transfer("a long one, both ways", v, v, 32768, 0, 0);
 		else if (equal(w, "down=", 5) && StrToLong(w + 5, &v) > 0) transfer("a long one to the Amiga", v, 0, 32768, 0, 0);
 		else if (equal(w, "up=", 3) && StrToLong(w + 3, &v) > 0) transfer("a long one from the Amiga", 0, v, 32768, 0, 0);

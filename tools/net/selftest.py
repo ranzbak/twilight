@@ -463,8 +463,9 @@ def main(net):
     # 7. The serial port, with nobody reading at first; the network must go on meanwhile.
     there, back = rnd.randbytes(300000), rnd.randbytes(100000)
     slave = os.open(pty_name, os.O_RDWR | os.O_NOCTTY)
+    wire.send(MAC + net.Serial.MAC + net.Serial.TYPE + bytes(46))
     time.sleep(1.2)
-    check('no driver on the Amiga: no serial frames', card.serial == 0)
+    check('no driver on the Amiga: no serial frames, also none from the network', card.serial == 0)
     card.driver_start()
     ok = wait(lambda: card.driver.peer and bridge.serial.peer == card.driver.me)
     threading.Thread(target=card.stream, args=(there,), daemon=True).start()

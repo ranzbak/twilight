@@ -44,15 +44,26 @@ static void ring_get(const uint8_t *ring, uint32_t size, uint32_t at, uint8_t *p
 void oa_init(struct oa *o, uint32_t session, uint8_t *tx, uint32_t txsize, uint8_t *rx, uint32_t rxsize, uint32_t now)
 {
 	*o = (struct oa){ .me = session, .tx = tx, .rx = rx, .txsize = txsize, .rxsize = rxsize,
-		.t_sent = now - T_ALIVE, .t_moved = now, .t_heard = now - T_GONE, .ack_now = 1 };
+		.t_sent = now - T_ALIVE, .t_moved = now, .t_heard = now - T_GONE, .ack_now = 1, .fresh = 1 };
+}
+
+void oa_open(struct oa *o)
+{
+	o->opened = o->end;
+	o->fresh = 1;
 }
 
 static void heard_new(struct oa *o, uint32_t from)
 {
-	if (o->peer) {		/* else what the program has written waits for just this moment */
-		o->end = 0;
+	if (o->peer)
 		o->left = o->peer;
+	if (o->fresh) {		/* what the program has written waits for just this moment */
+		o->base += o->opened;
+		o->end -= o->opened;
+	} else {		/* some of it may have arrived already */
+		o->end = 0;
 	}
+	o->opened = 0;
 	o->peer = from;
 	o->una = o->nxt = o->high = o->short_end = o->limit = 0;
 	o->rd = o->got = o->told = 0;
@@ -71,6 +82,8 @@ static void acked(struct oa *o, uint32_t a, uint32_t now)
 	else if (AFTER(a, o->nxt))
 		o->nxt = a;
 	o->una = a;
+	if (AFTER(a, o->opened))
+		o->fresh = 0;
 	o->probe = 0;
 	o->t_moved = now;
 }
@@ -144,7 +157,7 @@ uint32_t oa_out(struct oa *o, uint8_t *f, uint32_t now)
 	put32(f + 20, o->told);
 	f[24] = n >> 8; f[25] = n;
 	if (n) {
-		ring_get(o->tx, o->txsize, o->nxt, f + OA_HEAD, n);
+		ring_get(o->tx, o->txsize, o->base + o->nxt, f + OA_HEAD, n);
 		if (o->nxt == o->una)
 			o->t_moved = now;
 		o->nxt += n;
@@ -162,7 +175,7 @@ uint32_t oa_write(struct oa *o, const uint8_t *p, uint32_t n)
 
 	if (n > room)
 		n = room;
-	ring_put(o->tx, o->txsize, o->end, p, n);
+	ring_put(o->tx, o->txsize, o->base + o->end, p, n);
 	o->end += n;
 	return n;
 }

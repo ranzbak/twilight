@@ -145,14 +145,13 @@ main loop, which stands still for up to 41 ms while blocks are read (N05's open 
 
 - `test/proto_test.py 400`: 400 random runs (up to 30 % of the frames lost, doubled, in another order, past 32 bits), 100 restarts in the middle, and single cases.
 - `openaars-net --selftest`; `make -C fw/ctrl/test run-net_test` (6,612,041 checks); `sim/net_chain` legs `boot`, `both`, `disk` with the changed `link.c`.
-- FS-UAE with the real `a2065.device`: 42 checks of the commands; blocks; a slow reader on each side; AbortIO all the time; Amiga reset in the middle; `openaars-net` started again; the line lost for
+- FS-UAE with the real `a2065.device`: 51 checks of the commands; blocks; a slow reader on each side; AbortIO all the time; Amiga reset in the middle; `openaars-net` started again; the line lost for
   5 s; bytes lost on the line; TCP/IP (Roadshow) beside it, also offline and online.
 
-### Not explained
+### Two failures with Roadshow, explained
 
-2 of 54 runs with Roadshow beside the serial port failed, within three minutes of each other.  The serial bytes were right in both.  In one of them the 1 MB that went down and back over TCP
-came back wrong or short, twice; of the other one only the word FAIL is left.  51 runs after them were right, some with the PC as busy as then.  No cause found.
-`run.py` now says how many bytes were there and where the first wrong one is.
+2 of 54 runs with Roadshow failed: the serial bytes were right, the 1 MB that came back over TCP was short.  Cause (found by the critic, reproduced 2 of 2 with a small tmpfs): this PC's user quota
+on `/tmp` was used up from 22:04 to 22:06, so wget on the emulated Amiga stored a short file and sent that back.  Neither TCP nor the driver.  `run.py` keeps the file in the Amiga's RAM: now.
 
 ### Not tested
 
@@ -168,6 +167,6 @@ came back wrong or short, twice; of the other one only the word FAIL is left.  5
 
 ### Planted faults
 
-`test/mutants.py`: 13 in `proto.c`, 10 in `openaars-net`, 11 in `device.c`; each is found.  At first three were not: data beyond the limit, data for a session that is over, and (PC side)
+`test/mutants.py`: 16 in `proto.c`, 11 in `openaars-net`, 14 in `device.c`; each is found.  At first three were not: data beyond the limit, data for a session that is over, and (PC side)
 all taken as arrived when one frame is acknowledged.  `proto_test.py` has a check for each now.
 Not a planted fault: 8 writes instead of 4; the tests do not judge speed.

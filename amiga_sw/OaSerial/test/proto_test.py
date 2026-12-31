@@ -78,7 +78,7 @@ def main(runs):
         meet(line)
         old = [b'a' * 60000, b'b' * 60000]
         n = rnd.randint(0, 40000)
-        talk(line, old, 60, stop=lambda got: len(got[0]) >= n)
+        talk(line, old, 60, stop=lambda got: len(got[0]) >= n and line.ends[0].o.una)     # before an answer the driver keeps what it has
         who = seed % 2
         line.ends[who] = (C, Py)[who](next(session))        # frames of the old one are still on their way
         new = [rnd.randbytes(20000), rnd.randbytes(20000)]
@@ -98,6 +98,54 @@ def main(runs):
         got = talk(line, new, 100)
         fail += [bytes(g) for g in got] != new[::-1]
     check(f'{runs // 4} restarts in the middle of traffic', not fail, f'{fail} wrong' if fail else '')
+
+    # openaars-net starts again in the middle of a transfer: nothing that the old one had comes a second time.
+    fail = early = 0
+    for seed in range(runs):
+        rnd = random.Random(seed)
+        a, b = C(next(session)), Py(next(session))
+        line = Line(a, b, lose=rnd.choice((0, 0.1)), twice=rnd.choice((0, 0.1)), seed=seed)
+        meet(line)
+        if seed % 2:                                         # another program has written before
+            a.write(bytes(5000))
+            for _ in range(4000):
+                line.step()
+            b.read(9999)
+        a.open()
+        base, stream, at, end = b.got, rnd.randbytes(200000), 0, line.now + rnd.choice((0.005, 0.02, 0.2, 0.4))
+        while line.now < end:
+            at += a.write(stream[at:at + 5000])
+            line.step()
+            b.read(9999)
+        answered = 0 < (a.o.una - a.o.opened & 0xFFFFFFFF) < 1 << 31
+        early += not answered
+        line.ends[1] = c = Py(next(session))
+        got = bytearray()
+        while len(got) < 20000 and line.now < end + 60:
+            at += a.write(stream[at:at + 5000])
+            line.step()
+            got += c.read(9999)
+        first = stream.find(got[:8])
+        # Without an answer since the opening everything is sent; the old one may have had the first frames of it.
+        fail += len(got) < 20000 or bytes(got) != stream[first:first + len(got)] or (first < b.got - base if answered else first != 0)
+    check(f'{runs} restarts of openaars-net in a transfer, {early} before its first answer: nothing twice, or all from the start', not fail and 0 < early < runs, f'{fail} wrong' if fail else '')
+
+    # The device is closed (and silent) while openaars-net starts again: the first line of the next program arrives.
+    a, b = C(1), Py(2)
+    line = Line(a, b)
+    meet(line)
+    a.write(b'old')
+    for _ in range(3000):
+        line.step()
+    line.pause[0] = 1e9
+    line.ends[1] = b = Py(3)
+    a.write(b'never sent')
+    a.open()
+    a.write(b'ATZ')
+    line.pause[0] = 0
+    for _ in range(4000):
+        line.step()
+    check('written at once after opening, openaars-net started again meanwhile: arrives, and nothing older', b.read(99) == b'ATZ')
 
     # A late frame of the session just left is no new start.
     for kind, other in (C, Py), (Py, C):

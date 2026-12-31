@@ -156,8 +156,12 @@ Section 8 replaces 1, 2, 8 to 10 and 13 (STREAM, CREDIT, features bit 0).
 4. A side takes a new session number when it starts: the driver at its first OpenDevice after a reset, the program at its start.  A HELLO-OK changes nothing (not as 7.13): a line that was
    away for a while costs no byte.
 5. A `from` that is new: the other side has started afresh.  Offsets, ack and limit begin at 0 again, what waited for the old session is thrown away; bytes written before the first `from`
-   was heard are kept.  A frame whose `from` is the session just left (one number back) is dropped, not taken as a new start.
+   was heard are kept.  The driver also keeps what the program has written since it opened the device, if nothing of it has been acknowledged yet: these bytes move to offset 0 (the program was
+   started again while the device was closed and silent).  As soon as one byte since the opening is acknowledged, a new `from` throws all away: some of it may have arrived.
+   (The first frames after the opening may come twice if the program ends between taking them and answering.)
+   A frame whose `from` is the session just left (one number back) is dropped, not taken as a new start.
    Data, ack and limit count only when `to` is the own session; otherwise the frame is only answered.
+   Condition: the line keeps the order of the frames.  If it did not, a late frame of a session two back could be taken for a new start, and the two would not meet again.
 6. Data is taken only at the offset expected.  Everything else is dropped and answered with the ack.  The sender keeps its bytes until they are acknowledged.  When the ack has not moved for 0.5 s
    it sends **one** frame again from there: an ack beyond that frame means that only the answer was late, an ack at its end that what came behind it is lost too and is sent again.
    So a lost frame costs time and no byte.
@@ -167,6 +171,7 @@ Section 8 replaces 1, 2, 8 to 10 and 13 (STREAM, CREDIT, features bit 0).
 9. `limit` is what the receiver has room for.  Without room there is no sending, however long it takes.  When fewer than 1,408 bytes were left to send and room for 1,408 more has come,
    the receiver says so at once.
 10. The driver sends a frame without data when it has said nothing for a second, to the address FF:FF:FF:FF:FF:FF until it has heard the program, afterwards to that one's address.
+    While no program has the device open the driver is silent, but for what the last one has written; it answers nothing, and `openaars-net` tries once a second.
     The program says nothing before it has heard a driver, then the same.  Its address is 02:4F:41:00:00:01; the Amiga's is the source address of its frames.
 11. Nothing heard for 3 s: the sender keeps the bytes and tries once a second, without end.  The Amiga's program sees a CMD_WRITE that waits once the driver's buffer is full and a CMD_READ that waits,
     never an error; AbortIO and CMD_FLUSH work as always.

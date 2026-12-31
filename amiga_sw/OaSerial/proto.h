@@ -20,10 +20,13 @@ struct oa {
 	/* receiving: rd: the program has read up to here, got: expected next, told: the limit in our last frame */
 	uint32_t rd, got, told;
 	uint32_t t_sent, t_moved, t_heard, t_owed;
+	uint32_t opened, base;		/* end when the device was opened; what to add to an offset for its place in tx */
 	uint8_t probe, ack_now, owed;
+	uint8_t fresh;			/* nothing written since then has been acknowledged */
 };
 
 void oa_init(struct oa *o, uint32_t session, uint8_t *tx, uint32_t txsize, uint8_t *rx, uint32_t rxsize, uint32_t now);
+void oa_open(struct oa *o);	/* a new program begins to write */
 int oa_in(struct oa *o, const uint8_t *f, uint32_t len, uint32_t now);	/* a frame without its Ethernet header; 0: not for us */
 uint32_t oa_out(struct oa *o, uint8_t *f, uint32_t now);		/* the next frame to send and its length, 0: none now; call until 0 */
 uint32_t oa_write(struct oa *o, const uint8_t *p, uint32_t n);		/* how many bytes found room */

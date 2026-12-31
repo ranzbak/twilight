@@ -138,6 +138,13 @@ static void parameters(struct IOExtSer *to, const struct IOExtSer *from)
 	memcpy(&to->io_CtlChar, &from->io_CtlChar, sizeof *to - offsetof(struct IOExtSer, io_CtlChar));
 }
 
+static void clear(struct List *l)
+{
+	l->lh_Head = (struct Node *)&l->lh_Tail;
+	l->lh_Tail = 0;
+	l->lh_TailPred = (struct Node *)&l->lh_Head;
+}
+
 static int empty(const struct List *l)
 {
 	return l->lh_TailPred == (const struct Node *)l;
@@ -178,9 +185,18 @@ static int read_step(struct IOExtSer *io)
 
 static int write_step(struct IOExtSer *io)
 {
-	io->IOSer.io_Actual += oa_write(&base->oa, (UBYTE *)io->IOSer.io_Data + io->IOSer.io_Actual,
-		io->IOSer.io_Length - io->IOSer.io_Actual);
-	return io->IOSer.io_Actual == io->IOSer.io_Length;
+	const UBYTE *p = (UBYTE *)io->IOSer.io_Data + io->IOSer.io_Actual;
+	ULONG n = io->IOSer.io_Length - io->IOSer.io_Actual, wrote;
+	int all = 1;
+
+	if (io->IOSer.io_Length == ~0ul) {	/* up to a zero byte */
+		for (n = 0; n < RING && p[n]; n++)
+			;
+		all = n < RING;
+	}
+	wrote = oa_write(&base->oa, p, n);
+	io->IOSer.io_Actual += wrote;
+	return all && wrote == n;
 }
 
 static void pump(void)
@@ -217,13 +233,6 @@ static void abort_all(struct List *l, int first_too)
 static int transfer(struct IOExtSer *io, struct List *l, int (*step)(struct IOExtSer *))
 {
 	io->IOSer.io_Actual = 0;
-	if (l == &base->writes && io->IOSer.io_Length == ~0ul) {
-		const UBYTE *p = io->IOSer.io_Data;
-		ULONG n = 0;
-		while (p[n])
-			n++;
-		io->IOSer.io_Length = n;
-	}
 	if (!io->IOSer.io_Length)
 		return 0;
 	if (empty(l) && !base->stopped && step(io))
@@ -319,7 +328,6 @@ LONG dev_abort(struct IOExtSer *io)
 		for (n = l->lh_Head; n->ln_Succ; n = n->ln_Succ)
 			if (n == (struct Node *)io) {
 				abort_request(io);
-				pump();		/* the next one's turn */
 				Permit();
 				return 0;
 			}
@@ -559,11 +567,13 @@ LONG dev_open(ULONG unit, struct IOExtSer *io, ULONG flags)
 		}
 	}
 	if (!error) {
-		if (first)
+		if (first) {
 			base->params.io_SerFlags = 0;
-		base->params.io_SerFlags |= io->io_SerFlags & (SERF_SHARED | SERF_7WIRE);
-		if (first)
+			defaults();
 			base->stopped = 0;
+			oa_open(&base->oa);
+		}
+		base->params.io_SerFlags |= io->io_SerFlags & (SERF_SHARED | SERF_7WIRE);
 		parameters(io, &base->params);
 		io->IOSer.io_Device = &base->dev;
 		io->IOSer.io_Unit = &base->unit;
@@ -585,6 +595,9 @@ LONG dev_close(struct IOExtSer *io)
 	if (!--base->dev.dd_Library.lib_OpenCnt) {
 		oa_read(&base->oa, 0, RING);
 		base->stopped = 0;
+		/* a program that left requests here may be gone: no reply */
+		clear(&base->reads);
+		clear(&base->writes);
 	}
 	Permit();
 	return 0;	/* never out of memory */
@@ -609,10 +622,8 @@ struct Base *dev_init(BPTR segments, struct ExecBase *exec)
 	b->dev.dd_Library.lib_Version = VERSION;
 	b->dev.dd_Library.lib_Revision = REVISION;
 	b->dev.dd_Library.lib_IdString = (APTR)device_id;
-	b->reads.lh_Head = (struct Node *)&b->reads.lh_Tail;
-	b->reads.lh_TailPred = (struct Node *)&b->reads.lh_Head;
-	b->writes.lh_Head = (struct Node *)&b->writes.lh_Tail;
-	b->writes.lh_TailPred = (struct Node *)&b->writes.lh_Head;
+	clear(&b->reads);
+	clear(&b->writes);
 	defaults();
 	AddDevice(&b->dev);
 	return b;

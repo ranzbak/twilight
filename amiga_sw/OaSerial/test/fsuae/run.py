@@ -2,10 +2,10 @@
 """oaserial.device in FS-UAE, the whole way: oatest -> oaserial.device -> a2065.device -> lance.c, link.c (wire.cpp) -> pty -> openaars-net
 -> its virtual serial port -> agent.py.  No window appears.
 
-  run.py [--lose N] [--roadshow DIR] [--amiga 'LINE'] LEG ...      legs of oatest.c: cmds blocks slow abort reset gone stream=N down=N up=N
+  run.py [--lose N] [--roadshow DIR] [--amiga 'LINE'] LEG ...      legs of oatest.c: cmds blocks slow abort reset gone again stream=N down=N up=N
 
---lose N: N bytes of a million vanish on the line, each way.  The leg gone
-stops openaars-net and starts it again; --freeze: it stands still for 5 s in the middle of the first transfer, so the card gives the line up.
+--lose N: N bytes of a million vanish on the line, each way.  The legs gone and
+again stop openaars-net and start it again; --freeze: it stands still for 5 s in the middle of the first transfer, so the card gives the line up.
 --roadshow: a real TCP/IP program works beside it: 1 MB comes down over TCP and goes back up, twice; with --offline the card goes offline and online first.
 Needs a bootable Workbench (AMIGA_HD), a Kickstart (AMIGA_ROM), DRIVER=<a2065.device>, FSUAE=<tree of make.sh>: everybody's own copies."""
 import argparse
@@ -111,9 +111,9 @@ try:
             sp.run(['ip', *c.split()], check=True)
         threading.Thread(target=http.server.ThreadingHTTPServer(('192.168.70.1', 8000), Files).serve_forever, daemon=True).start()
         net = ['--as-root']
-        get = ['wget -nv -t 1 -O SYS:down.bin http://192.168.70.1:8000/', 'wget -nv -t 1 -O SYS:ok.txt --post-file=SYS:down.bin http://192.168.70.1:8000/']
+        get = ['wget -nv -t 1 -O RAM:down.bin http://192.168.70.1:8000/', 'wget -nv -t 1 -O RAM:ok.txt --post-file=RAM:down.bin http://192.168.70.1:8000/']
         middle = ['Offline a2065.device TIMEOUT 10', 'Wait 2', 'Online a2065.device TIMEOUT 10'] if a.offline else []
-        open(hd + '/S/Bg', 'w').write('\n'.join(['FailAt 100', 'Wait 2', *middle, *get, *get, 'Echo >SYS:bgdone ok', '']))
+        open(hd + '/S/Bg', 'w').write('\n'.join(['FailAt 100', 'Wait 2', *middle, *get, *get, 'List RAM:down.bin LFORMAT "%L" >SYS:size', 'Copy RAM:down.bin SYS:', 'Echo >SYS:bgdone ok', '']))
         lines = ['AddNetInterface DEVS:NetInterfaces/card', 'ping -c 2 192.168.70.1', 'Run Execute S:Bg', *lines, 'Execute S:Till', 'ShowNetStatus INTERFACE=card']
         open(hd + '/S/Till', 'w').write('\n'.join(['Lab again', 'If NOT EXISTS SYS:bgdone', 'C:Wait 1', 'Skip again BACK', 'EndIf', '']))
     env = dict(os.environ, AMIGA_HD=hd, OA_PORT=tmp + '/port', OA_STATS=tmp + '/stats', OA_LOSE=f'{a.lose}:{a.seed}')
@@ -154,7 +154,7 @@ try:
         if came != [DATA] * 2:
             ok = False
             down = open(hd + '/down.bin', 'rb').read() if os.path.exists(hd + '/down.bin') else b''
-            print(f'on the Amiga: {len(down)} bytes, ' + ('right' if down == DATA else 'WRONG') + '; came back:', *(
+            print(f'in RAM: on the Amiga {text("hd/size").strip()} bytes, its copy here {len(down)}, ' + ('right' if down == DATA else 'WRONG') + '; came back:', *(
                 f'{len(x)} bytes, first wrong one {next((i for i, (y, z) in enumerate(zip(x, DATA)) if y != z), None)};' for x in came))
     said = text('openaars-net.txt')
     stats = text('stats').strip()
