@@ -89,7 +89,7 @@ tgbad irq_v20 "s/irq_v20 *=> nt_irq/irq_v20 => cpuIPL(2)/"
 tgbad "nt_irq's default" "/^\t\tnt_irq /s/'0'/'1'/"
 sed 's/paula_data_in     = custom_data_in;/paula_data_in     = paula_q;/' $R/minimig/minimig.v > build/bad.v
 { net build/bad.v minimig build/bad.json && python3 -I netcmp.py build/base_minimig.json build/bad.json; } > build/bad.log; hit minimig $? build/bad.log
-sed 's/== old\[15\] ?/== old[14] ?/' $R/natty/natty_mix.v > build/bad.v; prove mix "build/AudioMix.v build/bad.v" w:toggle; hit mixer $? build/sat_mix.log
+sed 's/{15{!sum/{15{sum/' $R/natty/natty_mix.v > build/bad.v; prove mix "build/AudioMix.v build/bad.v" w:toggle; hit mixer $? build/sat_mix.log
 sed 's/== 2.b00/== 2'"'"'b01/;s/16.h0264/16'"'"'h0266/' build/port_b.v > build/bad.v; cmp -s build/bad.v build/port_b.v && sed "0,/n[0-9]*_o = ~/s//&~/" build/port_b.v > build/bad.v; prove port "build/port_a.v build/bad.v" "$ST"; hit port $? build/sat_port.log
 mem8 $R/natty/natty_mem.v "1'b1"; hit chip8m $? build/mem8.log
 sed 's/(!bank || chip8m)/1'"'b1"'/' $R/natty/natty_mem.v > build/bad.v; mem8 build/bad.v "1'b0"; hit natty_mem $? build/mem8.log

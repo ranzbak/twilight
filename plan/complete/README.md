@@ -10,7 +10,7 @@ Start: image m6a, 48,479 LUTs, 121 of 135 block RAMs, 93.3 % of the slices, WNS 
 |---|---|---|---:|---:|
 | C01 | Shorter address path into the SDRAM | - | 0 | 0 |
 | B01 | Scaler line buffers of the exact length | - | 0 | -6 |
-| B03 | The DDR3's start: its calibration's result in the boot log, tried again when it fails, a hard reset that cannot leave its users dead (seven units, not two); handed in (cc-b03), critic 2026-12-31: no failing case in 900 random resets, `sim/ddr3_island` passes with a good and a stuck line; texts and two benches back with the author | - | 20 | 0 |
+| B03 | The DDR3's start: its calibration's result in the boot log, tried again when it fails, a hard reset that cannot leave its users dead (seven units, not two); handed in (cc-b03), critic 2026-12-31: no failing case in 900 random resets, `sim/ddr3_island` passes with a good and a stuck line; merged 2026-12-31 (e33bf6c3), waits for an image and for new firmware on the card (the boot log's line) | - | 20 | 0 |
 | N01 | Network card: the FPGA part | contract in `net-contract.md` | 200-300 | 9-10 |
 | N02 | Network card: Am7990 in the firmware, the link, the boot log | contract | 0 | 0 |
 | N03 | PC program: network interface, serial port for ZModem, log | contract | - | - |
@@ -25,7 +25,7 @@ Start: image m6a, 48,479 LUTs, 121 of 135 block RAMs, 93.3 % of the slices, WNS 
 | S06 | EAGA: programs on the board, old Amiga demos and games too | S05, image | - | - |
 | S07 | EAGA: Apollo's new 32x32 pointer | S05 | 80-150 | 0.5 |
 | S08 | EAGA: pictures in chip RAM; the last part, may be dropped | S05, C01, G02 | 80-160 | 0 |
-| S09 | The Copper to `$DFF4FF`, 16 and 32 bit (FMODE bit 4), and the colour ports it is for; design done (S09-design.md); step 1 (Copper, colour ports) merged 2026-12-31, image i7b; 3 (Honig, cc-s09c e198d588) and 2 (Natty, cc-s09n 83062756) back with the author: a Copper list can hold the CPU through Natty's wait (repair alone on cc-nhold 26eeda49, critic looking), texts of step 3; 4 (pointers) after that; as far as they fit | S05, G03, H01, A03 | 113 + 55 + 38 + 44 (yosys) | 0 |
+| S09 | The Copper to `$DFF4FF`, 16 and 32 bit (FMODE bit 4), and the colour ports it is for; design done (S09-design.md); step 1 (Copper, colour ports) merged 2026-12-31, image i7b; 3 (Honig, cc-s09c e198d588) and 2 (Natty, cc-s09n 83062756) back with the author: a Copper list can hold the CPU through Natty's wait (repair merged alone, fae009ca), texts of step 3; 4 (pointers) after that; as far as they fit | S05, G03, H01, A03 | 113 + 55 + 38 + 44 (yosys) | 0 |
 | A01 | Natty: audio compatible with Apollo's Arne | S01 (memory port) | 500-1,000 | 1-2 |
 | A02 | Interrupt vector 20 for Natty's channels 4-15 (AP68080) | A01, S04 | 5 | 0 |
 | A03 | Natty in step with the CPU's cache: samples in Fast RAM without a flush; merged 2026-12-31 (eef92bb4), off until T089 is in the core (`NATTY_COH=1`) | A01, H01 (its branch), T089 | 50-150 (guess) | 0 |
@@ -35,7 +35,7 @@ Start: image m6a, 48,479 LUTs, 121 of 135 block RAMs, 93.3 % of the slices, WNS 
 | G04 | Denise and Lisa against real Amigas: 302 test programs; a list, no repairs | G01's bench | - | - |
 | G05 | Paula, CIAs, ports against real Amigas: 305 test programs; a list, no repairs | G01's bench | - | - |
 | G06 | Repairs in Denise after the list of G04; groups 1 and 2 merged 2026-12-31 (0c98a271, both repairs of the critic in); whole machine passes; waits for an image; open: `sprcoll8`/`8d` miss bit 0 of their photos; group 3 (L2) later as its own task | G04 | small | 0 |
-| G07 | Repairs in Paula and the CIAs after the list of G05; six repairs merged 2026-12-31 (cccda840), critic: all six right; follow-up by the author: the mixer clips, one rare false alarm | G05 | small | 0 |
+| G07 | Repairs in Paula and the CIAs after the list of G05; six repairs merged 2026-12-31 (cccda840), critic: all six right; follow-up merged (70d3f57c: the mixers clip, one rare false alarm less); waits for an image | G05 | small | 0 |
 | H01 | CPU writes at full speed beside the 3D engine (core task T086); second image | C01, B01, N01-N03 merged | 100-250 | 0-1 |
 | H02 | A whole cache line in one request (core task T045): memory in 52 -> about 145 MB/s (calculated); A (stores gathered) merged 2026-12-31 (a75c8fe7), ran on the board in i6b, in images i8a and i8b; B (line read, `DDR3_LINE64=1`) in the tree and off, handed in 2026-12-31, critic and trial image i9t running; C (dirty blocks): design started; each its own switch | S04, H01 | 15 + 91 + 113 | 0 |
 | X01 | Other EAGA screen features, one at a time | S01, G01 for the Copper part | 1,150-2,300 | ? |

@@ -11,3 +11,4 @@ match_lowonly cia_timerd s/wire   match = hi_eq &&/wire   match =/
 match_d_en cia_timerd s/match_d  <= match;/if (count | wr) match_d <= match;/
 hi_starts cia_timerd s/\(tlo && !crb7\)/((tlo | tme) \&\& !crb7)/
 crb_nostart cia_timerd s/ \|\| \(tcr && !data_in\[7\]\)//
+carry_write cia_timerd s/ & ~\(wr & ~crb7 & \(tlo \| tme \| thi\)\)//

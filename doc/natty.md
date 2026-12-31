@@ -231,8 +231,8 @@ The core needs the input `ipl_v20` (lib/AP68080 from task A02 on). `build_ap040.
 - Natty's sums are 20 bits wide, so 16 loud channels do not overflow inside.
 - With `NATTY=1` `natty_mix.v` takes the place of the last mixer in `minimig_virtual_top.v` (Paula + Toccata, then CD audio): the same adder, then Natty's sum added and clipped at 16 bits.
 - With Natty silent it gives the same output in the same clock (proven, `same.sh`).
-- **Found on the way, not changed**: that old adder (`rtl/audio/AudioMix.vhd`, there twice) does not clip. When its sum does not fit in 16 bits it gives 0 or -1, so loud Paula with loud Toccata or CD audio crackles.
-  `natty_mix.v` copies this to stay equal; when the old one is mended, mend both (`same.sh` fails until then).
+- A sum that does not fit in 16 bits becomes the largest value, in `natty_mix.v` and in the old adder (`rtl/audio/AudioMix.vhd`, there twice).  Until 2026-12-31 the old adder gave 0 or -1, and loud Paula with
+  Toccata or CD audio crackled.  Change both together (`same.sh`).
 - Natty does not pass Paula's audio filter (guess).
 - Known limit, not part of this task: the output takes the mix at 48 kHz without a filter. 44.1 kHz material has the small errors that Paula's has today.
 

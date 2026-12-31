@@ -11,6 +11,7 @@
 #     mutant_rtg    byte 14 a constant 0                -> (b) fails
 #     mutant_alias  cfide: 0x54 still the PAL register  -> (g) fails
 #     mutant_param  8 MB chip RAM without CHIP8M       -> (e) fails
+#     mutant_cal    no DDR3 calibration in bytes 15-17 -> (h) fails
 #     mutant_1byte  the old one-byte command keeps it  -> (f) fails
 #
 # cfide's I2C master (SystemVerilog) is not elaborated (havei2c false): its
@@ -22,7 +23,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 MODES="$*"
 [ -z "$MODES" ] && MODES="normal"
-[ "$MODES" = mutants ] && MODES="mutant_ver mutant_rtg mutant_alias mutant_param mutant_1byte"
+[ "$MODES" = mutants ] && MODES="mutant_ver mutant_rtg mutant_alias mutant_param mutant_1byte mutant_cal"
 
 rc=0
 for mode in $MODES; do
@@ -39,6 +40,9 @@ for mode in $MODES; do
 		mutant_rtg)
 			sed "s/4'd14   : rtl_ver = {6'd0, CHIP8M, rtg_ena};/4'd14   : rtl_ver = 8'd0;/" "$osd" > "$run/userio_osd.v"
 			osd="$run/userio_osd.v"; want=FAIL; mustfail="(b)" ;;
+		mutant_cal)
+			sed "s/^    5'd1[567]   : .*//" "$osd" > "$run/userio_osd.v"
+			osd="$run/userio_osd.v"; want=FAIL; mustfail="(h)" ;;
 		mutant_param)
 			sed "s/t_chip8m <= #1 CHIP8M & /t_chip8m <= #1 /" "$osd" > "$run/userio_osd.v"
 			osd="$run/userio_osd.v"; want=FAIL; mustfail="(e)" ;;

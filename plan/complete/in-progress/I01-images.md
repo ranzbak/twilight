@@ -159,3 +159,7 @@ i7a (19:29): WNS 0.002; not loaded, i7b has all of it.
 **i8b is on the board since 2026-12-31 20:06**, boots at the first load, network answers: core-complete a75c8fe7, core 1c05e8e, i7b with `DDR3_POST=1`, AltSpreadLogic_high; WNS +0.040, WHS +0.046, 50,400 LUTs, 15,567 slices (98.2 %), 1,201 control sets, 128 block RAM; warnings and undriven nets as i7b; LCK_CYCLE 3 from the constraints (COR0 02003ee5); md5 440e844b38fecbfec8c7f990d527c86d.  Its processor check runs since 20:08; i7b's was stopped at 310 right of 732, only `t_map` and `t_screen` wrong.
 
 i8a (20:10, spare, not loaded): WNS +0.072, WHS +0.024, 15,387 slices (97.1 %); md5 a463b8c616d8a653c9a9b7bb10331499.
+
+**i8b's processor check is complete (2026-12-31 20:59)**: 724 of 732 right, `t_map` and `t_screen` (4 each) wrong as expected with `EXT_IDLE=17`, the 100 random programs right.  i8b is the fallback from here, i5a the one before.
+
+**i9a, being built since 20:56 on Paul's PC**: core-complete 70d3f57c (i8b's source, Natty's wait, B03, the mixers' clipping, one false alarm of the CIAs' clock), core 1c05e8e, i8b's switches, AltSpreadLogic_high.  **i9t** (VM 2, since 20:30): 850e58ee with core 12e3642 and `DDR3_LINE64=1`, for the timing of H02 part B only, not for the board.

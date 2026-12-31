@@ -8,7 +8,7 @@ module userio_osd #(
 	// byte 4; see findings/ap68040/plan-v2-with-ddr3.md, "OSD and firmware".
 	// The OSD's picture is the 720p text layer (rtl/openaars/adv7511/osd_text.v)
 	// on osd_txt; VERSION bytes 10-13 say so (0xB5, 2, 64, 32) and byte 14
-	// is the status {6'd0, CHIP8M, rtg_ena}.  The bitmap OSD that was here (osdbuf,
+	// is the status {6'd0, CHIP8M, rtg_ena}, bytes 15-17 the DDR3's calibration.  The bitmap OSD that was here (osdbuf,
 	// its beam counters and video output, the 0x0C write) went in OSD
 	// redesign Phase 6; the last commit with it is osd-int bc677a44.
 	parameter [7:0] CORE_CAPS = 8'h00,
@@ -22,6 +22,7 @@ module userio_osd #(
 	input	reset,				//reset
 	input	rtg_ena,			//the RTG screen is on (VERSION byte 14)
 	input	[7:0] osd_ctrl,		//keycode for OSD control (Amiga keyboard codes + additional keys coded as values > 80h)
+	input	[17:0] ddr3_cal,	//VERSION bytes 15-17: {there is a DDR3, how often tried again, done, failed, first, last sample}
 	input	[31:0] in_diag,		//input-path diagnostic: bytes 6-9 of OSD_CMD_VERSION (see userio.v)
 	output	reg in_diag_clr = 1'b0,	//one clk7 pulse after byte 9 was read: clear the sticky bits
 	input	_scs,				//SPI enable
@@ -668,15 +669,15 @@ localparam [7:0] CAPS_KEYQ = 8'h10;
 // byte 9 clears the sticky half (bytes 8 and 9).
 localparam [7:0] CAPS_INDIAG = 8'h40;
 
-reg  [3:0] ver_cnt = 4'h0;
+reg  [4:0] ver_cnt = 5'h0;
 always @ (posedge clk) begin
   if (clk7_en) begin
     in_diag_clr <= #1 1'b0;
     if (rx && cmd)
-      ver_cnt <= #1 4'h0;
-    else if (rx && (ver_cnt != 4'hf))
-      ver_cnt <= #1 ver_cnt + 4'h1;
-    if (rx && !cmd && spi_version_sel && (ver_cnt == 4'd9))
+      ver_cnt <= #1 5'h0;
+    else if (rx && (ver_cnt != 5'h1f))
+      ver_cnt <= #1 ver_cnt + 5'h1;
+    if (rx && !cmd && spi_version_sel && (ver_cnt == 5'd9))
       in_diag_clr <= #1 1'b1;
   end
 end
@@ -706,6 +707,12 @@ always @ (*) begin
     // byte 14, the status: bit 0 the RTG screen is on (agnus' rtg_ena; clk
     // domain, no synchroniser needed), bit 1 the core can have 8 MB of chip RAM
     4'd14   : rtl_ver = {6'd0, CHIP8M, rtg_ena};
+    // bytes 15-17: the DDR3's calibration (ddr3_top.v cal_status, cal_again; it
+    // stands still long before anyone asks).  Bit 7 of byte 15: they are there;
+    // an older core answers MINION_VER, a day, from byte 15 on
+    5'd15   : rtl_ver = {ddr3_cal[17], ddr3_cal[13:12], 2'b00, ddr3_cal[16:14]};
+    5'd16   : rtl_ver = {2'b00, ddr3_cal[11:6]};
+    5'd17   : rtl_ver = {2'b00, ddr3_cal[5:0]};
     default : rtl_ver = MINION_VER;
   endcase
 end

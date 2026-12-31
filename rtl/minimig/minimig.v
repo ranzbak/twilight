@@ -335,6 +335,7 @@ module minimig #(
   output  eaga_hn_hit, // ... it is one for Honig, $DFF250-28F
   output  [1:0] eaga_nt_hit, // ... it is one for Natty: [1] $DFF400-4FF, [0] $DFF290-29F ...
   output  [7:6] eaga_nt_a,   // ... at this address with eaga_a; a long's high word is in eaga_pal[31:16]
+  input   [17:0] ddr3_cal,   // the DDR3's calibration, for the OSD's version reply (userio_osd.v)
   input   rtg_crtc_on,   // RTG on by its own raster (rtl/rtg/rtg_crtc.v, R9), not by DUAL: for the OSD status
   output reg ntsc = NTSC, //PAL/NTSC video mode selection
   input   ext_int2, // External interrupt for Akiko
@@ -865,6 +866,7 @@ userio #(.CORE_CAPS(CORE_CAPS | CAPS_IDE2), .CHIP8M(CHIP8M)) USERIO1
   .reset(reset),
   .sof(sof),
   .rtg_ena(rtg_ena | rtg_crtc_on),
+  .ddr3_cal(ddr3_cal),
   .reg_address_in(reg_address),
   .data_in(custom_data_in),
   .data_out(user_data_out),

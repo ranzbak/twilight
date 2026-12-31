@@ -17,7 +17,8 @@
 //   (c) read-after-write to the same line, before and after eviction
 //   (d) wrapped burst order: every one of the 8 possible start words
 //   (e) 200 random accesses against a reference model
-//   (f) reset in the middle of a request, at three different points
+//   (f) reset in the middle of a request, at three different points; the
+//       memory is reset too (not with CDC) and never answers it
 //   (g) CDC stress: random 0-40 sysclk gaps between accesses
 //
 // Run with sim/ddr3/run.sh.
@@ -103,7 +104,11 @@ mem_stub #(
   .LAT_MAX    (30)
 ) stub (
   .clk        (clk_mem),
+`ifdef CDC
   .rst        (1'b0),
+`else
+  .rst        (!reset_in),                        // one reset for both, as in minimig_openaars_top
+`endif
   .req_valid  (req_valid),
   .req_wr     (req_wr),
   .req_addr   (req_addr),
@@ -287,6 +292,9 @@ reg [127:0]  prev_wdata;
 integer      outstanding = 0;
 
 always @ (posedge clk_mem) begin
+`ifndef CDC
+  if (!reset_in) outstanding = 0;
+`endif
   if (req_valid) begin
     if (req_addr[3:0] !== 4'h0) begin
       proto_errs = proto_errs + 1;

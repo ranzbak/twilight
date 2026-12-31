@@ -58,7 +58,7 @@ minimig_virtual_top #(
 	.RTC_INT_N(1'b1), .RTC_SPI_DATA0(1'b0), .RTC_CLKOUT(1'b0),
 	.SCL_I(1'b1), .SDA_I(1'b1), .I2C_INT(1'b0),
 	.SD_MISO(1'b1), .SD_ACK(1'b1), .SD_CDET_N(1'b1),
-	.DDR3_CLK_MEM(clk_114), .DDR3_INIT_DONE(d_init),
+	.DDR3_CLK_MEM(clk_114), .DDR3_INIT_DONE(d_init), .DDR3_CAL('0),
 	.DDR3_REQ_VALID(d_req), .DDR3_REQ_WR(d_wr), .DDR3_REQ_ADDR(d_addr), .DDR3_REQ_WDATA(d_wdata),
 	.DDR3_REQ_ACCEPT(d_accept), .DDR3_REQ_GO(d_go), .DDR3_RESP_VALID(d_valid), .DDR3_RESP_RDATA(d_rdata),
 	.DDR3_VID_REQ_VALID(v_req), .DDR3_VID_REQ_ADDR(v_addr), .DDR3_VID_REQ_ACCEPT(v_accept), .DDR3_VID_RESP_VALID(v_valid),

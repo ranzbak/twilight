@@ -49,7 +49,8 @@ module honig #(
     input              req_accept,
     input              resp_valid,
     input              resp_rd,
-    input      [127:0] resp_rdata
+    input      [127:0] resp_rdata,
+    input              mem_rst
 );
 wire         bad_addr, bad_clr;
 wire         job, job_tex, job_new, job_cont, job_taken, span_busy;
@@ -111,5 +112,5 @@ honig_mem #(.SIZE_LOG2(SIZE_LOG2), .EXTRA(EXTRA)) u_mem (
     .b_req_valid(b_req_valid), .b_req_wr(b_req_wr), .b_req_addr(b_req_addr), .b_req_wdata(b_req_wdata), .b_req_accept(b_req_accept),
     .b_resp_valid(b_resp_valid), .b_resp_rdata(b_resp_rdata),
     .req_valid(req_valid), .req_wr(req_wr), .req_addr(req_addr), .req_wdata(req_wdata), .req_accept(req_accept),
-    .resp_valid(resp_valid), .resp_rd(resp_rd), .resp_rdata(resp_rdata));
+    .resp_valid(resp_valid), .resp_rd(resp_rd), .resp_rdata(resp_rdata), .mem_rst(mem_rst));
 endmodule

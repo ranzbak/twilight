@@ -34,7 +34,8 @@ module rtg_fetch_ddr3 #(
   output            we,
   output     [15:0] wd,
   input      [10:0] level,       // words in the FIFO (negative: underrun)
-  output reg        low = 1'b0   // under half full in a frame: the blitter holds off
+  output reg        low = 1'b0,  // under half full in a frame: the blitter holds off
+  input             mem_rst     // 1: the DDR3 controller is in reset and answers nothing it was asked before
 );
   // ---- request side
   reg [23:4] blk;
@@ -100,6 +101,10 @@ module rtg_fetch_ddr3 #(
       rmem[rwp] <= vdata;
       rwp       <= rwp + 3'd1;
     end
+    if (mem_rst) begin
+      twp <= 3'd0;
+      rwp <= 3'd0;
+    end
   end
 
   // ---- delivery: the block's words first .. last, one a clock
@@ -121,6 +126,11 @@ module rtg_fetch_ddr3 #(
     end else if (busy)
       idx  <= idx + 3'd1;
     cnt <= cnt + {3'd0, take} - {3'd0, pop};
+    if (mem_rst) begin
+      rp   <= 3'd0;
+      busy <= 1'b0;
+      cnt  <= 4'd0;
+    end
   end
 
   wire [2:0] widx = busy ? idx : tag[5:3];

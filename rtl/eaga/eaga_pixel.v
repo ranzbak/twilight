@@ -54,6 +54,7 @@ module eaga_pixel #(
   input  wire         vaccept,
   input  wire         vvalid,
   input  wire [127:0] vdata,
+  input  wire         mem_rst,
   output wire         low,
   input  wire         aux_req,
   input  wire [27:4]  aux_addr,
@@ -120,7 +121,7 @@ module eaga_pixel #(
   eaga_fetch fetch (
     .clk(clk), .reset_n(reset_n), .stream(stream), .fmt32(f32_r), .show(show), .card(card),
     .ln_addr(ln_addr), .ln_bytes(ln_bytes), .ln_valid(ln_valid), .ln_next(ln_next),
-    .vreq(vreq), .vaddr(vaddr), .vaccept(vaccept), .vvalid(vvalid), .vdata(vdata),
+    .vreq(vreq), .vaddr(vaddr), .vaccept(vaccept), .vvalid(vvalid), .vdata(vdata), .mem_rst(mem_rst),
     .aux_req(aux_req), .aux_addr(aux_addr), .aux_accept(aux_accept), .aux_valid(aux_valid),
     .we(we), .waddr(waddr), .wd(wd), .wline(wline), .line_free(line_free), .low(low)
   );
