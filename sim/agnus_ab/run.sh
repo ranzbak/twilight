@@ -6,7 +6,7 @@
 #   chip8m=1                  with the option for 8 MB of chip RAM on
 #   G02=0 SRC=<folder> ./run.sh  for an Agnus from before the 8 MB: address_out [20:1], no option input.  G02_PORT: the option's port in agnus.v (", .chip8m(chip8m)")
 # In the environment: SRC=<folder> another new copy, REF=<commit> another reference, TAG=<name> another build folder, RUN=0 build only.
-#   RULES="d1 d4 d5": the repairs of G03 that the new copy has (ab.sv puts them beside the reference); RULES=none for the reference as it is.
+#   RULES="d1 d4 d5 l5": the repairs of G03 and G06 that the new copy has (ab.sv puts them beside the reference); RULES=none for the reference as it is.
 set -euo pipefail
 cd "$(dirname "$0")"
 REF=${REF:-1e3d2684}                 # the Agnus that G01 found (2026-12-30)
@@ -27,10 +27,11 @@ fix() { sed -E 's/^(\s+(copjmp1|copjmp2|strobe1|strobe2|strobe)) = /\1 <= /'; }
 # where the rules of ab.sv go into the reference: name, file, sed command
 RULE=("d1 agnus_bitplanedma s/^(assign dma = \(ddfrun\)) /\1 \&\& !ab.d1_none /"
 	"d4 agnus_blitter s/\.bin\(bltbhold\[15:0\]\)/.bin(ab.d4_b)/"
+	"l5 agnus_bitplanedma s/vpos\[10:0\]==vdiwstop\[10:0\]/vpos[10:0]=={ab.l5_stop, vdiwstop[7:0]}/; s/vpos\[10:0\]==vdiwstrt\[10:0\]/vpos[10:0]=={ab.l5_strt, vdiwstrt[7:0]}/"
 	"d5 agnus_bitplanedma s/\(hardena \|\| harddis\) \&\& softena;/(hardena || harddis) \&\& ab.d5_ena;/")
 rule() { # <file>
 	local r n f; for r in "${RULE[@]}"; do
-		read -r n f r <<< "$r"; [ "$f" = "$1" ] && [[ " ${RULES:-d1 d4 d5} " = *" $n "* ]] || continue
+		read -r n f r <<< "$r"; [ "$f" = "$1" ] && [[ " ${RULES:-d1 d4 d5 l5} " = *" $n "* ]] || continue
 		sed -E "$r" "$B/ref_$1.v" > "$B/ref_$1.new"
 		! cmp -s "$B/ref_$1.v" "$B/ref_$1.new" || { echo "run.sh: the reference has no place for the rule $n"; exit 1; }
 		mv "$B/ref_$1.new" "$B/ref_$1.v"

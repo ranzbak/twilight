@@ -1,0 +1,5 @@
+# Faults in the repair of G06 (L5), as in mutants.txt: <file> <sed command>
+agnus_bitplanedma s/DIWSTRT_REG\[8:1\] || reg_address_in\[8:1\]==DIWSTOP_REG\[8:1\])/DIWSTRT_REG[8:1])/
+agnus_bitplanedma s/vdiwstop\[10:8\] <= #1 {2'b00,~vdiwstop\[7\]};/;/
+agnus_bitplanedma s/{2'b00,~vdiwstop\[7\]}/{2'b00,vdiwstop[7]}/
+agnus_bitplanedma s/{2'b00,~vdiwstop\[7\]}/{vdiwstop[10:9],~vdiwstop[7]}/

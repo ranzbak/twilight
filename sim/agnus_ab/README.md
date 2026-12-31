@@ -90,6 +90,7 @@ The new copy is meant to differ from the reference in three things (list in `pla
 in another way than in `rtl/minimig`, and `run.sh` puts that rule into the reference at one place. So the run still compares every output on every clock, and also says that
 nothing else changed. `RULES="d1"` takes only that rule (for an Agnus of that commit), `RULES=none` the reference as it is; then a difference is expected, and the report
 says since which clock a repair counted. Six coverage points say that the place of each repair was reached.
+A fourth one is L5 of G06 (the rule `l5`): the upper bits of the vertical window come from DIWHIGH only while it was written last, after WinUAE's source. Its faults: `LIST=mutants_g06.txt ./mutants.sh`.
 The rule for D5 and D6 counts the slots itself. A first version asked, as the source did, whether the fetch still runs, and so passed a start that was lost two colour clocks after the last slot.
 The rules say what the photos show; whether the photos are read right is not checked here. For that see `sim/agnus_uae/repairs.sv` and the programs of vAmigaTS.
 

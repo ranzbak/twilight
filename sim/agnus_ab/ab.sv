@@ -75,6 +75,17 @@ logic d4_line = 1'b0;
 always_ff @(posedge clk) if (clk7_en) d4_line <= !d4_wr && (d4_line || r.bl1.line && !r.bl1.blt_state[4]);
 assign g03_hit[3:2] = {2{r.bl1.store_result && d4_b != r.bl1.bltbhold}} & {d4_line, !d4_line};
 
+// L5 of G04 (WinUAE's rule, custom.cpp calcdiw): the upper bits of the vertical window are those of DIWHIGH as long as DIWHIGH was the last of the three registers
+// to be written; after DIWSTRT or DIWSTOP they are 0, and V8 of the stop is the opposite of V7
+logic        l5_on = 1'b1;                       // (nothing written yet: all zeros, in both copies)
+logic [15:0] l5_dh = '0;
+always_ff @(posedge clk) if (clk7_en) case ({r_ra, 1'b0})
+	9'h08E, 9'h090: l5_on <= 1'b0;
+	9'h1E4: if (ecs) begin l5_on <= 1'b1; l5_dh <= data_in; end
+	default: ;
+endcase
+wire  [10:8] l5_strt = l5_on ? l5_dh[2:0] : 3'd0, l5_stop = l5_on ? l5_dh[10:8] : {2'd0, ~r.bpd1.vdiwstop[7]};
+
 // D5, D6 (ECS, AGA): d5_want is set by DDFSTRT, cleared by DDFSTOP, and stays over the end of the line; d5_go is the fetch.  A start while a stopped fetch still
 // runs sets d5_want only, unless two colour clocks or more would be free between its first slot and that fetch: then it is a fetch of its own.  (One free colour clock comes only
 // from an odd line length or a moved beam; WinUAE 5.1 is nearer to "lost" there.)
