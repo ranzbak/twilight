@@ -64,7 +64,8 @@ module agnus
   input  [15:0] data_in,        // data bus in
   output  [15:0] data_out,      // data bus out
   input   [8:1] address_in,      // 256 words (512 bytes) adress input,
-  output  reg [20:1] address_out,    // chip address output,
+  input  chip8m,          // 8 MB of chip RAM: bits 22-21 of the pointers count
+  output  [22:1] address_out,      // chip address output,
   output   [8:1] reg_address_out,    // 256 words (512 bytes) register address out,
   output  reg cpu_custom,   // CPU has access to custom chipset (registers and chipRAM / slowRAM)
   output  reg dbr,          // agnus requests data bus
@@ -140,18 +141,18 @@ wire  req_blt;         //blitter dma request
 reg    ack_blt;        //blitter dma acknowledge
 wire  dma_blt;        //blitter dma is using its slot
 wire  [15:0] data_bmc;    //beam counter data out
-wire  [20:1] address_dsk;    //disk dma engine chip address out
+wire  [22:1] address_dsk;    //disk dma engine chip address out
 wire  [8:1] reg_address_dsk;   //disk dma engine register address out
 wire  wr_dsk;          //disk dma engine write enable out
-wire  [20:1] address_aud;    //audio dma engine chip address out
+wire  [22:1] address_aud;    //audio dma engine chip address out
 wire  [8:1] reg_address_aud;   //audio dma engine register address out
-wire  [20:1] address_bpl;    //bitplane dma engine chip address out
+wire  [22:1] address_bpl;    //bitplane dma engine chip address out
 wire  [8:1] reg_address_bpl;   //bitplane dma engine register address out
-wire  [20:1] address_spr;    //sprite dma engine chip address out
+wire  [22:1] address_spr;    //sprite dma engine chip address out
 wire  [8:1] reg_address_spr;   //sprite dma engine register address out
-wire  [20:1] address_cop;    //copper dma engine chip address out
+wire  [22:1] address_cop;    //copper dma engine chip address out
 wire  [8:1] reg_address_cop;   //copper dma engine register address out
-wire  [20:1] address_blt;    //blitter dma engine chip address out
+wire  [22:1] address_blt;    //blitter dma engine chip address out
 wire  [8:1] reg_address_blt;   //blitter dma engine register address out
 wire  [15:0] data_blt;    //blitter dma engine data out
 wire  we_blt;          //blitter dma engine write enable out
@@ -165,6 +166,10 @@ parameter BLS_CNT_MAX = 3;    //when CPU misses the bus for 3 consecutive memory
 
 
 //--------------------------------------------------------------------------------------
+
+// 8 MB of chip RAM off: the pointers wrap at 2 MB
+reg   [22:1] address_mux;
+assign address_out = {address_mux[22:21] & {2{chip8m}}, address_mux[20:1]};
 
 //register address bus output
 assign reg_address_out = reg_address;
@@ -193,7 +198,7 @@ begin
     ack_cop = 0;
     ack_blt = 0;
     ack_spr = 0;
-    address_out = address_dsk;
+    address_mux = address_dsk;
     reg_address = reg_address_dsk;
     dbwe = wr_dsk;
   end else if (dma_ref) begin
@@ -203,7 +208,7 @@ begin
     ack_cop = 0;
     ack_blt = 0;
     ack_spr = 0;
-    address_out = 0;
+    address_mux = 0;
     reg_address = 8'hFF;
     dbwe = 0;
   end else if (dma_aud) begin
@@ -213,7 +218,7 @@ begin
     ack_cop = 0;
     ack_blt = 0;
     ack_spr = 0;
-    address_out = address_aud;
+    address_mux = address_aud;
     reg_address = reg_address_aud;
     dbwe = 0;
   end else if (dma_bpl) begin
@@ -223,7 +228,7 @@ begin
     ack_cop = 0;
     ack_blt = 0;
     ack_spr = 0;
-    address_out = address_bpl;
+    address_mux = address_bpl;
     reg_address = reg_address_bpl;
     dbwe = 0;
   end else if (dma_spr) begin
@@ -233,7 +238,7 @@ begin
     ack_cop = 0;
     ack_blt = 0;
     ack_spr = 1;
-    address_out = address_spr;
+    address_mux = address_spr;
     reg_address = reg_address_spr;
     dbwe = 0;
   end else if (dma_cop) begin
@@ -243,7 +248,7 @@ begin
     ack_cop = 1;
     ack_blt = 0;
     ack_spr = 0;
-    address_out = address_cop;
+    address_mux = address_cop;
     reg_address = reg_address_cop;
     dbwe = 0;
   end else if (dma_blt && bls_cnt!=BLS_CNT_MAX) begin
@@ -253,7 +258,7 @@ begin
     ack_cop = 0;
     ack_blt = 1;
     ack_spr = 0;
-    address_out = address_blt;
+    address_mux = address_blt;
     reg_address = reg_address_blt;
     dbwe = we_blt;
   end else begin
@@ -263,7 +268,7 @@ begin
     ack_cop = 0;
     ack_blt = 0;
     ack_spr = 0;
-    address_out = 0;
+    address_mux = 0;
     reg_address = reg_address_cpu; // pass register addresses from cpu address bus
     dbwe = 0;
   end

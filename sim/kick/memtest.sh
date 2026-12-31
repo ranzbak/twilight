@@ -25,14 +25,22 @@ if [ $TEETH = 0 ]; then
 		leg "d${d}_t${u}_irq" PASS $c +param=2 & free
 		for s in $(seq "$SEEDS"); do leg "d${d}_t${u}_reset$s" PASS $c +param=4 +seed="$s" & free; done
 	done; done
+	# 8 MB of chip RAM in place of the Zorro II board; c8_switch: from reset 12 on, with dirty lines of that board
+	./run.sh "$A" CHIP8M=1 RUN=0 BUILD=${BUILD:-1} || exit 1
+	c="CHIP8M=1 +fast=3 +slow=3 +turbo=0 +boards=5"
+	leg c8_mem    PASS $c +chip8m=1 +param=1 & free
+	leg c8_irq    PASS $c +chip8m=1 +param=2 & free
+	leg c8_reset  PASS $c +chip8m=1 +param=4 & free
+	leg c8_switch PASS $c +chip8m=2 +param=4 & free
 else
-	tooth() { ./run.sh "$A" DDR3="$2" FAULT="$1" RUN=0 && leg "x_$1" "$3" DDR3="$2" FAULT="$1" +fast=3 +slow=3 "${@:4}"; }
+	tooth() { ./run.sh "$A" DDR3="$2" FAULT="$1" $(grep -o "CHIP8M=1" <<< "$*") RUN=0 && leg "x_$1$(grep -q CHIP8M=1 <<< "$*" && echo _c8)" "$3" DDR3="$2" FAULT="$1" +fast=3 +slow=3 "${@:4}"; }
 	export JOBS=2
 	tooth decode   1 "test|no instruction|halted"  +turbo=0 +param=1 & free
 	tooth bytes    0 "test 02"                     +turbo=3 +param=1 & free
 	tooth nosnoop  0 "test 06"                     +turbo=0 +param=1 & free
 	tooth norstreq 1 "test 11"                     +turbo=0 +param=4 +noack=1 & free
 	tooth hold     0 "test 11|did not answer"      +turbo=0 +param=4 & free
+	tooth hold8    0 "test 12"                     CHIP8M=1 +chip8m=2 +turbo=0 +param=4 & free
 	tooth hurry    0 "test 13|did not answer"      +turbo=0 +param=4 & free
 	tooth noack    0 PASS                          +turbo=3 +param=4 +noack=1 & free   # the reset comes all the same
 fi

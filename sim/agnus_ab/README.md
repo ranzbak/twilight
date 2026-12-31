@@ -13,8 +13,9 @@ git clone https://github.com/ranzbak/MinimigAGA_TC64.git
 cd MinimigAGA_TC64
 sim/agnus_ab/run.sh                      # the usual run
 sim/agnus_ab/run.sh long                 # ten seeds with 600 random tests each; SEEDS=<n>, SEED0=<first>
+sim/agnus_ab/run.sh chip8m=1             # the same with the option for 8 MB of chip RAM on
 sim/agnus_ab/mutants.sh                  # the planted faults: each must be found
-sim/agnus_ab/hook.sh                     # the mode for G02 works
+LIST=mutants_g02.txt sim/agnus_ab/mutants.sh    # those in the address bits 22 and 21
 sim/agnus_ab/run.sh toggle random=20     # Verilator's line and toggle coverage: what was never touched
 ```
 
@@ -68,15 +69,19 @@ Faults that change nothing one could see, and are not in the list:
 - `agnus_copper.v`: IR1 not loaded at a strobe (it is loaded again before its next use).
 - `agnus_bitplanedma.v`: `sof && ~a1k` without `~a1k` closes an A1000's window one 7 MHz cycle earlier, where no bitplane slot is.
 
-## For G02, the 8 MB chip RAM
+## The 8 MB of chip RAM (G02)
 
-`G02=1 ./run.sh` expects `address_out [22:1]` and an option input, `.chip8m(chip8m)`; for another name set `G02_PORT`, for example `G02_PORT=', .chip_8mb(chip8m)'`.
+`address_out` is `[22:1]` now and there is an option input, `chip8m`. The reference has neither; bits 20 to 1 and all other outputs are compared as before, option on or off.
+The memory answers the reference's address, so both get the same data. The bits 22 and 21 are checked by a rule instead (`P` in `ab.sv`), for each of the 26 pointers on every clock:
 
-- A wide `address_out` without `G02=1`, or a narrow one with it, is refused.
-- Option off (the default): bits 22 and 21 must be 0 on every clock, all else as before. The tests write rubbish into the unused bits of the pointer registers, and
-  let every pointer run over the end of 2 MB, where it must go back to 0.
-- Option on, `chip8m=1`: only bits 22 and 21 may differ. The memory answers the reference's address, so both still get the same data.
-- That the new bits are right with the option on is not tested here; it needs a test of its own.
+- when the pointer's high register is written (or a sound or the Copper starts again from one), they are bits 6 and 5 of the word written;
+- when the pointer steps, it steps by as much as the reference's 20 bits do, seen as a signed number (no step is as large as 1 MB);
+- on the bus they are those of the pointer that has the slot, and 0 with the option off.
+
+With the usual run every pointer must have gone up over a 2 MB border, and the blitter's and bitplanes' twelve down over one as well, else it fails.
+The rule says nothing about what the memory does with the address; for that see `sim/agnus_uae/chip8m.sh` and `sim/chip32`.
+
+An Agnus from before the change, `[20:1]` without the option: `G02=0 SRC=<folder> ./run.sh`.
 
 ## Not in it
 

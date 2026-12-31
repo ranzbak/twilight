@@ -1,9 +1,9 @@
 // The OSD text layer's status (findings/osd-redesign Phase 4): VERSION
 // (0x88) reply bytes 10..14 of userio_osd.v: B5, the layer version 2, 64,
-// 32, then byte 14 = {7'd0, rtg_ena}, following rtg_ena both ways; byte 3
-// and byte 15 MINION_VER.  (The OSD_TEXT = 0 instance, a core without the
-// layer, went with the parameter in OSD redesign Phase 6: the layer is
-// always there.)  The firmware (fw/ctrl/osd2.c osd2_rtg_active)
+// 32, then byte 14 = {6'd0, CHIP8M, rtg_ena}, following rtg_ena both ways; byte 3
+// and byte 15 MINION_VER.  dut8 is a core with CHIP8M = 1: its status bit 1, and
+// the memory command's second byte bit 1 (off with a one-byte command and with
+// CHIP8M = 0, applied under reset only).  The firmware (fw/ctrl/osd2.c osd2_status)
 // reads byte 14 only from layer version 2 on.  The RTG screen's Video Pos
 // register is cfide's (VHDL): cfide_tb.vhd, run by run.sh under GHDL.
 //
@@ -27,17 +27,26 @@ module osd_status_tb;
   wire sdo_txt, sdo_old;
   integer errors = 0;
 
-  assign sdo_old = 1'b0;   // (the OSD_TEXT = 0 instance's, gone)
+  reg  reset = 1'b0;
+  wire c8_dut, c8, z3_8;
+  wire [7:0] mem8;
   userio_osd #(.CORE_CAPS(8'h0d)) dut (
-    .clk(clk), .clk7_en(clk7_en), .clk7n_en(clk7n_en), .reset(1'b0),
+    .clk(clk), .clk7_en(clk7_en), .clk7n_en(clk7n_en), .reset(reset),
     .rtg_ena(rtg_ena), .osd_ctrl(8'h00),
     .in_diag(32'h0), .in_diag_clr(),
     ._scs(scs_txt), .sdi(sdi), .sdo(sdo_txt), .sck(sck),
     .osd_rx_seq(), .osd_txt(), .key_disable(),
-    .memory_config(), .chipset_config(), .floppy_config(), .scanline(), .dither(),
+    .memory_config(), .chip8m(c8_dut), .chipset_config(), .floppy_config(), .scanline(), .dither(),
     .ide_config0(), .ide_config1(), .cpu_config(), .autofire_config(), .cd32pad(),
     .usrrst(), .cpurst(), .cpuhlt(), .fifo_full(),
     .host_cs(), .host_adr(), .host_we(), .host_bs(), .host_wdat(),
+    .host_rdat(16'h0000), .host_ack(1'b0)
+  );
+  userio_osd #(.CORE_CAPS(8'h0d), .CHIP8M(1'b1)) dut8 (
+    .clk(clk), .clk7_en(clk7_en), .clk7n_en(clk7n_en), .reset(reset),
+    .rtg_ena(rtg_ena), .osd_ctrl(8'h00), .in_diag(32'h0),
+    ._scs(scs_old), .sdi(sdi), .sdo(sdo_old), .sck(sck),
+    .memory_config(mem8), .z3ram_rtg(z3_8), .chip8m(c8),
     .host_rdat(16'h0000), .host_ack(1'b0)
   );
 
@@ -72,6 +81,22 @@ module osd_status_tb;
     end
   endtask
 
+  // the memory command to both cores: n = 1 or 2 data bytes, then a reset if rst
+  task mem_cmd(input integer n, input [7:0] b0, input [7:0] b1, input rst);
+    reg [7:0] b;
+    begin
+      scs_txt = 1'b0;  scs_old = 1'b0;
+      #200;
+      spi_byte(1, 8'h24, b);
+      spi_byte(1, b0, b);
+      if (n > 1) spi_byte(1, b1, b);
+      #200;
+      scs_txt = 1'b1;  scs_old = 1'b1;
+      #2000;
+      if (rst) begin reset = 1'b1; #1000; reset = 1'b0; #1000; end
+    end
+  endtask
+
   task check(input [8*40:1] what, input [39:0] got, input [39:0] want);
     begin
       if (got !== want) begin
@@ -99,6 +124,19 @@ module osd_status_tb;
     read_version(1);
     check("(c) byte 14 follows rtg_ena back", {32'd0, ver[14]}, 40'd0);
     check("(d) bytes 3 and 15 MINION_VER", {24'd0, ver[3], ver[15]}, {24'd0, MINION_VER, MINION_VER});
+    $display("--- a core with CHIP8M");
+    read_version(0);
+    check("(e) byte 14 bit 1: it can have 8 MB", {32'd0, ver[14]}, 40'h2);
+    mem_cmd(2, 8'h37, 8'h02, 1'b0);
+    check("(e) chip8m not before the reset", {39'd0, c8}, 40'd0);
+    mem_cmd(2, 8'h37, 8'h02, 1'b1);
+    check("(e) byte 2 = 02: 8 MB, RTG bit clear", {24'd0, mem8, 6'd0, z3_8, c8}, 40'h37_01);
+    check("(e) CHIP8M = 0: never", {39'd0, c8_dut}, 40'd0);
+    mem_cmd(1, 8'h37, 8'h00, 1'b1);
+    check("(f) an older firmware's one byte: off", {39'd0, c8}, 40'd0);
+    mem_cmd(2, 8'h37, 8'h03, 1'b1);
+    mem_cmd(2, 8'h37, 8'h01, 1'b1);
+    check("(f) byte 2 = 01: off, RTG bit set", {38'd0, z3_8, c8}, 40'h2);
     if (errors == 0) $display("=== PASS");
     else $display("=== FAIL (%0d)", errors);
     $finish;

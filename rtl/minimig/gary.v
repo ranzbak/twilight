@@ -50,7 +50,7 @@ module gary
 (
 	input          clk,
 	input   [23:1] cpu_address_in,  //cpu address bus input
-	input   [20:1] dma_address_in,  //agnus dma memory address input
+	input   [22:1] dma_address_in,  //agnus dma memory address input
 	output  [23:1] ram_address_out, //ram address bus output
 	input   [15:0] cpu_data_out,
 	output  [15:0] cpu_data_in,
@@ -69,6 +69,8 @@ module gary
 	input   ovl,                    //overlay kickstart rom over chipram
 	input   dbr,                    //Agnus takes the bus
 	input   dbwe,                   //Agnus does a write cycle
+	input   chip8m,                 //8 MB chip RAM: $200000-$7FFFFF is chip RAM too
+	output  sel_chiphi,             //select chip RAM above 2 MB
 	output  dbs,                    //data bus slow down
 	output  xbs,                    //cross bridge select, active dbr prevents access
 
@@ -119,7 +121,7 @@ assign ram_data_in = dbr ? custom_data_out : cpu_data_out;
 
 assign custom_data_in = dbr ? ram_data_out : cpu_rd ? 16'hFFFF : cpu_data_out;
 
-assign cpu_data_in = dbr ? 16'h00_00 : custom_data_out | ram_data_out | {16{sel_bank_1}};
+assign cpu_data_in = dbr ? 16'h00_00 : custom_data_out | ram_data_out | {16{sel_bank_1 & ~chip8m}};
 
 //read write control signals
 assign ram_rd  = dbr ? ~dbwe : cpu_rd;
@@ -133,7 +135,7 @@ assign ram_lwr2 = dbr ? 1'b0 : cpu_lwr2;
 // ram address multiplexer (512KB bank)
 // assign ram_address_out = dbr ? dma_address_in[18:1] : cpu_address_in[18:1];
 // output full address to make mapping easier.
-assign ram_address_out = dbr ? {3'b000, dma_address_in[20:1]} : cpu_address_in[23:1];
+assign ram_address_out = dbr ? {1'b0, dma_address_in[22:21] & {2{chip8m}}, dma_address_in[20:1]} : cpu_address_in[23:1];
 
 //--------------------------------------------------------------------------------------
 
@@ -146,15 +148,19 @@ always @(posedge clk) begin
 	autoconfig_configured_reg <= autoconfig_configured;
 end
 
+// chip RAM above 2 MB; the address goes to the SDRAM as it is, past the bank mapper
+wire cpu_chiphi = chip8m & ~cpu_address_in[23] & |cpu_address_in[22:21];
+assign sel_chiphi = dbr ? chip8m & |dma_address_in[22:21] : cpu_chiphi;
+
 //chipram, kickstart and bootrom address decode
 always @(*)
 begin
 	if (dbr)//agnus only accesses chipram
 	begin
-		sel_chip[0] = ~dma_address_in[20] & ~dma_address_in[19];
-		sel_chip[1] = ~dma_address_in[20] &  dma_address_in[19];
-		sel_chip[2] =  dma_address_in[20] & ~dma_address_in[19];
-		sel_chip[3] =  dma_address_in[20] &  dma_address_in[19];
+		sel_chip[0] = ~sel_chiphi & ~dma_address_in[20] & ~dma_address_in[19];
+		sel_chip[1] = ~sel_chiphi & ~dma_address_in[20] &  dma_address_in[19];
+		sel_chip[2] = ~sel_chiphi &  dma_address_in[20] & ~dma_address_in[19];
+		sel_chip[3] = ~sel_chiphi &  dma_address_in[20] &  dma_address_in[19];
 		sel_slow[0] = ( ecs && memory_config==4'b0100 && dma_address_in[20:19]==2'b01) ? 1'b1 : 1'b0;
 		sel_slow[1] = 1'b0;
 		sel_slow[2] = 1'b0;
@@ -232,7 +238,7 @@ assign sel_bank_1 = cpu_address_in[23:21]==3'b001 ? 1'b1 : 1'b0;
 // $000000-$1FFFFF, chipmem
 // $C00000-$CFFFFF & $D00000-$D7FFFF, slowmem
 // $DF0000-$DFFFFF, custom chip registers
-assign dbs = cpu_address_in[23:21]==3'b000 || cpu_address_in[23:20]==4'b1100 || cpu_address_in[23:19]==5'b1101_0 || cpu_address_in[23:16]==8'b1101_1111 ? 1'b1 : 1'b0;
+assign dbs = cpu_chiphi || cpu_address_in[23:21]==3'b000 || cpu_address_in[23:20]==4'b1100 || cpu_address_in[23:19]==5'b1101_0 || cpu_address_in[23:16]==8'b1101_1111 ? 1'b1 : 1'b0;
 
 assign xbs = ~(sel_cia | sel_gayle | sel_ide);
 

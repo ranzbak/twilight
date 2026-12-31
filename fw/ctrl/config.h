@@ -107,6 +107,12 @@ typedef struct
 // files from older firmware load as Fast RAM.  Sent as the memory config's
 // second byte (ConfigMemory); applied by the core under reset.
 #define CONFIG_Z3RTG          0x40
+// 8 MB of chip RAM (rtl/minimig/minimig.v chip8m, plan/complete/chip8m.md):
+// bit 7, never written before either, so older config files mean off.  Sent
+// in the same second byte (bit 1).  The core wants AGA and 2.0 MB with it.
+#define CONFIG_CHIP8M         0x80
+#define CONFIG_CHIP8M_ON \
+    ((config.autofire & CONFIG_CHIP8M) && (config.memory & 3) == 3 && (config.chipset & CONFIG_AGA))
 
 typedef struct
 {
@@ -136,7 +142,7 @@ typedef struct
 	// bits 1:0 the autofire rate, bit 2 the CD32 pad (ConfigAutofire sends
 	// bits 2:0 to the core); bits 5:3 the new OSD menu's size and position
 	// (CONFIG_OSD_* below); bit 6 the SDRAM Z3 board as RTG memory
-	// (CONFIG_Z3RTG); bit 7 free
+	// (CONFIG_Z3RTG); bit 7 8 MB of chip RAM (CONFIG_CHIP8M)
 	unsigned char autofire;
   kickstartTYPE extrom;		// Added in V2 config
 	unsigned char drivesounds;	// Added in V3 config

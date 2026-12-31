@@ -128,14 +128,15 @@ void ConfigAudio(unsigned char volume)
   DisableOsd();
 }
 
-// memory: config.memory; z3rtg: CONFIG_Z3RTG of config.autofire, the
-// second data byte's bit 0 (userio_osd.v z3ram_rtg; an older core ignores it)
-void ConfigMemory(unsigned char memory, unsigned char z3rtg)
+// memory: config.memory; autofire: config.autofire, whose CONFIG_Z3RTG and
+// CONFIG_CHIP8M are the second data byte's bits 0 and 1 (userio_osd.v z3ram_rtg,
+// chip8m; an older core ignores what it does not have)
+void ConfigMemory(unsigned char memory, unsigned char autofire)
 {
     EnableOsd();
     SPI(OSD_CMD_MEM);
     SPI(memory);
-    SPI(z3rtg ? 1 : 0);
+    SPI(autofire >> 6);
     DisableOsd();
 }
 

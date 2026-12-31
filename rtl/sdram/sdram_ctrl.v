@@ -228,7 +228,7 @@ always @ (posedge sysclk) begin
     snoop_addr_r <= #1 {6'd0, slot1_addr};
 end
 assign snoop_stb_out  = snoop_stb_r;
-// slot1_addr is where this round writes: {chipAddr, 1'b0}, taken at ph0 and held
+// slot1_addr is where this round writes: {chipAddr[22:1], 1'b0}, taken at ph0 and held
 // past ph3, where snoop_act is looked at.  From a register, so that Agnus's
 // address logic is not in this path as well (-0.57 ns with the AP68080).
 assign snoop_addr_out = snoop_addr_r;
@@ -1090,12 +1090,12 @@ always @ (posedge sysclk) begin
     if(chip_slot) begin
         slot1_type              <= #1 CHIP;
         sdaddr                  <= #1 chipAddr[22:10];
-        ba                      <= #1 2'b00; // always bank zero for chipset accesses, so we can interleave Fast RAM access
+        ba                      <= #1 {1'b0, chipAddr[23]}; // bank zero, so we can interleave Fast RAM access; chip RAM above 2 MB: bank 1, which nobody else uses then
         sd_cmd                  <= #1 CMD_ACTIVE;
-        slot1_bank              <= #1 2'b00;
+        slot1_bank              <= #1 {1'b0, chipAddr[23]};
         slot1_dqm               <= #1 {chipU,chipL};
         slot1_dqm2              <= #1 {chipU2,chipL2};
-        slot1_addr              <= #1 {2'b00, chipAddr, 1'b0};
+        slot1_addr              <= #1 {3'b000, chipAddr[22:1], 1'b0}; // without the bank: the Amiga's address, for the snoop
         slot1_write             <= #1 !chipRW;
     end
 end

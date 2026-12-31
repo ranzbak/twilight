@@ -42,6 +42,7 @@ On the simulation VM (`tools/cloud/hzsim.sh run`, which leaves out `lib/AP68040*
 | `+w_commit=<ms>`, `+w_ms=<ms>`, `+w_total=<ms>` | watchdogs: no commit (60), no milestone (1500), total (12000), Amiga time |
 | `+fast=0..3`, `+turbo=0..3`, `+ide=0\|1` | the OSD's Fast RAM, turbo and IDE settings (0, 0, 1) |
 | `+slow=0..3` | the OSD's slow RAM setting (0) |
+| `CHIP8M=0\|1`, `+chip8m=0..2` | the core can have 8 MB of chip RAM; the OSD's setting: 0 off, 1 on, 2 on from the memory test's OSD reset (12) on |
 | `+chip=<n>` | the OSD's chipset byte ($18): $10 AGA, $08 ECS, $04 A1000, $02 NTSC |
 | `+fault=rom\|vec\|vbl\|dtack +fault_at=<n>` | planted fault, from the n-th milestone on |
 
@@ -78,6 +79,7 @@ About 12 minutes on six cores (`JOBS_T=<n>` legs at a time, 4). A leg is 20 to 2
 | `nosnoop` | the core does not see the chipset's writes | test 06 |
 | `norstreq` | the reset does not wait for the dirty lines | test 11 |
 | `hold` | the boards go away at the start of the reset, not at its end | test 11 |
+| `hold8` | `CHIP8M=1`: the Zorro II board goes away as soon as the option for 8 MB of chip RAM is on | test 12 |
 | `hurry` | a chip bus cycle without an answer is not ended | the reset of phase 13 gets no answer |
 | `noack` | the core never answers `rst_req` | PASS: every reset comes after the limit of 4.6 ms |
 

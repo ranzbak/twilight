@@ -150,10 +150,23 @@ config:	lea	(RTAB).w,a1
 	move.l	(a0),d1
 	move.l	d0,(a0)
 	cmp.l	#$5A5A1234,d1
-	bne.s	.next
+	bne.s	.hi
 	move.l	a0,(a1)+
 	move.l	#$180000,(a1)+
 	move.l	#1,(a1)+
+	clr.l	(a1)+
+	addq.l	#1,(NREG).w
+.hi:	lea	($400000).l,a0		; chip RAM above 2 MB: is it there?  Not from $200000: this way its middle is the Zorro II board's, which
+	move.l	(a0),d0			; it replaces (kick.cpp, +chip8m=2: at a reset, with dirty lines of that board)
+	move.l	#$5A5A1234,(a0)
+	move.w	#$4321,($DFF09A).l
+	move.l	(a0),d1
+	move.l	d0,(a0)
+	cmp.l	#$5A5A1234,d1
+	bne.s	.next
+	move.l	a0,(a1)+
+	move.l	a0,(a1)+		; $400000 bytes
+	clr.l	(a1)+
 	clr.l	(a1)+
 	addq.l	#1,(NREG).w
 .next:	moveq	#4,d2			; er_Manufacturer, inverted: 0 or $FFFF: no board
