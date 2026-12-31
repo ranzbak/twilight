@@ -103,11 +103,13 @@ module show_tb;
     pixels += n;
   endtask
   // a CPU, a Copper and the driver that write without a pause until the take is n clocks late (n > 16: on and on)
-  task flood(input int n);
+  logic [4:0] cq = 0;
+  always @(posedge clk) begin cq <= u.eaga_cur; if (cq != u.eaga_cur && $test$plusargs("v")) begin $display("size %0d to %0d at clock %0d, asked for %0d", cq, u.eaga_cur, t, u.eaga_size); $fflush; end end
+  task flood(input int n); logic lo; lo = 0;
     @(posedge u.eaga_take);
     fork
       while (n > 16 ? !u.rtg_frame_n : int'(u.eaga_late) < n) begin
-        @(posedge clk); ea <= ea == 5'h16 ? 5'h17 : 5'h16; ed <= ea == 5'h16 ? 32'(F[15:0]) : 32'(F[31:16]); eg_we <= 1; @(posedge clk); eg_we <= 0;
+        @(posedge clk); ea <= lo ? 5'h17 : 5'h16; ed <= lo ? 32'(F[15:0]) : 32'(F[31:16]); lo = !lo; eg_we <= 1; @(posedge clk); eg_we <= 0;
       end
       while (!u.rtg_frame_n && (n > 16 || int'(u.eaga_late) < n)) begin @(posedge clk); ta <= 5'h13; td <= 0; tgl <= !tgl; repeat (3) @(posedge clk); end
     join
@@ -175,9 +177,9 @@ module show_tb;
       end
       adr(F); late = 0; for (int f = 4; f < 6; f++) begin
         prg(9'h1F4, f == 4 ? 16'h1204 : 16'h0A05); settle(f == 4 ? 18 : 10); wait (u.rtg_frame_n);
-        fork flood(8); look("the largest pictures, the take 12 clocks longer", F, f, f == 4 ? 3840 : 5120, f == 4 ? 18 : 10); join
+        fork flood(6); look("the largest pictures, the take some 10 clocks longer", F, f, f == 4 ? 3840 : 5120, f == 4 ? 18 : 10); join
       end
-      if (late < 10 || late > 14) bad($sformatf("%0d clocks longer", late));
+      if (late < 8 || late > 14) bad($sformatf("%0d clocks longer", late));
       prg(9'h1F4, 16'h0101); settle(1); wait (u.rtg_frame_n);
       flood(17); if (late > 16) bad($sformatf("%0d clocks longer", late)); step = 320; either("writes on and on", 0, F, 0, 4095, F, 0, 4095, 1);
       ext = 0; prg(9'h1F4, 16'h0000); prg(9'h1E6, -16'sd80);

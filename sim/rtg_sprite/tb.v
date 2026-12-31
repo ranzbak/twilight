@@ -271,7 +271,7 @@ begin
     started = 1; door = 1;
     sx = nx; sy = ny; sen = !noff; szoom = 0; vboff = nvboff;
     apos(0, (noff ? 16'h2000 : 16'd0) + nx + 16);
-    apos(1, ny + 8);
+    apos(1, (noff ? 16'h2000 : 16'd0) + ny + 8);       // (both, as the drivers' 16383: the later one counts)
     @(posedge clk);
 end
 endtask
