@@ -1,7 +1,7 @@
 # R01 A repository of its own for the 68080 system
 
 Asked for by Paul, 2026-12-31: this is no longer a classic Amiga core. Own repository, the dependencies as submodules, the newest working state on `main`.
-**Paul agreed, 2026-12-31 ("Yes, make it so").** Name `OpenAARS-080` (the suggestion he agreed to). He did not say public or private, so it starts **private**; opening it is his step. It is created on GitHub after H01 has run on the board. Preparation (parts 1 and 2 below) started 2026-12-31 on branch `cc-r01`.
+**Paul agreed, 2026-12-31 ("Yes, make it so").** Name: **Twilight**, repository `Twilight-080` (Paul, 2026-12-31 15:20; before that `OpenAARS-080`). He did not say public or private, so it starts **private**; opening it is his step. It is created on GitHub after H01 has run on the board. Preparation (parts 1 and 2 below) started 2026-12-31 on branch `cc-r01`.
 
 ## Proposal
 - Start from `core-complete` **with its full history** (credits, GPL, merges from upstream stay possible). First step is a second remote on the same local repository: worktrees and running agents notice nothing.
