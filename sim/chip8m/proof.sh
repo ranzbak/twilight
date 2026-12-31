@@ -118,7 +118,7 @@ leg() {
 	m_snoop) old_sd; cp $N/sdram/sdram_ctrl.v build/x_$1.v; edit build/x_$1.v "s/\{3'b000, chipAddr\[22:1\], 1'b0\}/{4'b0000, chipAddr[21:1], 1'b0}/"; sd $1 build/x_$1.v; eq $1 old_sd $1 differ ;;
 	cpu)     old_cpu; cpu new_cpu $N/soc/TG68K.vhd 1; eq cpu old_cpu new_cpu same ;;
 	m_cpu)   old_cpu; cp $N/soc/TG68K.vhd build/$1.vhd; edit build/$1.vhd "s/\(chip8m = '1' AND x_addr\(23\) = '0'\)/(x_addr(23 downto 21) = \"011\")/"; cpu $1 build/$1.vhd 1; eq $1 old_cpu $1 differ ;;
-	cells)   GATE='^\$_(AND|OR|XOR|XNOR|NOT|MUX)_'; for d in "ref/rtl -" "$N 0" "$N 1"; do set -- $d; p=; [ $2 = - ] || p="chparam -set CHIP8M $2 minimig;"
+	cells)   GATE='^[$]_(AND|OR|XOR|XNOR|NOT|MUX)_'; for d in "ref/rtl -" "$N 0" "$N 1"; do set -- $d; p=; [ $2 = - ] || p="chparam -set CHIP8M $2 minimig;"
 	           yosys -p "read_verilog -sv -I$1/minimig -I../../fpga/openaars $(echo $1/minimig/*.v) $(echo ref/rtl/net/*.v) $N/sdram/dpram_inf_generic.v $N/fifo/sync_fifo.v build/boxes.v; $p
 	             hierarchy -top minimig; proc; flatten; opt -full; synth_xilinx -flatten -top minimig -noiopad -noclkbuf -run begin:map_memory; memory_map; opt -full; techmap -map +/techmap.v -map +/xilinx/arith_map.v -D LUT_SIZE=6; opt -full; opt_clean -purge; stat" > build/cells.log 2>&1 || { tail -n 3 build/cells.log; rc=1; }
 	           awk '/=== / {t = ""} /^ +(\$|CARRY|MUX|XORCY|DSP|FD)/ {t = t $1 " " $2 "\n"} END {printf "%s", t}' build/cells.log | sort > build/cells_$([ $2 = - ] && echo old || echo $2).txt

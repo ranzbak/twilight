@@ -6,7 +6,7 @@
 # 2  honig_port (TG68K.vhd) with natty = 0, and natty_mix with zeros beside AudioMix.vhd: proven by induction
 cd "$(dirname "$0")"; mkdir -p build
 S=$HOME/.cache/simslot.sh; [ ! -x $S ] || [ -n "$INSLOT" ] || INSLOT=1 exec $S "$PWD/${0##*/}" "$@"
-BASE=${1:-04792857}; R=../../rtl; rc=0
+BASE=${1:-e9be7cc5}; R=../../rtl; rc=0
 # BASEDIR=<folder> with rtl/.. of that commit, where there is no git
 base() { if [ -n "$BASEDIR" ]; then cat "$BASEDIR/$1"; else git show "$BASE:$1"; fi; }
 say() { if [ "$1" = 0 ]; then echo "same:  $2"; else echo "FAIL:  $2 differs"; rc=1; fi; }
