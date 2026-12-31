@@ -18,11 +18,13 @@ void run(void)
 	stage(1);
 	same(2, W(0x16) & 0xfe, 0xdff016); same(0, W(0x202) | W(0x21c) | W(0x21e), 0xdff202);
 	volatile u32 *const t = (u32 *)0x480; const u32 n = LOW(0x428);
+	u32 hi = 0x3a0000;                                      // the sample in chip RAM: over $400000 with 8 MB of it,
+	for (u32 i = 1; i < n; i++) if (t[4 * i] == 0x200000) hi = 0;   // which is there when the Zorro II board is not
 	W(0x29a) = 0x8fff; same(0xfff, W(0x21c), 0xdff21c);
 	for (u32 i = 0; i <= n; i++) {
 		const u32 bit = 1 << (11 - i);
 		stage(0x10 + i);
-		play(15 - i, i + 1, (i == n ? 0xc00000 : t[4 * i]) + 0x5fff0);      // (over a 64 KB border)
+		play(15 - i, i + 1, (i == n ? 0xc00000 : t[4 * i] ? t[4 * i] : hi) + 0x5fff0);      // (over a 64 KB border)
 		W(0x296) = 0x8000 | bit; same(bit, W(0x202), 0xdff202);
 		while (W(0x202)) ;
 		same(bit, W(0x21e), 0xdff21e); W(0x29c) = 0x0fff; same(0, W(0x21e), 0xdff21e);

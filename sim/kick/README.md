@@ -175,5 +175,5 @@ Core 5e2e655: all milestones, Kickstart 3.1 goes on to the insert-disk screen. F
 ## The audio unit
 
 `natty.c`, built like `honig.c`: the CPU writes a short sample into every memory that the machine has, and Natty (`doc/natty.md`) plays it from there, on channels 15 down
-and on channel 0 with Paula's DMACON and INTREQ. `./natty.sh` compares what goes to the mixer, sample by sample; `./natty.sh teeth` plants a fault that must be found (`FAULT=ntaddr`:
+and on channel 0 with Paula's DMACON and INTREQ. `./natty.sh` compares what goes to the mixer, sample by sample; `./natty.sh chip8m` does it with 8 MB of chip RAM and a sample over `$400000`; `./natty.sh teeth` plants a fault that must be found (`FAULT=ntaddr`:
 the address of the SDRAM's `rtg` port not connected).

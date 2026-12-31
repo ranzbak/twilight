@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # NATTY = 0 changes nothing, and Natty silent changes no sound.  yosys and ghdl, about two minutes.
-#   ./same.sh [commit]     against that commit (default: core-complete as it was merged into Natty's branch)
+#   ./same.sh [commit]     against that commit (default: the merge of Natty and the 8 MB of chip RAM)
 # 1  minimig.v and minimig_virtual_top.v with NATTY = 0: the netlist of each module by itself, its instances left as they are, is the
 #    one of the commit, up to the names of wires; the new inputs and switches are 0, the new outputs go nowhere (netcmp.py)
 # 2  honig_port (TG68K.vhd) with natty = 0, and natty_mix with zeros beside AudioMix.vhd: proven by induction
 cd "$(dirname "$0")"; mkdir -p build
 S=$HOME/.cache/simslot.sh; [ ! -x $S ] || [ -n "$INSLOT" ] || INSLOT=1 exec $S "$PWD/${0##*/}" "$@"
-BASE=${1:-38f33598}; R=../../rtl; rc=0
+BASE=${1:-04792857}; R=../../rtl; rc=0
 # BASEDIR=<folder> with rtl/.. of that commit, where there is no git
 base() { if [ -n "$BASEDIR" ]; then cat "$BASEDIR/$1"; else git show "$BASE:$1"; fi; }
 say() { if [ "$1" = 0 ]; then echo "same:  $2"; else echo "FAIL:  $2 differs"; rc=1; fi; }
