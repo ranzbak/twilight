@@ -25,7 +25,7 @@ Start: image m6a, 48,479 LUTs, 121 of 135 block RAMs, 93.3 % of the slices, WNS 
 | S06 | EAGA: programs on the board, old Amiga demos and games too | S05, image | - | - |
 | S07 | EAGA: Apollo's new 32x32 pointer | S05 | 80-150 | 0.5 |
 | S08 | EAGA: pictures in chip RAM; the last part, may be dropped | S05, C01, G02 | 80-160 | 0 |
-| S09 | The Copper to `$DFF4FF`, 16 and 32 bit (FMODE bit 4), and the colour ports it is for; design done (S09-design.md); step 1 (Copper, colour ports) merged 2026-12-31, image i7b; 2 (Natty) in its benches; 3 (Honig) handed in (cc-s09c e198d588), critic running; 4 (pointers) last; as far as they fit | S05, G03, H01, A03 | 113 + 55 + 38 + 44 (yosys) | 0 |
+| S09 | The Copper to `$DFF4FF`, 16 and 32 bit (FMODE bit 4), and the colour ports it is for; design done (S09-design.md); step 1 (Copper, colour ports) merged 2026-12-31, image i7b; 3 (Honig, cc-s09c e198d588) and 2 (Natty, cc-s09n 83062756) handed in, critic running; 4 (pointers) started; as far as they fit | S05, G03, H01, A03 | 113 + 55 + 38 + 44 (yosys) | 0 |
 | A01 | Natty: audio compatible with Apollo's Arne | S01 (memory port) | 500-1,000 | 1-2 |
 | A02 | Interrupt vector 20 for Natty's channels 4-15 (AP68080) | A01, S04 | 5 | 0 |
 | A03 | Natty in step with the CPU's cache: samples in Fast RAM without a flush; merged 2026-12-31 (eef92bb4), off until T089 is in the core (`NATTY_COH=1`) | A01, H01 (its branch), T089 | 50-150 (guess) | 0 |
