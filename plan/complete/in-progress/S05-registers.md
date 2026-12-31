@@ -44,14 +44,26 @@ Then the wiring, after merging `cc-s03` again: whole TG68K, `sim/kick` twice.
 
 ## Result
 
-Size, counted as `eaga.md` section 8 says (yosys, not Vivado):
+Size, counted as `eaga.md` section 8 says (yosys, not Vivado), on the merge with `ef5f6621`:
 
 | Part | LUTs more |
-|---|---|
-| `honig_port` 32, `akiko` 14, `rtg_sprite` 45, `eaga_prog` 88, `eaga_tap` 2 | 181 (gate 360) |
-| selectors and the longer take in `minimig_virtual_top.v`: the scan-out 669 to 740 | 71 (65 foreseen) |
-| together | **252** (gate 425) |
+|---|---:|
+| `honig_port` 19, `akiko` 14, `rtg_sprite` 45, `eaga_prog` 90, `eaga_tap` 2 | 170 (gate 360) |
+| selectors and the longer take in `minimig_virtual_top.v`: the scan-out 660 to 767 (75 to 117 with other settings of yosys) | 107 (65 foreseen) |
+| together | **277** (gate 425) |
 
-Not in it: the pointer's images in LUT RAM (about 73 in Vivado) and S03's table of the 21 rasters.
+Not in it: the pointer's images in LUT RAM (about 73 in Vivado) and S03's +171.
+
+| Check | Result |
+|---|---|
+| off = as in `ef5f6621`, `whole.sh` | without Natty 8,295 / 1,142 / 2,605 compared points, with it 8,298 / 1,188 / 2,818, all proven; 9 of 9 faults found. `zero`: 376 of 376 |
+| `regs.sh all` | pass; the port is the old one with `eaga = 0` |
+| `run.sh show` | 34 pictures, 4,254,720 pixels, 0 errors; no mixed picture |
+| `run.sh same driver strobe decode pixel raster` | pass; all 14 legs of `raster` with this wiring |
+| `sim/rtg_sprite`, `sim/honig/port`, `sim/ap080_port` | pass, their faults found |
+| `sim/kick/honig.sh eaga`, `natty.sh` | pass, core `4909797` |
+| Kickstart 3.1 to the first disk access, `EAGA=1` against 0 | 88,092,765 clocks each, every bus sum the same (before the merge of `ef5f6621`) |
+
+Not checked: Vivado (fit, timing), the board.
 
 Limits, all in `eaga.md`: an address outside the DDR3 leaves the chipset's or P96's picture until S08; writes without a pause around the end of the take give one black picture; a program's format over a P96 screen may not have more bytes a pixel than that screen.
