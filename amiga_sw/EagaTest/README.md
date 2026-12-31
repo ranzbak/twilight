@@ -1,0 +1,68 @@
+# EagaTest
+
+Shows test pictures through the screen registers of Apollo's cards (`$DFF1E6`, `$DFF1EC`, `$DFF1F4`) and checks what a program can check. On the OpenAARS they belong to the screen unit EAGA
+(`plan/complete/eaga.md`), so an FPGA image with EAGA is needed; on any other Amiga the program says that there is no such screen, changes nothing and ends. Only registers that Apollo documents are used.
+How to go through it on the board, step by step: `plan/complete/eaga-board-test.md`.
+
+It is one file for the Shell: copy `EagaTest` anywhere. Needs Kickstart 3.0, a 68020, 4.5 MB of fast RAM (`AUTO`; 8 MB for `AUTO ALL`), and Picasso96 with a mode of 640x360 in 16 bit for the parts with an RTG screen.
+
+| Command | What you see |
+|---|---|
+| `EagaTest` | all four parts below, one after the other, about three minutes |
+| `EagaTest AUTO` | 30 pictures, about two seconds each: every size in 16 bit, every format in one size |
+| `EagaTest AUTO ALL` | every size in every format, 126 pictures |
+| `EagaTest 112` | one picture until a mouse button: size 11, format 2. Every picture shows its number |
+| `EagaTest FLIP` | two buffers and a moving bar: in fast RAM and on the card, in the unit's own raster and in the driver's (as RiVA does it) |
+| `EagaTest POINTER` | the old 16x16 pointer; it must stand in the five boxes, then move without a trail |
+| `EagaTest OVER` | a picture over an AGA screen and over RTG screens, and each of those back again: 9 steps |
+| `EagaTest HELP` | the commands, sizes and formats |
+
+`SECONDS n` holds each picture longer. Left button or Space: go on. Right button, Esc or Ctrl-C: stop. All of them give the screen back. The text comes when the screens are closed; `EagaTest >RAM:e.txt` keeps it.
+
+## A right picture
+
+A white frame one pixel wide along all four edges, white corner marks up to the first and the last pixel, evenly spaced lines one pixel wide, four smooth ramps (red, green, blue, grey), size, format and number in large
+letters. In the YUV picture the thin coloured lines have wrong colours: two pixels share one colour there.
+
+## The table
+
+| Column | Meaning |
+|---|---|
+| `Hz` | pictures a second by the CIA's clock, from 100 pictures: 50.00 on the OpenAARS in PAL, for every size. Apollo's cards have a rate for each size; there it may be that one |
+| `Pictures` | pictures of the raster / vertical blank interrupts of the chipset in the same time: the same number, or one apart |
+| `Lines` | the highest raster line read at `$DFF204` / the lines our raster has for this size |
+| last | `right`, or `WRONG`; behind it the registers when they do not read back |
+
+Under `FLIP`, "late" counts the pictures that stood for longer than one blank (at most 1 in 100 is right), and the two times for writing a whole picture show what a picture on the screen costs the CPU: while one in
+fast RAM is shown, its cache writes everything through to memory.
+The program cannot see the picture: a table full of `right` with a wrong picture is possible, and the eye decides. Return code: 0 all right, 5 something WRONG, 10 no screen unit or no memory.
+
+"WRONG MEMORY" at the top: fast RAM came from the SDRAM board, which EAGA cannot show. Run `DDR3First` (`amiga_sw/DDR3First`) and start again.
+
+Not restored: the unit's palette, which cannot be read. A 256-colour RTG screen can have wrong colours afterwards until its next change of colours or mode.
+
+## Build
+
+Linux with gcc, make, Python 3 with Pillow, and the compiler of the VSCode extension "Amiga C/C++" by Bartman/Abyss:
+
+    sudo apt install gcc make python3-pil
+    code --install-extension BartmanAbyss.amiga-debug
+    git clone https://github.com/ranzbak/MinimigAGA_TC64.git
+    cd MinimigAGA_TC64/amiga_sw/EagaTest
+    make
+
+The result is the file `EagaTest`. Without VSCode: `make TOOLS=<directory>`, the extension's `bin/linux`.
+
+## Test on the PC
+
+The pictures alone, as PNG files:
+
+    mkdir -p build
+    gcc -std=gnu11 -O2 host.c pic.c -o build/host
+    python3 look.py build/host png 112 pic112.png
+
+On the whole simulated machine (Verilator; `sim/kick/README.md`), with the same `pic.c` and `saga.c` in a ROM of our own, and every pixel at the FPGA's picture output compared with the PC's own decoding (`look.py`):
+
+    bash sim/kick/eagatest.sh
+
+`ANYWAY` goes on without a screen unit. It is for an emulator: screens, keys, memory and the way back can be tried there, and every check of the unit then says `WRONG`.
