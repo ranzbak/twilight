@@ -259,7 +259,7 @@ always @(*) begin
       begin
         audio_next = AUDIO_STATE_3;
         AUDxDR = 1'b0;
-        AUDxIR = 1'b1;
+        AUDxIR = cck;  //with the transition: half a colour clock earlier (AUDxDAT by the Copper) its own request would forbid it
         dmasen = 1'b0;
         lencntrld = 1'b0;
         pbufld1 = 1'b1;
@@ -332,7 +332,7 @@ always @(*) begin
         audio_next = AUDIO_STATE_3;
         AUDxDR = 1'b1;
         AUDxIR = 1'b0;
-        lencount = ~lenfin;
+        lencount = 1'b0;  //the word that state 1 threw away is counted already (HRM figure 5-8: no lencount here)
         pbufld1 = 1'b1;  //new data has been just received so put it in the output buffer
         percntrld = 1'b1;
         volcntrld = 1'b1;

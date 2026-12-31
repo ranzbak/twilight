@@ -1,0 +1,13 @@
+len_1_too paula_audio_channel s/lencount = ~lenfin;$/lencount = 1'b0;/
+len_mod paula_audio_channel /AUDIO_STATE_2: /,/AUDIO_STATE_3: /s/lencount = 1'b0;  .*/lencount = lenfin;/
+ir_other_half paula_audio_channel s/AUDxIR = cck;/AUDxIR = ~cck;/
+ir_state2_too paula_audio_channel /AUDIO_STATE_2: /,/AUDIO_STATE_3: /s/AUDxIR = 1'b0;/AUDxIR = 1'b1;/
+ip_ignored paula_audio_channel s/AUDxDAT && !AUDxON && !AUDxIP/AUDxDAT \&\& !AUDxON/
+carry_nohi cia_timerd s/\(alarm\[11:0\]==12'd0\) & hi_eq/(alarm[11:0]==12'd0)/
+carry_newhi cia_timerd s/carry_eq <= count.*/carry_eq <= count \& count_ena \& (\&tod[11:0]) \& (alarm == tod + 1 - 24'h1000);/
+carry_stopped cia_timerd s/count & count_ena & \(&tod/count \& (\&tod/
+carry_mask8 cia_timerd s/\(&tod\[11:0\]\)/(\&tod[7:0])/
+match_lowonly cia_timerd s/wire   match = hi_eq &&/wire   match =/
+match_d_en cia_timerd s/match_d  <= match;/if (count | wr) match_d <= match;/
+hi_starts cia_timerd s/\(tlo && !crb7\)/((tlo | tme) \&\& !crb7)/
+crb_nostart cia_timerd s/ \|\| \(tcr && !data_in\[7\]\)//

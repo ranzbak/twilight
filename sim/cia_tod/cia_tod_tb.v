@@ -205,6 +205,18 @@ module cia_tod_tb;
     end
   endtask
 
+  task set_alarm(input [23:0] v);
+    begin
+      cwr(4'hF, 8'h80); cwr(4'hA, v[23:16]); cwr(4'h9, v[15:8]); cwr(4'h8, v[7:0]); cwr(4'hF, 8'h00);
+    end
+  endtask
+
+  task alarms(input [8*48-1:0] what, input want);   // ICR's alarm bit since the last time
+    begin
+      crd(4'hD, 1, v8); check(what, {23'd0, v8[2]}, {23'd0, want});
+    end
+  endtask
+
   integer i, n, lost, line_at, h_at, lines_seen, ticks;
   reg [7:0] v8;
   reg [23:0] t0, t1;
@@ -374,6 +386,50 @@ module cia_tod_tb;
       end
     end
     reg_address = 8'hff;
+
+    // ------------------------------------------------------------------
+    // vAmigaTS todbug1 to 4 and 0alarm on an A500, WinUAE cia.cpp checkalarm
+    use_beam = 0;
+    $display("--- 11. the slow carry: xFFF -> x+1.000 passes x.000 (C1)");
+    set_alarm(24'h000000); set_tod(24'h000FFD); crd(4'hD, 1, v8);
+    pulse; alarms("0FFE, ALARM 0", 0);
+    pulse; alarms("0FFF, ALARM 0", 0);
+    pulse; alarms("1000, ALARM 0", 1);
+    pulse; alarms("1001, ALARM 0", 0);
+    set_tod(24'h001FFF); pulse; alarms("2000, ALARM 0", 0);
+    set_alarm(24'h002000); set_tod(24'h001FFF); pulse; alarms("2000, ALARM 2000", 1);
+    set_tod(24'h002FFF); pulse; alarms("3000, ALARM 2000", 1);
+    set_alarm(24'h002001); set_tod(24'h002FFF); pulse; alarms("3000, ALARM 2001", 0);
+    set_alarm(24'h002100); set_tod(24'h0021FF); alarms("2100 on the way to 21FF, ALARM 2100", 1);
+    pulse; alarms("2200, ALARM 2100", 0);
+    set_alarm(24'hFFF000); set_tod(24'hFFFFFF); pulse; alarms("0, ALARM FFF000", 1);
+    set_tod(24'h001000); alarms("1000 written, ALARM FFF000", 0);
+    set_alarm(24'h000000); set_tod(24'h001000); alarms("1000 written, ALARM 0", 0);
+
+    // ------------------------------------------------------------------
+    $display("--- 12. writing the ALARM does not start a stopped clock (C2, vAmigaTS tod4)");
+    set_tod(24'h000010); cwr(4'hA, 8'h00);
+    cwr(4'hF, 8'h80); cwr(4'hA, 8'h00); cwr(4'h9, 8'h00); cwr(4'h8, 8'h12);
+    pulse; pulse; rd_tod(tod); check("stopped, ALARM written, two pulses", tod, 24'h000010);
+    cwr(4'hF, 8'h00); cwr(4'h8, 8'h10); pulse;
+    rd_tod(tod); check("started by TODLO", tod, 24'h000011);
+
+    // ------------------------------------------------------------------
+    $display("--- 13. the clock set to the ALARM's value gives the interrupt at once (C3)");
+    set_alarm(24'h010203); set_tod(24'h010200); crd(4'hD, 1, v8);
+    set_tod(24'h010203); alarms("written equal", 1);
+    alarms("and only once", 0);
+    pulse; alarms("one further", 0);
+    set_tod(24'h010202); alarms("written one below", 0);
+    pulse; alarms("counted to it", 1);
+    set_tod(24'h000203); alarms("low and middle byte alone", 0);
+    set_tod(24'h010203); alarms("written equal again", 1);
+    cwr(4'h0, 8'h03); wr = 1; t7(4); #1 wr = 0; alarms("writes elsewhere", 0);
+    set_alarm(24'h010203); alarms("the ALARM written again", 0);
+    set_tod(24'h010203); alarms("the clock written equal while equal (tod3)", 0);
+    pulse; set_tod(24'h010203); alarms("after a count: written equal (tod3)", 1);
+    pulse; alarms("one further again", 0);
+    set_alarm(24'h010204); alarms("the ALARM set to the clock", 1);
 
     if (errors == 0) $display("=== PASS");
     else $display("=== FAIL (%0d)", errors);
