@@ -30,8 +30,8 @@ Risks: the CPU's bus unit is in tight paths; a line that is on its way while som
 
 ## Step 1: result (2026-12-31, branch `cc-h02` in both repositories)
 
-**In short:** build the read side and the write side together, and put the card's gather register on top of the write side.  Both sides give Gravity 5 to 15 %, Masagin 10 to 16, Garden 1 to 16, Ink 21 (one picture), the MP3 decoder 4.5, Beta 1.
-The gather register gives as much again where the CPU copies its picture to the card: Masagin with all three goes from about 6.1 to 4.7 M clocks a picture (+30 %, partly calculated).
+**In short:** build the read side and the write side together, and put the card's gather register on top of the write side.  Both sides give Gravity 5 to 15 %, Masagin 10 to 16, Garden 1 to 16, Ink 20 to 21, the MP3 decoder 4.5, Beta 1.
+The gather register gives more than that where the CPU copies its picture to the card: with both, Gravity +18 to +56 %, Ink +28.  Masagin with all three goes from about 6.1 to 4.7 M clocks a picture (+30 %, partly calculated).
 The gate (5 % on one program) is met by Gravity, Masagin, Garden and Ink.  **But with Honig in use every store is written through: the write side and the gather register then give nothing, and Masagin and Garden use Honig when it is there.**  Their rows below are the versions without it.  RiVA gains 11 to 12 % in its output loop when that reads memory, 85 % in copies out of memory, nothing in the rest: 12.0 -> 13.2 to 13.6 pictures a second at best, not 20.
 
 ### What is modelled
@@ -61,22 +61,22 @@ A line with one dirty block costs 70 clocks to write back today and 39 as one re
 
 ### Programs
 Speed gained, in percent; the share of clocks lost in misses today is that of data misses with their write-backs.
-| Program, picture or piece | clocks today | in misses | read | write | both | both, slow |
-|---|---:|---:|---:|---:|---:|---:|
-| Gravity, 13 s, with its way to the card | 2,850,209 | 17 % | +5.1 | (+9.0) | +15.0 | - |
-| Gravity, 60 s, the same | 3,336,147 | 6 % | +1.6 | (+3.4) | +5.1 | - |
-| Masagin, 62.25 s, without its way to the card | 4,472,313 | 11 % | +5.4 | +4.0 | +9.9 | +8.8 |
-| Masagin, 192.75 s, the same | 6,670,573 | 18 % | +7.1 | +7.9 | +16.2 | +14.5 |
-| Garden, picture 600, the same | 359,557 | 4 % | +0.7 | +0.6 | +1.3 | +2.5 |
-| Garden, picture 2915, the same | 3,611,252 | 20 % | +7.3 | +7.5 | +16.0 | +14.5 |
-| Ink (320 wide off), its first picture | 5,952,393 | 24 % | (+5.2) | (+14.3) | +21.2 | - |
-| MP3 decoder (`mpega.library` 2.4), a frame of 1152 samples, mean of 3 | 314,221 | 6 % | +1.7 | +2.7 | +4.5 | - |
-| Beta, 98 s, warm caches | 3,564,665 | 1 % | (+0.4) | (+0.5) | +0.9 | - |
-| Beta, stores written through, as while Honig is in use | 4,181,769 | 0 % | (+0.0) | (+0.0) | +0.1 | - |
+| Program, picture or piece | clocks today | in misses | read | write | both | both, slow | both + gather |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Gravity, 13 s, with its way to the card | 2,850,209 | 17 % | +5.1 | +8.9 | +15.0 | - | +56.2 |
+| Gravity, 60 s, the same | 3,336,147 | 6 % | +1.6 | +3.3 | +5.1 | - | +18.0 |
+| Masagin, 62.25 s, without its way to the card | 4,472,313 | 11 % | +5.4 | +4.0 | +9.9 | +8.8 | (1) |
+| Masagin, 192.75 s, the same | 6,670,573 | 18 % | +7.1 | +7.9 | +16.2 | +14.5 | (1) |
+| Garden, picture 600, the same | 359,557 | 4 % | +0.7 | +0.6 | +1.3 | +2.5 | (1) |
+| Garden, picture 2915, the same | 3,611,252 | 20 % | +7.3 | +7.5 | +16.0 | +14.5 | (1) |
+| Ink (not FINE), its first picture, with its way to the card | 5,952,393 | 24 % | +7.7 | +11.5 | +21.2 | - | +28.4 |
+| Ink, the second picture | 5,637,204 | 24 % | +7.9 | +10.4 | +20.1 | - | +27.7 |
+| MP3 decoder (`mpega.library` 2.4), a frame of 1152 samples, mean of 3 | 314,221 | 6 % | +1.7 | +2.7 | +4.5 | - | = both |
+| Beta, 98 s, warm caches | 3,564,665 | 1 % | (+0.4) | (+0.5) | +0.9 | - | = both |
+| Beta, stores written through, as while Honig is in use | 4,181,769 | 0 % | (+0.0) | (+0.0) | +0.1 | - | = both |
 
-- The programs' own benches, with their data, run on this PC and (Gravity, Ink) on the VM; every checksum that a bench prints is the same in every column.
-- Figures in brackets are calculated from counters, not run: how much shorter the waits for the write-back (*write*) or for the line (*read*) became from *today* to *both*.  Where the legs ran as well, the sum was off by up to 3 points (Garden 2915: read +4.2 against +7.3 measured, write +10.6 against +7.5), so they give the size only.
-- **Ink:** one picture in the model, the first one, with cold caches; the legs were cut off after it, so its result was not compared.  "-" did not run.
+- The programs' own benches, with their data, run on this PC and (Gravity, Ink) on the VMs.  Masagin, Garden and the MP3 decoder print a checksum of their result: the same in every column.  Gravity, Ink and Beta print none: they ran to the end, their pictures were not compared.
+- Figures in brackets (Beta) are calculated from counters, not run.  "-" did not run.  "= both": the bench writes nothing to the card.  (1): without the way to the card, see below.
 - Garden 600 is so short that where its code lies counts for more than the memory: *both, slow* came out faster than *both*.  Differences of a point mean nothing.
 - Memory without delay is the end of the road: no request shape gains more than the "in misses" column allows.
 
@@ -93,7 +93,7 @@ Speed gained, in percent; the share of clocks lost in misses today is that of da
 - MOVEM, MOVE16 and STORE are no faster than MOVE.L today, and gather serves all alike.
 - **Masagin, Garden:** their benches do not contain the way to the card.  With the `to_card()` line above (calculated): a picture of Masagin at 62.25 s is 4.47 + about 1.6 M clocks; gather takes 0.88 M off, +17 %; with both and gather 4.07 + 0.61, **+30 %**.  At 192.75 s 56 % of the blocks are left out:
   about 0.39 M off 7.4, +6 %.  Garden sends only what has changed: at most the same 0.88 M, less in most pictures; how much was not measured.  Both draw on the card with Honig when it is there, and then nothing of this applies.
-- **Ink, Gravity** have the card in their bench: Gravity's legs with gather did not finish.  It waits for a full store buffer 18 % (13 s) and 8 % (60 s) of the time, 115,200 and 69,272 long writes; gather can take away no more than that: **at most** +22 and +9 % (calculated).  Ink waits for a full store buffer 4 % of its first picture (38,404 long writes): at most +4 %.
+- **Ink, Gravity** have the card in their bench: gather alone gives Gravity +29.8 % (13 s, the whole picture is written: 115,200 long words) and +11.7 % (60 s, 69,272); with both sides of H02 +56.2 and +18.0; Ink with both +28.4 and +27.7 instead of +21.2 and +20.1.
 - **RiVA: nothing.**  Its loops write to the card every 14 (TrueColor) and 22 clocks (16 bit), more than the 12 a write takes; the store buffer is never full.  It writes two rows in turns, so a gather register of one block gets 8 bytes at a time.
 - Gather sits on the write side of H02 (one request with data in beats); alone it needs that port first.
 
@@ -131,8 +131,15 @@ colour planes about half of that again (calculated).  So 83.6 -> 73 to 76 ms, **
   **at best** 64 clocks and about 20 for the first: 85 instead of 155 (calculated).
 - The display's cost on the board and the SDRAM boards' real figures: `MemRate` (`amiga_sw/MemRate`) prints them; it has run in the emulator only.
 
+### Does the experiment compute the right thing?
+18 of the core's directed programs (`tb/h02func.sh`; about 40 were planned, the time on the VM ended), three memory speeds each:
+- *read*, *write*, *both*: 119 runs pass, 41 reached the clock limit (`t_cas`, `t_cpushcode`, `t_cpushirq`, `t_cpushpatch`; the core without the experiment reached it in the last three too: **no verdict** there), one fails: `t_cpushirq` 105, its limit of 5 us, which the core without the experiment misses as well at the board's memory speed.
+- *gather* for the card: `t_cmodes` 9 and `t_cbsplit` 30 count single transfers and must fail.  `t_cpushirq` 102 is a real one: it writes fast RAM under an uncached second address and reads it cached under the first; the line fill overtakes the gathered store.  (Read from the test's source, not traced.)
+  So gather may only take the card's RAM, by a region input, never "not cached" alone.
+- *gather* for written-through fast RAM (`+h02gw=2`) returns wrong data (`t_cache` 13; `t_irq_fuzz` and `t_m16u` fail with it too) and Beta's two passes gave +11 and -6 %: dropped, no figure above uses it.
+
 ### Recommendation
-1. **Both sides of H02, DDR3 only, and the gather register with them.**  Measured apart, the two sides are worth about the same in Masagin, Garden and the MP3 decoder; the write side is worth more in Gravity and Ink (calculated).  They share the port, the counters and the tests.  If only one: the read side; it needs fewer LUTs, works with Honig in use too, and is all that RiVA's loops need.
+1. **Both sides of H02, DDR3 only, and the gather register with them.**  Measured apart, the two sides are worth about the same in Masagin, Garden and the MP3 decoder; the write side is worth more in Gravity and Ink.  They share the port, the counters and the tests.  If only one: the read side; it needs fewer LUTs, works with Honig in use too, and is all that RiVA's loops need.
 2. SDRAM later or never: few programs' data lie there while DDR3 has room, and its slots allow half the gain.
 3. Before RTL: run `MemRate` on the board (3 minutes), because *write* rests on `+wrack=7`, one number from one loop.
 4. An idea, not modelled: read the victim into the write buffer, fetch the line first and write afterwards.  It hides the write-back behind the fill (up to 20-40 clocks a miss with a dirty victim) and the buffer is there anyway; the write has to stay before any read of the same line.
@@ -169,7 +176,7 @@ Tight places: `mem_wdata` gets one more source in the bus unit; `line_ack` to th
 ### A gather register for the card (paper)
 - **Where:** in the core, between the store buffer (4 long words) and the bus unit.  There all stores pass in order, and the store buffer empties at a long word a clock instead of one in about 12.  Behind the port it would
   not help: `ddr3_fastram` already gathers the RTG window's writes into 16 bytes (`wc_*`); what costs 12 clocks is the request itself, once for each long word.
-- **What goes in:** stores to memory that is not cached and that the wrapper marks as the card's RAM (`z3ram_rtg` and the like; the core knows only "not cached", so this needs a region input), any size, not locked, not across 16 bytes.
+- **What goes in:** stores to memory that is not cached and that the wrapper marks as the card's RAM (`z3ram_rtg` and the like; the core knows only "not cached", so this needs a region input; without it a cached read of the same memory under another address gets old data, `t_cpushirq` 102), any size, not locked, not across 16 bytes.
 - **When it must go out:** full; before any store that does not fit (another 16 bytes, a register of RTG, EAGA, Honig or the chipset, fast RAM that is written through); before a read that is not cached, and one of its own line;
   NOP, CPUSHA/CPUSHL, STOP, RESET, a locked access and an interrupt taken all wait for "store buffer empty" today: that signal gets "and the register too", which also empties it; and after a time without a new store, so that
   the last pixels appear: 32 clocks in the experiment (0.3 us).  Bus errors: none come from the card's RAM; a late one would be reported for the block, not the long word.
