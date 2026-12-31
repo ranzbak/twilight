@@ -55,7 +55,7 @@ if [ "$AP080" = 1 ]; then
 	scroff)   plant W -e "s/^\t\.EXT_SCREEN .*//" ;;
 	mapoff)   plant W -e "s/^\t\.EXT_MAP .*//" ;;
 	mark)     D=$B/ap68080_dcache.sv; sed "s/^\t\t\tassign mark = .*/\t\t\tassign mark = 1'b0;/" "$C/rtl/ap68080_dcache.sv" > "$D"; cmp -s "$D" "$C/rtl/ap68080_dcache.sv" && exit 1 ;;
-	scrany)   D=$B/ap68080_dcache.sv; sed "s/^\t\t\t\tnames = /&1'b1 || /" "$C/rtl/ap68080_dcache.sv" > "$D"; cmp -s "$D" "$C/rtl/ap68080_dcache.sv" && exit 1 ;;
+	scrany)   D=$B/ap68080_dcache.sv; sed "s/^\t*names = /&1'b1 || /" "$C/rtl/ap68080_dcache.sv" > "$D"; cmp -s "$D" "$C/rtl/ap68080_dcache.sv" && exit 1 ;;
 	esac
 	CORE="$(cd "$C" && for f in $(bash tools/rtl_files.sh); do echo "$C/$f"; done) $W tap080.sv"
 	[ "$FAULT" != scrany ] && [ "$FAULT" != mark ] || CORE=${CORE/$C\/rtl\/ap68080_dcache.sv/$D}

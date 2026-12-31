@@ -75,13 +75,14 @@ So: `size` before or after `tex` is the same; a texture whose blocks are all mar
 - the wrapper says whether the engine's write went to the card (`ext_card`, DDR3 address `$Fxxxxxx`). The copy of the tags keeps "in the card" too, in the same 9 bits (a card's line with 7 bits of the tag). Lines of the card are never dirty. That is every demo we have;
 - targets in fast RAM mark, in a second map of 64 bits, their blocks modulo 4 MB: a store there is write-through at any address with the same bits 21-16. Costs speed for 1/64 of fast RAM a block, only for programs that draw into fast RAM.
 
-**Everything write-through, as S04** ("all"), stays the way out for what does not fit: it ends 1.2 ms after the last job, or for a picture as soon as its blocks are marked (no push needed then: nothing is dirty).
+**Everything write-through, as S04** ("all"), stays the way out for what does not fit: it ends 1.2 ms after the last job, or for a picture when the CPU flips to one whose blocks are marked (no push needed then: nothing is dirty).
 
 **EAGA.** S05 gives, beside `eaga_scr` and `eaga_hold`: `eaga_n`, the picture's length in blocks of 64 KB rounded up (`ceil(length / 65536)`, 7 bits), and `eaga_all`: it holds a picture for which `eaga_n` does not count: length being added up, over 127 blocks, a negative step, a name
-that did not come from the CPU (Copper, driver). `eaga_all` rises at the latest 16 clocks after the write of mode or modulo is acknowledged, and not for a write of the address.
+that did not come from the CPU (Copper, driver). `eaga_all` rises at the latest 16 clocks after the write of a new mode or modulo is acknowledged, and not for a write of the address or of the same mode.
 - A store of the address asks once (as S04), is walked with `eaga_n` and goes when its blocks are marked and pushed: all marked = no push. In the card: free, with a mode as well (the core has the address): RiVA's flips cost nothing.
-- Mode or modulo: the length is not known before the store has gone. So "all" with a push as S04, then issue waits until the store has arrived, and when `eaga_all` falls the blocks are marked and "all" ends: some 10 us instead of for ever.
-- `eaga_all` without a store of the CPU (a Copper write): the core pushes by itself and stays at "all" until it falls. S04 needed one CPU write for that.
+- Mode or modulo that is new: the length is not known before the store has gone, so "all" with a push as S04. It ends when the CPU **flips** (a store of the address, mode on, length known), not when the length is known: the first version did that, and `sim/kick` `ROM=eaga`
+  step 16 showed a wrong picture at the Copper's first flip after a CPU store (dirty lines, and EAGA fetches at once). The same mode again is free, so RiVA's address and mode with every picture push nothing.
+- `eaga_all` without a store of the CPU (a Copper write): the core pushes by itself and stays at "all" until the CPU flips. S04 needed one CPU write for that. **Limit:** CPU flips first and the Copper takes over: that first Copper flip may be shown with old lines, once.
 
 **Natty** needs no marks: it asks for the 64-byte block before each read (`snd_req`, `snd_ln`, answer `snd_ok`), and the core writes that one line back if it is dirty; it is the path an instruction fill uses today (2 clocks if the set has no dirty line, about 15 and the writes if it has). Nothing else gets
 slower, and a buffer that is refilled behind the play position is right at the next round. A mark would have needed that push as well. Switch `EXT_SOUND` (0). Natty then reads its line from DDR3 when `snd_ok` is there.

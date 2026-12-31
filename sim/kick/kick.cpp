@@ -243,7 +243,7 @@ static bool scr_look() {
 	if ((must & 3) == 1 ? old != 0 : old < n - n / 8) { fail("test %02x, picture %d: %s", peek(0x400), scr_done, (must & 3) == 1 ? "not in DDR3 as drawn" : "pushed for nothing"); return false; }
 	return true;
 }
-void kick_scr() { scr_at = cyc + 256; }
+void kick_scr() { scr_at = cyc + (peek(0x450) & 0x200 ? 60000 : 256); }       // (0x200: 0.53 ms, less than from the start of the blank to where EAGA takes the address)
 static int own_fmode = 0;
 static void own_verdict(int d) {
 	static const char *mode[] = {"caches off", "write-through", "copyback", "data not cached"};

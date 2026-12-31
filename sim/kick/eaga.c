@@ -87,7 +87,7 @@ void run(void)
 	stage(0x16);
 	for (int i = 0; i < 4; i++) {
 		volatile u16 *c = (u16 *)0x60000; const u32 p = pic(4 + (i & 1));
-		lapse(); drawn(ALL, p);                     // the CPU has named pic(3) a long time ago, and will name nothing
+		lapse(); drawn(i == 0 && (*(const u32 *)0xf80008 & 2) ? ALL | 0x200 : ALL, p);   // the CPU has named pic(3) a long time ago, and will name nothing.  (0x200: with EXT_MAP the first push begins with the Copper's store)
 		u32 y;
 		while ((y = L(4) >> 8 & 0x1ff) > 200) ;
 		y += 3;
@@ -128,11 +128,12 @@ void run(void)
 		off(); test_fill(0, FAST + AREA);
 		drawn(NONE, pic(4)); test_draw(0, FAST + AREA, FAST + TEX); now();
 		drawn(NONE, pic(6)); now(); idle(); same(expect[0], test_sum(FAST + AREA), FAST + AREA);
+		test_draw(0, FAST + AREA, FAST + TEX); idle();                 // (again: the marks go 1.2 ms after a job)
 		drawn(ALL, FAST + AREA); now();
 		lapse(); W(0x1f4) = MODE; L(0x1ec) = pic(0); pause(100);
 		for (int i = 0; i < 6; i++) {
 			drawn(ALL, pic(~i & 1)); L(0x1ec) = pic(~i & 1); pause(20);
-			drawn(NONE, pic(4)); L(0x1ec) = pic(i & 1); pause(20);
+			drawn(NONE, pic(4)); L(0x1ec) = pic(i & 1); W(0x1f4) = MODE; pause(20);
 		}
 		lapse(); drawn(NONE, pic(4)); now();
 		drawn(ALL, pic(1)); now();
@@ -151,7 +152,7 @@ void run(void)
 	off(); (void)rd(FAST + TEX);
 	stage(0x50); work(pic(4));                      // no unit at work
 	stage(0x51); pause(20);
-	W(0x1f4) = MODE; L(0x1ec) = pic(0); pause(200);
+	W(0x1f4) = MODE; L(0x1ec) = pic(0); pause(200); L(0x1ec) = pic(1); pause(200);         // (with EXT_MAP everything goes through until the CPU flips)
 	stage(0x52); work(pic(4));                      // a picture in Fast RAM is on
 	stage(0x53); pause(20);
 	off(); test_draw(0, FAST + AREA, FAST + TEX); idle();

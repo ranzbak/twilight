@@ -35,7 +35,7 @@ map)
 mapteeth)
 	leg x_mapoff "test 19"  HONIG=1 COH=1 ECOH=1 CMAP=1 ROM=eaga FAULT=mapoff & free        # every store goes through
 	leg x_allow  "test 1[1-8]"  HONIG=1 COH=1 ECOH=1 CMAP=1 ROM=eaga FAULT=allow & free     # a length that is not known, a picture of the Copper's
-	leg x_mark   "test 1"  HONIG=1 COH=1 ECOH=1 CMAP=1 ROM=eaga FAULT=mark & free ;;        # no block is ever marked
+	leg x_mark   "test 1|simulation stopped"  HONIG=1 COH=1 ECOH=1 CMAP=1 ROM=eaga FAULT=mark & free ;;        # no block is ever marked (the core itself says so and stops)
 *) echo "honig.sh: $a?"; exit 2 ;;
 esac; done
 wait
