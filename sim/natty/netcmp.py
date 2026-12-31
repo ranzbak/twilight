@@ -3,8 +3,8 @@ it, over and over; then both must have the same colours.  Those of Natty's pins 
 out of the second, but only after this: switches and inputs are 0, and an output's net goes nowhere else (NEW_*)."""
 import hashlib, json, re, sys
 from collections import Counter
-NEW_IN = re.compile(r"(natty_new|natty_req|natty_end|nt_busy|nt_q|nt_irq|irq_v20|ipl_v20|NATTY|natty)$")      # pins and switches of minimig and TG68K
-NEW_OUT = re.compile(r"(natty_set|natty_clr|natty_inten|nt_we|nt_a|rst_out|aux_accept|aux_valid)$")   # .., and eaga_pixel's; the last three stood open before
+NEW_IN = re.compile(r"(natty_new|natty_req|natty_end|nt_busy|nt_q|nt_irq|irq_v20|ipl_v20|wr_push|NATTY|natty)$")      # pins and switches of minimig and TG68K, and the fence's of sdram_ctrl and ddr3_fastram
+NEW_OUT = re.compile(r"(natty_set|natty_clr|natty_inten|nt_we|nt_a|rst_out|aux_accept|aux_valid|wr_took|wr_sent)$")   # .., eaga_pixel's, and the fence of sdram_ctrl and ddr3_fastram; rst_out, aux_* stood open before
 top = lambda path: next(m for m in json.load(open(path))["modules"].values() if not int(m["attributes"].get("blackbox", "0"), 2))
 first = top(sys.argv[1])
 known = set(first["ports"]).union(*(set(c["parameters"]) | set(c["connections"]) for n, c in first["cells"].items() if not n.startswith("$")))
@@ -30,11 +30,13 @@ H = lambda *a: hashlib.md5(repr(a).encode()).hexdigest()
 def colours(path):
     mod = top(path)
     cells = []
+    uses = Counter(b for c in mod["cells"].values() for l in c["connections"].values() for b in l)
     for name, c in mod["cells"].items():
         own = not name.startswith("$")
         keep = lambda n: not NEW(n)
         con = {p: b for p, b in c["connections"].items() if keep(p)}
         if con.get("audAddr", [])[23:] == ["0"]: con["audAddr"] = con["audAddr"][:23]       # sdram_ctrl's, 24 bits since the 8 MB of Chip RAM
+        if all(uses[b] == 1 for b in con.get("snd_ok", [0])): con.pop("snd_ok", None)       # TG68K's: open, or a wire that nobody reads
         d = c.get("port_directions", {})
         cells.append((name + " " + c["type"], H(c["type"], name.rsplit(".", 1)[-1] if own else "", sorted((k, v) for k, v in c["parameters"].items() if keep(k))), con, d))
     col = {}

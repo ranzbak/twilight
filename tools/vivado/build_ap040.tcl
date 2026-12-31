@@ -310,6 +310,9 @@ if {$eaga_coh && !($eaga && $honig_coh)} { error "build_ap040.tcl: EAGA_COH=1 ne
 # CORE_MAP=1 as well: write-through only for the 64 KB blocks that these units use (H01); needs a lib/AP68080 with the parameter EXT_MAP
 set core_map [expr {[info exists ::env(CORE_MAP)] && $::env(CORE_MAP) eq "1"}]
 if {$core_map && !$honig_coh} { error "build_ap040.tcl: CORE_MAP=1 needs HONIG_COH=1" }
+# NATTY_COH=1 as well: Natty asks the data cache before it reads Fast RAM; needs a lib/AP68080 with the parameter EXT_SOUND
+set natty_coh [expr {[info exists ::env(NATTY_COH)] && $::env(NATTY_COH) eq "1"}]
+if {$natty_coh && !$natty} { error "build_ap040.tcl: NATTY_COH=1 needs NATTY=1" }
 # FPU_BANK=2: the core's FPU registers 8 to 31 (lib/AP68080 with the parameter FPU_BANK), a define for the same reason
 set fpu_bank [expr {[info exists ::env(FPU_BANK)] && $::env(FPU_BANK) ne "" ? $::env(FPU_BANK) : 0}]
 # The core's input ipl_v20 (Natty's interrupt: vector 20) is connected when lib/AP68080 has it; without it channels 4-15 can only be polled
@@ -323,6 +326,7 @@ if {$v20} { lappend core_defs AP080_V20=1 }
 if {$honig_coh} { lappend core_defs HONIG_COH=1 }
 if {$eaga_coh} { lappend core_defs EAGA_COH=1 }
 if {$core_map} { lappend core_defs CORE_MAP=1 }
+if {$natty_coh} { lappend core_defs NATTY_COH=1 }
 # a core with the port chip8m may cache code from the chip RAM above 2 MB
 if {$chip8m && [file exists $R/lib/AP68080/rtl/ap68080.sv] && ![catch {exec grep -qw chip8m $R/lib/AP68080/rtl/ap68080.sv}]} { lappend core_defs AP080_CHIP8M=1 }
 if {$fpu_bank != 0} { lappend core_defs AP080_FPU_BANK=$fpu_bank }
@@ -913,7 +917,7 @@ set_property STEPS.SYNTH_DESIGN.ARGS.MAX_BRAM $max_bram $synthrun
 set ctrl_set [expr {[info exists ::env(CTRL_SET)] ? $::env(CTRL_SET) : "auto"}]
 set_property STEPS.SYNTH_DESIGN.ARGS.CONTROL_SET_OPT_THRESHOLD $ctrl_set $synthrun
 set_property STEPS.OPT_DESIGN.ARGS.DIRECTIVE $opt_dir $impl
-puts "build_ap040.tcl: synth_design $syn_dir, MAX_BRAM=$max_bram, CTRL_SET=$ctrl_set, opt_design $opt_dir, DDR3_L2=$ddr3_l2, SDRAM_L2=$sdram_l2, SDRAM_WCOMB=$sdram_wc, HONIG=$honig, EAGA=$eaga, NATTY=$natty, CHIP8M=$chip8m, HONIG_COH=$honig_coh, EAGA_COH=$eaga_coh, CORE_MAP=$core_map, FPU_BANK=$fpu_bank, NET_A2065=$net_a2065"
+puts "build_ap040.tcl: synth_design $syn_dir, MAX_BRAM=$max_bram, CTRL_SET=$ctrl_set, opt_design $opt_dir, DDR3_L2=$ddr3_l2, SDRAM_L2=$sdram_l2, SDRAM_WCOMB=$sdram_wc, HONIG=$honig, EAGA=$eaga, NATTY=$natty, CHIP8M=$chip8m, HONIG_COH=$honig_coh, EAGA_COH=$eaga_coh, CORE_MAP=$core_map, NATTY_COH=$natty_coh, FPU_BANK=$fpu_bank, NET_A2065=$net_a2065"
 set gen_now  "[get_property generic [get_filesets sources_1]] SYNTH_DIRECTIVE=$syn_dir MAX_BRAM=$max_bram CTRL_SET=$ctrl_set AREA_BLOCKS=$area_blocks $core_defs"
 set gen_file $R/project_1/.last_generics
 set gen_was  ""

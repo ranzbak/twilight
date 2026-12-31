@@ -49,6 +49,7 @@ module natty (
   // memory: one line of 16 bytes; rd_req and rd_addr stay until f_last
   output reg          rd_req,
   output reg  [31:4]  rd_addr,
+  output reg          hurry,      // a sample is due soon and its line is not here: do not wait for the CPU's cache (natty_mem)
   input  wire         f_we,       // eight times, the last with f_last
   input  wire [2:0]   f_idx,
   input  wire [15:0]  f_d,
@@ -138,6 +139,12 @@ module natty (
   wire        going = run[ch] && !new_blk && !fin;
   wire        here  = lo[4] ? full[1] : full[0];
   wire        askc  = lo[4] ? ask[1] : ask[0];
+  // hurry: a pass (256 clocks) before a sample is due whose line is missing; one more when another channel's line is being read, up to eight with
+  // many such channels, as they are read one after another.  Not for a channel's first sample ever: that one can wait, as long as natty_mem lets it
+  reg  [4:0]  lack, lacks;         // such channels in this pass, in the last
+  reg         soon;
+  wire        gap   = going && !here && have;
+  wire        close = gap && (!age[16] || (&age[16:6] && {1'b0, ~age[5:3]} <= {3'd0, rd_req && r_ch != ch} + {1'b0, lacks[4:2]} + {2'd0, lacks[4:3]}));
 
   // CUR + a sample or a line, REM - 1; PTR and LEN pass
   reg  [31:0] s;
@@ -183,6 +190,10 @@ module natty (
         fetch <= going && !(due && here) && !rd_req && (!askc || (ask != 2'b11 && !hungry));
         starved <= (starved && ch != 4'd0) || (going && !here);
         if (ch == 4'd15) hungry <= starved || (going && !here);
+        lack <= (ch == 4'd0 ? 5'd0 : lack) + {4'd0, gap};
+        soon <= (soon && ch != 4'd0) || close;
+        if (ch == 4'd15) lacks <= lack + {4'd0, gap};
+        if (close) hurry <= 1'b1; else if (ch == 4'd15 && !soon) hurry <= 1'b0;
         other <= askc;
         if (start) begin have <= 1'b0; fin <= 1'b0; next <= {now, 3'd0}; end
       end
@@ -217,7 +228,7 @@ module natty (
       end
       default: ;
     endcase
-    if (!reset_n) begin rd_req <= 1'b0; tag_we <= 1'b0; ev_req <= 1'b0; ev_end <= 1'b0; {now, ch, t} <= 22'd0; hungry <= 1'b0; end
+    if (!reset_n) begin rd_req <= 1'b0; tag_we <= 1'b0; ev_req <= 1'b0; ev_end <= 1'b0; {now, ch, t} <= 22'd0; hungry <= 1'b0; hurry <= 1'b0; end
   end
 
   // ---- volume and sum: 16 products of 16 x 8 bits
