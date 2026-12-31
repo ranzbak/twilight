@@ -7,7 +7,8 @@ Vivado 2023.2 needs `libtinfo.so.5`; a directory containing a symlink of that na
 
 | Script | Purpose | Args |
 |---|---|---|
-| `build.tcl` | Open `project_1`, make sure `cpu.xdc` is in fileset `XC7A100T`, reset synthesis, run to bitstream, write timing and utilisation reports | `<report dir>` |
+| `image_080.sh` | The whole image: makes `project_1` when there is none, runs `build_ap040.tcl`, puts the reports in `build/<IMG>` (a shell script, see its head) | |
+| `build_ap040.tcl` | The build itself, on `project_1` (the name is from the 68040; it builds the AP68080) | see its head |
 | `program.tcl` | Program a bitstream over JTAG and print the DONE pin | `<bitstream>` |
 | `phase_sweep.tcl` | Step an MMCM/PLL fine phase shift through a VIO named `vio_ps` (probes `vio_trig`, `vio_incdec`, `vio_nsteps`, `vio_rst`, `ps_count_1`, `busy`) to the given step counts, 15.74 ps per step at a 1134.375 MHz VCO; optional VIO reset. Do **not** use the VIO reset to judge boots: it does not restart the host properly | `<bitstream> <steps>... [reset]` |
 | `ila_capture.tcl` | Arm an ILA with a trigger, pulse the VIO reset, wait, upload, write a CSV; probe names and trigger are set inside the script | `<steps> <output dir>` |
@@ -80,9 +81,6 @@ call list and output with those of commit `547693f` (the scripts before `RV_DEBU
 `-base <rev>` picks another, `-keep <dir>` saves the call lists), then checks the
 `RV_DEBUG=1` additions, the restore and the crash recovery from `.hostcpu_undo`.
 
-## AP68040 build, program and test runbook
+## Runbook
 
-Step-by-step procedures for the AP68040 core: environment, `build_ap040.tcl`
-arguments and post-build checks, JTAG loading, flashing, the hardware test with
-phase-histogram and RTG captures, and the simulation legs:
-[`doc/build-program-test.md`](../../doc/build-program-test.md).
+Build, program, flash and test step by step: [`doc/build-program-test.md`](../../doc/build-program-test.md).

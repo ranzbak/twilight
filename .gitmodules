@@ -1,14 +1,3 @@
-[submodule "lib/AP68040"]
-	path = lib/AP68040
-	url = https://github.com/ranzbak/AP68040-pipelined.git
-	branch = ap68040-reference
-[submodule "lib/AP68040-pipelined"]
-	path = lib/AP68040-pipelined
-	url = https://github.com/ranzbak/AP68040-pipelined.git
-[submodule "lib/AP68040-faster"]
-	path = lib/AP68040-faster
-	url = https://github.com/ranzbak/AP68040.git
-	branch = minimig-56mhz
 [submodule "lib/AP68080"]
 	path = lib/AP68080
 	url = https://github.com/ranzbak/AP68080.git

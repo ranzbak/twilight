@@ -101,7 +101,7 @@ cmd_run() { # worktree subdir -- cmd
   local lk; exec {lk}>"$SHARED/run-$(basename "$wt").lock"
   flock -n $lk || { echo "hzsim run: waiting for the other run on $(basename "$wt")" >&2; flock $lk; }
   rsync -a --delete -e "ssh -i $KEY -o UserKnownHostsFile=$KH -o BatchMode=yes" \
-    --exclude=.git --exclude='/build/' --exclude='*/build/' --exclude='/lib/AP68040*/' "$wt/" "root@$(st IP):$r/" >/dev/null
+    --exclude=.git --exclude='/build/' --exclude='*/build/' "$wt/" "root@$(st IP):$r/" >/dev/null
   # the command, quoted for the remote shell, runs under the first free slot (flock per slot file)
   local q; q=$(printf '%q ' "$@")
   ssh_vm "cd $r/$sub && mkdir -p build && while :; do for s in \$(seq 1 $SLOTS); do

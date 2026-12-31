@@ -1,7 +1,7 @@
 # Cross-cutting timing exceptions: things that belong to no single interface.
 # Every exception here states the design fact that makes it legal.
 # Interface-specific timing lives in the interface's own xdc (sdram.xdc, adv7511_video.xdc,
-# i2s.xdc, sd_card.xdc, ...); CPU exceptions in cpu.xdc; clocks in clocks.xdc.
+# i2s.xdc, sd_card.xdc, ...); CPU exceptions in cpu_r1.xdc; clocks in clocks.xdc.
 
 # Slow serial outputs (I2C, joystick SPI, I2S): no external timing requirement.  The SD
 # card's CMD / DAT3 are in sd_card_engine.tcl: timed against the engine's SCK, or this

@@ -82,8 +82,7 @@ proc hostcpu_rvdebug {} {
 # Files a project may still list that are no longer in the tree: the 832's
 # (its RTL, boot ROM and the bridge's old name) and the TG68K.C kernel
 # (rtl/tg68k, which rebuild.tcl used to list).  Disabled for the run, restored
-# afterwards.  (lib/AP68040, the reference 68040 core, is not retired: the
-# faster core's build takes ap040_bus16_adapter.v from it.)
+# afterwards.
 proc hostcpu__retired_patterns {} {
     return [list */EightThirtyTwo/* */fw/ctrl_boot_832/* */rtl/host/832_bridge.vhd \
                  */rtl/tg68k/*]

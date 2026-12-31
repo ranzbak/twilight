@@ -39,7 +39,7 @@ Version 1.1 and older set the flag on every core with AMMX, and returned 10 on o
 Return code 20: wrong arguments.
 
 With the flag set, programs choose their 68080 code. The core has the AMMX subset
-in `lib/AP68040-faster/doc/AMMX.md` (AP68080: `lib/AP68080/doc/ISA.md`), not the whole 68080: a program that uses
+in `lib/AP68080/doc/ISA.md`, not the whole 68080: a program that uses
 anything else (other AMMX instructions, the extra register banks, the SAGA
 chipset) can crash or show nothing where it used to run its 68040 code. Run
 `Set68080 OFF` for such a program.
