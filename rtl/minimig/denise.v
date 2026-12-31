@@ -201,11 +201,15 @@ wire          loct;       // 12-bit color palette select
 // instantiate colour look up table
 wire  [24-1:0] clut_rgb;    // colour table rgb data out
 wire           ehb_en;      // ehb enable
+wire  [24-1:0] rd_rgb;      // the colour register the CPU reads
 
 assign rdram = bplcon2[8] & aga;
-assign rgb_out = (reg_address_in[8:6] == COLORBASE[8:6]) && rdram
-                   ? {4'b0000, loct ? {clut_rgb[19:16], clut_rgb[11:8], clut_rgb[3:0]}
-                                    : {clut_rgb[23:20], clut_rgb[15:12], clut_rgb[7:4]}}
+// The HAM table is a second copy of the colours: the CPU reads that one, so the picture stays
+// whole while RDRAM is set (vAmigaTS rdram, G04 L6).  Only a HAM picture misses it for the time of the read.
+wire           rdreg = (reg_address_in[8:6] == COLORBASE[8:6]) && rdram;
+assign rgb_out = rdreg
+                   ? {4'b0000, loct ? {rd_rgb[19:16], rd_rgb[11:8], rd_rgb[3:0]}
+                                    : {rd_rgb[23:20], rd_rgb[15:12], rd_rgb[7:4]}}
                    : 16'h0000;
 assign killehb = bplcon2[9] & ecs;
 
@@ -448,7 +452,7 @@ wire ham_sel = ham;// && ((l_bpu == 4'd6) || (l_bpu == 4'd8));
 denise_hamgenerator ham0
 (
   .clk(clk),
-  .clk7_en(clk7_en),
+  .clk7_en(clk7_en && !rdram), // only for its writes: RDRAM locks both tables
   .reg_address_in(reg_address_in),
   .data_in(data_in[11:0]),
   .select(bpldata),
@@ -456,6 +460,8 @@ denise_hamgenerator ham0
   .bank(bank),
   .loct(loct),
   .ham8(ham8),
+  .rdreg(rdreg),
+  .rdrgb(rd_rgb),
   .rgb(ham_rgb)
 );
 
