@@ -280,3 +280,33 @@ Calculated from step 1's measurements, not simulated with the RTL: B alone Masag
 **One condition** (written in `TG68K.vhd`): behind a line `x_req` must be low for two clocks, else a sequencer sees a request in its first clock.  The core takes three with `LONG_LINE`; without it 16-byte requests follow each other after one, and `tg68k_rules.sv` stops the simulation.  So `DDR3_LINE64=1` with a core that does not ask for whole lines is refused by the build script and by `sim/kick/run.sh`.
 
 **Not done:** no board run, no timing; Natty's `fill` and `wait` (`sim/kick/natty.sh`, with `POST` and `LINE64` in the environment) need a core with T089 and wait for its last form; Masagin, Garden and RiVA with B are calculated, not simulated.  6235551b (the blitter's fence) was simulated together with B only; alone it has the netlist proof.
+
+## Step 8a: stores one behind the other, built, 2026-12-31 (branch `cc-h02` here, `cc-h02d` in the core, from 12e3642)
+
+`STORE_B2B=1` (off by default, no DDR3 switch needed): what it does and its paths are in [H02-contract.md](../H02-contract.md), section 8.
+
+**Speed**, simulated in `sim/ap080_port`, clocks a store of a long word (in brackets with a 1280x720x32 screen): 10.1 without the DDR3 switches (12.1 before), **6.1** (6.0) with `DDR3_POST=1` (8.1 before).
+The programs' gain is the table in section 8, measured with a model, not with this RTL: Gravity +11.5 and +4.1 %, Ink +2.3 %, copies to the card +28 and +22 %, all over A+B.
+
+**Size** (yosys, xc7, the bus unit alone, `LONG_LINE=1`): 198 -> 205 LUTs, no flip-flop, no block RAM.
+
+**Tests** (simulated)
+- Off: `ap68080_biu` is core 12e3642's, cell by cell: 293 of 293 cells proven with `LONG_LINE=0`, 294 of 294 with 1.  The other files only hand the parameter on.
+- The core's programs (`tb/run_tests.sh`), `STORE_B2B=1`: all pass in the four memory modes, and again with `LONG_LINE=1`.  Bus errors (on any of 16 stores in a row, and the last one), interrupts, snoops, registers and uncached stores have programs there.
+  With the ports for the units (map, screen, sound), `LONG_LINE` and three slower memories all pass but `t_early`, `t_nmi_gone`, `t_icway` and `t_overlap`, and those fail the same way with `STORE_B2B=0`: their limits are not made for such a memory.
+- 150 random programs in lock step with the AP68040: no difference.
+- Order: every write on the bus, with and without `STORE_B2B`, 167 programs in two memory modes.  285 of 334 runs give the same writes in the same order (3.9 million).
+  The rest end at the bench's time limit at another place, or take interrupts or store clock counts (`t_addxloop`, `t_ammx_rand`, `t_cpushirq`, `t_exg`, `t_ftrans`, `t_m16u`, `t_overlap`, `t_pairst`, `t_reset`, `t_s1irq`, `t_vec20` and a few more): an interrupt that comes at the same clock meets another instruction.  I looked at these by hand and saw frames, counters and clocks only, not at each write.
+- Bench of the bus unit alone (`tb/unit/tb_biu.sv`, new): every store leaves once, whole and in order, none behind a bus error before that is reported; all four settings.  `tb/b2b_faults.sh`: 8 planted faults, 8 found.
+- Map, screen and sound (`tb_extw`, `tb_h01crit`), fills (`tb_fill`, 150 programs): pass.  Two runs of `tb_extw` with 40 programs end with "too little has happened with the map", which is a count of the bench and the same without 8a; 60 programs pass.
+  `tb_h01real` case 10 (the picture's address comes behind an interrupt) fails, with `STORE_B2B=0` as well: not 8a's, for the owner of the map.
+- `sim/ap080_port` with `B2B=1`, 3 seeds: 53 legs that must pass do, 31 that must fail do.
+- Whole machine, `POST=1 LINE64=1 B2B=1`: `memtest.sh` (16 legs), `blitf`, `coh`, `eaga`, `earegs`, `map`, `mapc` pass.
+  `honig.sh plain` failed in test 03, "the blitter's busy bit is 1 behind the start of a job", at the job of one pixel.  Not an order that 8a changes: with and without it the start is at the unit after 1 clock, the read leaves 5 clocks behind it, and the pixel is in memory after 92.
+  The read's 7 MHz cycle ended at about 107 clocks without 8a and 120 with it, for the program came a few clocks earlier to a bus of rounds of 16; so the job was over when the bit was read.  With `LINE64=0` the same program meets another phase and passes with 8a.
+  `honig.c` no longer asks that of one pixel (changed, not yet run: the test image needs a compiler that the rented machine does not have).
+
+**With T089 behind it** (core `cc-t089m`, merged on `cc-h02c`): `dw_bus` is high exactly while a store is on the bus, checked in `tb_biu` in every clock; `tb_extw` with sound, map and screen passes 60 programs, and 40 with resets and CINV.
+With `+gap=3` the bench's limit "the sound waits behind stores" (4 clocks) was met once in 60 programs: a fill ended in the clock in which a fetch asked.  The wait there ends one clock later; the limit is 6 on `cc-h02c`.
+
+**Not done:** no timing, no board.

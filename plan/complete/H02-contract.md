@@ -191,7 +191,7 @@ Switch `DDR3_LINE64=1` in `tools/vivado/build_ap040.tcl` (needs `AP080=1`, `DDR3
 - A03: merged.  A line is on its way longer in one piece, but Natty's question goes to the core, which knows of the line from before the first request, as today.
 - `cc-t089` (core): `ap68080_dcache.sv` is not in B.  Both change `tb/unit/tb_extw.sv`: B only adds the parameter `LONG` there.
 
-## 8. Step C: design and measurements (2026-12-31, nothing built)
+## 8. Step C: design and measurements (2026-12-31; 8a is built, the rest is not)
 
 **Result.** C is worth its space: behind A+B it gives Gravity +7 and +2 %, Ink +8 and +7 %, for about 85 LUTs.  But two small things found on the way give more for each LUT and should come first:
 | | LUTs / FF (by hand) | Where |
@@ -272,11 +272,17 @@ No new path meets `wr_mode_q` or the scheduler's accept.  None has been timed.
 - It helps stores to the card, written-through stores and pushes, and needs no DDR3 switch.  The core's behaviour changes for every memory, so it wants a parameter and the core's full tests.
 - Tried as a sketch in `sim/ap080_port` (A+B, with and without 8b): the port's own programs in DDR3, SDRAM and chip RAM, and random stores and reads (3 seeds, two kinds) end right, no port rule broken.  The core's own tests, bus errors among them, have not run with it.  8a and 8b together: 98 (112) clocks at one dirty block, 191 (214) at four.
 
+**8a as built** (core branch `cc-h02d`): parameter `STORE_B2B` of `ap68080` and its bus unit, default 0; in the image `STORE_B2B=1` in the environment of `tools/vivado/build_ap040.tcl` (needs `AP080=1` and a core that has it, no DDR3 switch).
+Results and tests: `in-progress/H02-long-bursts.md`.
+- One line decides (`dw_rdy`), one makes the clock in which a store ends count as an idle one.  A store is still one request of its own, in program order; nothing is put together, whatever its kind.
+- Behind a store with a bus error the next one leaves as today, a clock later.
+- **Paths.**  `biu/{st,wr,err}` go to `dw_rdy` through one LUT where `st` alone went, and from there, as today, to the store buffer's pop, the data cache's push (`K_WR`) and the store the bus unit takes in.  `dw_v` now also decides in the last clock of a store what `mem_req`'s state does next.  Not timed.
+
 ### 8b: hold a lone write
 `wr_mode_d`: "no read is queued" becomes "no read is queued, and the oldest write has waited 8 clocks or more than two writes are here".  The victim's write then no longer runs in front of the read that waits for it.
 **It is in front of `wr_mode_q`,** the register whose paths were tight: the wait must end in one flag of its own, so that the term grows by one input.
 
 ### What I would do
-1. 8a now, on its own branch of the core: 5 LUTs, more than C for Gravity and for every copy to the card.
+1. 8a now, on its own branch of the core: more than C for Gravity and for every copy to the card.  **Built** (above).
 2. C in its cheapest form when T089 has its final core, if the image of A+B leaves the slices.  Behind 8a it still gives 6 to 7 % on Gravity's heavy scene and on Ink.
 3. 8b only with a timing run that shows room at `wr_mode_q`.
