@@ -44,10 +44,14 @@ earegsteeth)                                                                    
 	w() { leg x_$1 "test $2" HONIG=1 COH=1 ECOH=1 ROM=earegs FAULT=$1 & free; }
 	w eboards 21; w ecard 62; w efmt 10; w eline 30; w etear 30; w eapp 44; w edoors 41; w eprst 60; w erst 60; w edbr 50
 	w enpwe 46; w enpwin 47; w enpa 47; w ehalf 47; w enpend 46 ;;
-copper) leg copper PASS HONIG=1 COH=1 ECOH=1 NATTY=1 ROM=copper & free ;;
+copper) leg copper PASS HONIG=1 COH=1 ECOH=1 NATTY=1 ROM=copper & free
+	for c in 8 0; do leg copper_chip$c PASS HONIG=1 COH=1 ECOH=1 NATTY=1 ROM=copper +chip=$c +fmode=0 & free; done ;;      # ECS and OCS
 copperteeth)
 	c() { leg x_$1 "$2" HONIG=1 COH=1 ECOH=1 NATTY=1 ROM=copper FAULT=$1 & free; }
-	c cfar "not alone"; c cbits "test 41"; c clong "test 2"; c ctap "test 10"; c cbus "no register is named"; c cpal "test 10" ;;
+	c cfar "not alone"; c cbits "test 41"; c clong "test 2"; c ctap "test 10"; c cbus "no register is named"; c cpal "test 10"
+	# (cbit4: the colours land in COLOR00, and the bench takes some for a command, a reset)
+	c cpl "test 50"; c cbit4 "test 51|no instruction"; c crest "not alone|test 51"; c cmirror "test 53"; c cnext "test 53"; c cread "test 53"
+	leg x_cecs "test 60" HONIG=1 COH=1 ECOH=1 NATTY=1 ROM=copper FAULT=cecs +chip=8 +fmode=0 & free ;;
 *) echo "honig.sh: $a?"; exit 2 ;;
 esac; done
 wait

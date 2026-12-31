@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 # EAGA's registers and who is shown (plan/complete/eaga.md, S05): regs_tb.sv.  GHDL 5, Verilator 5; `same` needs yosys.
 #
-#   ./regs.sh                 rows, riva, random, both, pal, reach, same, never, quiet
+#   ./regs.sh                 rows, riva, random, both, pal, table, reach, same, never, quiet
 #   ./regs.sh rows            the tables of eaga.md sections 2 and 6, by hand
 #   ./regs.sh riva            RiVA 0.55's own sequence, watched on every clock
 #   ./regs.sh random [seed]   against the model
 #   ./regs.sh both            CPU and Copper at once, a flip as the raster takes the address, $DFF204
 #   ./regs.sh pal             the Copper's $DFF388 (S09), alone and beside a CPU that writes colours without a pause
+#   ./regs.sh table [seed]    $DFF380 (S09), by the Copper and by the CPU, into Denise's two tables: table_tb.sv
 #   ./regs.sh reach [seed]    eaga_n and eaga_all, for the marks of the CPU's cache (H01): reach_tb.sv
 #   BASE=<commit or directory> ./regs.sh same    without EAGA honig_port, akiko and rtg_sprite are those of that commit, proven
 #   BASE5=<commit or directory> ./regs.sh never    with it and no word for the new pointer rtg_sprite is that of S05, proven
-#   BASE9=<commit or directory> ./regs.sh quiet    with it and no word by the Copper above $DFF1FF (FMODE bit 4 off) akiko and eaga_tap are those from before S09, proven
+#   BASE9=<commit or directory> ./regs.sh quiet    with it and no word by the Copper above $DFF1FF (FMODE bit 4 off) nor by the CPU to $DFF380 akiko, eaga_tap and denise are those from before S09, proven
 #   ./regs.sh mutants [name ..]     planted faults, each in the test named with it, which MUST FAIL (JOBS at a time)
 # The size: ./size.sh regs.   The pointer on the screen: ../rtg_sprite/run.sh
 set -e
@@ -101,6 +102,22 @@ declare -A M=(   # test file sed-expression
   [plost]="pal akiko.vhd s/if clut_cpu = '0' then/if true then/"                              # forgotten when it has to wait
   [pown]="pal akiko.vhd s/else pal\(23 downto 0\)/else clut_high \& pal(15 downto 0)/"        # one high half for both
   [pnumber]="pal akiko.vhd s/else pal\(31 downto 24\)/else pal_no/"
+  # the chipset's colours by $DFF380 (S09)
+  [thigh]="table eaga_tap.v s/far_we \? hi : chi/hi/"                                         # the CPU's with the Copper's high half
+  [tshare]="table eaga_tap.v s/^    if \(cpu_we \&\& !cpu_lo\) chi/    if ((cpu_we \&\& !cpu_lo) || (far_we \&\& !far_a[1])) chi/"      # one high half for both
+  [tword]="table eaga_tap.v s/cpu_we \&\& cpu_lo\)/cpu_we)/"
+  [tcop]="table eaga_tap.v s/far_a == 10'h382 >> 1/far_a[10:2] == 9'h0E0/"                     # each of the Copper's two words writes
+  [talias]="table eaga_tap.v s/far_a == 10'h382 >> 1/far_a[8:1] == 8'hC1/"
+  [tgate]="table eaga_tap.v s/far_we  *\&\& far_a == 10'h382/far_a == 10'h382/"
+  [tham]="table denise.v s/clut_reg \|\| pl_we/clut_reg/"                                     # HAM keeps its old colours
+  [trdram]="table denise.v s/\(clut_reg \&\& !rdram\) \|\| pl_we/(clut_reg || pl_we) \&\& !rdram/"
+  [tnordram]="table denise.v s/\(clut_reg \&\& !rdram\) \|\| pl_we/clut_reg || pl_we/"         # the registers write with RDRAM
+  [tloct]="table denise.v s/loct \&\& !pl_we/loct/"
+  [tbank]="table denise.v s/pl_we \? pl\[31:24\]/pl_we ? {bank, pl[28:24]}/"
+  [tnibble]="table denise.v s/4'd0, pl\[23:20\], pl\[15:12\]/4'd0, pl[23:20], pl[19:16]/"
+  [tbgr]="table denise.v s/pl\[11:8\], pl\[3:0\]\}/pl[3:0], pl[11:8]}/"
+  [tearly]="table denise_colortable.v s/wr_en \&\& clk7_en/wr_en/"
+  [tearlyh]="table denise_hamgenerator.v s/wr_en \&\& clk7_en/wr_en/"
   # palette and pointer
   [palno]="rows akiko.vhd s/pal_no when eg_on = '1' else/addr(9 downto 2) when eg_on = '1' else/"
   [host]="rows akiko.vhd s/(host_sel <= .*) or eg_on\);/\1);/"
@@ -131,7 +148,7 @@ if [ "$1" = mutants ]; then
   ! grep -qv "^found" build/regsmut.log; exit
 fi
 sed -n '/^-- BEGIN honig_port/,/^-- END honig_port/p' $R/soc/TG68K.vhd > $B/honig_port.vhd
-cp $R/akiko/akiko.vhd $R/eaga/*.v $R/rtg/rtg_sprite.v $B/
+cp $R/akiko/akiko.vhd $R/eaga/*.v $R/rtg/rtg_sprite.v $R/minimig/denise*.v $B/
 if [ -n "$MUT" ]; then
   [ -n "${M[$MUT]}" ] || { echo "unknown MUT=$MUT"; exit 2; }
   read -r _ f e <<< "${M[$MUT]}"; cp $B/$f $B/$f.was; sed -i -E "$e" $B/$f; ! cmp -s $B/$f $B/$f.was || { echo "MUT=$MUT changes nothing"; exit 2; }
@@ -151,6 +168,11 @@ t_reach() {   # (the raster takes a size when the bench says: a picture of Apoll
   $SLOT verilator --binary --timing -j 2 -Wno-fatal -Wno-lint -Wno-style -Werror-IMPLICIT -Werror-PINMISSING --top-module reach_tb --Mdir $B/reach \
     reach_tb.sv $B/eaga_{prog,regs,raster}.v > $B/build.log 2>&1 || { grep -A3 "%Error\|error:" $B/build.log | head -30; exit 2; }
   $SLOT $B/reach/Vreach_tb +verilator+seed+${1:-1} | tee $B/reach.log; grep -q "TB: PASS" $B/reach.log
+}
+t_table() {
+  $SLOT verilator --binary --timing -j 2 -Wno-fatal -Wno-lint -Wno-style -Wno-MULTIDRIVEN -Werror-IMPLICIT -Werror-PINMISSING --top-module table_tb --Mdir $B/table \
+    table_tb.sv $B/eaga_tap.v $B/denise*.v ../../rtl/sdram/dpram_inf_generic.v > $B/build.log 2>&1 || { grep -A3 "%Error\|error:" $B/build.log | head -30; exit 2; }
+  $SLOT $B/table/Vtable_tb +verilator+seed+${1:-1} | tee $B/table.log; grep -q "TB: PASS" $B/table.log
 }
 t_same() {
   local b=${BASE:-ef5f6621} d m rc=0; mkdir -p $B/base
@@ -178,15 +200,21 @@ t_never() {
     equiv_make gold gate eq; hierarchy -top eq; opt -full; equiv_simple -undef; equiv_induct -undef; equiv_status -assert" > $B/never.out 2>&1 \
     && echo "NEVER TB: PASS $(grep -h 'Found .* cells' $B/never.log | tail -1)" || { grep -m4 Unproven $B/never.log; tail -4 $B/never.out; echo "NEVER TB: FAIL"; return 1; }
 }
-# with EAGA, FMODE bit 4 off: far_we stays 0, so pal_tgl never changes
+# with EAGA, FMODE bit 4 off: far_we stays 0, so pal_tgl never changes; no write of the CPU's to $DFF380: pl_we is 0
 t_quiet() {
   local b=${BASE9:-3e41a5d8} f m rc=0 Q; mkdir -p $B/base
-  for f in rtl/akiko/akiko.vhd rtl/eaga/eaga_tap.v; do if [ -d "$b" ]; then cat "$b/$f"; else git show "$b:$f"; fi > $B/base/q_${f##*/}; done
+  get() { if [ -d "$b" ]; then cat "$b/$1"; else git show "$b:$1"; fi; }
+  for f in rtl/akiko/akiko.vhd rtl/eaga/eaga_tap.v; do get $f > $B/base/q_${f##*/}; done; for f in $R/minimig/denise*.v; do get rtl/minimig/${f##*/} > $B/base/d_${f##*/}; done
   vhd -geaga=true $R/akiko/cornerturn.vhd $B/base/q_akiko.vhd -e akiko > $B/base/q_akiko.v; vhd -geaga=true $R/akiko/cornerturn.vhd $B/akiko.vhd -e akiko > $B/q_akiko.v; cp $B/eaga_tap.v $B/q_eaga_tap.v
-  for m in akiko eaga_tap; do      # (pal_seen starts as pal_tgl does, both 0)
-    [ $m = akiko ] && Q="delete -port akiko/i:pal_tgl akiko/i:pal; cd akiko; connect -set pal_tgl 1'b0; connect -set pal_seen 1'b0; cd .." || Q="delete -port eaga_tap/i:far_we eaga_tap/i:far_a eaga_tap/o:pal*; cd eaga_tap; connect -set far_we 1'b0; cd .."
-    $SLOT yosys -q -l $B/quiet_$m.log -p "read_verilog -sv $B/base/q_$m.v; prep -flatten -top $m; rename -hide $m/w:n*_* $m/w:*.n*_*; memory_map; opt -full; rename $m gold; design -stash g
-      read_verilog -sv $B/q_$m.v; prep -flatten -top $m; $Q; rename -hide $m/w:n*_* $m/w:*.n*_*; opt -full; memory_map; opt -full; rename $m gate; design -stash n; design -copy-from g -as gold gold; design -copy-from n -as gate gate
+  cat $B/denise*.v > $B/q_denise.v; cat $B/base/d_denise*.v > $B/base/q_denise.v; L="read_verilog -lib $R/sdram/dpram_inf_generic.v"      # (the tables' RAM is a box: its pins must be equal)
+  for m in akiko eaga_tap denise; do      # (pal_seen starts as pal_tgl does, both 0)
+    case $m in
+    akiko)    Q="delete -port akiko/i:pal_tgl akiko/i:pal; cd akiko; connect -set pal_tgl 1'b0; connect -set pal_seen 1'b0; cd .." ;;
+    eaga_tap) Q="delete -port eaga_tap/i:far_we eaga_tap/i:far_a eaga_tap/i:cpu_* eaga_tap/o:pal* eaga_tap/o:pl*; cd eaga_tap; connect -set far_we 1'b0; connect -set cpu_we 1'b0; cd .." ;;
+    denise)   Q="delete -port denise/i:pl_we denise/i:pl; cd denise; connect -set pl_we 1'b0; cd ..; rename -hide denise/w:*.wr_en denise/w:ham0.clk7_en" ;;      # (they had the write's conditions in them)
+    esac
+    $SLOT yosys -q -l $B/quiet_$m.log -p "$L; read_verilog -sv $B/base/q_$m.v; prep -flatten -top $m; rename -hide $m/w:n*_* $m/w:*.n*_*; memory_map; opt -full; rename $m gold; design -stash g
+      $L; read_verilog -sv $B/q_$m.v; prep -flatten -top $m; $Q; rename -hide $m/w:n*_* $m/w:*.n*_*; opt -full; memory_map; opt -full; rename $m gate; design -stash n; design -copy-from g -as gold gold; design -copy-from n -as gate gate
       equiv_make gold gate eq; hierarchy -top eq; opt -full; equiv_simple -undef; equiv_induct -undef; equiv_status -assert" > $B/quiet.out 2>&1 \
       && echo "QUIET TB: PASS $m $(grep -h 'Found .* cells' $B/quiet_$m.log | tail -1)" || { grep -m4 Unproven $B/quiet_$m.log; tail -4 $B/quiet.out; echo "QUIET TB: FAIL $m"; rc=1; }
   done; return $rc
@@ -196,6 +224,7 @@ case "${1:-all}" in
   same) t_same;;
   never) t_never;;
   reach) t_reach $2;;
-  all) run rows; run riva; run random; run both; run pal; t_reach; t_same; t_never; t_quiet;;
+  table) t_table $2;;
+  all) run rows; run riva; run random; run both; run pal; t_table; t_reach; t_same; t_never; t_quiet;;
   *) run $1 $2;;
 esac

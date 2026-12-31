@@ -22,7 +22,7 @@ agnus AGNUS1(.clk(clk), .clk7_en(clk7_en), .cck(cck), .reset(reset), .aen(aen), 
 	.sol(), .sof(), .vbl_int(), .strhor_denise(strhor), .strhor_paula(), .htotal(), .harddis(), .varbeamen(), .int3(), .audio_dmal(4'd0), .audio_dmas(4'd0),
 	.disk_dmal(1'b0), .disk_dmas(1'b0), .bls(1'b0), .ntsc(1'b0), .a1k(a1k), .ecs(ecs), .aga(aga), .floppy_speed(1'b0), .turbo(1'b0), .rtg_ena(), .hblank_out());
 denise DENISE1(.clk(clk), .clk7_en(clk7_en), .c1(c1), .c3(c3), .cck(cck), .reset(reset), .strhor(strhor), .reg_address_in(reg_address), .data_in(data_in), .chip48(chip48),
-	.data_out(denise_out), .blank(blank), .red(r), .green(g), .blue(b), .a1k(a1k), .ecs(ecs), .aga(aga), .hires(), .shres_out());
+	.data_out(denise_out), .pl_we(1'b0), .pl(32'd0), .blank(blank), .red(r), .green(g), .blue(b), .a1k(a1k), .ecs(ecs), .aga(aga), .hires(), .shres_out());
 pic pic_i(.clk(clk), .clk7_en(clk7_en), .strhor(strhor), .blank(blank), .hpos(DENISE1.hpos), .vpos(AGNUS1.vpos), .rgb({r, g, b}));
 assign hpos = AGNUS1.hpos, vpos = AGNUS1.vpos;
 assign who = {AGNUS1.ack_blt, AGNUS1.ack_cop, AGNUS1.ack_spr, AGNUS1.dma_bpl, AGNUS1.dma_aud, AGNUS1.dma_ref, AGNUS1.dma_dsk};

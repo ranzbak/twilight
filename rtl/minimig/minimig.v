@@ -669,13 +669,17 @@ assign init_b = vsync_t;
 //instantiate agnus
 wire         far_we;       //EAGA: the Copper's word for $DFF200-$DFF7FE is on custom_data_in
 wire  [10:1] far_a;
+wire         pl_we;        //EAGA: a colour for Denise's table is on pl
+wire  [31:0] pl;
+// EAGA: $DFF380 and 382, on an AGA machine COLOR00 and 01 once more, are the CPU's way there.  The register bus rests then
+wire         pl_cpu = EAGA != 0 && chipset_config[4] && sel_reg && {cpu_address_out[15:2], 2'b00} == 16'hF380 && (cpu_hwr || cpu_lwr);
 agnus #(.EAGA(EAGA)) AGNUS1
 (
   .clk(clk),
   .clk7_en(clk7_en),
   .cck(cck),
   .reset(reset),
-  .aen(sel_reg),
+  .aen(sel_reg && !pl_cpu),
   .rd(cpu_rd),
   .hwr(cpu_hwr),
   .lwr(cpu_lwr),
@@ -938,6 +942,8 @@ denise DENISE1
   .data_in(custom_data_in),
   .chip48(chip48),
   .data_out(denise_data_out),
+  .pl_we(pl_we),
+  .pl(pl),
   .blank(blank),
   .red(red_i),
   .green(green_i),
@@ -1560,13 +1566,15 @@ assign rst_out = reset;
 // EAGA only looks at the register bus
 generate if (EAGA) begin : g_eaga_tap
 eaga_tap myeagatap (.clk(clk), .clk7_en(clk7_en), .dbr(dbr), .reg_address(reg_address), .reg_data(custom_data_in), .tgl(eaga_tgl), .a(eaga_a), .d(eaga_d),
-  .far_we(far_we), .far_a(far_a), .pal_tgl(eaga_pal_tgl), .pal(eaga_pal));
+  .far_we(far_we), .far_a(far_a), .pal_tgl(eaga_pal_tgl), .pal(eaga_pal), .cpu_we(pl_cpu && !dbr), .cpu_lo(cpu_address_out[1]), .pl_we(pl_we), .pl(pl));
 end else begin : g_no_eaga_tap
 assign eaga_tgl = 1'b0;
 assign eaga_a   = 5'd0;
 assign eaga_d   = 16'd0;
 assign eaga_pal_tgl = 1'b0;
 assign eaga_pal     = 32'd0;
+assign pl_we        = 1'b0;
+assign pl           = 32'd0;
 end endgenerate
 
 

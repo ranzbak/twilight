@@ -3,6 +3,9 @@
 //   1n $DFF388: 256 colours by the Copper, 11 with the CPU writing every other one at the same time; a picture of one number (0 is no picture for the bench) must have the colour in every pixel
 //   2n registers below $200 by moves of 16 and 32 bits: 20 INTENA and INTREQ, 21 the screen unit's address, 22 the Copper's own pointer and a jump, 23 behind a SKIP
 //   3n every address from $200 to $7FC but $388 and $38A, the blitter at work and the CPU reading and writing registers and chip RAM: none of the registers that can be read changes, nor a colour
+//   50 $DFF380, the chipset's own colours: 256 by the Copper, by one long and by two words, whatever BPLCON2 and 3 say, 51 by the CPU, bit 4 off and on, 52 every other one by each of them at the same time,
+//   53 the mirrors of the colour registers next to it are what they were, and $DFF380 is read as COLOR00
+//   60 a machine without AGA (+chip=8, +chip=0): bit 4 does nothing, and $DFF380 is COLOR00, which the bench sees
 //   40 bit 4 off: the same words go to $1FF and below, as on the A1200, 41 with bits 13 to 5 as well
 #define COPPER
 #include "earegs.c"
@@ -32,10 +35,21 @@ static void snap(u32 *s)
 	s[8] = W(0x264); s[9] = table(8); s[10] = W(0x7c);
 }
 
+static void entry(int i, u32 v) { same(v, table(i), 0x380 + (i << 16)); }
+static void other_bank(void) { W(0x106) = 7 << 13 | 1 << 9; W(0x104) = 0x0100; }        // $DFF380 looks at neither
+static void ecs(void)
+{
+	stage(0x60);
+	W(0x1fc) = ON; W(0x98) = 2; W(0x9a) = 0x7fff; at(LIST); w16(0x769a, 0x8020); w16(0x069a, 0x8004); done(); go(); finish(); same(0x0024, W(0x1c), 0xdff01c);
+	W(0x380) = 0x0f0; pause(50); bad(0x0f0, 0, 0x380);                          // PASS, seen in COLOR00; what comes behind it does not count
+}
+
 void run(void)
 {
 	u32 was[SNAP], is[SNAP];
-	setup(); W(0x96) = 0x8240; W(0x1fc) = ON; W(0x98) = 2;
+	setup();
+	if ((W(0x7c) & 0xff) != 0xf8) ecs();
+	W(0x96) = 0x8240; W(0x1fc) = ON; W(0x98) = 2;
 	screen(SCREEN, 1); drv(0x104, 0x8003);                                  // 8 bit
 
 	stage(0x10);
@@ -75,6 +89,26 @@ void run(void)
 		snap(is); for (int i = 0; i < SNAP; i++) same(was[i], is[i], i);
 	}
 	colour(0x55, shade(2, 0x55)); colour(0xaa, shade(2, 0xaa));
+
+	stage(0x50);
+	at(LIST); for (int i = 0; i < 256; i++) w32(0x380, (u32)i << 24 | shade(3, i)); done(); other_bank(); go(); finish();
+	for (int i = 0; i < 256; i++) entry(i, shade(3, i));
+	at(LIST); for (int i = 0; i < 256; i += 3) { w16(0x380, i << 8 | shade(4, i) >> 16); w16(0x382, shade(4, i)); } done(); other_bank(); go(); finish();
+	for (int i = 0; i < 256; i++) entry(i, shade(i % 3 ? 3 : 4, i));
+	for (int n = 0; n < 2; n++) {
+		stage(0x51); W(0x1fc) = n ? ON : 3; other_bank();
+		for (int i = 0; i < 256; i++) L(0x380) = (u32)i << 24 | shade(5 + n, i);
+		for (int i = 0; i < 256; i++) entry(i, shade(5 + n, i));
+	}
+	stage(0x52);
+	at(LIST); for (int i = 0; i < 256; i += 2) { w16(0x380, i << 8 | shade(7, i) >> 16); w16(0x382, shade(7, i)); } done(); other_bank(); go();
+	do for (int i = 1; i < 256; i += 2) L(0x380) = (u32)i << 24 | shade(7, i); while (busy());
+	finish();
+	for (int i = 0; i < 256; i++) entry(i, shade(7, i));
+	stage(0x53);
+	W(0x182) = 0x777; W(0x580) = 0x153; entry(0, 0x115533); *(volatile u16 *)0xdf1380 = 0x253; entry(0, 0x225533); *(volatile u16 *)0xdff780 = 0x353; entry(0, 0x335533);
+	L(0x384) = 0x01230456; entry(2, 0x112233); entry(3, 0x445566); entry(1, 0x777777);
+	L(0x380) = 0x00123456; entry(0, 0x123456); entry(1, 0x777777); W(0x104) = 0x0100; same(0x135, W(0x380), 0x380); same(0x777, W(0x382), 0x382); W(0x104) = 0;
 
 	stage(0x40);
 	W(0x1fc) = 3; W(0x9a) = 0x7fff; at(LIST); w16(0x390, 0x123); w16(0x8392, 0x456); w16(0x8588, 0x789); w16(0x769a, 0x8020); done(); go(); finish();

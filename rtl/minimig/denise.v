@@ -40,6 +40,8 @@ module denise (
   input  wire [ 16-1:0] data_in,        // bus data in
   input  wire [ 48-1:0] chip48,         // big chipram read
   output wire [ 16-1:0] data_out,       // bus data out
+  input  wire           pl_we,          // EAGA: a colour of 24 bits for the table, whatever bank, LOCT and RDRAM say (eaga_tap.v)
+  input  wire [ 32-1:0] pl,             // its number, red, green, blue
   input  wire           blank,          // blanking input
   output wire [  8-1:0] red,            // red componenent video out
   output wire [  8-1:0] green,          // green component video out
@@ -197,6 +199,13 @@ wire          zdclken;    // zd pin ??
 wire          brdsprt;    // enable srpites outside the display window; disabled when ECSENA is low
 wire          extblken;   // causes blank output to be programmable; disabled when ECSENA is low
 wire          loct;       // 12-bit color palette select
+
+// a write to the colours goes into both tables, denise_colortable's and denise_hamgenerator's.  A word of the 32: 0, the high nibbles of red, green and blue, 0, the low ones
+wire  [ 8-1:0] clut_ra = {bank, reg_address_in[5:1]};
+wire           clut_reg = reg_address_in[8:6] == COLORBASE[8:6];
+wire  [ 8-1:0] clut_wa = pl_we ? pl[31:24] : clut_ra;
+wire  [32-1:0] clut_wd = pl_we ? {4'd0, pl[23:20], pl[15:12], pl[7:4], 4'd0, pl[19:16], pl[11:8], pl[3:0]} : {2{4'd0, data_in[11:0]}};
+wire  [ 4-1:0] clut_be = loct && !pl_we ? 4'b0011 : 4'b1111;
 
 // instantiate colour look up table
 wire  [24-1:0] clut_rgb;    // colour table rgb data out
@@ -426,13 +435,14 @@ denise_colortable clut0
 (
   .clk(clk),
   .clk7_en(clk7_en),
-  .reg_address_in(reg_address_in),
-  .data_in(data_in[11:0]),
+  .wr_adr(clut_wa),
+  .wr_en((clut_reg && !rdram) || pl_we),
+  .wr_dat(clut_wd),
+  .wr_bs(clut_be),
+  .cpu_adr(clut_ra),
   .rdram(rdram),
   .select(clut_data),
   .bplxor(bplxor),
-  .bank(bank),
-  .loct(loct),
   .ehb_en(ehb_en),
   .rgb(clut_rgb) // rgb data is delayed by one clk28m clock cycle
 );
@@ -445,12 +455,12 @@ denise_hamgenerator ham0
 (
   .clk(clk),
   .clk7_en(clk7_en),
-  .reg_address_in(reg_address_in),
-  .data_in(data_in[11:0]),
+  .wr_adr(clut_wa),
+  .wr_en(clut_reg || pl_we),
+  .wr_dat(clut_wd),
+  .wr_bs(clut_be),
   .select(bpldata),
   .bplxor(bplxor),
-  .bank(bank),
-  .loct(loct),
   .ham8(ham8),
   .rgb(ham_rgb)
 );

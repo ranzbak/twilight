@@ -43,3 +43,15 @@ Size (yosys, LCs without wide multiplexers, `EAGA=1`, before and after): whole A
 | Every rule of the design's section 1 beside a model, on every clock; bit 4 off beside the old Copper | `sim/agnus_ab/run.sh`, `mutants_s09.txt` (38 faults) |
 | `$DFF388` by the Copper and a CPU that never pauses | `sim/eaga/regs.sh pal` |
 | The whole machine, with a watch on the register and data bus in every cycle of every run | `sim/kick`, `copper.c` |
+
+## Built, step 1, second half (2026-12-31): `$DFF380`, 24 bits for a colour of the chipset's
+
+By the Copper with bit 4, and by the CPU always (AGA only). `eaga_tap.v` puts the two words together, a high half for each of the two writers; `denise.v` writes both its tables in the cycle of the low word,
+whatever RDRAM, LOCT and the bank say; `minimig.v` lets the register bus rest while the CPU writes there, so COLOR00 and 01 are not touched. Switch: `EAGA`.
+Size (as above): tap 9 to 27, `denise` 1,004 to 1,002, the address in `minimig.v` 6: **+22 LUTs, +16 flip-flops** (the design said 54 and 16). No block RAM.
+
+| What | Bench |
+|---|---|
+| Switch off: the same netlist; no write to `$DFF380`: the same Denise and tap (proofs) | `sim/eaga/cop_same.sh`, `regs.sh quiet` |
+| Both tables beside a model in every clock, Copper, CPU and registers in any order | `sim/eaga/regs.sh table` (15 faults) |
+| The whole machine: 256 colours each way and both at the same time, the mirrors, ECS, OCS | `sim/kick`, `copper.c` stages 50 to 60 |

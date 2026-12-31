@@ -3,7 +3,7 @@
 #   ./cop_same.sh [commit]    against that commit (3e41a5d8, the last without it); BASEDIR=<folder> with rtl/.. of it where there is no git
 # 1  EAGA = 0: agnus_copper is the commit's, every register and output (yosys equiv).  agnus.v only has lines more.  minimig.v, minimig_virtual_top.v and TG68K.vhd by themselves,
 #    their instances left as they are, have the commit's netlist: the new switch is 0 and the new pins are tied to 0 or go nowhere (../natty/netcmp.py)
-#    What is in akiko and eaga_tap: ./regs.sh same (EAGA = 0) and ./regs.sh quiet (EAGA = 1, bit 4 off)
+#    What is in akiko, eaga_tap and denise: ./regs.sh same (EAGA = 0) and ./regs.sh quiet (EAGA = 1, bit 4 off; denise with pl_we at 0, as EAGA = 0 has it)
 # 2  EAGA = 1 and no write that sets bit 4 of FMODE with bits 13 to 5 clear: the Copper is the commit's, every register and output in every clock (by induction)
 # 3  EAGA = 1, any state, any input: a word for an address above $1FF leaves the register bus at $1FE, and far_we comes with a cycle of the Copper's own only (by induction)
 # Then a fault in each must show.
@@ -84,4 +84,6 @@ fault() { sed "$3" $R/$1/$2.v > $B/bad.v; cmp -s $B/bad.v $R/$1/$2.v && { echo "
 fault soc minimig_virtual_top "s/\.eaga_pal(eaga_pal),/.eaga_pal(rtg_dat),/"
 fault minimig minimig "s/^agnus #(\.EAGA(EAGA)) AGNUS1/agnus #(.EAGA(1)) AGNUS1/"
 fault minimig minimig "s/^assign eaga_pal     = 32'd0;/assign eaga_pal = custom_data_in;/"
+fault minimig minimig "s/^wire         pl_cpu = EAGA != 0 \&\& /wire         pl_cpu = /"
+fault minimig minimig "s/^assign pl_we        = 1'b0;/assign pl_we = dbr;/"
 exit $rc

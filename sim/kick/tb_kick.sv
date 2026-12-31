@@ -211,6 +211,7 @@ int         n_far = 0;
 always_comb begin
 	cb_bad = 2'd0;
 	if (cb_far && (ra != 9'h1FE || !vt.minimig.dbr || vt.minimig.dbwe)) cb_bad = 2'd1;
+	if (vt.minimig.pl_cpu && !vt.minimig.dbr && ra != 9'h1FE) cb_bad = 2'd1;       // the CPU's to $DFF380
 	if (ra == 9'h1FE && cb_or != 16'd0) cb_bad = 2'd2;
 	if (vt.minimig.dbr && vt.minimig.dbwe && cb_or != (ra == 9'h008 ? vt.minimig.paula_data_out : vt.minimig.agnus_data_out)) cb_bad = 2'd3;
 end
@@ -218,7 +219,7 @@ always @(posedge clk_28) if (vt.clk7_en && locked) begin
 	n_far <= n_far + 32'(cb_far);
 	if (cb_bad != 2'd0 || (cb_far && 16'(kick_chip({8'd0, vt.minimig.ram_address_out, 1'b0})) != vt.minimig.custom_data_in)) begin
 		$display("KICK FAIL: %s: register $%h, bus %h: Agnus %h Paula %h Denise %h userio %h, in %h",
-			cb_bad == 0 ? "not the list's word" : cb_bad == 1 ? "a word of the Copper's above $1FF is not alone" :
+			cb_bad == 0 ? "not the list's word" : cb_bad == 1 ? "a word above $1FF is not alone" :
 			cb_bad == 2 ? "somebody drives the data bus while no register is named" : "somebody drives the data bus beside a word for the chip RAM",
 			ra, cb_or, vt.minimig.agnus_data_out, vt.minimig.paula_data_out, vt.minimig.denise_data_out, vt.minimig.user_data_out, vt.minimig.custom_data_in);
 		$fatal(1);

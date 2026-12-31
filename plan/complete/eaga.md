@@ -186,6 +186,7 @@ to `$DFF1F4` and a read of `$DFF006` behind it 20,768 instead of 20,576, 2 clock
 | writes a valid mode by accident (231 of 65,536) | still nothing: the address must also lie in a fast RAM board or the card. A CPU store of such a value costs one push (up to 1.5 ms) |
 | writes both by accident | **a wrong picture until the next write or reset.** A machine without fast RAM cannot get there (until S08). No further condition closes it: Apollo's programs neither set FMODE bit 4 nor read `$DFE1F4` first |
 | uses mirrors of chipset registers at just our addresses above `$DFF200`, `$DFE1xx` or `$DFD000` | the access is ours. I know of none |
+| writes COLOR00 or COLOR01 of an AGA machine through the mirror `$DFF380/382` (S09) | the long there is `$00RRGGBB` with the number on top, for the chipset's table, as on Apollo's card. Reads there, every other mirror (`$DFF384`, `$DFF580`, `$DF1380`), ECS and OCS are as before. I know of no program that does it |
 | Kickstart 1.3 to 3.2 at start-up | no ROM names our registers by address; loops are for the bench to show |
 
 ## 7. What would break this, and what I could not find out
