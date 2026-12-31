@@ -2,7 +2,7 @@
 
 2026-12-31, design only: no RTL in the trees.  Core main 1c05e8e (with the map, H01), superproject a7f83091.  The gains of step 1 are in `in-progress/H02-long-bursts.md`.
 
-**Recommendation.**  Build A, then B, then C (section 5): about 220 LUTs together, no block RAM.  Leave the gather register out for now, and the SDRAM for good.
+**Recommendation.**  Build A, then B, then C (section 5): about 220 LUTs together, no block RAM.  Leave the gather register out for now, and the SDRAM for good.  (C since then: section 8, which replaces what sections 1, 4 and 5 say of it.)
 A is new: the wrapper answers a store at once, and the front end collects stores into 16 bytes.  It costs about 15 LUTs, changes nothing in the core and gives about half of what the gather register was meant to give.
 
 **How sure.**  A, B and C exist as a sketch outside the trees (`~/.cache/h02/vm2/h02p/sim/ap080_port`).  It ran behind the real `TG68K.vhd`, `ddr3_fastram.v` and `ddr3_sched.v`, on a model of the DDR3 chip.  Its core side is the experiment `H02_EXP`, not RTL to ship.  Its test program compares one long word in each of 1,024 lines, with one or four dirty blocks; other masks, refusals, resets and drops have not run.
@@ -190,3 +190,93 @@ Switch `DDR3_LINE64=1` in `tools/vivado/build_ap040.tcl` (needs `AP080=1`, `DDR3
 **Merging**
 - A03: merged.  A line is on its way longer in one piece, but Natty's question goes to the core, which knows of the line from before the first request, as today.
 - `cc-t089` (core): `ap68080_dcache.sv` is not in B.  Both change `tb/unit/tb_extw.sv`: B only adds the parameter `LONG` there.
+
+## 8. Step C: design and measurements (2026-12-31, nothing built)
+
+**Result.** C is worth its space: behind A+B it gives Gravity +7 and +2 %, Ink +8 and +7 %, for about 85 LUTs.  But two small things found on the way give more for each LUT and should come first:
+| | LUTs / FF (by hand) | Where |
+|---|---:|---|
+| **8a. Stores one behind the other**: the bus unit takes the next store in the clock in which the last one ends | 5 / 0 | core, `ap68080_biu.sv` |
+| **8b. The scheduler holds a lone write 8 clocks** for the read that mostly comes behind it | 5 / 4 | `ddr3_sched.v` |
+| **C. Dirty blocks in one request**, cheapest form (below) | 85 / 40 | both |
+| C as in section 1, with a buffer of 16 long words | 113 / 42 | both |
+
+### Measured
+**In the wrapper**, clocks, loop included (`sim/ap080_port`, real `TG68K`, `ddr3_fastram`, `ddr3_sched`; in brackets with a 1280x720x32 screen).  A+B, 8a and 8b are the built RTL with the change put in; C is the sketch of step 2.
+| | A+B | with 8a | with 8b | with C, a request a block | with C, one for the line | C and 8b |
+|---|---:|---:|---:|---:|---:|---:|
+| a store, long word | 8.1 | **6.1** | 8.1 | 8.1 | 8.1 | 8.1 |
+| a line read, nothing dirty | 49 (60) | 49 (60) | 49 (60) | 47 (57) | 47 (57) | 47 (56) |
+| ... one dirty block out | 106 (135) | 104 (130) | 98 (**113**) | 84 (108) | **84** (108) | 77 (94) |
+| ... four dirty blocks out | 215 (224) | 201 (220) | 205 (223) | 133 (169) | **115** (127) | 110 (128) |
+
+**Programs**, speed gained over A+B (core with the memory model, `+slowack=28 +wrack=3 +h02rd`; it gives A+B's figures of section 7 to the clock):
+| | 8a | C, a request a block | C, one for the line | C with 4 clocks more a block | C behind 8a |
+|---|---:|---:|---:|---:|---:|
+| Gravity, 13 s / 60 s | **+11.5 / +4.1 %** | +5.8 / +1.8 | **+7.3 / +2.3 %** | +6.4 / +2.0 | +6.6 / +2.0 |
+| Ink, first / second picture | +2.3 / +2.3 % | +6.4 / +5.9 | **+8.1 / +7.4 %** | +7.1 / +6.5 | +7.0 / +6.4 |
+| copy to the card, rows from the cache / from memory | **+28 / +22 %** | 0 / 0 | **0 / 0** | 0 / 0 | 0 / 0 |
+| `bench_burst`: four dirty blocks a line, written / copied | +8 / +6 % | +59 / +41 | +87 / +57 | +70 / +47 | - |
+
+- The kernels only: no engine, no music, no waiting for the picture.  A demo's frame rate gains less.
+- 8a is the model with 6 clocks a store, what the wrapper gives; with 7 it would be Gravity +5.8 / +2.1, Ink +1.9, copies +12 / +9 %.
+- "C behind 8a" is measured with 7 clocks a store.
+- The model saves 17 clocks for one dirty block and 91 for four; the wrapper 22 and 100.  So C is not flattered.
+- **Not simulated, calculated** (step 1's write side alone, times 0.7 to 0.8 as measured here): C gives Masagin +3 to +6 %, Garden +0.4 to +5.5, MP3 +2.  8a shortens Masagin's copies to the card.
+- 8b has no figure for whole programs, for the model has no DDR3 behind it.  By the number of lines thrown out: 0.5 to 1 % without a screen, perhaps 2 % with one.
+  At the scheduler (`sim/ddr3_burst`): a line behind one write 47 -> 37 clocks, with the screen 73 -> 54.  The longest waits of screen and engine do not change (32 against 30 clocks; 242, 242), nor does the FIFO's lowest level.
+
+### The cheapest C: ask first, then read
+Section 1 has the data ready before the request, so it needs a buffer (24 LUTs).  Without one:
+1. The core puts the request out: `mem_line=1, mem_write=1, mem_blk` = the dirty blocks, `mem_addr` = the first.  **No data yet.**
+2. The wrapper answers each beat when it has room: four `mem_ack` with `mem_burst` for each block, lowest block first.
+3. An answer moves the read address of the data cache on.  The long word goes down the load pipe, as each one does today, and comes out of `mem_wdata` a fixed number of clocks later (about 7), with a new strobe **`mem_wv`**.  The pipe never has to stop, because the room was promised.
+4. `mem_req` falls with the last answer; the bus unit is free when the last `mem_wv` has gone.
+
+**Refused** (SDRAM, chip RAM): one answer with `mem_burst=0` means *nothing was done*, unlike in section 1, for there was no data.  The core then writes this line as today, long word by long word.  Both ways of answering must be fixed before RTL: this replaces the refusal of section 1 for writes only.
+
+**What the core pushes.**  `K_RD` stays: its 6 clocks are needed for the look at the mark, before the request.  Then `K_WR` asks for all of `kd` instead of one long word.  A flag, not a state: T089 has used up the eight states.
+Expected clocks: those of the sketch or up to 6 more, for the reading starts behind the answer (calculated).
+
+| Who | What it sees |
+|---|---|
+| Fence, `ddr3_wr_idle` | `wpend` is high from the first answer until the front end has the last long word.  `wc_v` comes up only with a whole block, so `wpend` must cover the half collected one |
+| `nt_gone`, `blt_past` | one push request is one store of the sequencer: its `wpend` falls once behind all of it.  Unchanged, and shorter: the request takes at most about 65 clocks where 16 stores take 128 |
+| `wr_push` | unchanged: a pushed block does not wait in the combine buffer, it goes out as soon as it is whole |
+| A CPU store in the combine buffer | goes out first; the push does not mix with it |
+| T089, `K_ANS` | waits for `!dw_busy` in `K_SEL`.  `dw_busy` must stay high until the last `mem_wv`, else Natty is told "it is in memory" too early |
+| T089, `K_PART`, `k_bus` | unchanged: both act between two ways, with no push on the bus.  A question waits for one way at most: about 65 clocks, 128 today |
+| `kint`, `kcut` | an interrupt cuts behind a request, so behind a line instead of 16 bytes: about 65 clocks against 32.  A refused line is cut behind 16 bytes, as today; so `kcut` stays |
+| The mark (`mark`, not with `ins`) | looked at in `K_RD`, before the request: one look a line, as today |
+| CPU reset in the middle | the core and the sequencer stop together; a half collected block has no `wc_v` and is forgotten, whole ones are written.  The front end is not reset with the CPU, so the count of promised blocks must be cleared by `cache_rst` |
+| B03, the board's reset (`reset_in`) | the same count is one more register in its list `req_hold, inflight, fly` |
+
+**Size**, by hand, the sketch's figures where the part is the same: bus unit 14 / 8, data cache 12 / 4 (no buffer), sequencer 15 / 10, front end 45 / 18.  B's estimate was too high (the sequencer got smaller than today's); I would not count on that twice.  85 LUTs are 20 to 40 slices, 0.1 to 0.3 % of the chip.
+
+**A request for each block** (133 instead of 115 clocks at four blocks) saves some 10 LUTs in the front end and leaves the cut behind 16 bytes.  It loses a fifth of the gain: take it only if the front end is what does not fit.
+
+**Paths that get deeper**
+| From | To |
+|---|---|
+| `tg68k/x_ack_r`, `x_burst_r` | the core's `kl`, `kd` (6 enables; today `dw_rdy`, from the bus unit's state) |
+| `ddr3_fastram_i/{bstate,wc_v,inflight,cdc_req}` ("room for a block") | the sequencer's answer: make it a register, for a clock a block |
+| `ram_seq_ddr`'s strobe | the enables of `wadr`, `wdat` and of the 128 bits of `wc_d`: one gate more |
+| the bus unit's `wd` | `mem_wdata`: the same data path, its enable gets a second source |
+
+No new path meets `wr_mode_q` or the scheduler's accept.  None has been timed.
+
+### 8a: stores one behind the other
+`dw_rdy` also in `B_DONE` of a store, and the bus unit takes the next store there.  `mem_req` is then low for 2 clocks, not 3.  In the wrapper that saves two, for its decode looks at every other clock.
+- **Condition:** only if the last store had no bus error (`!err`, a register), or a store would leave before the error is reported.
+- With `LONG_LINE` the rule "low for two clocks behind a line" still holds; a line ends as today.
+- It helps stores to the card, written-through stores and pushes, and needs no DDR3 switch.  The core's behaviour changes for every memory, so it wants a parameter and the core's full tests.
+- Tried as a sketch in `sim/ap080_port` (A+B, with and without 8b): the port's own programs in DDR3, SDRAM and chip RAM, and random stores and reads (3 seeds, two kinds) end right, no port rule broken.  The core's own tests, bus errors among them, have not run with it.  8a and 8b together: 98 (112) clocks at one dirty block, 191 (214) at four.
+
+### 8b: hold a lone write
+`wr_mode_d`: "no read is queued" becomes "no read is queued, and the oldest write has waited 8 clocks or more than two writes are here".  The victim's write then no longer runs in front of the read that waits for it.
+**It is in front of `wr_mode_q`,** the register whose paths were tight: the wait must end in one flag of its own, so that the term grows by one input.
+
+### What I would do
+1. 8a now, on its own branch of the core: 5 LUTs, more than C for Gravity and for every copy to the card.
+2. C in its cheapest form when T089 has its final core, if the image of A+B leaves the slices.  Behind 8a it still gives 6 to 7 % on Gravity's heavy scene and on Ink.
+3. 8b only with a timing run that shows room at `wr_mode_q`.

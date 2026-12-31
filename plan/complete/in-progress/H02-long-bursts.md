@@ -251,7 +251,7 @@ No failing case; Kickstart 3.1 reaches its first disk access with POST=1 in simu
 | a line read | 153 (155) | 153 (155) | **49** (60) | **49** (60) |
 | a line read, and written | 177 | 177 | 74 | 74 |
 | a read with one dirty block out | 221 | 210 | 115 | 106 |
-| a read with four dirty blocks out | 386 | 331 | 284 | 229 |
+| a line read and written in full, four dirty blocks out | 386 | 331 | 284 | 229 |
 
 Beside a unit that reads without a pause a line takes 168 clocks (227 today); the screen's FIFO stays at 109 of 128 or more, its longest wait is 91 clocks (91 today).
 
