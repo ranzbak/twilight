@@ -87,6 +87,9 @@ How many slices are taken depends more on the placement than on the design: 432 
 
 i4a is the one to load, md5 a4910c938efd19bcf145bbe187ebb75f, after its processor check.  No undriven net and no critical warning that i3a does not have.
 
+**i4a on the board since 2026-12-31 10:31** (JTAG), in place of i3a.  Before: 100 random programs and 728 runs of the fixed set on its CPU netlist, no difference; the 12 runs of `t_extw`, `t_screen` and `t_scroff` fail as in i3a, by design.
+Boots as i3a did: SD card, Kickstart, hard disk, the HDMI chip answers.  Open for i1c to i4a: T088, whether two writes of the 3D engine can come so close together that the CPU's cache misses one of them.
+
 ## Board test of the first image with Natty (NATTY=1)
 | What | Right when |
 |-|-|
