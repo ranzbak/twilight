@@ -108,16 +108,19 @@ module natty (
   end
 
   // ---- the CPU's side of the RAM.  A write to a channel waits while the engine
-  // is at it, and after a DMA start until every channel has had its turn: the
-  // start takes PTR and LEN as they were.  The Copper cannot wait: its word only keeps clear of the engine and of the memory's words, and goes before the CPU's.
+  // is at it, and while a start of that channel has not been taken (a pass at
+  // most): the start takes PTR and LEN as they were.  Starts of other channels do
+  // not count, or a Copper list full of them would keep the CPU waiting for ever.
+  // The Copper cannot wait: its word only keeps clear of the engine and of the memory's words, and goes before the CPU's.
   reg         pend, tag_we, r_line;
   reg  [3:0]  p_ch, r_ch;
-  reg  [1:0]  p_wd, p_be, hold, r_seq;
+  reg  [1:0]  p_wd, p_be, r_seq;
+  reg         p_wait;              // (in a write's first clock too: p_ch is new then)
   reg  [31:0] p_d;
   assign busy = we || pend;
   wire        x_at  = x_due && x_hit[1] && !f_we && !tag_we;
   assign      x_ch  = x_at && x_a[7:4] != ch;
-  wire        p_go  = pend && hold == 2'd0 && !f_we && !tag_we && p_ch != ch && !x_at;
+  wire        p_go  = pend && !p_wait && !f_we && !tag_we && p_ch != ch && !x_at;
   wire [8:0]  aa    = x_at ? {x_a[7:4], 3'd0, x_a[3:2]} : p_go ? {p_ch, 3'd0, p_wd} : tag_we ? {r_ch, W_TAG} : {r_ch, 2'b01, r_line, f_idx[2:1]};
   wire [31:0] da    = x_at ? {x_a[3] ? x_d : x_hi, x_d} : p_go ? p_d : tag_we ? {2{14'd0, r_seq}} : {2{f_d}};
   wire [1:0]  wa    = x_at ? {2{x_ch}} & {!(x_a[3] && x_a[1]), x_a[1]} : p_go ? p_be : tag_we ? {!r_line, r_line} : {f_we && !f_idx[0], f_we && f_idx[0]};
@@ -127,9 +130,8 @@ module natty (
       p_d  <= lng ? d : {2{d[15:0]}};
     end
     pend <= w_ch || (pend && !p_go);
-    if (set != 16'd0) hold <= 2'd2;
-    else if (pass_end && hold != 2'd0) hold <= hold - 2'd1;
-    if (!reset_n) begin pend <= 1'b0; hold <= 2'd0; end
+    p_wait <= w_ch || (dma[p_ch] && !run[p_ch]);
+    if (!reset_n) pend <= 1'b0;
   end
 
   // ---- the RAM

@@ -56,6 +56,7 @@ module ddr3_sched
     ,output          p0_accept_o
     ,output          p0_ack_o
     ,output [127:0]  p0_rdata_o
+    ,output [  1:0]  p0_go_o            // for a p0 client with several reads of its own to send (ddr3_fastram line_go)
 
     ,input           p1_valid_i
     ,input  [ 31:0]  p1_addr_i
@@ -175,6 +176,18 @@ wire g2 = can2 && !can0 && !can1;
 assign p0_accept_o = g0;
 assign p1_accept_o = g1;
 assign p2_accept_o = g2;
+
+// p0 comes first, so a client that sends reads in a row looks here before each
+// but the first: [0] p0 was not the last to be served while another port waits;
+// [1] the read queue is at most a quarter full.
+reg turn_q, oth_q;
+always @(posedge clk_i)
+begin
+    oth_q <= p1_valid_i || p2_valid_i;
+    if (g0)                      turn_q <= 1'b1;
+    else if (g1 || g2 || rst_i)  turn_q <= 1'b0;
+end
+assign p0_go_o = {rq_n <= 3'd1, !(oth_q && turn_q)};
 
 wire        push_rd = (g0 && rd0) || g1 || (g2 && rd2);
 wire        push_wr = (g0 && !rd0) || (g2 && !rd2);

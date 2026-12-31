@@ -67,6 +67,7 @@ module ap68080_minimig (
 	output wire         mem_instr,
 	output wire   [1:0] mem_size,
 	output wire         mem_line,
+	output wire   [3:0] mem_blk,        // with a line read, all ones: the 64 bytes in one request.  CORE_LONG_LINE defined as 1 (a core with LONG_LINE), else 0
 	output wire  [31:0] mem_addr,
 	output wire  [31:0] mem_wdata,
 	output wire   [2:0] mem_fc,
@@ -101,6 +102,9 @@ always_ff @(posedge clk) ipl_r <= ipl_n;
 `ifndef NATTY_COH
 assign snd_ok = 1'b0;
 `endif
+`ifndef CORE_LONG_LINE
+assign mem_blk = 4'd0;
+`endif
 (* dont_touch = "yes" *) ap68080 #(
 `ifdef HONIG_COH
 	.EXT_WRITER   (1),
@@ -113,6 +117,9 @@ assign snd_ok = 1'b0;
 `endif
 `ifdef NATTY_COH
 	.EXT_SOUND    (1),
+`endif
+`ifdef CORE_LONG_LINE
+	.LONG_LINE    (`CORE_LONG_LINE),
 `endif
 `ifdef AP080_FPU_BANK
 	.FPU_BANK     (`AP080_FPU_BANK),     // FPU registers 8 to 31 and three operands, for maggie.library (a core with T082)
@@ -136,6 +143,9 @@ assign snd_ok = 1'b0;
 	.snd_req      (snd_req),
 	.snd_ln       (snd_ln),
 	.snd_ok       (snd_ok),
+`endif
+`ifdef CORE_LONG_LINE
+	.mem_blk      (mem_blk),
 `endif
 `ifdef AP080_CHIP8M
 	.chip8m       (chip8m),

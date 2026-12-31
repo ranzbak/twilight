@@ -84,6 +84,8 @@ module minimig_virtual_top #(
     parameter ap040_fast_ammx = 0,
     parameter ap080 = 0,
     parameter DDR3_L2 = 1,    // second-level cache on the DDR3 (ddr3_fastram L2)
+    parameter DDR3_POST = 0,  // 1: the CPU's stores to the DDR3 are answered at once and combined (TG68K ddr_post, ddr3_fastram POST; needs ap080, DDR3_L2 = 0)
+    parameter DDR3_LINE64 = 0, // 1: the CPU's 64-byte line is read with one request (TG68K ddr_line64, ddr3_fastram LINE64; needs ap080, DDR3_L2 = 0 and, for the core, CORE_LONG_LINE)
     parameter SDRAM_L2 = 1,   // the same on the SDRAM (cpu_cache_new WAYS); 0 keeps its line buffer and write combining
     parameter SDRAM_WCOMB = 1, // write combining there (WCOMB below); 0 needs RTG_DDR3 for the RTG blitter
     // 1: the Honig 3D span unit (rtl/honig, plan/honig/README.md), registers at $DFF250-$DFF28F, on the island's rtg_*
@@ -248,11 +250,13 @@ module minimig_virtual_top #(
     // minimig_openaars_top.v; only this handshake crosses between them.
     input wire            DDR3_CLK_MEM,     // island clk100
     input wire            DDR3_INIT_DONE,   // island controller init complete
+    input wire  [ 17-1:0] DDR3_CAL,         // ddr3_top's {cal_again, cal_status}, for the firmware
     output wire           DDR3_REQ_VALID,
     output wire [ 16-1:0] DDR3_REQ_WR,      // byte enables; 0 = read
     output wire [ 32-1:0] DDR3_REQ_ADDR,
     output wire [128-1:0] DDR3_REQ_WDATA,
     input wire            DDR3_REQ_ACCEPT,
+    input wire  [  2-1:0] DDR3_REQ_GO,      // DDR3_LINE64: ddr3_top req_go
     input wire            DDR3_RESP_VALID,
     input wire [128-1:0]  DDR3_RESP_RDATA,
     // RTG_DDR3: the island's RTG ports (ddr3_top vid_* / rtg_*, clk_ddr =
@@ -329,8 +333,21 @@ wire [7:0]     z3ram3_base;
 wire [7:0]     z3ram2_base;    // RTG_DDR3: the SDRAM Zorro III board's base
 wire [23:0]    z3ram3x_base;   // ddr3_extra_boards: their bases ...
 wire [2:0]     z3ram3x_cfg;    // ... and configured bits
-wire           ddr3_wr_idle;   // ddr3_fastram: no CPU write pending (the blitter's fence)
-wire           ddr3_wr_took, ddr3_wr_sent, sdr_wr_took, sdr_wr_sent, wr_push;   // Natty's (natty_mem.v)
+wire           fr_wr_idle;     // ddr3_fastram: no CPU write pending there
+wire           tg68_ddr_wr_pend;   // TG68K: a store that the CPU has been told is done, and ddr3_fastram does not have (DDR3_POST)
+wire           ddr3_wr_idle = fr_wr_idle && !tg68_ddr_wr_pend;     // the fence of Honig and Natty, whose starts the CPU waits for
+// The RTG blitter's fence.  The CPU goes on beside it, and with DDR3_POST a stream of its stores has no pause: so the blitter waits only
+// for the stores before its start.  They leave TG68K (blt_past[0]), ddr3_fastram's write buffer ([1]), and its combine buffer and
+// write state ([2]) one after the other; each of these is empty for a clock now and then, all three together perhaps never.
+// blt_fence: the blitter runs (rtg_blit2) or waits for them (rtg_blit)
+wire           ddr3_wr_took, ddr3_wr_sent, blt_fence;
+reg  [2:0]     blt_past = 3'd0;
+wire           blt_out = blt_past[0] || !tg68_ddr_wr_pend;
+always @(posedge CLK_114)
+    blt_past <= blt_fence ? blt_past | {blt_past[1] && ddr3_wr_sent, blt_out && ddr3_wr_took, blt_out} : 3'd0;
+wire           blt_wr_idle = DDR3_POST != 0 ? blt_past[2] : ddr3_wr_idle;
+wire           blt_wr_push = DDR3_POST != 0 && blt_fence && !blt_past[2];
+wire           sdr_wr_took, sdr_wr_sent, wr_push;   // Natty's fence, with ddr3_wr_took and ddr3_wr_sent (natty_mem.v)
 wire [ 47-1:0] cpu_boards;     // the fast RAM boards as the CPU sees them (below; up here for g_honig)
 // The first ZIII board (SDRAM) is offered as RTG video memory (OSD System,
 // "SDRAM Z3 board"); minimig_autoconfig.v, TG68K.vhd.
@@ -381,6 +398,8 @@ wire           tg68_ddr_ack;
 wire           tg68_ddr_hit;
 wire           tg68_ddr_line_req;   // the line port (TG68K ddr_burst)
 wire           tg68_ddr_line_ack;
+wire           tg68_ddr_line_beat;  // DDR3_LINE64: in place of line_ack
+wire [  4-1:0] tg68_ddr_line_blk;   // DDR3_LINE64: /= 0 all 64 bytes
 wire [128-1:0] tg68_ddr_line_rdat;
 wire           tg68_ddrready;
 // The Akiko register cycle the host serves (cfide's amiga_* inputs)
@@ -493,6 +512,14 @@ assign SDRAM_BA         = sdram_ba;
 // reset
 assign pll_rst          = 1'b0;
 assign sdctl_rst        = PLL_LOCKED & RESET_N;
+// The DDR3 controller gets this reset too (minimig_openaars_top), and the CPU's reset not: whoever counts
+// answers still to come clears its count with this one, and only with it.
+// Known limit: the controller also resets when its own PLL loses its lock (ddr3_top.v, arst_w), and neither ddr3_rst nor
+// the users' ddr_ready follows that: ports can stay dead or give wrong lines until the next hard reset.  The DRAM's contents are lost then anyway.
+reg ddr3_rst = 1'b1;
+always @(posedge CLK_114) ddr3_rst <= !sdctl_rst;
+reg [17:0] ddr3_cal_q;                  // (clk_28 reads it; it stands still from the first milliseconds on)
+always @(posedge CLK_114) ddr3_cal_q <= {haveddr3 != 0, DDR3_CAL};
 
 // RTG support...
 
@@ -841,6 +868,7 @@ eaga_pixel #(.SIZE_LOG2(z3ram3_size_log2), .EXTRA(ddr3_extra_boards)) mypixel
     .vaccept(DDR3_VID_REQ_ACCEPT),
     .vvalid(DDR3_VID_RESP_VALID),
     .vdata(DDR3_RTG_RESP_RDATA),
+    .mem_rst(ddr3_rst),
     .low(rtg_vid_low),
     .aux_req(nt_x_req),
     .aux_addr(nt_x_addr),
@@ -888,6 +916,7 @@ rtg_fetch_ddr3 #(.BASE(4'hF)) myfetch
     .vaccept(DDR3_VID_REQ_ACCEPT),
     .vvalid(DDR3_VID_RESP_VALID & havertg),
     .vdata(DDR3_RTG_RESP_RDATA),
+    .mem_rst(ddr3_rst),
     .we(f_we),
     .wd(f_wd),
     .level(f_level),
@@ -1112,11 +1141,11 @@ if (BLIT != 0 && BLIT2 != 0 && RTG_DDR3 && havertg) begin : g_blit2
         .clk(CLK_114), .reset_n(tg68_rst_114),
         .reg_we(rtg_blt_we), .a(tg68_host_addr[4:1]), .d(tg68_host_d),
         .reg_we32(rtg_blt_we32), .a32(rtg_blt_a32), .d32(rtg_blt_d32),
-        .busy(), .status(rtg_blt_q),
-        .cpu_wr_idle(ddr3_wr_idle), .hold(rtg_vid_low),
+        .busy(blt_fence), .status(rtg_blt_q),
+        .cpu_wr_idle(blt_wr_idle), .hold(rtg_vid_low),
         .req_valid(b2_req_valid), .req_wr(b2_req_wr), .req_addr(b2_req_addr),
         .req_wdata(b2_req_wdata), .req_accept(b2_req_accept),
-        .resp_valid(b2_resp_valid), .resp_rdata(b2_resp_rdata)
+        .resp_valid(b2_resp_valid), .resp_rdata(b2_resp_rdata), .mem_rst(ddr3_rst)
     );
     if (HONIG != 0) begin : g_honig
     // the boards as TG68K.vhd's z3_ddr3_decode gets them; a register: they come from clk_28 logic and never change under a job
@@ -1144,7 +1173,7 @@ if (BLIT != 0 && BLIT2 != 0 && RTG_DDR3 && havertg) begin : g_blit2
         .b_req_valid(b2_req_valid), .b_req_wr(b2_req_wr), .b_req_addr(b2_req_addr), .b_req_wdata(b2_req_wdata),
         .b_req_accept(b2_req_accept), .b_resp_valid(b2_resp_valid), .b_resp_rdata(b2_resp_rdata),
         .req_valid(DDR3_RTG_REQ_VALID), .req_wr(DDR3_RTG_REQ_WR), .req_addr(DDR3_RTG_REQ_ADDR), .req_wdata(DDR3_RTG_REQ_WDATA),
-        .req_accept(DDR3_RTG_REQ_ACCEPT), .resp_valid(DDR3_RTG_RESP_VALID), .resp_rd(DDR3_RTG_RESP_RD), .resp_rdata(DDR3_RTG_RESP_RDATA)
+        .req_accept(DDR3_RTG_REQ_ACCEPT), .resp_valid(DDR3_RTG_RESP_VALID), .resp_rd(DDR3_RTG_RESP_RD), .resp_rdata(DDR3_RTG_RESP_RDATA), .mem_rst(ddr3_rst)
     );
     end else begin : g_nohonig
     assign DDR3_RTG_REQ_VALID = b2_req_valid;
@@ -1163,6 +1192,7 @@ if (BLIT != 0 && BLIT2 != 0 && RTG_DDR3 && havertg) begin : g_blit2
     assign bl_wr_dat = 128'd0;
     assign bl_wr_dqm = 16'hFFFF;
 end else if (BLIT != 0 && (WCOMB != 0 || RTG_DDR3) && havertg) begin : g_blit
+    assign blt_fence = bl_fence;
     rtg_blit myblit (
         .clk(CLK_114), .reset_n(tg68_rst_114),
         .reg_we(rtg_blt_we), .a(tg68_host_addr[4:1]), .d(tg68_host_d),
@@ -1179,11 +1209,11 @@ end else if (BLIT != 0 && (WCOMB != 0 || RTG_DDR3) && havertg) begin : g_blit
         .clk(CLK_114),
         .rd_req(bl_rd_req), .rd_adr(blt_rd_ofs), .rd_ack(bl_rd_ack), .rd_valid(bl_rd_valid), .rd_dat(bl_rd_dat),
         .wr_req(bl_wr_req), .wr_adr(blt_wr_ofs), .wr_dat(bl_wr_dat), .wr_be(blt_wr_be), .wr_ack(bl_wr_ack),
-        .fence(bl_fence), .fence_ok(bl_fence_ok), .wr_idle(bl_wr_idle), .cpu_wr_idle(ddr3_wr_idle),
+        .fence(bl_fence), .fence_ok(bl_fence_ok), .wr_idle(bl_wr_idle), .cpu_wr_idle(blt_wr_idle),
         .hold(rtg_vid_low),
         .req_valid(DDR3_RTG_REQ_VALID), .req_wr(DDR3_RTG_REQ_WR), .req_addr(DDR3_RTG_REQ_ADDR),
         .req_wdata(DDR3_RTG_REQ_WDATA), .req_accept(DDR3_RTG_REQ_ACCEPT),
-        .resp_valid(DDR3_RTG_RESP_VALID), .resp_rdata(DDR3_RTG_RESP_RDATA)
+        .resp_valid(DDR3_RTG_RESP_VALID), .resp_rdata(DDR3_RTG_RESP_RDATA), .mem_rst(ddr3_rst)
     );
     assign bl_rd_adr = 22'd0;
     assign bl_wr_adr = 22'd0;
@@ -1205,6 +1235,7 @@ end else if (BLIT != 0 && (WCOMB != 0 || RTG_DDR3) && havertg) begin : g_blit
     assign bl_wr_idle  = sd_bl_wr_idle;
     end
 end else begin : g_noblit
+    assign blt_fence = 1'b0;
     assign DDR3_RTG_REQ_VALID = 1'b0;
     assign DDR3_RTG_REQ_WR    = 16'd0;
     assign DDR3_RTG_REQ_ADDR  = 32'd0;
@@ -1402,6 +1433,8 @@ assign tg68_ddr_req  = 1'b0;
 assign tg68_ddr_we   = 1'b0;
 assign tg68_ddr_ir   = 1'b0;
 assign tg68_ddr_line_req = 1'b0;
+assign tg68_ddr_line_blk = 4'd0;
+assign tg68_ddr_wr_pend  = 1'b0;
 assign tg68_ddr_wadr = 27'd0;
 assign tg68_ddr_bs   = 4'd0;
 assign tg68_ddr_wdat = 32'd0;
@@ -1431,6 +1464,8 @@ TG68K #(
     .z3ram_stripe (RTG_STRIPE       ),
     .rtg_ddr3     (RTG_DDR3         ),
     .ddr3_extra_boards(haveddr3 ? ddr3_extra_boards : 0),
+    .ddr_post     (DDR3_POST        ),
+    .ddr_line64   (DDR3_LINE64      ),
     .ap040_has_mmu(ap040_has_mmu),
     .ap040_has_fpu(ap040_has_fpu),
     .ap040_enable_cache(ap040_enable_cache),
@@ -1511,7 +1546,9 @@ TG68K #(
     .ddr_ack      (tg68_ddr_ack     ),
     .ddr_hit      (tg68_ddr_hit     ),
     .ddr_line_req (tg68_ddr_line_req),
-    .ddr_line_ack (tg68_ddr_line_ack),
+    .ddr_wr_pend  (tg68_ddr_wr_pend ),
+    .ddr_line_blk (tg68_ddr_line_blk),
+    .ddr_line_ack (DDR3_LINE64 != 0 ? tg68_ddr_line_beat : tg68_ddr_line_ack),
     .ddr_line_rdat(tg68_ddr_line_rdat),
     .ddr_ready    (tg68_ddrready    ),
     .turbochipram (turbochipram     ),
@@ -1735,17 +1772,17 @@ sdram_ctrl #(.WCOMB(WCOMB), .BLIT(BLIT != 0 && WCOMB != 0 && havertg && !RTG_DDR
 generate
 if (haveddr3) begin : g_ddr3_fastram
 
-ddr3_fastram #(.SYNC(DDR3_CLK114), .L2(DDR3_L2), .RTG_WIN(RTG_DDR3 ? 4'hF : 4'h0)) ddr3_fastram_i (
+ddr3_fastram #(.SYNC(DDR3_CLK114), .L2(DDR3_L2), .POST(DDR3_POST), .LINE64(DDR3_LINE64), .RTG_WIN(RTG_DDR3 ? 4'hF : 4'h0)) ddr3_fastram_i (
     .sysclk         (CLK_114          ),
     .reset_in       (sdctl_rst        ),
     .cache_rst      (tg68_rst_114     ),
     .cacheline_clr  (cacheline_clr    ),
     .cpu_cache_ctrl (tg68_CACR_out    ),
     .ddr_ready      (tg68_ddrready    ),
-    .wr_idle        (ddr3_wr_idle     ),
+    .wr_idle        (fr_wr_idle       ),
     .wr_took        (ddr3_wr_took     ),
     .wr_sent        (ddr3_wr_sent     ),
-    .wr_push        (wr_push          ),
+    .wr_push        (wr_push || blt_wr_push),
     .rtg_wr         (DDR3_RTG_REQ_VALID && DDR3_RTG_REQ_ACCEPT && DDR3_RTG_REQ_WR != 16'd0),
 
     // Amiga CPU
@@ -1761,6 +1798,9 @@ ddr3_fastram #(.SYNC(DDR3_CLK114), .L2(DDR3_L2), .RTG_WIN(RTG_DDR3 ? 4'hF : 4'h0
     .line_req       (tg68_ddr_line_req),
     .line_ack       (tg68_ddr_line_ack),
     .line_rdat      (tg68_ddr_line_rdat),
+    .line_all       (tg68_ddr_line_blk[0]),
+    .line_go        (DDR3_REQ_GO      ),
+    .line_beat      (tg68_ddr_line_beat),
 
     // DDR3 island, clk100 domain (113.4375 MHz locked to CLK_114 with DDR3_CLK114)
     .clk_mem        (DDR3_CLK_MEM     ),
@@ -1803,8 +1843,9 @@ assign tg68_ddr_ack   = 1'b0;
 assign tg68_ddr_hit   = 1'b0;
 assign tg68_ddr_line_ack  = 1'b0;
 assign tg68_ddr_line_rdat = 128'd0;
+assign tg68_ddr_line_beat = 1'b0;
 assign tg68_ddrready  = 1'b0;
-assign ddr3_wr_idle   = 1'b1;
+assign fr_wr_idle     = 1'b1;
 assign ddr3_wr_took   = 1'b1;
 assign ddr3_wr_sent   = 1'b1;
 assign DDR3_REQ_VALID = 1'b0;
@@ -2266,6 +2307,7 @@ minimig #(
     .eaga_nt_hit  (eaga_nt_hit      ),
     .eaga_nt_a    (eaga_nt_a        ),
     .eaga_pt_hit  (eaga_pt_hit      ),
+    .ddr3_cal     (ddr3_cal_q       ),
     .rtg_crtc_on  (crtc_on          ), // RTG on by its own raster: the OSD's status bit too
     .ext_int2     (crtc_irq         ), // the RTG raster's vertical blank (R9)
     .ext_int6     (aud_int          ),
@@ -2477,6 +2519,10 @@ natty mynatty (
     .irq(nt_irq),           // to the core: level 4 by vector 20 (doc/natty.md)
     .rd_req(rd_req), .rd_addr(rd_addr), .hurry(hurry), .f_we(f_we), .f_idx(f_idx), .f_d(f_d), .f_last(f_last),
     .left(nt_left), .right(nt_right));
+// DDR3_POST: the store that TG68K still had at the cache's answer has gone once since then.  Not "TG68K has none and wr_took" in one
+// clock: under stores without a pause these two may miss each other for ever (sim/natty/post.sh)
+reg          nt_gone = 1'b0;
+always @(posedge CLK_114) nt_gone <= !snd_req && !snd_ok && (nt_gone || !tg68_ddr_wr_pend);
 natty_mem #(.DDR3(EAGA), .SIZE_LOG2(z3ram3_size_log2), .EXTRA(ddr3_extra_boards), .COH(NT_COH)) mynatty_mem (
     .clk(CLK_114), .reset_n(nt_reset_n), .chip8m(chip8m), .rd_req(rd_req), .rd_addr(rd_addr), .f_we(f_we), .f_idx(f_idx), .f_d(f_d), .f_last(f_last),
     .cd_req(cd_ramreq), .cd_addr(cd_ramaddr), .cd_fill(cd_fill),
@@ -2484,7 +2530,7 @@ natty_mem #(.DDR3(EAGA), .SIZE_LOG2(z3ram3_size_log2), .EXTRA(ddr3_extra_boards)
     .sd_req(nt_sd_req), .sd_addr(nt_sd_addr), .sd_fill(rtg_fill), .sd_d(rtg_fromram), .sd_base(sd_base), .sd_ena(sd_ena),
     .x_req(nt_x_req), .x_addr(nt_x_addr), .x_accept(nt_x_accept), .x_valid(nt_x_valid), .x_data(DDR3_RTG_RESP_RDATA),
     .z3_base(z3_base), .z3_ena(z3_ena), .card_ena(card_ena),
-    .hurry(hurry), .snd_req(snd_req), .snd_ln(snd_ln), .snd_ok(snd_ok), .wr_took({ddr3_wr_took, sdr_wr_took}), .wr_sent({ddr3_wr_sent, sdr_wr_sent}), .wr_push(wr_push));
+    .hurry(hurry), .snd_req(snd_req), .snd_ln(snd_ln), .snd_ok(snd_ok), .wr_took({ddr3_wr_took && (nt_gone || DDR3_POST == 0), sdr_wr_took}), .wr_sent({ddr3_wr_sent, sdr_wr_sent}), .wr_push(wr_push));
 natty_mix mynatty_mix (
     .clk(CLK_28), .l1(aud_amiga_left), .l2(aud_left), .r1(aud_amiga_right), .r2(aud_right), .l3(nt_left), .r3(nt_right),
     .audio_l(AUDIO_L), .audio_r(AUDIO_R));

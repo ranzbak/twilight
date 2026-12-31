@@ -175,7 +175,7 @@ reg    carry_eq;          // the counter was the ALARM in the middle of the last
 always @(posedge clk)
   if (clk7_en) begin
     match_d  <= match;
-    carry_eq <= count & count_ena & (&tod[11:0]) & (alarm[11:0]==12'd0) & hi_eq;
+    carry_eq <= count & count_ena & (&tod[11:0]) & (alarm[11:0]==12'd0) & hi_eq & ~(wr & ~crb7 & (tlo | tme | thi)); // such a write takes the count's place
   end
 
 // alarm interrupt request

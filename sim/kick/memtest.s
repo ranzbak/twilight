@@ -84,6 +84,9 @@ start:	move.w	#$2700,sr
 	movec	d0,cacr
 	stage	$00
 	bsr	config
+	ifd	BLITF
+	include	"blitf.s"
+	endif
 	cmp.l	#$4D454D54,(MAGIC).w
 	beq	warm
 	clr.l	(PHASE).w

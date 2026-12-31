@@ -57,10 +57,13 @@ The sound, 8 bit samples times 256: `out = (sum over the channels of sample * vo
 With FMODE bit 4 set the Copper writes all of these registers (official), by moves of 16 or 32 bits (`plan/complete/S09-design.md`; needs `EAGA=1`). It cannot wait, so its words have a way of their own into the unit, at most 36
 clocks long, while its next word is 64 clocks away at the earliest: none is lost, whatever the CPU and DMA do. Rules for a program, all of them ours where Apollo's pages say nothing:
 
-- **PTR and LEN are written with their low word**, both halves at once: high word first, low word next, as a 32-bit move does it. A high word alone does nothing. So the unit never takes half of an address.
+- **PTR and LEN are written with their low word**, both halves at once: high word first, low word next, as a 32-bit move does it. A high word alone does nothing.
+  A **low word alone** is a mistake: it takes as its upper half the last high word that the Copper wrote above `$DFF1FF`, to any unit (a colour, a register of Honig's), so PTR can point anywhere in memory and LEN be up to 4 G.
+  (A word by the CPU changes its own half only.)
 - **After a start, wait 16 colour clocks before PTR or LEN of the next block for the same channel.** The CPU's write is held back until the start has taken the old ones, the Copper's is not. Other channels and registers need no wait,
   and a start may follow the last register of its channel directly. A start is DMACON2, or DMACON for channels 0-3.
-- CPU and Copper may write at the same time. Both writing the same register: the later one stays; in the same clock (`$DFF296`, `29A`, `29C`) the CPU's goes first, and both count.
+- CPU and Copper may write at the same time. Both writing the same register of a channel: the later one stays, except behind a start of that channel, where the CPU's word may still be waiting: it lands last, up to 2.4 us after it was written.
+  In the same clock (`$DFF296`, `29A`, `29C`) the CPU's goes first, and both count.
 - **Samples in Fast RAM.** The CPU's own start waits until its stores are with the DDR3 controller; a Copper's start waits for nothing. With `NATTY_COH=1` that makes no difference: Natty asks the cache and waits for the
   stores under way before every line she reads, whoever started the channel (see below). With `NATTY_COH=0` it is the program's part: `CacheClearU()` after the last store, before the list can reach the start.
 
@@ -74,7 +77,8 @@ One clock domain (`clk_114`), one unit that does the channels one after another.
 - **State in one block RAM**, 32 words of 32 bits per channel: 4 for the registers as written, 4 for the running state, 8 for two lines of 16 bytes of samples, one that says which reading each line holds.
 - **Memory**: one read of 16 bytes at a time. 16 stereo channels at 60 kHz need 3.8 MB/s, one line per 4.2 us; a line lasts a channel 66 us or more. A channel without the line it plays from goes before
   one that only reads ahead. Limit: when all 16 loop in the same moment at 60 kHz, and memory needs more than about 100 clocks a line, a sample may be one pass (2.2 us) late.
-- A CPU write to PTR or LEN waits (4.5 us at most) while a start of that channel has not taken them yet: a program may set DMA and write the next block at once (mpega_Rudi does).
+- A CPU write to a channel waits (2.4 us at most) while a start of that channel has not taken PTR and LEN yet: a program may set DMA and write the next block at once (mpega_Rudi does). Starts of other channels keep nothing back, and no Copper list can hold a write longer.
+  (Images up to i8b: every start kept every channel's writes back for up to 4.5 us and began that wait anew, so a write stood, and the CPU with it, for as long as a list switched a voice off and on every 256 clocks.)
 
 ## Memory
 
@@ -227,8 +231,8 @@ The core needs the input `ipl_v20` (lib/AP68080 from task A02 on). `build_ap040.
 - Natty's sums are 20 bits wide, so 16 loud channels do not overflow inside.
 - With `NATTY=1` `natty_mix.v` takes the place of the last mixer in `minimig_virtual_top.v` (Paula + Toccata, then CD audio): the same adder, then Natty's sum added and clipped at 16 bits.
 - With Natty silent it gives the same output in the same clock (proven, `same.sh`).
-- **Found on the way, not changed**: that old adder (`rtl/audio/AudioMix.vhd`, there twice) does not clip. When its sum does not fit in 16 bits it gives 0 or -1, so loud Paula with loud Toccata or CD audio crackles.
-  `natty_mix.v` copies this to stay equal; when the old one is mended, mend both (`same.sh` fails until then).
+- A sum that does not fit in 16 bits becomes the largest value, in `natty_mix.v` and in the old adder (`rtl/audio/AudioMix.vhd`, there twice).  Until 2026-12-31 the old adder gave 0 or -1, and loud Paula with
+  Toccata or CD audio crackled.  Change both together (`same.sh`).
 - Natty does not pass Paula's audio filter (guess).
 - Known limit, not part of this task: the output takes the mix at 48 kHz without a filter. 44.1 kHz material has the small errors that Paula's has today.
 
@@ -260,6 +264,7 @@ In `sim/natty`; Verilator 5, Icarus Verilog, yosys and GHDL. Each takes about a 
 | `./twin.sh`, `./twin.sh mutants` | the chipset's whole bus with Natty beside the same chipset without her, clock for clock |
 | `./coh.sh`, `./coh.sh mutants` | `NATTY_COH` beside a model of the cache: no line read after an answer is old; a core that does not answer holds a reading for 4,095 clocks at most; a line that the CPU stores into without a pause |
 | `./fence.sh`, `./fence.sh mutants` | the stores under way, with the real `ddr3_fastram`: all of them are with the controller before Natty reads, the card's memory included |
+| `./post.sh` | the same with `DDR3_POST=1`: `minimig_virtual_top.v`'s `nt_gone`, beside stores without a pause, with the real `ap040_ram_seq` and `ddr3_fastram`: at most 91 clocks, none too early; two wrong ways must be found |
 | `./same.sh` | `NATTY=0` leaves the netlists of `minimig.v` and `minimig_virtual_top.v` as they were, with the board's parameters too; every new input and switch is 0, every new output goes nowhere; `honig_port` and the mixer proven equal, the core's wrapper without the interrupt and `TG68K.vhd` as before |
 | `./size.sh` | the size with yosys |
 | `sim/kick/natty.sh`, `chip8m`, `teeth` | the whole machine: the CPU writes a sample into every memory it has and Natty plays it, down to the mixer; the same with 8 MB of Chip RAM; the interrupts of channels 4-15 by vector 20, beside Paula's and level 6, under masks and enables, in STOP, one entry a request |

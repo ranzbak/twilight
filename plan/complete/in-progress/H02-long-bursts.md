@@ -200,3 +200,83 @@ Coordinator, 2026-12-31: "with Honig in use the write side gives nothing" holds 
 ## Critic of part A (2026-12-31 18:00)
 
 No failing case; Kickstart 3.1 reaches its first disk access with POST=1 in simulation (776.5 ms).  `DDR3_POST` stays 0 by default and in no image but i6b until i6a's black screen is explained.  To repair by the author: the card's blitter waits for a pause in the CPU's stores (`rtg_blit2.v:98`, up to 8,214 clocks measured), the port bench stays inside one board, `store_rules.sv` misses two kinds of fault.  Open: a stricter reset test.  Bench: cc-h02crit 16f74a38, `sim/ap080_port/crit`.
+
+## Step A: built, 2026-12-31 (branch `cc-h02`, the core unchanged)
+
+`DDR3_POST=1` (off by default): what it does, its paths, who reads memory behind the CPU and its limits are in [H02-contract.md](../H02-contract.md), section 6.
+
+**Off is today's netlist**, proven with yosys (sequential equivalence, the image's parameters, base a7f83091): `ddr3_fastram` 828 cells, `TG68K` with the sequencer 8,374, `minimig_virtual_top` 3,272, none unproven.
+
+**Speed**, simulated, clocks (`sim/ap080_port`, real `TG68K`, `ddr3_fastram`, `ddr3_sched`), in brackets with a 1280x720x32 screen:
+| | off | on |
+|---|---:|---:|
+| a store, long word | 12.1 (12.1) | **8.1** (8.0) |
+| a line read | 153 (155) | 153 (155) |
+| a read with one dirty block out | 221 (242) | 210 (225) |
+| a read with four dirty blocks out | 386 (419) | 331 (341) |
+
+**Size**, by hand about 10 LUTs and one flip-flop, no block RAM; yosys' own differences are larger than that and have both signs.
+
+**Tests** (simulated)
+- `sim/ap080_port`, `LEGS=post`: random programs with stores of every size, misaligned ones too, beside reads of the same 16 bytes, not cached, written through and copyback; alone, beside a screen and an engine, with resets at any time.  The DDR3 model of this bench is now the real front end and scheduler, for all its legs.
+- `store_rules.sv`, in this bench and in every DDR3 run of `sim/kick`: every byte that the CPU was told is written must reach the controller; the fence may be up only when none is left; a reset loses none; none stays for ever.
+- Whole machine with `POST=1` and the map (`CORE_MAP`) on: `honig.sh` plain, coh, eaga, map, mapc, earegs; `natty.sh`; `memtest.sh` with the DDR3 (six legs, without Honig and the map): all pass.
+
+| Planted fault | Found |
+|---|---|
+| `postidle`, `xidle`: the fence without the combine buffer | yes, in the port bench and in the whole machine |
+| `xrst`: a reset that does not wait for the sequencer | yes, but only with a memory that takes nothing for up to 4,000 clocks (`+stall`) |
+| `xpend`: Natty's wait without the store in the sequencer (a model of `cc-a03`'s wait in the port bench) | yes, with the same memory; in the whole machine (`fill`) not |
+| `ntwc`: Natty's wait without the combine buffer (trial merge with `cc-a03`, whole machine) | yes |
+| `xread`, `xline`: a read or a line read that does not send the buffer out first; `xsame`: a store to other 16 bytes put into it | yes |
+
+- **The reset and Natty's wait: both are belts.**  The core says "ready" at least seven clocks after its last store's answer, and before a reset it goes through its whole cache; with a memory that answers as ours does the store is gone by then.  900 resets without the held-up memory never needed the wait.
+- **The fence without `wpend` cannot be missed by any test** (reason in the contract, section 2); it stays because it costs one input and does not rest on clock counts.
+- Trial merge with `cc-a03` (e8131053, and the core of `cc-t089` as it lay there uncommitted at 15:00): `natty.sh fill` reads two of 107,294 lines without an answer from the core, both in steps on the SDRAM, and 4 of 401,074 samples are wrong.  **With `DDR3_POST=0` the same: one line, 4 samples.**  So that is left over from A03 and T089, not from A; the longest answer is 1,049 clocks with A, 1,119 without.
+- The core cuts misaligned stores into aligned pieces, so the sequencer never has a second half to write.  `store_rules` stops the run when that changes: then a reset between two halves needs its own planted fault.
+
+**After the critic of A** (`cc-h02crit` 16f74a38: no lost, late or misplaced store, no hang)
+- The RTG blitter waited for a pause in the CPU's stores (8,214 clocks beside 1,024 of them): repaired, contract section 6.  `sim/kick/honig.sh blitf blitfteeth`: 59 clocks at the most, with a memory that is held up too; both planted faults found.
+- `rnd_store.py` now stores to four areas with the same low 24 address bits, in three boards; `xhiadr` (those bits left out of the combine buffer's compare) is found.
+- `store_rules.sv` now also sees an old value behind the last one and a byte that nobody stored; `xoldbe`, `xbeold` are found, and `tb_store_rules.sv` tests the rules themselves.
+
+## Step B: built, 2026-12-31 (branch `cc-h02` here and in the core)
+
+`DDR3_LINE64=1` (off by default, independent of `DDR3_POST`; needs a core with `LONG_LINE`): what it does and its paths are in [H02-contract.md](../H02-contract.md), section 7.
+
+**Speed**, simulated, clocks (`sim/ap080_port`, real `TG68K`, `ddr3_fastram`, `ddr3_sched`), in brackets with a 1280x720x32 screen:
+| | none | A | B | A+B |
+|---|---:|---:|---:|---:|
+| a store, long word | 12.1 | 8.1 | 12.1 | 8.1 |
+| a line read | 153 (155) | 153 (155) | **49** (60) | **49** (60) |
+| a line read, and written | 177 | 177 | 74 | 74 |
+| a read with one dirty block out | 221 | 210 | 115 | 106 |
+| a read with four dirty blocks out | 386 | 331 | 284 | 229 |
+
+Beside a unit that reads without a pause a line takes 168 clocks (227 today); the screen's FIFO stays at 109 of 128 or more, its longest wait is 91 clocks (91 today).
+
+**Programs**, simulated clocks in all, less than without (the core with a memory model that answers at the board's speed):
+| | A | B | A+B |
+|---|---:|---:|---:|
+| `bench_burst` | -8.1 % | -21.9 % | -30.0 % |
+| copies to the RTG card (`tocard`) | -19.6 % | -14.0 % | -33.6 % |
+| Gravity's kernels | -8.4 % | -6.9 % | -15.3 % |
+| Ink's kernels | -8.3 % | -11.2 % | -19.5 % |
+
+Calculated from step 1's measurements, not simulated with the RTL: B alone Masagin +5.4 to +7.1 %, Garden +0.7 to +7.3 %, RiVA 12.0 to 13.2-13.6 pictures a second.
+
+**Size** (yosys, xc7): the sequencer gets smaller (LUT/FF 584/176, with B 456/177, A+B 468/178), the front end 1668/536, with B 1592/546, A+B 1697/546; the scheduler's rule is inside yosys' noise; the core's bus unit 198 LUTs both ways, 2 flip-flops more.  No block RAM.
+
+**Tests** (simulated; the tree is the merge with core-complete 11759cbe unless said otherwise)
+- Both switches off: the netlist is core-complete's, cell by cell (`sim/eaga/whole.sh`, `EAGA=1`): `TG68K` 8,408, `minimig_virtual_top` 3,339, `ddr3_fastram` 830, `ddr3_sched` 2,681, `ddr3_top` 857 cells proven, none open.
+  The core with `LONG_LINE=0` is core main (`ap68080_biu`, 292 of 292 cells).
+- `sim/ap080_port` (`LEGS=post`; all of it with 3 seeds and the planted faults on c85d3259, before the merge, and once more with one seed after it): the port's own programs, random stores and reads in three boards, resets in the middle of a line, a screen and a unit beside it; the rules of `tg68k_rules.sv` and `store_rules.sv` at every clock.
+- `sim/kick`: the whole machine with `POST=1` (blitter's fence, coherence, map, Natty) and with `POST=1 LINE64=1`: Honig, EAGA, their coherence, the picture map, Natty, the RTG blitter's fence, memory test.
+- `sim/natty/post.sh`, `fence.sh`, `coh.sh`, `push.sh`; `sim/ddr3_burst`; `sim/rtg_ddr3` `720p32`, with `MUT=nofence` found.
+- The core: its tests and the coherence test of H01 with `LONG_LINE=1`.
+
+**Planted faults of B, in the port bench, all found:** 64 bytes for every read of 16 (`lall`), a long word shown a clock too early (`learly`), a single read marked as a burst (`lburst`), the blocks in the wrong order (`lorder`), the answers under way not counted (`lfly`) and an old answer taken for the new line (`lstale`), both with a reset in the middle, no end to the wait beside a unit without a pause (`lage`), the other ports' turn ignored (`lturn`; only just: the screen's longest wait is 96 clocks, the limit 95, right is 91).
+
+**One condition** (written in `TG68K.vhd`): behind a line `x_req` must be low for two clocks, else a sequencer sees a request in its first clock.  The core takes three with `LONG_LINE`; without it 16-byte requests follow each other after one, and `tg68k_rules.sv` stops the simulation.  So `DDR3_LINE64=1` with a core that does not ask for whole lines is refused by the build script and by `sim/kick/run.sh`.
+
+**Not done:** no board run, no timing; Natty's `fill` and `wait` (`sim/kick/natty.sh`, with `POST` and `LINE64` in the environment) need a core with T089 and wait for its last form; Masagin, Garden and RiVA with B are calculated, not simulated.  6235551b (the blitter's fence) was simulated together with B only; alone it has the netlist proof.

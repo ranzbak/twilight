@@ -2,6 +2,7 @@
  * SPI commands; findings/osd-redesign/plan.md 4.1, 5).  All state is in bss:
  * the shadow cell RAM (4 KB), per row the changed column span and whether
  * chars, attrs or both changed, the shadow palette and the last window. */
+#include <stdio.h>
 #include <string.h>
 
 #include "hardware.h"
@@ -27,6 +28,21 @@ unsigned char osd2_detect(int magic_a4, const unsigned char v[4])
 	osd2_caps = (magic_a4 && v[0] == OSD2_MAGIC && v[1] != 0 &&
 	             v[2] == OSD2_COLS && v[3] == OSD2_ROWS) ? v[1] : 0;
 	return osd2_caps;
+}
+
+void ddr3_cal_text(const unsigned char v[3], char *buf)
+{
+	int n = v[2] - v[1] + 1, tries = (v[0] & 7) + 1;
+
+	if (!(v[0] & 0x80))
+		strcpy(buf, "DDR3: unknown (an older core)");
+	else if (!(v[0] & 0x40))
+		strcpy(buf, "DDR3: WARNING: the calibration has not ended");
+	else if (v[0] & 0x20)
+		sprintf(buf, "DDR3: WARNING: calibration FAILED, tries %d: no DDR3 memory", tries);
+	else
+		sprintf(buf, "DDR3: %sread window %d (%d-%d), tries %d",
+		        n < 3 ? "WARNING: narrow " : "", n, v[1], v[2], tries);
 }
 
 static void mark(unsigned row, unsigned col, unsigned kind)

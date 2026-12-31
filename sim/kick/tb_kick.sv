@@ -11,6 +11,8 @@
 module tb_kick #(
 	parameter int AP080 = 0,
 	parameter int DDR3  = 0,
+	parameter int POST  = 0,                   // DDR3_POST
+	parameter int LINE64 = 0,                  // DDR3_LINE64
 	parameter int L2    = 1,                   // SDRAM_L2
 	parameter int WCOMB = 1,                   // SDRAM_WCOMB
 	parameter int CHIP8M = 0,                  // the core can have 8 MB of chip RAM (+chip8m switches it on)
@@ -31,6 +33,7 @@ wire  [1:0] ba, dqm;
 wire        we_n, cas_n, ras_n, cs_n;
 
 wire          d_accept, d_valid, d_init, d_req;
+wire    [1:0] d_go;
 wire  [15:0]  d_wr;
 wire  [31:0]  d_addr;
 wire  [127:0] d_wdata;
@@ -42,7 +45,7 @@ wire  [127:0] r_wdata, r_rdata;
 
 minimig_virtual_top #(
 	.havertg(HONIG), .HONIG(HONIG), .NATTY(NATTY), .EAGA(EAGA), .haveaudio(0), .havec2p(0), .havespirtc(0), .havei2c(0), .SD_ENGINE(0), .CHIP8M(CHIP8M),
-	.haveddr3(DDR3), .z3ram3_size_log2(DDR3 ? 27 : 24), .ddr3_extra_boards(DDR3 ? 3 : 0), .RTG_DDR3(DDR3), .DDR3_L2(0), .SDRAM_L2(L2), .SDRAM_WCOMB(WCOMB),
+	.haveddr3(DDR3), .z3ram3_size_log2(DDR3 ? 27 : 24), .ddr3_extra_boards(DDR3 ? 3 : 0), .RTG_DDR3(DDR3), .DDR3_L2(0), .DDR3_POST(POST), .DDR3_LINE64(LINE64), .SDRAM_L2(L2), .SDRAM_WCOMB(WCOMB),
 	.ap040_has_mmu(AP080 ? 0 : 1), .ap040_free_core(1), .ap040_faster(AP080 ? 0 : 1), .ap080(AP080), .cpu_clk_divide(AP080 ? 10 : 20)
 ) vt (
 	.CLK_IN(1'b0), .RESET_N(locked && !r_hard), .MENU_BUTTON(1'b1), .RESET_BUTTON_N(1'b1),
@@ -55,9 +58,9 @@ minimig_virtual_top #(
 	.RTC_INT_N(1'b1), .RTC_SPI_DATA0(1'b0), .RTC_CLKOUT(1'b0),
 	.SCL_I(1'b1), .SDA_I(1'b1), .I2C_INT(1'b0),
 	.SD_MISO(1'b1), .SD_ACK(1'b1), .SD_CDET_N(1'b1),
-	.DDR3_CLK_MEM(clk_114), .DDR3_INIT_DONE(d_init),
+	.DDR3_CLK_MEM(clk_114), .DDR3_INIT_DONE(d_init), .DDR3_CAL('0),
 	.DDR3_REQ_VALID(d_req), .DDR3_REQ_WR(d_wr), .DDR3_REQ_ADDR(d_addr), .DDR3_REQ_WDATA(d_wdata),
-	.DDR3_REQ_ACCEPT(d_accept), .DDR3_RESP_VALID(d_valid), .DDR3_RESP_RDATA(d_rdata),
+	.DDR3_REQ_ACCEPT(d_accept), .DDR3_REQ_GO(d_go), .DDR3_RESP_VALID(d_valid), .DDR3_RESP_RDATA(d_rdata),
 	.DDR3_VID_REQ_VALID(v_req), .DDR3_VID_REQ_ADDR(v_addr), .DDR3_VID_REQ_ACCEPT(v_accept), .DDR3_VID_RESP_VALID(v_valid),
 	.DDR3_RTG_REQ_VALID(r_req), .DDR3_RTG_REQ_WR(r_wr), .DDR3_RTG_REQ_ADDR(r_addr), .DDR3_RTG_REQ_WDATA(r_wdata),
 	.DDR3_RTG_REQ_ACCEPT(r_accept), .DDR3_RTG_RESP_VALID(r_valid), .DDR3_RTG_RESP_RD(r_rd), .DDR3_RTG_RESP_RDATA(r_rdata)
@@ -110,6 +113,7 @@ logic [127:0] d_next = 0, d_q = 0;
 logic         d_v = 0;
 assign d_valid = d_v, d_rdata = d_q, d_init = locked, v_accept = 1'b0, v_valid = 1'b0, r_accept = 1'b0, r_valid = 1'b0, r_rd = 1'b0, r_rdata = d_q;
 assign d_accept = d_req && d_cnt == 0;
+assign d_go = 2'b11;
 always_ff @(posedge clk_114) begin
 	d_v <= d_cnt == 1;
 	if (d_cnt == 1) d_q <= d_next;           // held until the next answer
@@ -128,9 +132,15 @@ wire  [31:0] f_wd;
 wire   [3:0] f_wm;
 logic [31:0] f_rd = 0;
 logic        f_rv = 0;
+// +dstall=<n>: the CPU's port is now and then not served for up to n clocks, as beside a busy screen and engines
+int          stall_n = 0, stall = 0;
+wire         sch_acc;
+initial void'($value$plusargs("dstall=%d", stall_n));
+assign d_accept = sch_acc && stall == 0;
+always_ff @(posedge clk_114) stall <= stall != 0 ? stall - 1 : stall_n != 0 && d_req && d_accept && $urandom_range(3) == 0 ? $urandom_range(stall_n) : 0;
 ddr3_sched sch (
 	.clk_i(clk_114), .rst_i(!locked), .init_done_o(d_init),
-	.p0_valid_i(d_req), .p0_wr_i(d_wr), .p0_addr_i(d_addr), .p0_wdata_i(d_wdata), .p0_accept_o(d_accept), .p0_ack_o(d_valid), .p0_rdata_o(d_rdata),
+	.p0_valid_i(d_req && stall == 0), .p0_wr_i(d_wr), .p0_addr_i(d_addr), .p0_wdata_i(d_wdata), .p0_accept_o(sch_acc), .p0_ack_o(d_valid), .p0_rdata_o(d_rdata), .p0_go_o(d_go),
 	.p1_valid_i(v_req), .p1_addr_i(v_addr), .p1_accept_o(v_accept), .p1_ack_o(v_valid),
 	.p2_valid_i(r_req), .p2_wr_i(r_wr), .p2_addr_i(r_addr), .p2_wdata_i(r_wdata), .p2_accept_o(r_accept), .p2_ack_o(r_valid), .p2_ack_rd_o(r_rd),
 	.rdata_o(r_rdata), .dfi_address_o(fa), .dfi_bank_o(fba), .dfi_cas_n_o(fcas_n), .dfi_cke_o(), .dfi_cs_n_o(fcs_n), .dfi_odt_o(),
@@ -159,6 +169,28 @@ always_ff @(posedge clk_114) if (locked) begin
 		rbeat <= rbeat + 2'd1; if (rbeat == 2'd3) rq_r <= rq_r + 6'd1;
 	end
 end
+end endgenerate
+
+`ifdef STORE_RULES                             // run.sh: AP080=1 DDR3=1 (TG68K has no such address without the DDR3)
+store_rules stores (.clk(clk_114), .on(d_init && vt.sdctl_rst), .nreset(vt.cpu_rst), .wr_idle(vt.ddr3_wr_idle),
+	.s_ack(vt.tg68k.x_ack_r && vt.tg68k.x_we && vt.tg68k.x_ddr), .s_size(vt.tg68k.x_size), .s_addr(vt.tg68k.ddraddr), .s_data(vt.tg68k.x_wdata),
+	.w_ack(d_req && d_accept && d_wr != 0), .w_be(d_wr), .w_addr(d_addr), .w_data(d_wdata));
+`endif
+
+generate if (HONIG != 0) begin : g_bltf       // the RTG blitter waits for the CPU's stores before its start, not for a pause in them
+int bf = 0, bf_max = 0;
+always @(posedge clk_114) begin
+	bf <= vt.g_blit2.myblit2.st == 3'd1 ? bf + 1 : 0;       // S_FENCE
+	if (bf > bf_max && vt.g_blit2.myblit2.st != 3'd1) begin bf_max <= bf; $display("the RTG blitter has waited %0d clocks for the CPU's stores", bf); end
+	if (bf == 1000) begin $display("KICK FAIL: the RTG blitter waits 1000 clocks for the CPU's stores"); $fatal(1); end
+end
+`ifdef STORE_RULES
+longint bf_t = 0;                              // ... and goes when they are in the controller
+always @(posedge clk_114) begin
+	if (vt.g_blit2.myblit2.st == 3'd0) bf_t <= stores.t;
+	if (bf != 0 && vt.g_blit2.myblit2.st != 3'd1) foreach (stores.at[i]) if (stores.at[i] < bf_t) begin $display("KICK FAIL: the RTG blitter goes before the store to %h is written", i); $fatal(1); end
+end
+`endif
 end endgenerate
 
 //--------------------------------------------------------------------------
