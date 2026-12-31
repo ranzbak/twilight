@@ -166,6 +166,8 @@ module minimig #(
   parameter NET_A2065 = 1'b0,
   // 1: the OSD can switch on 8 MB of chip RAM (plan/complete/chip8m.md)
   parameter [0:0] CHIP8M = 1'b0,
+  // the Copper's writes to EAGA's registers (rtl/eaga/eaga_tap.v), the eaga_* ports
+  parameter EAGA = 1'b0,
   // Which CPU core the SoC around this instance is built with, for the OSD to
   // read back: bit 0 AP68040 fitted, bit 1 selectable, bit 2 FPU, bit 3 MMU.
   parameter [7:0] CORE_CAPS = 8'h00,
@@ -324,6 +326,9 @@ module minimig #(
   output  vid_hires,     // Denise BPLCON0 HIRES / SHRES (HDMI CRT emulation; carried with the picture)
   output  vid_shres,
   output  rtg_ena,
+  output  eaga_tgl, // EAGA: changes with each word the Copper writes to $DFF1C0-1FC
+  output  [5:1] eaga_a,
+  output  [15:0] eaga_d,
   input   rtg_crtc_on,   // RTG on by its own raster (rtl/rtg/rtg_crtc.v, R9), not by DUAL: for the OSD status
   output reg ntsc = NTSC, //PAL/NTSC video mode selection
   input   ext_int2, // External interrupt for Akiko
@@ -1543,6 +1548,15 @@ assign _cpu_reset = ~(cpurst || sys_reset); //~(reset || cpurst);
 
 // minimig reset status
 assign rst_out = reset;
+
+// EAGA only looks at the register bus
+generate if (EAGA) begin : g_eaga_tap
+eaga_tap myeagatap (.clk(clk), .clk7_en(clk7_en), .dbr(dbr), .reg_address(reg_address), .reg_data(custom_data_in), .tgl(eaga_tgl), .a(eaga_a), .d(eaga_d));
+end else begin : g_no_eaga_tap
+assign eaga_tgl = 1'b0;
+assign eaga_a   = 5'd0;
+assign eaga_d   = 16'd0;
+end endgenerate
 
 
 endmodule

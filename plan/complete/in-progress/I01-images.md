@@ -53,8 +53,25 @@ Still to come, estimated: S03 160, S05 180, H01 100-250, G02 100-130, A02 5, H02
 
 **e1a, a trial for the space** (2026-12-31, cc-s05 d93a6900, core 4909797, as a1b with EAGA_COH=1: the whole of EAGA with its registers, and Natty repaired; not for the board before the critic of S05 is done): 49,849 LUTs (78.6 %, a1b + 374), 14,987 slices (94.6 %), 1,207 control sets, 127 block RAMs, 133 DSPs, WNS +0.041 ns, WHS +0.036 ns, no path fails. Not in it: 8 MB of chip RAM, H01, the new pointer.
 
+**e2a, a trial for the space with everything written so far** (2026-12-31, a trial merge of cc-s05 and G02's 8 MB option, core efe262e, as e1a with CHIP8M=1; not for the board): 50,022 LUTs (78.9 %, e1a + 173), 15,331 slices (96.7 %), 1,240 control sets, 127 block RAMs, 133 DSPs, WNS +0.037 ns, WHS +0.031 ns, no path fails.
+Still to come: H01 (100 to 250 LUTs), S07 (80 to 150), A02 (3), and H02 if Paul wants it (guessed 310 to 500). LUTs are not the limit, slices are: 519 are free.
+
+**i2a, for the board: Natty** (2026-12-31, core-complete 68149938, core e79716e as in i1c, NATTY=1, EAGA=1 without its registers): 49,449 LUTs (78.0 %), 15,112 slices (95.3 %), 129 block RAMs, WNS +0.074 ns, WHS +0.036 ns. Its core's netlist: 100 random programs beside the RTL, 17.7 million clocks, no difference.
+
 **i1c on the board since 2026-12-31 01:48** (JTAG; md5 9db465453fd0fe06272c95e06b3972f2).  Before: its CPU netlist in lock step with the source, 100 random programs and 712 runs of the fixed set, no difference (`t_extw` fails in both, as
 designed without its bench).  Boots with the firmware of 2026-12-22 that is on the card: SD card, Kickstart, hard disk; the HDMI chip answers on I2C.  Steps 1 to 5 of the table wait for Paul; 6 and 7 for the new firmware on the card.
+
+**i2a on the board since 2026-12-31 06:36** (JTAG; md5 9404926b5ddd05e80c27d5262e51a270), in place of i1c.  Before: 100 random programs and the 712 runs of the fixed set on its CPU netlist, no difference (`t_extw` as with i1c).
+Boots as i1c did: SD card, Kickstart, hard disk.  The first load found the HDMI chip silent, the second one, a few minutes later, had it answering: the fan's noise, as known.  Steps 1 to 5 of the first table and the table below wait for Paul.
+
+**i3a and i3b, for the board: EAGA with its registers, Natty, the 8 MB option** (2026-12-31, core-complete 975d87dd, core d0c9f17; CTRL_SET=8 HONIG_COH=1 FPU_BANK=2 NET_A2065=1 MAX_BRAM=300 EAGA=1 EAGA_COH=1 NATTY=1 CHIP8M=1):
+| | Placement | WNS | WHS | LUTs | Slices | Control sets | Block RAM |
+|-|-|-|-|-|-|-|-|
+| i3a | ExtraNetDelay_high | +0.150 | +0.036 | 50,011 (78.9 %) | 15,117 (95.4 %) | 1,242 | 127 |
+| i3b | AltSpreadLogic_high | +0.095 | +0.036 | 50,081 (79.0 %) | 15,549 (98.1 %) | 1,234 | 127 |
+
+i3a is the one to load, md5 06ae5caf19a87a9d22ec2c393b1bf1d7 (`~/.cache/ap080-images/`).  No undriven net and no critical warning that i2a does not have.  Not in them: A02 (vector 20), G03, H01, S07.
+How many slices are taken depends more on the placement than on the design: 432 between these two, so count LUTs and control sets when judging what still fits.
 
 ## Board test of the first image with Natty (NATTY=1)
 | What | Right when |

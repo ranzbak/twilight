@@ -1,4 +1,4 @@
-// A picture for the screen unit (EAGA) and the CPU's data cache (run.sh ECOH=1 ROM=eaga, README.md).  tb_kick.sv stands in for the screen unit's registers.
+// A picture for the screen unit (EAGA) and the CPU's data cache (run.sh ECOH=1 ROM=eaga, README.md).  The unit's registers themselves: earegs.c.
 // Before a flip note() leaves in chip RAM which picture is drawn; when the registers next change, kick.cpp compares DDR3 with it: all of it there, or nothing
 // of it (a store that names no picture must not push).  COLOR00 = $Bxx: compare now.  The steps:
 //   10 zeros, an unlisted mode, an address with no mode on: nothing pushed    11 the mode is the flip    12 long after it, stores still go through

@@ -114,7 +114,7 @@ sdram_ctrl u_sdram (
     .rtgce          (1'b0             ),
     .rtgfill        (                 ),
     .rtgRd          (                 ),
-    .audAddr        (23'd0            ),
+    .audAddr        (24'd0            ),
     .audce          (1'b0             ),
     .audfill        (                 ),
     .audRd          (                 ),

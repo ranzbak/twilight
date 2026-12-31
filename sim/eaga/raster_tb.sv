@@ -1,6 +1,6 @@
 // EAGA's raster (eaga_raster.v, S03) with the pixel path behind it, both cut out
 // of minimig_virtual_top.v by run.sh, beside the real beam counter of Agnus.  The
-// registers S05 will add are the bench's: size, address, modulo, format.
+// registers of rtl/eaga/eaga_prog.v are the bench's: size, address, modulo, format.
 //
 // Always checked, against the picture's definition (size and place, not the raster):
 //   every pixel at the scaler's tap: colour, W a line, H lines a picture (640x200: 400, each row twice)
@@ -68,7 +68,7 @@ module raster_tb;
   wire [127:0] vdata;
   path #(.EAGA(1)) u (.CLK_114(clk), .CLK_28(clk28), .tg68_rst_114(rst_n), .tg68_host_addr(a), .tg68_host_d(d), .spr_we(2'b00), .reg_we(crtc_we && a[7:5] == 0), .crtc_we(crtc_we && a[7:5] == 3),
     .ena_mm(1'b0), .rtg_clut(dirty), .rtg_16bit(1'b1), .rtg_ext(dirty), .rtg_pixelwidth(dirty ? 4'd0 : 4'd3), .hbl(1'b0), .vbl(vbl_int),
-    .eaga_size(size), .eaga_base(base), .eaga_modulo(modulo), .eaga_fmt(fmt),
+    .eaga_size(size), .eaga_base(base), .eaga_modulo(modulo), .e_fmt(fmt),
     .DDR3_VID_REQ_VALID(vreq), .DDR3_VID_REQ_ADDR(vaddr), .DDR3_VID_REQ_ACCEPT(vacc), .DDR3_VID_RESP_VALID(vval), .DDR3_RTG_RESP_RDATA(vdata), .VGA_PIXEL(stb), .rgb(rgb), .blank(blank));
   vid_mem m (.clk(clk), .fill(1'b0), .fillw(0), .rate(5'd16), .vreq(vreq), .vaddr(vaddr), .vaccept(vacc), .vvalid(vval), .vdata(vdata));
   task wr(input logic [7:0] o, input logic [15:0] v);

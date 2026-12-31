@@ -113,12 +113,23 @@ end rtl;
 --
 -- The write that starts a job ($DFF25E) waits until all earlier CPU writes are in the DDR3 controller (wr_idle).
 -- Everything here is behind one register: strobe and done rise two clocks after req.
+--
+-- eaga = 1: the registers of the EAGA screen as well (plan/complete/eaga.md section 1), whole words only, on eg_we and
+-- reg_a, reg_d(15:0); the access belongs to who owns its first byte.
+--   writes at $DFF1C0-$DFF1FF   go to the chipset as before, sel stays 0; the words are shown on eg_we beside it
+--   reads  at $DFE1C0-$DFE1FF, $DFF204-$DFF207   answered with eg_q
+--   $DFF388-$DFF38B (palette), $DFF3A2-$DFF3A7, $DFF800-$DFF83F (old pointer)   sel and sel_ak: Akiko's sequencer answers
+--   $DFF390-$DFF397, $DFF3A8-$DFF3AB, $DFD000-$DFD7FF (new pointer, S07)   answered, dropped, read as 0
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
 entity honig_port is
-	generic(natty : integer := 0);
+	generic(
+		honig   : integer := 1;
+		eaga    : integer := 0;
+		natty   : integer := 0
+	);
 	port(
 		clk     : in  std_logic;
 		reset   : in  std_logic;                      -- low
@@ -138,6 +149,12 @@ entity honig_port is
 		reg_d    : out std_logic_vector(31 downto 0);
 		reg_busy : in  std_logic;
 		reg_q    : in  std_logic_vector(15 downto 0);
+		-- eaga: a word to write; the word a read is at (bits 6-1), its value a clock later; an access is under way
+		sel_ak   : out std_logic;                     -- combinational, with sel: Akiko's to answer
+		eg_we    : out std_logic;
+		eg_ra    : out std_logic_vector(6 downto 1);
+		eg_hold  : out std_logic;
+		eg_q     : in  std_logic_vector(15 downto 0) := (others => '0');
 		-- natty: its strobe, the address bits above reg_a, its busy and answer (reg_long, reg_a and reg_d are both units')
 		nt_we    : out std_logic;
 		nt_a     : out std_logic_vector(10 downto 6);
@@ -159,8 +176,37 @@ architecture rtl of honig_port is
 	SIGNAL we_r   : std_logic := '0';
 	SIGNAL in_reg, in_q : std_logic;                       -- p is a register to write, one that reads
 	SIGNAL two, whole, start : std_logic;
+	SIGNAL e_sel, e_ak, e_listen : std_logic;              -- EAGA's: answered here, by Akiko's sequencer, only listened to
+	SIGNAL eg     : std_logic := '0';                      -- this access is EAGA's; it is only listened to
+	SIGNAL quiet  : std_logic := '0';
+	SIGNAL eg_we_r : std_logic := '0';
+	SIGNAL eg_in  : std_logic;                             -- p is in $1C0-$1FF
+	SIGNAL eg_rd  : std_logic;                             -- p reads as eg_q
 	SIGNAL in_nt, in_nq, nt_r : std_logic;                 -- the same for natty; nt_r: its strobe
 begin
+	g_eaga : IF eaga /= 0 GENERATE
+		PROCESS(addr, we)
+			VARIABLE w : natural RANGE 0 TO 4095;            -- the word's address in the page
+		BEGIN
+			e_sel <= '0'; e_ak <= '0'; e_listen <= '0';
+			w := to_integer(unsigned(addr(11 DOWNTO 1)) & '0');
+			CASE addr(31 DOWNTO 12) IS
+				WHEN X"00DFD" => e_sel <= NOT addr(11);
+				WHEN X"00DFE" => IF w >= 16#1C0# AND w <= 16#1FE# THEN e_sel <= NOT we; END IF;
+				WHEN X"00DFF" =>
+					CASE w IS
+						WHEN 16#1C0# TO 16#1FE#                                   => e_listen <= we;
+						WHEN 16#204# TO 16#206# | 16#390# TO 16#396# | 16#3A8# TO 16#3AA# => e_sel <= '1';
+						WHEN 16#388# TO 16#38A# | 16#3A2# TO 16#3A6# | 16#800# TO 16#83E# => e_ak <= '1';
+						WHEN OTHERS                                               => NULL;
+					END CASE;
+				WHEN OTHERS   => NULL;
+			END CASE;
+		END PROCESS;
+	END GENERATE;
+	g_noeaga : IF eaga = 0 GENERATE
+		e_sel <= '0'; e_ak <= '0'; e_listen <= '0';
+	END GENERATE;
 	PROCESS(addr, size)
 		VARIABLE first, last : unsigned(8 downto 0);
 	BEGIN
@@ -171,7 +217,7 @@ begin
 			WHEN OTHERS => last := first + 3;
 		END CASE;
 		hit <= '0';
-		IF addr(31 DOWNTO 9) = X"00DFF" & "001" THEN
+		IF honig /= 0 AND addr(31 DOWNTO 9) = X"00DFF" & "001" THEN
 			IF addr(8) = '0' THEN
 				IF last >= 16#50# AND first <= 16#8F# THEN hit <= '1'; END IF;
 			ELSIF (last >= 16#EA# AND first <= 16#EB#) OR (last >= 16#FC# AND first <= 16#FD#) THEN
@@ -185,14 +231,18 @@ begin
 			END IF;
 		END IF;
 	END PROCESS;
-	sel <= hit;
-	in_nt  <= '1' WHEN natty /= 0 AND (p(10) = '1' OR (p(9 DOWNTO 8) = "10" AND p(7 DOWNTO 4) = X"9")) ELSE '0';
-	in_nq  <= '1' WHEN natty /= 0 AND p(10 DOWNTO 8) = "010" AND (p(7 DOWNTO 1) = 1 OR p(7 DOWNTO 2) = 16#1C# / 4) ELSE '0';
+	sel    <= hit OR e_sel OR e_ak;
+	sel_ak <= e_ak;
+	in_nt  <= '1' WHEN natty /= 0 AND eg = '0' AND (p(10) = '1' OR (p(9 DOWNTO 8) = "10" AND p(7 DOWNTO 4) = X"9")) ELSE '0';
+	in_nq  <= '1' WHEN natty /= 0 AND eg = '0' AND p(10 DOWNTO 8) = "010" AND (p(7 DOWNTO 1) = 1 OR p(7 DOWNTO 2) = 16#1C# / 4) ELSE '0';
 
-	in_reg <= '1' WHEN p(9 DOWNTO 8) = "10" AND p(7 DOWNTO 0) >= 16#50# AND p(7 DOWNTO 0) <= 16#8F# ELSE '0';
-	in_q   <= '1' WHEN p(9 DOWNTO 1) = 16#264# / 2 OR p(9 DOWNTO 1) = 16#3EA# / 2 OR p(9 DOWNTO 1) = 16#3FC# / 2 ELSE '0';
+	in_reg <= '1' WHEN eg = '0' AND p(9 DOWNTO 8) = "10" AND p(7 DOWNTO 0) >= 16#50# AND p(7 DOWNTO 0) <= 16#8F# ELSE '0';
+	in_q   <= '0' WHEN eg = '1' ELSE
+	          '1' WHEN p(9 DOWNTO 1) = 16#264# / 2 OR p(9 DOWNTO 1) = 16#3EA# / 2 OR p(9 DOWNTO 1) = 16#3FC# / 2 ELSE '0';
 	two    <= NOT p(0) AND (left(2) OR left(1));
-	whole  <= '1' WHEN left = 4 AND p(1 DOWNTO 0) = "00" AND (in_nt = '0' OR p(10) = '1') ELSE '0';
+	whole  <= '1' WHEN left = 4 AND p(1 DOWNTO 0) = "00" AND eg = '0' AND (in_nt = '0' OR p(10) = '1') ELSE '0';
+	eg_in  <= '1' WHEN eg = '1' AND p(9 DOWNTO 6) = "0111" ELSE '0';
+	eg_rd  <= '1' WHEN eg = '1' AND (p(9 DOWNTO 6) = "0111" OR p(9 DOWNTO 2) = 16#204# / 4) ELSE '0';
 	start  <= '1' WHEN p(7 DOWNTO 2) = 16#5C# / 4 AND (whole = '1' OR p(1) = '1') ELSE '0';
 
 	PROCESS(clk)
@@ -201,6 +251,7 @@ begin
 	BEGIN
 		IF rising_edge(clk) THEN
 			we_r <= '0';
+			eg_we_r <= '0';
 			nt_r <= '0';
 			IF whole = '1' AND wr = '1' THEN n := "100"; ELSIF two = '1' THEN n := "010"; ELSE n := "001"; END IF;
 			CASE st IS
@@ -209,12 +260,16 @@ begin
 					IF natty = 0 THEN p(10) <= '0'; END IF;
 					wr   <= we;
 					rsh  <= (OTHERS => '0');
+					IF eaga /= 0 THEN
+						eg    <= NOT hit;
+						quiet <= e_listen;
+					END IF;
 					CASE size IS
 						WHEN "00"   => left <= "001"; wsh <= wdata(7 DOWNTO 0) & X"000000";
 						WHEN "01"   => left <= "010"; wsh <= wdata(15 DOWNTO 0) & X"0000";
 						WHEN OTHERS => left <= "100"; wsh <= wdata;
 					END CASE;
-					IF (req AND hit) = '1' AND done_r = '0' THEN st <= S_STEP; END IF;
+					IF (req AND (hit OR e_sel OR e_listen)) = '1' AND done_r = '0' THEN st <= S_STEP; END IF;
 
 				WHEN S_STEP =>
 					reg_long <= whole;
@@ -232,6 +287,7 @@ begin
 					ELSIF (in_reg = '0' OR (reg_busy = '0' AND (start = '0' OR wr_idle = '1'))) AND
 					      (in_nt = '0' OR (nt_busy = '0' AND wr_idle = '1')) THEN
 						we_r <= in_reg;
+						eg_we_r <= quiet AND eg_in;
 						nt_r <= in_nt;
 						p    <= p + n;
 						left <= left - n;
@@ -245,7 +301,7 @@ begin
 					END IF;
 
 				WHEN S_READ =>
-					IF in_q = '1' THEN q := reg_q; ELSIF in_nq = '1' THEN q := nt_q; ELSE q := (OTHERS => '0'); END IF;
+					IF in_q = '1' THEN q := reg_q; ELSIF in_nq = '1' THEN q := nt_q; ELSIF eg_rd = '1' THEN q := eg_q; ELSE q := (OTHERS => '0'); END IF;
 					IF two = '1' THEN
 						rsh <= rsh(15 DOWNTO 0) & q;
 					ELSIF p(0) = '1' THEN
@@ -266,13 +322,17 @@ begin
 				st     <= S_IDLE;
 				done_r <= '0';
 				we_r   <= '0';
+				eg_we_r <= '0';
 				nt_r   <= '0';
 			END IF;
 		END IF;
 	END PROCESS;
 	reg_we <= we_r;
 	nt_we  <= nt_r;
-	done   <= done_r;
+	eg_we  <= eg_we_r;
+	eg_ra  <= std_logic_vector(p(6 DOWNTO 1));
+	eg_hold <= '0' WHEN st = S_IDLE ELSE '1';
+	done   <= done_r AND NOT quiet;                          -- (only listened to: the chipset answers)
 	rd_stb <= '1' WHEN st = S_END ELSE '0';
 	rdata  <= rsh;
 end rtl;
@@ -468,6 +528,9 @@ entity TG68K is
 		-- in bit 14 of $DFF002.  Needs ap080.  0: those addresses are the
 		-- chipset's, as before.  plan/honig/README.md.
 		honig           : integer := 0;
+		-- 1: the registers of the EAGA screen (rtl/eaga/eaga_prog.v), on the
+		-- same port.  Needs ap080.  0: those addresses are the chipset's.
+		eaga            : integer := 0;
 		-- 1: also the audio unit Natty's registers, on the same port (needs honig)
 		natty           : integer := 0
 	);
@@ -645,11 +708,18 @@ entity TG68K is
 		nt_a            : out    std_logic_vector(10 downto 6);
 		nt_busy         : in     std_logic                     := '0';
 		nt_q            : in     std_logic_vector(15 downto 0) := (others => '0');
+		nt_irq          : in     std_logic                     := '0'; -- its interrupt, level 4 by vector 20 (ap080 only)
 		mg_wr_idle      : in     std_logic                     := '1'; -- ddr3_fastram's wr_idle
 		-- ... and its writes to memory, for the core's data cache (ap68080_minimig.sv, HONIG_COH)
 		mg_ext_stb      : in     std_logic                     := '0';
 		mg_ext_busy     : in     std_logic                     := '0';
 		mg_ext_addr     : in     std_logic_vector(21 downto 6) := (others => '0');
+		-- eaga: words to eaga_prog.v (with mg_a, mg_d) and its answer; the old pointer's for rtg_sprite (on host_addr / host_d)
+		eg_we           : out    std_logic;
+		eg_ra           : out    std_logic_vector(6 downto 1);
+		eg_hold         : out    std_logic;
+		eg_q            : in     std_logic_vector(15 downto 0) := (others => '0');
+		eg_spr_we       : out    std_logic_vector(1 downto 0);
 		eaga_scr        : in     std_logic                     := '0'; -- a mode of the screen unit is on (EAGA_COH)
 		mg_ext_card     : in     std_logic                     := '0'; -- that write went into the card (CORE_MAP)
 		eaga_n          : in     std_logic_vector(6 downto 0)  := (others => '0'); -- the picture's length in 64 KB, rounded up; ...
@@ -831,6 +901,7 @@ ARCHITECTURE logic OF TG68K IS
 	-- the faster core's instruction-cacheable window (ichip_ok, gary's slow
 	-- RAM configuration), registered on clk_cpu the same way
 	SIGNAL cichip_ok       : std_logic := '0';
+	SIGNAL cchip8m         : std_logic := '0';
 	SIGNAL cslow_cfg       : std_logic_vector(1 downto 0) := "00";
 	SIGNAL cz3_rtg         : std_logic := '0';
 	SIGNAL cz3_base2       : std_logic_vector(7 downto 0) := (others => '0');
@@ -985,6 +1056,10 @@ ARCHITECTURE logic OF TG68K IS
 	SIGNAL ak_done    : std_logic;
 	SIGNAL x_bltf     : std_logic;   -- the blitter's long-word window
 	SIGNAL x_mg       : std_logic;                      -- honig_port's
+	SIGNAL x_eak      : std_logic;                      -- of them those this sequencer answers (eaga)
+	SIGNAL x_eak_r    : std_logic := '0';
+	SIGNAL ak_go      : std_logic;                      -- a request for Akiko's sequencer
+	SIGNAL ak_eg      : std_logic := '0';               -- the access under way is x_eak's
 	SIGNAL mg_done    : std_logic;
 	SIGNAL mg_rd      : std_logic;
 	SIGNAL mg_rdata   : std_logic_vector(31 downto 0);
@@ -1210,6 +1285,7 @@ ARCHITECTURE logic OF TG68K IS
 			z3ram_base2  : in  std_logic_vector(7 downto 0);
 			z3ram_ena2   : in  std_logic;
 			ichip_ena    : in  std_logic;
+			chip8m       : in  std_logic;
 			slow_cfg     : in  std_logic_vector(1 downto 0);
 			z3ram_rtg    : in  std_logic;
 			snoop_stb    : in  std_logic;
@@ -1236,6 +1312,7 @@ ARCHITECTURE logic OF TG68K IS
 			mem_burst    : in  std_logic;
 			mem_rdata    : in  std_logic_vector(31 downto 0);
 			ipl_n        : in  std_logic_vector(2 downto 0);
+			irq_v20      : in  std_logic;
 			nresetout    : out std_logic;
 			vbr_out      : out std_logic_vector(31 downto 0);
 			cache_maint  : out std_logic;
@@ -1301,6 +1378,7 @@ BEGIN
 			cz3_base1 <= z3ram3_base(7 downto 4);
 			cz3_ena1  <= z3ram3_ena;
 			cichip_ok <= ichip_ok;
+			cchip8m   <= chip8m;
 			cslow_cfg <= slow_config;
 			cz3_rtg   <= z3ram_rtg;
 			cz3_base2 <= z3ram2_base;
@@ -1448,9 +1526,13 @@ BEGIN
 	-- The Honig 3D unit.  x_a16 keeps saying '1' for its accesses: that only
 	-- lets clkena_r run as on an idle bus (bus_release), and saves the decode
 	-- there.  x_a16_s, which the adapter and the chipset cycle go by, says '0'.
-	g_mg : IF honig /= 0 GENERATE
+	g_mg : IF honig /= 0 OR eaga /= 0 GENERATE
 		mg_port : ENTITY work.honig_port
-			GENERIC MAP(natty => natty)
+			GENERIC MAP(
+				honig => honig,
+				eaga  => eaga,
+				natty => natty
+			)
 			PORT MAP(
 				clk     => clk,
 				reset   => reset,
@@ -1470,6 +1552,11 @@ BEGIN
 				reg_d    => mg_d,
 				reg_busy => mg_reg_busy,
 				reg_q    => mg_q,
+				sel_ak   => x_eak,
+				eg_we    => eg_we,
+				eg_ra    => eg_ra,
+				eg_hold  => eg_hold,
+				eg_q     => eg_q,
 				nt_we    => nt_we,
 				nt_a     => nt_a,
 				nt_busy  => nt_busy,
@@ -1487,7 +1574,7 @@ BEGIN
 			END IF;
 		END PROCESS;
 	END GENERATE;
-	g_nomg : IF honig = 0 GENERATE
+	g_nomg : IF honig = 0 AND eaga = 0 GENERATE
 		x_mg     <= '0';
 		mg_done  <= '0';
 		mg_rd    <= '0';
@@ -1498,9 +1585,16 @@ BEGIN
 		mg_long  <= '0';
 		mg_a     <= (OTHERS => '0');
 		mg_d     <= (OTHERS => '0');
+		x_eak    <= '0';
+		eg_we    <= '0';
+		eg_ra    <= (OTHERS => '0');
+		eg_hold  <= '0';
 	END GENERATE;
-	ASSERT honig = 0 OR ap080 /= 0
-		REPORT "TG68K: honig needs ap080 (honig_port relies on its handshake)"
+	-- (x_a16 says '1' here too, clkena_r runs on and q_req with it never stands: so x_req, as the port does)
+	x_eak_r <= x_req AND x_eak WHEN rising_edge(clk);
+	ak_go   <= (q_req AND x_akiko) OR (x_req AND x_eak_r);
+	ASSERT (honig = 0 AND eaga = 0) OR ap080 /= 0
+		REPORT "TG68K: honig and eaga need ap080 (honig_port relies on its handshake)"
 		SEVERITY failure;
 
 	-- x_req AS THE clk_114 SEQUENCERS SEE IT.  (AP68040; the AP68080 is at the
@@ -1685,7 +1779,7 @@ BEGIN
 			rtg_blt_d32  <= (OTHERS => '0');
 		ELSIF rising_edge(clk) THEN
 			-- the completion level lasts exactly as long as the request does
-			IF (q_req AND x_akiko) = '0' THEN
+			IF ak_go = '0' THEN
 				ak_done <= '0';
 			END IF;
 			rtg_blt_we32 <= '0';
@@ -1712,8 +1806,9 @@ BEGIN
 						rtg_blt_d32 <= x_wdata;
 						ak_rsh      <= rtg_blt_q & rtg_blt_q;
 						ak_done     <= '1';
-					ELSIF (q_req AND x_akiko) = '1' AND ak_done = '0' THEN
+					ELSIF ak_go = '1' AND ak_done = '0' THEN
 						akiko_addr <= x_addr(10 DOWNTO 0);
+						ak_eg      <= x_eak_r;
 						ak_rsh     <= (OTHERS => '0');
 						CASE x_size IS
 							WHEN "00" =>
@@ -2280,6 +2375,7 @@ BEGIN
 					z3ram_base2  => cz3_base2,
 					z3ram_ena2   => cz3_ena2,
 					ichip_ena    => cichip_ok,
+					chip8m       => cchip8m,
 					slow_cfg     => cslow_cfg,
 					z3ram_rtg    => cz3_rtg,
 					snoop_stb    => snoop_stb,
@@ -2306,6 +2402,7 @@ BEGIN
 					mem_burst    => x_burst_r,
 					mem_rdata    => pc_rdata,
 					ipl_n        => cpuIPL,
+					irq_v20      => nt_irq,
 					nresetout    => nResetOut_w,
 					vbr_out      => VBR_out_w,
 					cache_maint  => ap040_maint,
@@ -2548,7 +2645,8 @@ BEGIN
 			havertg   => havertg,
 			haveaudio => haveaudio,
 			havec2p   => havec2p,
-			rtg_card_only => rtg_ddr3 /= 0 and haveddr3
+			rtg_card_only => rtg_ddr3 /= 0 and haveddr3,
+			eaga      => eaga /= 0
 		)
 		PORT MAP(                       -- @suppress "The order of the associations is different from the declaration order"
 			clk            => clk,
@@ -2559,6 +2657,8 @@ BEGIN
 			wr             => akiko_wr,
 			req            => akiko_req,
 			ack            => akiko_ack,
+			eg             => ak_eg,
+			eg_spr_we      => eg_spr_we,
 			host_req       => host_req_r,
 			host_ack       => host_ack,
 			host_q         => host_q,

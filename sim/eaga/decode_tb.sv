@@ -14,7 +14,7 @@ module decode_tb;
   // TG68K.vhd's select of the card: below the boards
   wire         rtg = card && a[31:30] == 2'b01 && a[26:24] == 3'b000 && !sel;
   z3_ddr3_decode ref_ (.addr(a), .sel_32(s32), .base(zb), .ena(ena), .rtg(rtg), .sel(sel), .ddraddr(ddr));
-  eaga_pixel dut (.clk(clk), .reset_n(1'b0), .z3_base(zb), .z3_ena(ena), .card_ena(card), .base(a), .fmt(3'd1), .dense(1'b0), .width(12'd64), .unit(2'd0),
+  eaga_pixel dut (.clk(clk), .reset_n(1'b0), .z3_base(zb), .z3_ena(ena), .card_ena(card), .base(a), .in_drv(1'b0), .in_board(), .in_card(), .fmt(3'd1), .dense(1'b0), .width(12'd64), .unit(2'd0),
     .step_own(1'b0), .step(16'd0), .split(12'hFFF), .sbase(24'd0), .twice(1'b0), .vreq(), .vaddr(), .vaccept(1'b0), .vvalid(1'b0), .vdata(128'd0), .low(),
     .aux_req(1'b0), .aux_addr(24'd0), .aux_accept(), .aux_valid(), .adv(1'b0), .line_end(1'b0), .rgb(), .black());
   logic [255:0] used;
