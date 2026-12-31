@@ -77,7 +77,7 @@ So: `size` before or after `tex` is the same; a texture whose blocks are all mar
 
 **Everything write-through, as S04** ("all"), stays the way out for what does not fit: it ends 1.2 ms after the last job, or for a picture when the CPU flips to one whose blocks are marked (no push needed then: nothing is dirty).
 
-**EAGA.** S05 gives, beside `eaga_scr` and `eaga_hold`: `eaga_n`, the picture's length in blocks of 64 KB rounded up (`ceil(length / 65536)`, 7 bits), and `eaga_all`: it holds a picture for which `eaga_n` does not count: length being added up, over 127 blocks, a negative step, a name
+**EAGA.** S05 gives, beside `eaga_scr` and `eaga_hold`: `eaga_n`, the picture's length in blocks of 64 KB rounded up (`ceil(length / 65536)`, 7 bits), and `eaga_all`: high whenever `eaga_n` does not count, **with `eaga_hold` high or low** (a program writes the mode first, over an address in the card or 0, and the address behind it): length being added up, over 127 blocks, a negative step, a name
 that did not come from the CPU (Copper, driver). `eaga_all` rises at the latest 16 clocks after the write of a new mode or modulo is acknowledged, and not for a write of the address or of the same mode.
 - A store of the address asks once (as S04), is walked with `eaga_n` and goes when its blocks are marked and pushed: all marked = no push. In the card: free, with a mode as well (the core has the address): RiVA's flips cost nothing.
 - Mode or modulo that is new: the length is not known before the store has gone, so "all" with a push as S04. It ends when the CPU **flips** (a store of the address, mode on, length known), not when the length is known: the first version did that, and `sim/kick` `ROM=eaga`
@@ -109,7 +109,7 @@ The core alone, near the board's memory times: a loop over 4 KB of work data bes
 **Decided by the writer**
 
 - Everything stays write-through after a new mode until the CPU flips (above).
-- A name written by bytes: everything until the power goes. No program does it, and the core cannot know the other byte after a reset.
+- A name written by bytes: everything until it is written as a whole, and the marks go. No program does it.
 - 64 KB without a trace of real programs: the sizes the demos gave are enough to rule out 1 MB.
 - The engine's names in the card are not marked, and lines of the card are told from others by `ext_card`: every demo we have.
 - Natty asks for each 64 bytes, nothing is marked. **What Natty must do**: hold `snd_req` with the line until `snd_ok`, and only then send the read to DDR3; the read must go behind the posted writes of `ddr3_fastram` (behind its `wr_idle`, as the engine's jobs).
