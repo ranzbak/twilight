@@ -66,7 +66,7 @@ Changed after the plan:
 |---|---|
 | LUTs, flip-flops (yosys, the control of `g_ext` alone, `EXT_SCREEN` 0 to 1) | 16 to 42, 25 to 27; no block RAM (the budget was 20: what is over is the card, size 0 and the listed modes) |
 | Off = as before | the model that Verilator makes of the whole core, `main` against this branch: 246,431 lines the same with `EXT_WRITER=0`, 246,853 with 1, but for 6 about the unused input. 22 planted faults (the clock of each instance in the three changed files, the two constants) all show; they test this comparison, not the benches |
-| No other access moves | 187 programs of `tb/asm` (all but `t_screen`), `EXT_WRITER=1`, `EXT_SCREEN` 0 against 1: the same number of clocks for each, with `+wait=0` and with `+wait=rand +noburst +slowack=6`; the critic found the same, and his planted fault moved the clocks of 11 of 13 programs. (The bus sums of `sim/kick` do not prove it: they are blind to this) |
+| No other access moves | 187 programs of `tb/asm` (all but `t_screen`), `EXT_WRITER=1`, `EXT_SCREEN` 0 against 1: the same number of clocks for each, in all four memory modes; the critic found the same in two of them, and his planted fault moved the clocks of 11 of 13 programs. (The bus sums of `sim/kick` do not prove it: they are blind to this) |
 | A push, 64 KB all changed | 197,408 clocks, 1.74 ms, whole machine |
 | The same mode again, picture in the card, nothing changed | 896 clocks (8 us) for the walk, then 1.2 ms of write-through |
 
