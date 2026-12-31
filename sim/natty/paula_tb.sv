@@ -87,6 +87,8 @@ module paula_tb;
     for (int i = 0; i < 4; i++) if (natty_req[i]) nset[i]++;
     pl_q <= pl; pr_q <= pr; if (pl != pl_q || pr != pr_q) pmoves++;
   end
+  // a cycle that is not Paula's holds a CPU read of the memory (ORed with this) or a word of the blitter's on its way there
+  always @(posedge clk) if (!reset && reg_address >= 8'h70 && custom_data_out != agnus_data_out) bad($sformatf("%h on the data bus in a cycle of register %h", custom_data_out, {reg_address, 1'b0}));
   always @(posedge clk) begin ir_q <= intreq[10:7]; for (int i = 0; i < 4; i++) if (intreq[7 + i] && !ir_q[i]) nput[i]++; end
 
   int A = 'h10000, B = 'h20000, k, t0;
