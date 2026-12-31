@@ -40,7 +40,7 @@ Size (yosys, LCs without wide multiplexers, `EAGA=1`, before and after): whole A
 | What | Bench |
 |---|---|
 | Switch off: the same netlist; bit 4 off: the same Copper, tap and palette, for every program (proofs) | `sim/eaga/cop_same.sh`, `regs.sh same`, `regs.sh quiet` |
-| Every rule of the design's section 1 beside a model, on every clock; bit 4 off beside the old Copper | `sim/agnus_ab/run.sh`, `mutants_s09.txt` (55 faults) |
+| Every rule of the design's section 1 beside a model, on every clock; bit 4 off beside the old Copper | `sim/agnus_ab/run.sh`, `mutants_s09.txt` (54 faults) |
 | `$DFF388` by the Copper and a CPU that never pauses | `sim/eaga/regs.sh pal` |
 | The whole machine, with a watch on the register and data bus in every cycle of every run | `sim/kick`, `copper.c` |
 

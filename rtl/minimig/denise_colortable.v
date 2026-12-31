@@ -12,8 +12,6 @@ module denise_colortable
   input  wire           wr_en,
   input  wire [ 32-1:0] wr_dat,
   input  wire [  4-1:0] wr_bs,
-  input  wire [  8-1:0] cpu_adr,          // colour to read with rdram
-  input  wire           rdram,            // read the color table instead of writing to it
   input  wire [  8-1:0] select,           // colour select input
   input  wire [  8-1:0] bplxor,           // clut address xor value
   input  wire           ehb_en,           // EHB enable
@@ -24,7 +22,7 @@ module denise_colortable
 wire [ 8-1:0] select_xored = select;// ^ bplxor;
 
 // color ram
-wire [ 8-1:0] rd_adr = rdram ? cpu_adr : ehb_en ? {3'b000, select_xored[4:0]} : select_xored;
+wire [ 8-1:0] rd_adr = ehb_en ? {3'b000, select_xored[4:0]} : select_xored;
 wire [32-1:0] rd_dat;
 reg           ehb_sel;
 

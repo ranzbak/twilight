@@ -78,7 +78,7 @@ Each of these touches one or two files that are otherwise near-identical between
 - **MiSTer commit:** `e3a8a914` "Fix Hybris scoreboard (#73) (#169)", 2024-01-20.
 - **Their code:** `rtl/denise_sprites_shifter.v` — `load_del` generation commented out, shift register loaded on `load`, and `sprdata` taken from a new `sprdata_r` shift register that reintroduces one clk7 of delay on the *output* side.
 - **Our code:** `rtl/minimig/denise_sprites_shifter.v:39,73-76,112,124` — the original `load_del` path, unpipelined output.
-- **Status:** **we lack it.** See 2.1: this file has a *second*, independent MiSTer divergence (`clk7n_en`/`data16`), and the two must be considered together.
+- **Status: REPAIRED 2026-12-31** (G06, L3), not yet on the board: loaded on `load`, and the output, not the input, waits one lores pixel. Proven by the A1200 photo of vAmigaTS `manual6`. Before that: see 2.1: this file has a *second*, independent MiSTer divergence (`clk7n_en`/`data16`), and the two must be considered together.
 - **Risk/effort:** small diff, but this is the one place in the group where I would not port blind. The MiSTer author's own comment on the output pipeline is "Ugly - are we masking a copper timing problem here?", and the fix's correctness in our tree depends on whether our Denise horizontal phase matches theirs. Our `denise.v` `window`/`blank` handling already differs from theirs (our border-blank work), which is upstream of nothing here but signals the phase relationships are not identical.
 - **How to test here:** Hybris — the scoreboard digits at the top of the screen. Then any hires-sprite title (Lemmings cursor, Workbench pointer at hires) to confirm the output pipeline did not shift sprites by a pixel.
 
@@ -102,6 +102,7 @@ Each of these touches one or two files that are otherwise near-identical between
 - **Status: PORTED 2026-09-19**, commit `1963b24`. Built into `build/stage_ap040_demo1`; lints clean and meets timing with no new violations, but **not yet run on hardware**. Test: Andromeda "Nexus 7", Shade Cluster. See `findings/aga-chipset/2026-09-19-demo-fix-port.md`.
 - **Risk/effort:** small, and it composes with our own `window`/`blank` divergence in the same file rather than colliding with it — MiSTer's version keys off `hdiwstop` and `display_ena`, both of which exist here with the same meaning. Confirm our `display_ena` is the same signal as theirs before porting (in our `denise.v` it is, and it is already used at `:467` in `t_blank`).
 - **How to test here:** Andromeda "Nexus 7", Shade Cluster part.
+- **Completed 2026-12-31** (G06, L8), not yet on the board: BPLAM still coloured the left border and lines without a picture, and was missing in the last dot (photos of vAmigaTS `bplam1` to `9`). `bplxor` is now there exactly as long as `display_ena`.
 
 ## 1.8 Bitplane fetch does not stop when DDFSTRT == DDFSTOP on ECS/AGA (Sanity Roots 2.0)
 

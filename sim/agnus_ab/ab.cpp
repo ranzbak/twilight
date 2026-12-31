@@ -568,12 +568,19 @@ static void d_far() {
 		Cop a(0x4000); a.junk = false; a.move(FMODE, 0x10);
 		for (int i = 0; i < 24; i++) {
 			const int to = i & 1 ? 0x380 : BPL1MOD;
-			a.skip(0, 0, i & 2 ? 0x7FFE : 0x00FE); if (i & 4) a.move32(to, i & 8 ? 0x01000180 : 0xFFFF0181); else a.move(to, i);
+			a.skip(0, 0, i & 2 ? 0x7FFE : 0x00FE); if (i & 4) a.move32(to, i & 8 ? 0x03840180 : 0xFFFF0181); else a.move(to, i);
 			if (i & 16) a.wait(0, 0, 0x00FE);
 			a.move32(to, 0xABCD0000 + i); a.move(BPL2MOD, i);
 		}
 		a.skip(0xFF, 0xDE); a.move32(0x388, 0x12345678); a.move32(BLTCON0, 1); a.move(BPL2MOD, 3); a.end();
 		for (int cd : {2, 0}) { poke(COPCON, cd); start(0x4000); lines(4); }
+		poke(BPLCON0, 0x6000); poke(DDFSTRT, 0x38); poke(DDFSTOP, 0xD0); poke(DIWSTRT, 0x5081); poke(DIWSTOP, 0xF0C1); poke(DMACON, 0x8380);      // ... and has to wait for the third one
+		for (int k = 0; k < 8; k++) { beam(0x4F, 0x80); lines(1); run(60 + 8 * k); start(0x4000); lines(5); }
+	}
+	power(0, AGA, 0, 0); poke(DMACON, 0x8280); poke(FMODE, 0x10);          // the CPU writes COPINS in the middle of a long
+	{
+		Cop a(0x4000); a.junk = false; for (int i = 0; i < 8; i++) a.move32(0x380, i << 24); a.end();
+		for (int k = 0; k < 160; k++) { beam(0x50, 0x80); start(0x4000); run(2 * k); poke(0x08C, k & 1 ? 0x0384 : 0x05FE); lines(1); }
 	}
 	for (int v = 0; v < 0x4000; v = v < 0x20 ? v + 1 : v * 2) for (int by = 0; by < 2; by++) {      // which FMODE switches it on, by the Copper and by the CPU
 		power(0, AGA, 0, 0); poke(DMACON, 0x8280);
@@ -713,6 +720,11 @@ static void d_bitplanes() {
 		if (cs) { // outside the hard limits, over the disk, audio, refresh and sprite slots
 			poke(BEAMCON0, 0x4020); poke(DDFSTRT, 0x04); poke(DDFSTOP, 0xDC); poke(BPLCON0, cs == AGA ? 0x0010 : 0x7000); aud_p = 100; dsk_p = 100; dskw_p = 50; to_line(0x3F); lines(6);
 			poke(BPLCON0, cs == AGA ? 0x8010 : 0xC000); lines(4); poke(BEAMCON0, 0x20);
+		}
+		if (cs) for (int k = 0; k < 8; k++) {        // DIWHIGH counts only until DIWSTRT or DIWSTOP is written (L5): the window is lines $40 to $C3, not $140 or to $1C3
+			poke(BPLCON0, 0x1000); poke(DDFSTRT, 0x38); poke(DDFSTOP, 0xD0); poke(DIWSTRT, 0x4081); poke(DIWSTOP, 0xC3C1); poke(DIWHIGH, k & 4 ? 1 : 0x0100);
+			if (k & 1) poke(DIWSTRT, 0x4081); if (k & 2) poke(DIWSTOP, 0xC3C1);
+			to_line(0x3F); lines(3); to_line(0xC1); lines(5);
 		}
 		if (cs == AGA) for (int l = 0; l < 2; l++) { poke(FMODE, 0x4000 | fm); poke(DIWSTRT, 0x4081 + l * 0x100); poke(BPLCON0, 0x4000); poke(DDFSTRT, 0x38); poke(DDFSTOP, 0xD0); to_line(0x40); lines(4); }
 		// changes in the middle of a line, by the Copper

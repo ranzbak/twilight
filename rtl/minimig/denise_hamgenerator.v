@@ -14,6 +14,9 @@ module denise_hamgenerator
   input  wire [  8-1:0] select,           // colour select input
   input  wire [  8-1:0] bplxor,           // clut address xor value
   input  wire           ham8,             // HAM8 mode
+  input  wire [  8-1:0] cpu_adr,          // colour to read with rdreg
+  input  wire           rdreg,            // the CPU reads a colour register (RDRAM)
+  output wire [ 24-1:0] rdrgb,            // its colour, one clk28m clock cycle later
   output reg  [ 24-1:0] rgb               // RGB output
 );
 
@@ -21,7 +24,7 @@ module denise_hamgenerator
 wire [ 8-1:0] select_xored = select ^ bplxor;
 
 // color ram
-wire [ 8-1:0] rd_adr = ham8 ? {2'b00, select_xored[7:2]} : select_xored;
+wire [ 8-1:0] rd_adr = rdreg ? cpu_adr : ham8 ? {2'b00, select_xored[7:2]} : select_xored;
 wire [32-1:0] rd_dat;
 reg  [24-1:0] rgb_prev;
 reg  [ 8-1:0] select_r;
@@ -43,6 +46,8 @@ denise_colortable_ram_mf clut
 wire [12-1:0] color_hi = rd_dat[12-1+16:0+16];
 wire [12-1:0] color_lo = rd_dat[12-1+ 0:0+ 0];
 wire [24-1:0] color = {color_hi[11:8], color_lo[11:8], color_hi[7:4], color_lo[7:4], color_hi[3:0], color_lo[3:0]};
+
+assign rdrgb = color;
 
 // register previous rgb value
 always @ (posedge clk) begin

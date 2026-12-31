@@ -97,3 +97,5 @@ which would take sprites 1 to 7 away there. Roots 2.0 has its sprite DMA on only
 ## Merged (2026-12-31)
 cc-g03 71747ec0, merge ea067c85.  Checked on the merged tree: 185 of 185 planted faults found (133, 28, 24), `agnus_ab` with and without 8 MB and three long seeds, Kickstart 3.1 to the first disk access in the same 88,092,765 clocks as before.
 On the board, with the image that has it: Sanity "Roots 2.0" 2 to 3 minutes in (D5), vAmigaTS `undocumented1` (D4), and a few games and demos as before.
+
+**On the board, 2026-12-31 15:28** (Paul, image i4c): the zoom effects in Sanity's Roots 2.0, AGA, are correct.  So D5 is repaired without breaking what its old, wrong rule was made for.  Left on the board: vAmigaTS `undocumented1` (D4), other games and demos as they come.

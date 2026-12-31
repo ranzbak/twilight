@@ -112,14 +112,21 @@ always @(posedge clk)
 
 // sprite display enable signal - sprites are visible after the first write to the BPL1DAT register in a scanline
 
-// AMR - the delayed blank signal was causing this to be cleared again after the first write to BPL1DAT had set it.
+// The picture opens one colour clock after that write (close-up photo of vAmigaTS brdcop, G04 L7).
+// One that is still on its way when the line ends must not open the next line (AGA hires, FMODE 3, DDFSTOP $D8).
+reg [1:0] bpl1_del;
 reg blank_d;
+always @(posedge clk)
+  if (clk7_en)
+    bpl1_del <= blank & !blank_d ? 2'b00 : {bpl1_del[0], reg_address_in[8:1]==BPL1DAT[8:1]};
+
+// AMR - the delayed blank signal was causing this to be cleared again after the first write to BPL1DAT had set it.
 always @(posedge clk)
   if (clk7_en) begin
     blank_d<=blank;
     if (reset || (blank & !blank_d)) // rising edge of blank
       display_ena <= 0;
-    else if (reg_address_in[8:1]==BPL1DAT[8:1])
+    else if (bpl1_del[1])
       display_ena <= 1;
   end
 
@@ -205,16 +212,22 @@ wire  [ 8-1:0] clut_ra = {bank, reg_address_in[5:1]};
 wire           clut_reg = reg_address_in[8:6] == COLORBASE[8:6];
 wire  [ 8-1:0] clut_wa = pl_we ? pl[31:24] : clut_ra;
 wire  [32-1:0] clut_wd = pl_we ? {4'd0, pl[23:20], pl[15:12], pl[7:4], 4'd0, pl[19:16], pl[11:8], pl[3:0]} : {2{4'd0, data_in[11:0]}};
+wire           clut_we = (clut_reg && !rdram) || pl_we;      // RDRAM locks both tables, but not for pl
 wire  [ 4-1:0] clut_be = loct && !pl_we ? 4'b0011 : 4'b1111;
 
 // instantiate colour look up table
 wire  [24-1:0] clut_rgb;    // colour table rgb data out
 wire           ehb_en;      // ehb enable
+wire  [24-1:0] rd_rgb;      // the colour register the CPU reads
 
 assign rdram = bplcon2[8] & aga;
-assign rgb_out = (reg_address_in[8:6] == COLORBASE[8:6]) && rdram
-                   ? {4'b0000, loct ? {clut_rgb[19:16], clut_rgb[11:8], clut_rgb[3:0]}
-                                    : {clut_rgb[23:20], clut_rgb[15:12], clut_rgb[7:4]}}
+// The HAM table is a second copy of the colours: the CPU reads that one, so the picture stays
+// whole while RDRAM is set (vAmigaTS rdram, G04 L6).  A HAM picture misses it
+// for the time of the read, and then holds the wrong colour until its next one from the table.
+wire           rdreg = clut_reg && rdram;
+assign rgb_out = rdreg
+                   ? {4'b0000, loct ? {rd_rgb[19:16], rd_rgb[11:8], rd_rgb[3:0]}
+                                    : {rd_rgb[23:20], rd_rgb[15:12], rd_rgb[7:4]}}
                    : 16'h0000;
 assign killehb = bplcon2[9] & ecs;
 
@@ -266,13 +279,11 @@ always @ (posedge clk) begin
     // BPLAM (the colour-index XOR) only applies inside the active display.
     // Applied continuously it also recolours the border, which is what put a
     // block of white lines through the "Shade Cluster" part of Andromeda's
-    // Nexus 7.  So it clears at the end of the display window and is loaded
-    // only while the window is open.  MiSTer b4787057 (#182);
-    // findings/aga-chipset/mister-fixes.md 1.7.
-    if (reset || (hpos[8:0] == hdiwstop[8:0]))
-      bplxor <= 8'd0;
-    else if (display_ena)
-      bplxor <= bplcon4[15:8];
+    // Nexus 7 (MiSTer b4787057, #182; findings/aga-chipset/mister-fixes.md 1.7).
+    // So it is there exactly as long as display_ena, from its first dot on and
+    // up to the last one of the window; outside the window colour 0 is shown
+    // as it is (photos of vAmigaTS bplam1 to 9, G04 L8).
+    bplxor <= display_ena || bpl1_del[1] ? bplcon4[15:8] : 8'd0;
   end
 end
 
@@ -288,7 +299,7 @@ always @(posedge clk)
 
 always @(posedge clk)
   if (clk7_en) begin
-    if (reg_address_in[8:1]==DIWSTRT[8:1])
+    if (reg_address_in[8:1]==DIWSTRT[8:1] || reg_address_in[8:1]==DIWSTOP[8:1]) // either ends DIWHIGH (G04 L5)
       hdiwstrt[8] <= 1'b0; // diwstop H9 = 0
     else if (reg_address_in[8:1]==DIWHIGH[8:1] && ecs)
       hdiwstrt[8] <= data_in[5];
@@ -303,7 +314,7 @@ always @(posedge clk)
 
 always @(posedge clk)
   if (clk7_en) begin
-    if (reg_address_in[8:1]==DIWSTOP[8:1])
+    if (reg_address_in[8:1]==DIWSTRT[8:1] || reg_address_in[8:1]==DIWSTOP[8:1])
       hdiwstop[8] <= 1'b1; // diwstop H8 = 1
     else if (reg_address_in[8:1]==DIWHIGH[8:1] && ecs)
       hdiwstop[8] <= data_in[13];
@@ -418,7 +429,11 @@ denise_sprites sprm0
 // masked with the same window_ena a few lines above.  It is written out anyway
 // to match the reference, so that a later change to the bpldata masking cannot
 // quietly take this with it.
-wire [2:1] nplayfield_masked = nplayfield & {window_ena, window_ena};
+//
+// A sprite is only behind the playfield that is seen at this dot: the hidden
+// one of two playfields does not cover it (photo: vAmigaTS reenable1, G04 L1).
+wire [2:1] nplayfield_masked = {nplayfield[2] & ( bplcon2[6] | ~nplayfield[1]),
+                                nplayfield[1] & (~bplcon2[6] | ~nplayfield[2])} & {window_ena, window_ena};
 
 // instantiate video priority logic module
 denise_spritepriority spm0
@@ -436,11 +451,9 @@ denise_colortable clut0
   .clk(clk),
   .clk7_en(clk7_en),
   .wr_adr(clut_wa),
-  .wr_en((clut_reg && !rdram) || pl_we),
+  .wr_en(clut_we),
   .wr_dat(clut_wd),
   .wr_bs(clut_be),
-  .cpu_adr(clut_ra),
-  .rdram(rdram),
   .select(clut_data),
   .bplxor(bplxor),
   .ehb_en(ehb_en),
@@ -449,19 +462,23 @@ denise_colortable clut0
 
 // instantiate HAM (hold and modify) module
 wire ham8 = ham && (l_bpu == 4'd8);
-wire ham_sel = ham;// && ((l_bpu == 4'd6) || (l_bpu == 4'd8));
+// a real A1200 shows no HAM with fewer than 6 planes or with two playfields (vAmigaTS invprio2 and 3, G04 L10)
+wire ham_sel = ham && !(aga && (dpf || l_bpu < 4'd6));
 
 denise_hamgenerator ham0
 (
   .clk(clk),
   .clk7_en(clk7_en),
   .wr_adr(clut_wa),
-  .wr_en(clut_reg || pl_we),
+  .wr_en(clut_we),
   .wr_dat(clut_wd),
   .wr_bs(clut_be),
+  .cpu_adr(clut_ra),
   .select(bpldata),
   .bplxor(bplxor),
   .ham8(ham8),
+  .rdreg(rdreg),
+  .rdrgb(rd_rgb),
   .rgb(ham_rgb)
 );
 
@@ -475,6 +492,7 @@ denise_collision col0
   .reg_address_in(reg_address_in),
   .data_in(data_in),
   .data_out(col_out),
+  .window(window_ena & display_ena), // not in the border, nor in a line without a picture
   .dblpf(dpf),
   .bpldata(bpldata),
   .nsprite(nsprite)
@@ -489,7 +507,8 @@ always @(*) begin
   else if (sprsel) // select sprites
     clut_data = sprdata;
   else // select playfield
-    clut_data = plfdata ^ bplxor;
+    // OCS and ECS have 32 colours: without half-bright the sixth plane counts for nothing (vAmigaTS killehb2, G04 L16)
+    clut_data = {plfdata[7:6], plfdata[5] & (aga | ehb_en), plfdata[4:0]} ^ bplxor;
 end
 
 reg window_del;

@@ -8,13 +8,12 @@ agnus_copper s/EAGA != 0 && aga && reg_address_in/EAGA != 0 \&\& ecs \&\& reg_ad
 agnus_copper s/^  		saga <= 0;/  		saga <= saga;/
 # the register bus
 agnus_copper s/(enable & selreg & ~far)/(enable \& selreg)/
-agnus_copper s/reg_address_out\[8:1\] = target\[8:1\]/reg_address_out[8:1] = ir2[8:1]/
+agnus_copper s/reg_address_out\[8:1\] = target\[8:1\]/reg_address_out[8:1] = {target[8:2], 1'b0}/
 agnus_copper s/if (enable & selins) /if (enable \& (selins | third)) /
 # where a word goes
 agnus_copper s/else if (third & fetched)/else if (1'b0)/
 agnus_copper s/else if (third & fetched)/else if (third)/
 agnus_copper s/else if (third & fetched)/else if (fetched)/
-agnus_copper s/fetched <= reg_address_in\[8:1\]==COPINS\[8:1\] || !third/fetched <= !third/
 agnus_copper s/{1'b0, ir2\[14:1\]} + 1'b1/{1'b0, ir2[14:2], 1'b1}/
 agnus_copper s/{1'b0, ir2\[14:1\]} + 1'b1/{1'b0, ir2[14:9], ir2[8:1] + 8'd1}/
 agnus_copper s/{1'b0, ir2\[14:1\]} + 1'b1/ir2[15:1] + 1'b1/

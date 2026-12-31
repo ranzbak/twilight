@@ -30,3 +30,21 @@ Natty gets a time limit as a net (it then reads without the answer); with T089 i
 
 ## State, 2026-12-31 13:35
 Handed in on cc-a03 (e5848973): the question, the wait for stores, the time limit; off = as before. `wait` and `fill` pass only with T089 in the core. The critic started. Its author also found the INTREQ fault of A01 (FFFF on the chipset's bus, channels 0-3): repaired on core-complete as 861f765b, image i4c.
+
+## Critic, 2026-12-31 15:05
+Merge allowed with `NATTY_COH=0`.  Before it is switched on, the author repairs:
+1. the wait for stores to the SDRAM has no end while the CPU stores into the same 16 bytes without pause (11,950 clocks seen);
+2. a channel that starts has no time limit (4.2 ms seen);
+3. the verdict of `natty.sh fill` (every fault counts as found) and the false sentences in `doc/natty.md`.
+
+Stays, documented: one `hurry` wire for all channels; 16 channels at 110 kHz beside a copying CPU read 1,656 of 4,249 lines without an answer.
+Checked and right: 861f765b's repair (two whole chipsets compared clock by clock, 0 differences in 20,700 requests).  Two benches come along: `sim/natty/twin.sh`, `coh.sh`.
+
+## T089 handed in, 2026-12-31 16:18 (core cc-t089 00b0c28, critic running)
+The longest answers fell from 197,054 clocks (CPUSHA) to 214, 531,821 (blit with BLTPRI) to 810, the engine's jobs 9,222 to 608, STOP 1,402 to 11.  +61 LUTs with `EXT_SOUND=1` (yosys), the same core without.
+`natty.sh fill`: LIMIT 1 and 4 wrong samples of 402,087 with natty.v as it is, 0 and 0 with one changed line there (`close`, line 147: a channel that asks in its own turn does not raise `hurry` in that turn); the author of A03 has it and decides, with `wait`, the planted faults and the unit benches.
+Limits for `natty.sh wait`: 1,000 for step 16, 750 for the rest.
+
+## Second round, 2026-12-31 16:40
+The critic's findings are repaired on cc-a03: Natty asks for the 16 bytes that are kept open for the CPU's stores (`wr_push`; 28 clocks at most instead of 11,950), one reading waits 4,095 clocks at most, `hurry` no longer comes in a channel's own turn, `natty.sh` can say OK and tells faults from a healthy run.
+With T089's core: `fill` 402,087 samples, 0 wrong, 0 unanswered; `wait` 810 clocks at most.  `NATTY_COH=1` only after T089 is merged.  The critic looks at the repairs.

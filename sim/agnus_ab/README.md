@@ -94,6 +94,7 @@ The new copy is meant to differ from the reference in three things (list in `pla
 in another way than in `rtl/minimig`, and `run.sh` puts that rule into the reference at one place. So the run still compares every output on every clock, and also says that
 nothing else changed. `RULES="d1"` takes only that rule (for an Agnus of that commit), `RULES=none` the reference as it is; then a difference is expected, and the report
 says since which clock a repair counted. Six coverage points say that the place of each repair was reached.
+A fourth one is L5 of G06 (the rule `l5`): the upper bits of the vertical window come from DIWHIGH only while it was written last, after WinUAE's source. Its faults: `LIST=mutants_g06.txt ./mutants.sh`.
 The rule for D5 and D6 counts the slots itself. A first version asked, as the source did, whether the fetch still runs, and so passed a start that was lost two colour clocks after the last slot.
 The rules say what the photos show; whether the photos are read right is not checked here. For that see `sim/agnus_uae/repairs.sv` and the programs of vAmigaTS.
 
@@ -110,7 +111,7 @@ The directed test 11: every address from `$080` to `$7FE` by 16 and by 32 bits o
 each bit of FMODE; and in each cycle of a move of 32 bits the bit going off, COPJMP, a new frame, a reset, the DMA off; then beside bitplanes, sprites, a blit and the CPU.
 Every other random test has the bit on now and then. In all other tests bits 15 to 9 of each MOVE hold rubbish, as in some old programs, and FMODE often bit 4 with others of 13 to 5.
 
-Results of 2026-12-31: 58.1 million clocks, 2446 of 2446 coverage points (33 are S09's), 70 seconds; `s09=0` and `EAGA=0` beside the old Copper without a rule: 2413 of 2413, no difference.
+Results of 2026-12-31: 64.3 million clocks, 2446 of 2446 coverage points (33 are S09's), 80 seconds; `s09=0` and `EAGA=0` beside the old Copper without a rule: 2413 of 2413, no difference.
 A proof of both, and of the bus at rest, for every program: `sim/eaga/cop_same.sh`. The units behind it: `sim/eaga/regs.sh pal`; the whole machine: `sim/kick`, `copper.c`.
 
 ## Not in it

@@ -27,7 +27,7 @@ always @(posedge clk) begin
 	if (en7) begin
 		if (ra[8:6] == 3'b110) begin
 			automatic logic [7:0] n = {aga ? con3[15:13] : 3'd0, ra[5:1]}; automatic logic loct = aga && con3[9];
-			ham[n] = low(ham[n], rd[11:0], loct); if (!(aga && con2[8])) col[n] = low(col[n], rd[11:0], loct);
+			if (!(aga && con2[8])) begin ham[n] = low(ham[n], rd[11:0], loct); col[n] = low(col[n], rd[11:0], loct); end
 			n_reg++;
 		end
 		if (ra == 8'(9'h104 >> 1)) con2 = rd;

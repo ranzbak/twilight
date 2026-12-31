@@ -77,6 +77,17 @@ logic d4_line = 1'b0;
 always_ff @(posedge clk) if (clk7_en) d4_line <= !d4_wr && (d4_line || r.bl1.line && !r.bl1.blt_state[4]);
 assign g03_hit[3:2] = {2{r.bl1.store_result && d4_b != r.bl1.bltbhold}} & {d4_line, !d4_line};
 
+// L5 of G04 (WinUAE's rule, custom.cpp calcdiw): the upper bits of the vertical window are those of DIWHIGH as long as DIWHIGH was the last of the three registers
+// to be written; after DIWSTRT or DIWSTOP they are 0, and V8 of the stop is the opposite of V7
+logic        l5_on = 1'b1;                       // (nothing written yet: all zeros, in both copies)
+logic [15:0] l5_dh = '0;
+always_ff @(posedge clk) if (clk7_en) case ({r_ra, 1'b0})
+	9'h08E, 9'h090: l5_on <= 1'b0;
+	9'h1E4: if (ecs) begin l5_on <= 1'b1; l5_dh <= data_in; end
+	default: ;
+endcase
+wire  [10:8] l5_strt = l5_on ? l5_dh[2:0] : 3'd0, l5_stop = l5_on ? l5_dh[10:8] : {2'd0, ~r.bpd1.vdiwstop[7]};
+
 // D5, D6 (ECS, AGA): d5_want is set by DDFSTRT, cleared by DDFSTOP, and stays over the end of the line; d5_go is the fetch.  A start while a stopped fetch still
 // runs sets d5_want only, unless two colour clocks or more would be free between its first slot and that fetch: then it is a fetch of its own.  (One free colour clock comes only
 // from an odd line length or a moved beam; WinUAE 5.1 is nearer to "lost" there.)
@@ -112,7 +123,7 @@ assign g03_hit[5:4] = {2{d5_open && r.hpos[0] && d5_ena != r.bpd1.softena}} & {!
 // ---- S09: FMODE bit 4 gives the Copper the registers to $7FE, and MOVEs of three words ---------------------------------------------------------
 // For the slots and the pointer the third word is one more first word of an instruction (FETCH1), so the reference takes it as that: only what the bus shows and where
 // it goes on is put in.  s09_to: where the word of this slot goes.  Above $1FE the register bus must rest, and far_we, far_a say it instead
-// s09_late: the CPU has written COPINS in the clk7 before the low word's slot.  The new Copper then takes that address as it is (it counts up a clk7 before the slot)
+// s09_late: the CPU has written COPINS between the two slots of a long.  The new Copper then takes that address as it is (it counts up right after the first slot)
 logic        s09_on = 1'b0, s09_third = 1'b0, s09_left = 1'b0, s09_late = 1'b0;           // the bit counts; a third word is to come; it belongs to a MOVE left out by SKIP
 wire  [15:0] s09_ir = r.cp1.ir2;
 wire         s09_move  = r.cp1.copper_state == r.cp1.FETCH2 && !s09_ir[0];
@@ -126,7 +137,7 @@ always_ff @(posedge clk) if (clk7_en) begin
 	if (reset) s09_on <= 1'b0; else if ({r_ra, 1'b0} == 9'h1FC) s09_on <= EAGA != 0 && aga && (data_in & 16'h3FF0) == 16'h0010;
 	if (r.cp1.dma_ack) begin s09_third <= s09_move && !r.cp1.illegalreg && s09_on && s09_ir[15]; s09_left <= r.cp1.skip_flag; end
 	if (r.cp1.copper_state == r.cp1.RESET) s09_third <= 1'b0;
-	s09_late <= s09_third && r_ra == 8'h46;
+	s09_late <= s09_third && (s09_late || r_ra == 8'h46);
 end
 wire         s09_bad = n_fw != s09_we || n_fw && (n_fa != s09_to[10:1] || n_ra != 8'hFF || !n_br || n_we);
 assign t_third = s09_third && r.cp1.copper_state == r.cp1.FETCH1, t_left = s09_left, t_far = s09_far, t_write = s09_write && r.cp1.dma_ack, t_saga = s09_on, t_to = s09_to;

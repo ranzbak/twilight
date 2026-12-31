@@ -120,3 +120,14 @@ The SD card has the new firmware and HRTmon 2.39 since 10:55, EagaTest and Natty
 | `arne.audio` of SAGADriver 3.4 with AHI, a file in 16 bit stereo | clean sound, right pitch, no stop after minutes |
 | A MOD and an AHI player one after the other, and both together on other voices | each voice starts, none is lost |
 | A program on channels 4 to 15 (polling), two sounds at once | both heard |
+
+**i4c, for the board: i4a with the repair of Natty's INTREQ fault** (2026-12-31, core-complete 861f765b, core 6519121, ExtraNetDelay_high, i4a's switches): WNS +0.152, WHS +0.036, 50,103 LUTs, 14,945 slices (94.3 %), 1,239 control sets, 127.5 block RAM; md5 d056e047b9ec4d0a674307274402ab8b. Loaded 14:53 at Paul's word, before its processor check was through (52 of 728 runs right); boots: SD card, Kickstart, disk.
+
+**i5a, the first with H01: i4c with `CORE_MAP=1`** (2026-12-31, core-complete 3e41a5d8, core 1c05e8e, ExtraNetDelay_high): WNS +0.104, WHS +0.026, 15,370 slices (97.0 %), 1,243 control sets, 128 block RAM; no warning that i4c does not have; md5 d0c55fe9e0b9238d7ab3360e36244ee0. Its processor check is queued behind i4c's.
+
+**i4c's processor check is through** (2026-12-31 15:31): all 728 runs of 182 programs and 100 random programs on the image's netlist.  716 right; 12 wrong, all of `t_screen`, `t_scroff` and `t_extw`, 4 each: these expect the core's waiting time of 12 and the image has 17 (confirmed on the RTL at 15:47: all 12 runs right with 12, all 12 wrong with 17).  Paul on the board: the zoom effects of Roots 2.0 are right.
+
+**Ocean Machine (TBL, AGA) on i4c, 2026-12-31** (Paul): runs to the end; minor glitches in the sound during heavy effects.  Cause unknown, not looked into.  Listen again on the first image with G07 (Paula): if they are gone, it was the sample's last word (P1); glitches that come only with heavy effects point more to the player's interrupt coming late.
+Paul's description: the note hangs until the buffer is filled again.  That fits Paula repeating the demo's last buffer because the demo refilled it too late (CPU too busy, or the interrupt late); not Natty, which a demo of that age does not use and whose wait for the cache (`NATTY_COH`) is off in every image.  Compare on the image with H02 (faster memory).
+
+**i6a, i5a with part A of H02 (`DDR3_POST=1`)** (2026-12-31 17:21, core-complete 874c47a1, core 1c05e8e, ExtraNetDelay_high): WNS +0.007, WHS +0.035, 50,266 LUTs, 15,460 slices (97.5 %), 1,202 control sets, 128 block RAM; the critical warnings and undriven nets are those of i5a; md5 8db61c79e325f340286ce5afca7e9888.  Its core netlist differs from i5a's (same RTL, other optimisation), so it needs its own processor check: started 17:26 over three VMs (`netset3.sh`).  i5a's check was stopped after about 170 of 732 runs (only `t_map` and `t_screen` wrong, by design), because i5a is not loaded.  Goes on the board (Paul's yes) when this check and the critic of H02 A are through.

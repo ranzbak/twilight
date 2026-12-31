@@ -1,7 +1,7 @@
 # R01 A repository of its own for the 68080 system
 
 Asked for by Paul, 2026-12-31: this is no longer a classic Amiga core. Own repository, the dependencies as submodules, the newest working state on `main`.
-**Paul agreed, 2026-12-31 ("Yes, make it so").** Name `OpenAARS-080` (the suggestion he agreed to). He did not say public or private, so it starts **private**; opening it is his step. It is created on GitHub after H01 has run on the board. Preparation (parts 1 and 2 below) started 2026-12-31 on branch `cc-r01`.
+**Paul agreed, 2026-12-31 ("Yes, make it so").** Name: **Twilight**, repository `twilight` (Paul, 2026-12-31 15:20; before that `OpenAARS-080`). He did not say public or private, so it starts **private**; opening it is his step. It is created on GitHub after H01 has run on the board. Preparation (parts 1 and 2 below) started 2026-12-31 on branch `cc-r01`.
 
 ## Proposal
 - Start from `core-complete` **with its full history** (credits, GPL, merges from upstream stay possible). First step is a second remote on the same local repository: worktrees and running agents notice nothing.
@@ -25,3 +25,11 @@ After H01 is merged and its image has run on the board; before S08, X01, V01 and
 
 ## Proof
 A fresh clone with `--recurse-submodules` on another folder builds the same firmware, passes the benches, and gives an image whose figures match, from the README's commands only.
+
+## State, 2026-12-31 16:10: the repository exists
+`github.com/ranzbak/twilight`, private.  `main` = cc-r01 cd0b4d17 (cleaned-up tree + pre-h01, so the sources of board image i4c), tag `board-i4c`, whole history, AP68080 6519121 as the only submodule.
+- Proof of the clean-up: the image from the cleaned-up tree (at i4a's state) equals i4a's bit file byte for byte.
+- Check before the push: 410 commits that were not on GitHub yet, no key, ROM or demo data.
+- A fresh clone (7 s) is complete; it builds i4c's image on the rented machine now.
+Next: cc-r01 into core-complete when the running branches are merged or can follow; then the work goes to `twilight` too (`main` = newest state that ran on the board).
+Paul: public or not (licence of the core first: GPL-2.0-only does not go with the system's GPL 3).

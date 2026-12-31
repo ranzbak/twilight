@@ -109,7 +109,7 @@ declare -A M=(   # test file sed-expression
   [tcop]="table eaga_tap.v s/far_a == 10'h382 >> 1/far_a[10:2] == 9'h0E0/"                     # each of the Copper's two words writes
   [talias]="table eaga_tap.v s/far_a == 10'h382 >> 1/far_a[8:1] == 8'hC1/"
   [tgate]="table eaga_tap.v s/far_we  *\&\& far_a == 10'h382/far_a == 10'h382/"
-  [tham]="table denise.v s/clut_reg \|\| pl_we/clut_reg/"                                     # HAM keeps its old colours
+  [tham]="table denise_hamgenerator.v s/wr_en \&\& clk7_en/1'b0/"                                     # HAM keeps its old colours
   [trdram]="table denise.v s/\(clut_reg \&\& !rdram\) \|\| pl_we/(clut_reg || pl_we) \&\& !rdram/"
   [tnordram]="table denise.v s/\(clut_reg \&\& !rdram\) \|\| pl_we/clut_reg || pl_we/"         # the registers write with RDRAM
   [tloct]="table denise.v s/loct \&\& !pl_we/loct/"
@@ -202,7 +202,7 @@ t_never() {
 }
 # with EAGA, FMODE bit 4 off: far_we stays 0, so pal_tgl never changes; no write of the CPU's to $DFF380: pl_we is 0
 t_quiet() {
-  local b=${BASE9:-3e41a5d8} f m rc=0 Q; mkdir -p $B/base
+  local b=${BASE9:-f8c71d0a} f m rc=0 Q; mkdir -p $B/base
   get() { if [ -d "$b" ]; then cat "$b/$1"; else git show "$b:$1"; fi; }
   for f in rtl/akiko/akiko.vhd rtl/eaga/eaga_tap.v; do get $f > $B/base/q_${f##*/}; done; for f in $R/minimig/denise*.v; do get rtl/minimig/${f##*/} > $B/base/d_${f##*/}; done
   vhd -geaga=true $R/akiko/cornerturn.vhd $B/base/q_akiko.vhd -e akiko > $B/base/q_akiko.v; vhd -geaga=true $R/akiko/cornerturn.vhd $B/akiko.vhd -e akiko > $B/q_akiko.v; cp $B/eaga_tap.v $B/q_eaga_tap.v

@@ -216,7 +216,7 @@ always @(posedge clk)
   		ir2[15:1] <= {1'b0, ir2[14:1]} + 1'b1;
   		high <= high | &ir2[8:1];
   	end
-  	fetched <= reg_address_in[8:1]==COPINS[8:1] || !third;
+  	fetched <= !third;
   end
 
 //--------------------------------------------------------------------------------------

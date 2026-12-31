@@ -1,6 +1,6 @@
 # G07 Repairs in Paula and the CIAs
 
-**Waits for Paul's yes** (his word, 2026-12-31: first the list, then repairs).  The list with causes and trial repairs: `../done/G05-paula-cia.md`; bench `sim/paula_uae`.
+**Paul's yes, 2026-12-31 ("go 1,2,3"): as advised.** Before that: **waited for Paul's yes** (his word, 2026-12-31: first the list, then repairs).  The list with causes and trial repairs: `../done/G05-paula-cia.md`; bench `sim/paula_uae`.
 
 Advice, one commit each:
 1. P1 (the first pass of a sample lacks its last word), P2 (the Copper writes AUDxDAT: the sample does not play), P4 (volume 64 plays as 63) if it costs nothing.

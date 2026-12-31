@@ -70,7 +70,7 @@ module miter_far (input clk, $IN);
   always @(*) begin
     assume (clk7_en && hpos[0] != h);                                         // what agnus.v does: the counter's lowest bit turns, the Copper's own word is on its bus,
     if (dma_ack) assume (reg_address_in == reg_address_out);
-    if (third && !enable) assume (reg_address_in != 8'h46);                   // and in the middle of a move the CPU leaves COPINS alone (sim/agnus_ab writes it there)
+    if (third && !dma_ack) assume (reg_address_in != 8'h46);                   // and in the middle of a move the CPU leaves COPINS alone (sim/agnus_ab writes it there)
     if (!on) assume (inv);
   end
   always @(posedge clk) if (on) begin
