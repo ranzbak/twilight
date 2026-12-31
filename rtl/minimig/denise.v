@@ -267,13 +267,11 @@ always @ (posedge clk) begin
     // BPLAM (the colour-index XOR) only applies inside the active display.
     // Applied continuously it also recolours the border, which is what put a
     // block of white lines through the "Shade Cluster" part of Andromeda's
-    // Nexus 7.  So it clears at the end of the display window and is loaded
-    // only while the window is open.  MiSTer b4787057 (#182);
-    // findings/aga-chipset/mister-fixes.md 1.7.
-    if (reset || (hpos[8:0] == hdiwstop[8:0]))
-      bplxor <= 8'd0;
-    else if (display_ena)
-      bplxor <= bplcon4[15:8];
+    // Nexus 7 (MiSTer b4787057, #182; findings/aga-chipset/mister-fixes.md 1.7).
+    // So it is there exactly as long as display_ena, from its first dot on and
+    // up to the last one of the window; outside the window colour 0 is shown
+    // as it is (photos of vAmigaTS bplam1 to 9, G04 L8).
+    bplxor <= display_ena || bpl1_del[1] ? bplcon4[15:8] : 8'd0;
   end
 end
 
