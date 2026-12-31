@@ -35,7 +35,8 @@
  *   0x88 VERSION  reply bytes 10..13: 0xB5, layer version, 64, 32;
  *                 layer version >= 2 (OSD2_V_STATUS): byte 14 the status
  *                 {bit 0 the RTG screen is on}, and the RTG screen has its
- *                 own Video Pos register (hardware.h VIDEOSCALE_RTG)
+ *                 own Video Pos register (hardware.h VIDEOSCALE_RTG);
+ *                 bytes 15..17 the DDR3's calibration (ddr3_cal_text)
  */
 
 #define OSD2_COLS 64          /* the cell RAM's stride and width */
@@ -120,6 +121,14 @@ extern unsigned char osd2_atr[OSD2_ROWS][OSD2_COLS];
 /* VERSION reply bytes 10..13 (fpga.c reads them), magic_a4: byte 4 was 0xA4
    (the core answers the extended reply at all).  Sets osd2_caps; returns it. */
 unsigned char osd2_detect(int magic_a4, const unsigned char v[4]);
+
+/* VERSION reply bytes 15..17 (userio_osd.v): the line of the boot log about the
+   DDR3's start-up calibration, into buf (DDR3_CAL_TEXT bytes).  15: bit 7 the
+   bytes are there (an older core answers a day, <= 31), 6 done, 5 failed, 2-0 how
+   often it was tried again; 16, 17: the first and the last good sample point,
+   an eighth of a clock (1.1 ns) each; good ones are 4 wide at best. */
+#define DDR3_CAL_TEXT 80
+void ddr3_cal_text(const unsigned char v[3], char *buf);
 
 /* the shadow to spaces in `attr`, every row marked: the next flush writes the
    whole cell RAM; the window off.  Called once the layer is detected. */

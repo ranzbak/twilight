@@ -1,7 +1,7 @@
 // The OSD text layer's status (findings/osd-redesign Phase 4): VERSION
 // (0x88) reply bytes 10..14 of userio_osd.v: B5, the layer version 2, 64,
 // 32, then byte 14 = {6'd0, CHIP8M, rtg_ena}, following rtg_ena both ways; byte 3
-// and byte 15 MINION_VER.  dut8 is a core with CHIP8M = 1: its status bit 1, and
+// MINION_VER, bytes 15-17 the DDR3's calibration, and MINION_VER behind them.  dut8 is a core with CHIP8M = 1: its status bit 1, and
 // the memory command's second byte bit 1 (off with a one-byte command and with
 // CHIP8M = 0, applied under reset only).  The firmware (fw/ctrl/osd2.c osd2_status)
 // reads byte 14 only from layer version 2 on.  The RTG screen's Video Pos
@@ -27,12 +27,13 @@ module osd_status_tb;
   wire sdo_txt, sdo_old;
   integer errors = 0;
 
+  reg  [17:0] cal = {1'b1, 3'd2, 2'b10, 6'd51, 6'd54};
   reg  reset = 1'b0;
   wire c8_dut, c8, z3_8;
   wire [7:0] mem8;
   userio_osd #(.CORE_CAPS(8'h0d)) dut (
     .clk(clk), .clk7_en(clk7_en), .clk7n_en(clk7n_en), .reset(reset),
-    .rtg_ena(rtg_ena), .osd_ctrl(8'h00),
+    .rtg_ena(rtg_ena), .osd_ctrl(8'h00), .ddr3_cal(cal),
     .in_diag(32'h0), .in_diag_clr(),
     ._scs(scs_txt), .sdi(sdi), .sdo(sdo_txt), .sck(sck),
     .osd_rx_seq(), .osd_txt(), .key_disable(),
@@ -63,7 +64,7 @@ module osd_status_tb;
     end
   endtask
 
-  reg [7:0] ver [0:15];
+  reg [7:0] ver [0:18];
   task read_version(input which);
     integer k;
     reg [7:0] b;
@@ -71,7 +72,7 @@ module osd_status_tb;
       if (which) scs_txt = 1'b0; else scs_old = 1'b0;
       #200;
       spi_byte(which, 8'h88, b);
-      for (k = 0; k < 16; k = k + 1) begin
+      for (k = 0; k < 19; k = k + 1) begin
         spi_byte(which, 8'h00, b);
         ver[k] = b;
       end
@@ -123,7 +124,11 @@ module osd_status_tb;
     #2000;
     read_version(1);
     check("(c) byte 14 follows rtg_ena back", {32'd0, ver[14]}, 40'd0);
-    check("(d) bytes 3 and 15 MINION_VER", {24'd0, ver[3], ver[15]}, {24'd0, MINION_VER, MINION_VER});
+    check("(d) bytes 3 and 18 MINION_VER", {24'd0, ver[3], ver[18]}, {24'd0, MINION_VER, MINION_VER});
+    check("(h) bytes 15..17: again 2, done, 51..54", {16'd0, ver[15], ver[16], ver[17]}, 40'hC2_33_36);
+    cal = {1'b1, 3'd3, 2'b11, 6'd0, 6'd63};
+    read_version(1);
+    check("(h) bytes 15..17: again 3, failed", {16'd0, ver[15], ver[16], ver[17]}, 40'hE3_00_3F);
     $display("--- a core with CHIP8M");
     read_version(0);
     check("(e) byte 14 bit 1: it can have 8 MB", {32'd0, ver[14]}, 40'h2);

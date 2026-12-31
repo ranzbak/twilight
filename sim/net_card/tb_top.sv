@@ -22,7 +22,7 @@ minimig_virtual_top #(.havertg(0), .haveaudio(0), .havec2p(0), .havespirtc(0), .
 	.AMIGA_RESET_N(1'b1), .AMIGA_KEY(8'h00), .AMIGA_KEY_STB(1'b0), .C64_KEYS('1), .JOYA('1), .JOYB('1), .JOYC('1), .JOYD('1),
 	.RTC_INT_N(1'b1), .RTC_SPI_DATA0(1'b0), .RTC_CLKOUT(1'b0), .SCL_I(1'b1), .SDA_I(1'b1), .I2C_INT(1'b0),
 	.SD_MISO(1'b1), .SD_ACK(1'b1), .SD_CDET_N(1'b1), .SD_CS(cs_n), .VPOS_DATA(vpos), .VPOS_RTG_DATA(vpos_rtg),
-	.DDR3_CLK_MEM(clk_114), .DDR3_INIT_DONE(1'b1), .DDR3_REQ_ACCEPT(1'b0), .DDR3_RESP_VALID(1'b0), .DDR3_RESP_RDATA('0),
+	.DDR3_CLK_MEM(clk_114), .DDR3_INIT_DONE(1'b1), .DDR3_CAL('0), .DDR3_REQ_ACCEPT(1'b0), .DDR3_RESP_VALID(1'b0), .DDR3_RESP_RDATA('0),
 	.DDR3_VID_REQ_ACCEPT(1'b0), .DDR3_VID_RESP_VALID(1'b0), .DDR3_RTG_REQ_ACCEPT(1'b0), .DDR3_RTG_RESP_VALID(1'b0),
 	.DDR3_RTG_RESP_RD(1'b0), .DDR3_RTG_RESP_RDATA('0));
 

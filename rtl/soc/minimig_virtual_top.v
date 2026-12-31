@@ -248,6 +248,7 @@ module minimig_virtual_top #(
     // minimig_openaars_top.v; only this handshake crosses between them.
     input wire            DDR3_CLK_MEM,     // island clk100
     input wire            DDR3_INIT_DONE,   // island controller init complete
+    input wire  [ 17-1:0] DDR3_CAL,         // ddr3_top's {cal_again, cal_status}, for the firmware
     output wire           DDR3_REQ_VALID,
     output wire [ 16-1:0] DDR3_REQ_WR,      // byte enables; 0 = read
     output wire [ 32-1:0] DDR3_REQ_ADDR,
@@ -497,6 +498,8 @@ assign sdctl_rst        = PLL_LOCKED & RESET_N;
 // answers still to come clears its count with this one, and only with it.
 reg ddr3_rst = 1'b1;
 always @(posedge CLK_114) ddr3_rst <= !sdctl_rst;
+reg [17:0] ddr3_cal_q;                  // (clk_28 reads it; it stands still from the first milliseconds on)
+always @(posedge CLK_114) ddr3_cal_q <= {haveddr3 != 0, DDR3_CAL};
 
 // RTG support...
 
@@ -2256,6 +2259,7 @@ minimig #(
     .eaga_d       (eaga_t_d         ),
     .eaga_pal_tgl (eaga_pal_tgl     ),
     .eaga_pal     (eaga_pal         ),
+    .ddr3_cal     (ddr3_cal_q       ),
     .rtg_crtc_on  (crtc_on          ), // RTG on by its own raster: the OSD's status bit too
     .ext_int2     (crtc_irq         ), // the RTG raster's vertical blank (R9)
     .ext_int6     (aud_int          ),

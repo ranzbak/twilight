@@ -236,6 +236,7 @@ wire         ddr3_rst100;
 wire         ddr3_init_done;
 wire         ddr3_pll_locked;
 wire [13:0]  ddr3_cal_status;    // ddr3_top.v: {done, fail, first, last}
+wire [2:0]   ddr3_cal_again;
 wire         ddr3_req_valid;
 wire [15:0]  ddr3_req_wr;
 wire [31:0]  ddr3_req_addr;
@@ -805,6 +806,7 @@ minimig_virtual_top
   // DDR3 fast RAM <-> island
   .DDR3_CLK_MEM(ddr3_clk100),
   .DDR3_INIT_DONE(ddr3_init_done),
+  .DDR3_CAL({ddr3_cal_again, ddr3_cal_status}),
   .DDR3_REQ_VALID(ddr3_req_valid),
   .DDR3_REQ_WR(ddr3_req_wr),
   .DDR3_REQ_ADDR(ddr3_req_addr),
@@ -864,6 +866,7 @@ ddr3_top #(.CLK114(DDR3_CLK114), .BIST(DDR3_BIST_VIO)) ddr3_island (
   .init_done(ddr3_init_done),
   .pll_locked(ddr3_pll_locked),
   .cal_status(ddr3_cal_status),
+  .cal_again(ddr3_cal_again),
 
   // External request port: the Zorro-III fast RAM cache backend
   .req_valid(ddr3_req_valid),
