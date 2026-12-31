@@ -69,7 +69,6 @@ declare -A M=(   # test file sed-expression
   [bit13]="rows rtg_sprite.v s/pos_d\[13\]/pos_d[12]/"
   [neg]="rows eaga_prog.v s/ && w_d\[15:11\] != 5'h1F//"                                    # hidden as soon as it stands out at the left or the top
   # the new pointer
-  [npend]="rows honig_port.vhd s/16#3A8# TO 16#3AC#/16#3A8# TO 16#3AA#/"                     # a word to \$DFF3AC goes to the chipset
   [npwin]="rows honig_port.vhd s/np_win <= NOT addr\(13\)/np_win <= addr(13)/"
   [np1f4]="rows honig_port.vhd s/np_r <= eg AND NOT quiet/np_r <= eg/"                       # the chipset's registers write into it
   [npinc]="rows rtg_sprite.v s/np_a\[5:1\] == 5'h0B\}/np_a[5:1] == 5'h0A}/"                  # the place goes on behind the first word

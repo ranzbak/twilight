@@ -132,7 +132,7 @@ void run(void)
 	}
 	if (phase == 4) return;
 	stage(0x70);
-	screen(SCREEN, 1); program(); look(0xb0a4d000, NONE, 0, 0, 9000, 1500);
+	screen(SCREEN, 1); program(); look(0xb0a4d000, NONE, 0, 0, 24000, 1500);       // (in step with the chipset a new size waits for its blank)
 	LOW(0x474) = phase + 1; LOW(0x470) = MAGIC;
 	W(0x180) = 0xa01 + phase;
 	for (;;) ;

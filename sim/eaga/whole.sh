@@ -5,8 +5,7 @@
 # one side has is named (NEW: a pin that S04 or S05 added; GONE is a failure).
 #   BASE=<commit> ./whole.sh [TG68K] [minimig] [minimig_virtual_top]
 # The parameters are the image's (tools/vivado/build_ap040.tcl); NATTY=0 without the audio unit, CHIP8M=1 with 8 MB of chip RAM, on both sides.
-#   EAGA=1 BASE=<commit> ./whole.sh         ... with EAGA on both sides, for a change that must not show until its new inputs (tied to 0) do something;
-#                              S07: SED for what differs on purpose (\$DFF3AC, eaga.md)
+#   EAGA=1 BASE=<commit> ./whole.sh         ... with EAGA on both sides, for a change that must not show until its new inputs (tied to 0) do something
 #   BASE=<commit> ./whole.sh faults     one at an input of a module below: each MUST FAIL
 set -e; export LC_ALL=C NATTY=${NATTY:-1} CHIP8M=${CHIP8M:-0} EAGA=${EAGA:-0}
 cd "$(dirname "$0")"; mkdir -p build/whole

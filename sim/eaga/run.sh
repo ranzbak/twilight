@@ -137,9 +137,8 @@ declare -A M=(   # test file sed-expression
   [n_both]="new:doors rtg_sprite s/enal \& !npl \&/enal \&/"
   [n_now]="new:live rtg_sprite s/if (vblank \&\& lrst) begin/if (lrst) begin/"                   # a move torn
   [n_fill]="new:doors rtg_sprite s/if (lrst \&\& !n\[0\]) line/if (!n[0]) line/"                    # the row buffer filled while it is shown
-  [n_neg]="new:sizes_1_1 eaga_prog s/ \&\& w_d\[15:11\] != 5'h1F//"                              # gone where the hot spot is at a negative place
+  [n_neg]="new:formats_3_3 eaga_prog s/ \&\& w_d\[15:11\] != 5'h1F//"                              # gone where the hot spot is at a negative place
   [n_win]="new:live honig_port s/np_win <= NOT addr(13)/np_win <= '0'/"
-  [n_end]="new:doors honig_port s/16#3A8# TO 16#3AC#/16#3A8# TO 16#3AA#/"                          # the colour's second word to the chipset
   [n_p10]="new:live honig_port s/natty = 0 AND eaga = 0/natty = 0/"                               # the image's upper half lost without Natty
   # in the cut of minimig_virtual_top.v (t_strobe)
   [early]="strobe path s/(rtg_pal ? rtg_clut_stb : rtg_pixel_d)/(rtg_pixel_d | (rtg_clut_pixel \& rtg_half))/"                                                             # the 256 colours' strobe as in 16 bit

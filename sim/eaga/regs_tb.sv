@@ -128,7 +128,7 @@ function int m_owner(logic [31:0] a, bit w);
 	if (a[31:12] == 20'h00DFD) return a[11:0] < 'h800 ? 1 : 0;
 	if (a[31:12] == 20'h00DFE) return a[11:0] >= 'h1C0 && a[11:0] < 'h200 && !w ? 1 : 0;
 	if (a[31:12] != 20'h00DFF) return 0;
-	if (a[11:0] inside {['h204:'h207], ['h390:'h397], ['h3A8:'h3AD]}) return 1;
+	if (a[11:0] inside {['h204:'h207], ['h390:'h397], ['h3A8:'h3AB]}) return 1;
 	if (a[11:0] inside {['h388:'h38B], ['h3A2:'h3A7], ['h800:'h83F]}) return 2;
 	return 0;
 endfunction

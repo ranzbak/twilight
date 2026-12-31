@@ -93,13 +93,14 @@ test:	lea	CUST,a4
 	move.l	$B80110,d1
 	cmp.l	#$83208320,d1
 	bne	bad
-; 4: the new pointer's, answered and dropped
+; 4: the new pointer's: words on its own strobe (the bench compares them), read as 0; a colour as ApolloLib writes it, a long at 4n + 2
 	moveq	#4,d0
 	move.l	#$01020304,$390(a4)
 	move.l	#$01020304,$394(a4)
 	move.l	#$01020304,$3A8(a4)
-	move.l	d1,-$2000(a4)
-	move.l	d1,-$1804(a4)
+	move.l	#$00A1B2C3,$3AA(a4)
+	move.l	#$05060708,-$2000(a4)
+	move.l	#$05060708,-$1804(a4)
 	move.l	$390(a4),d1
 	bne	bad
 	rts
