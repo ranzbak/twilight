@@ -600,12 +600,15 @@ if (SYNC) begin : g_sync
   // req_valid before req_accept (the controller would then issue a command
   // nobody owns), and B_IDLE starts nothing new until the old response has
   // drained.  A reset there costs one discarded response, nothing else.
+  // Only the reset that the island gets too (reset_in) clears them: the answer
+  // is lost then, and a waiting inflight would never end.
   reg req_hold = 1'b0;
   reg inflight = 1'b0;
   always @ (posedge sysclk) begin
     if (cdc_req || req_hold) req_hold <= #1 !req_accept;
     if (cdc_req)             inflight <= #1 1'b1;
     else if (resp_valid)     inflight <= #1 1'b0;
+    if (!reset_in) begin req_hold <= #1 1'b0; inflight <= #1 1'b0; end
   end
   assign req_valid   = cdc_req || req_hold;
   assign req_wr      = cdc_be;        // 16'h0000 for a read

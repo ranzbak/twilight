@@ -493,6 +493,10 @@ assign SDRAM_BA         = sdram_ba;
 // reset
 assign pll_rst          = 1'b0;
 assign sdctl_rst        = PLL_LOCKED & RESET_N;
+// The DDR3 controller gets this reset too (minimig_openaars_top), and the CPU's reset not: whoever counts
+// answers still to come clears its count with this one, and only with it.
+reg ddr3_rst = 1'b1;
+always @(posedge CLK_114) ddr3_rst <= !sdctl_rst;
 
 // RTG support...
 
@@ -841,6 +845,7 @@ eaga_pixel #(.SIZE_LOG2(z3ram3_size_log2), .EXTRA(ddr3_extra_boards)) mypixel
     .vaccept(DDR3_VID_REQ_ACCEPT),
     .vvalid(DDR3_VID_RESP_VALID),
     .vdata(DDR3_RTG_RESP_RDATA),
+    .mem_rst(ddr3_rst),
     .low(rtg_vid_low),
     .aux_req(nt_x_req),
     .aux_addr(nt_x_addr),
@@ -888,6 +893,7 @@ rtg_fetch_ddr3 #(.BASE(4'hF)) myfetch
     .vaccept(DDR3_VID_REQ_ACCEPT),
     .vvalid(DDR3_VID_RESP_VALID & havertg),
     .vdata(DDR3_RTG_RESP_RDATA),
+    .mem_rst(ddr3_rst),
     .we(f_we),
     .wd(f_wd),
     .level(f_level),
@@ -1108,7 +1114,7 @@ if (BLIT != 0 && BLIT2 != 0 && RTG_DDR3 && havertg) begin : g_blit2
         .cpu_wr_idle(ddr3_wr_idle), .hold(rtg_vid_low),
         .req_valid(b2_req_valid), .req_wr(b2_req_wr), .req_addr(b2_req_addr),
         .req_wdata(b2_req_wdata), .req_accept(b2_req_accept),
-        .resp_valid(b2_resp_valid), .resp_rdata(b2_resp_rdata)
+        .resp_valid(b2_resp_valid), .resp_rdata(b2_resp_rdata), .mem_rst(ddr3_rst)
     );
     if (HONIG != 0) begin : g_honig
     // the boards as TG68K.vhd's z3_ddr3_decode gets them; a register: they come from clk_28 logic and never change under a job
@@ -1133,7 +1139,7 @@ if (BLIT != 0 && BLIT2 != 0 && RTG_DDR3 && havertg) begin : g_blit2
         .b_req_valid(b2_req_valid), .b_req_wr(b2_req_wr), .b_req_addr(b2_req_addr), .b_req_wdata(b2_req_wdata),
         .b_req_accept(b2_req_accept), .b_resp_valid(b2_resp_valid), .b_resp_rdata(b2_resp_rdata),
         .req_valid(DDR3_RTG_REQ_VALID), .req_wr(DDR3_RTG_REQ_WR), .req_addr(DDR3_RTG_REQ_ADDR), .req_wdata(DDR3_RTG_REQ_WDATA),
-        .req_accept(DDR3_RTG_REQ_ACCEPT), .resp_valid(DDR3_RTG_RESP_VALID), .resp_rd(DDR3_RTG_RESP_RD), .resp_rdata(DDR3_RTG_RESP_RDATA)
+        .req_accept(DDR3_RTG_REQ_ACCEPT), .resp_valid(DDR3_RTG_RESP_VALID), .resp_rd(DDR3_RTG_RESP_RD), .resp_rdata(DDR3_RTG_RESP_RDATA), .mem_rst(ddr3_rst)
     );
     end else begin : g_nohonig
     assign DDR3_RTG_REQ_VALID = b2_req_valid;
@@ -1172,7 +1178,7 @@ end else if (BLIT != 0 && (WCOMB != 0 || RTG_DDR3) && havertg) begin : g_blit
         .hold(rtg_vid_low),
         .req_valid(DDR3_RTG_REQ_VALID), .req_wr(DDR3_RTG_REQ_WR), .req_addr(DDR3_RTG_REQ_ADDR),
         .req_wdata(DDR3_RTG_REQ_WDATA), .req_accept(DDR3_RTG_REQ_ACCEPT),
-        .resp_valid(DDR3_RTG_RESP_VALID), .resp_rdata(DDR3_RTG_RESP_RDATA)
+        .resp_valid(DDR3_RTG_RESP_VALID), .resp_rdata(DDR3_RTG_RESP_RDATA), .mem_rst(ddr3_rst)
     );
     assign bl_rd_adr = 22'd0;
     assign bl_wr_adr = 22'd0;

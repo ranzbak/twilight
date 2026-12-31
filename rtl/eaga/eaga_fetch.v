@@ -37,6 +37,7 @@ module eaga_fetch (
   input  wire         vaccept,
   input  wire         vvalid,
   input  wire [127:0] vdata,
+  input  wire         mem_rst,     // 1: the DDR3 controller is in reset and answers nothing it was asked before
   // the second reader
   input  wire         aux_req,
   input  wire [27:4]  aux_addr,
@@ -102,6 +103,10 @@ module eaga_fetch (
       twp       <= twp + 4'd1;
     end
     if (vvalid) trp <= trp + 4'd1;
+    if (mem_rst) begin
+      twp <= 4'd0;
+      trp <= 4'd0;
+    end
   end
   assign aux_valid = vvalid && tag[6];
 

@@ -31,6 +31,7 @@
 //
 // Reset drops what the clients have waiting.  The island is not reset with us:
 // what it was asked is still answered, and nothing new is taken until then.
+// mem_rst: the island is in reset too.  It answers nothing it was asked before.
 module honig_mem #(
     parameter SIZE_LOG2 = 27,       // z3ram3_size_log2: board 0
     parameter EXTRA     = 3         // ddr3_extra_boards
@@ -90,7 +91,8 @@ module honig_mem #(
     input              req_accept,
     input              resp_valid,
     input              resp_rd,        // this resp_valid is a read's data
-    input      [127:0] resp_rdata
+    input      [127:0] resp_rdata,
+    input              mem_rst
 );
 
 localparam [1:0] T = 2'd0, Z = 2'd1, D = 2'd2, B = 2'd3;
@@ -195,6 +197,7 @@ always @(posedge clk) begin
         o_dat  <= b_go ? b_req_wdata : wq_q[127:0];
     end
     if (o_v && req_accept && !o_rd) wr_b <= o_id == B;
+    if (mem_rst) o_v <= 1'b0;
 end
 assign req_valid = o_v;
 assign req_wr    = o_be;
@@ -214,6 +217,10 @@ always @(posedge clk) begin
         ids_w <= ids_w + 4'd1;
     end
     if (rans) ids_r <= ids_r + 4'd1;
+    if (mem_rst) begin
+        ids_w <= 4'd0;
+        ids_r <= 4'd0;
+    end
 end
 
 reg  [127:0] rdat;
