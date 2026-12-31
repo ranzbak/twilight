@@ -405,6 +405,14 @@ module cia_tod_tb;
     set_tod(24'h001000); alarms("1000 written, ALARM FFF000", 0);
     set_alarm(24'h000000); set_tod(24'h001000); alarms("1000 written, ALARM 0", 0);
 
+    // ------------------------------------------------------------------
+    $display("--- 12. writing the ALARM does not start a stopped clock (C2, vAmigaTS tod4)");
+    set_tod(24'h000010); cwr(4'hA, 8'h00);
+    cwr(4'hF, 8'h80); cwr(4'hA, 8'h00); cwr(4'h9, 8'h00); cwr(4'h8, 8'h12);
+    pulse; pulse; rd_tod(tod); check("stopped, ALARM written, two pulses", tod, 24'h000010);
+    cwr(4'hF, 8'h00); cwr(4'h8, 8'h10); pulse;
+    rd_tod(tod); check("started by TODLO", tod, 24'h000011);
+
     if (errors == 0) $display("=== PASS");
     else $display("=== FAIL (%0d)", errors);
     $finish;

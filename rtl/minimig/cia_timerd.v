@@ -100,7 +100,7 @@ always @(posedge clk)
     begin
       if (thi && !crb7 /* || tme*/) // stop counting
         count_ena <= 1'd0;
-      else if (tlo || (tcr && !data_in[7])) // write to LSB [or CR with bit 7=0 -- AMR] starts counting again
+      else if ((tlo && !crb7) || (tcr && !data_in[7])) // write to LSB (not the ALARM's) [or CR with bit 7=0 -- AMR] starts counting again
         count_ena <= 1'd1;
     end
   end
