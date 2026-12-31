@@ -5,7 +5,7 @@
 
 ### paths ###
 # clear dir vars if these programs are in path
-VASM_DIR    = ../../sw/vasm/
+VASM_DIR    =
 HEX2MEM_DIR = ../../sw/hex2mem/
 HEX2MIF_DIR = ../../sw/hex2mif/
 
