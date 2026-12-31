@@ -125,12 +125,12 @@ ctap)    MOD=$R/rtl/minimig/minimig.v; plant MOD -e "s/\.far_we(far_we), \.far_a
 cbus)    MOD=$R/rtl/minimig/minimig.v; plant MOD -e "s/{14'd0, reg_address == 8'h0B, 1'b0}/{14'd0, reg_address == 8'hFF, 1'b0}/" ;;
 cpal)    plant TOP -e "s/\.eaga_pal(eaga_pal),/.eaga_pal({eaga_pal[31:8], eaga_pal[15:8]}),/" ;;
 cpl)     MOD=$R/rtl/minimig/minimig.v; plant MOD -e "s/  \.pl_we(pl_we),$/  .pl_we(1'b0),/" ;;
-cbit4)   MOD=$R/rtl/minimig/minimig.v; plant MOD -e "/^wire         pl_cpu/s/ && sel_reg/ \&\& AGNUS1.bpd1.fmode[4]&/" ;;      # the CPU's only with bit 4
+cbit4)   MOD=$R/rtl/minimig/minimig.v; plant MOD -e "/ pl_adr <= /s/ && sel_reg/ \&\& AGNUS1.bpd1.fmode[4]&/" ;;      # the CPU's only with bit 4
 crest)   MOD=$R/rtl/minimig/minimig.v; plant MOD -e 's/\.aen(sel_reg && !pl_cpu)/.aen(sel_reg)/' ;;                             # COLOR00 and 01 as well
 cmirror) MOD=$R/rtl/minimig/minimig.v; plant MOD -e "s/{cpu_address_out\[15:2\], 2'b00} == 16'hF380/cpu_address_out[9:2] == 8'hE0/" ;;
 cnext)   MOD=$R/rtl/minimig/minimig.v; plant MOD -e "s/{cpu_address_out\[15:2\], 2'b00} == 16'hF380/{cpu_address_out[15:3], 3'd0} == 16'hF380/" ;;
 cread)   MOD=$R/rtl/minimig/minimig.v; plant MOD -e '/^wire         pl_cpu/s/ && (cpu_hwr || cpu_lwr)//' ;;
-cecs)    MOD=$R/rtl/minimig/minimig.v; plant MOD -e '/^wire         pl_cpu/s/ && chipset_config\[4\]//' ;;
+cecs)    MOD=$R/rtl/minimig/minimig.v; plant MOD -e '/ pl_adr <= /s/chipset_config\[4\] && //' ;;
 ""|norstreq|nosnoop|snoop8|noack|scroff|scrany|mapoff|mark|ntv20|ntfirst|nthide6) ;;
 *) echo "run.sh: unknown FAULT=$FAULT"; exit 2 ;;
 esac

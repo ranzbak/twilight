@@ -186,14 +186,14 @@ to `$DFF1F4` and a read of `$DFF006` behind it 20,768 instead of 20,576, 2 clock
 | writes a valid mode by accident (231 of 65,536) | still nothing: the address must also lie in a fast RAM board or the card. A CPU store of such a value costs one push (up to 1.5 ms) |
 | writes both by accident | **a wrong picture until the next write or reset.** A machine without fast RAM cannot get there (until S08). No further condition closes it: Apollo's programs neither set FMODE bit 4 nor read `$DFE1F4` first |
 | uses mirrors of chipset registers at just our addresses above `$DFF200`, `$DFE1xx` or `$DFD000` | the access is ours. I know of none |
-| writes COLOR00 or COLOR01 of an AGA machine through the mirror `$DFF380/382` (S09) | the long there is `$00RRGGBB` with the number on top, for the chipset's table, as on Apollo's card. Reads there, every other mirror (`$DFF384`, `$DFF580`, `$DF1380`), ECS and OCS are as before. I know of no program that does it |
+| writes COLOR00 or COLOR01 of an AGA machine through the mirror `$DFF380/382` (S09) | the long there is `$00RRGGBB` with the number on top, for the chipset's table, as on Apollo's card. Reads there, every other mirror (`$DFF384`, `$DFF580`, `$DF1380`), ECS and OCS are as before. I know of no program that does it. By 16 or 32 bits only: Apollo's page has it as a 32-bit port, so what a write of a byte does is undefined. A colour set there does not show in HRTmon's copy of the registers |
 | Kickstart 1.3 to 3.2 at start-up | no ROM names our registers by address; loops are for the bench to show |
 
 ## 7. What would break this, and what I could not find out
 
 - Bitplanes, sprites or Copper colours **over** a chunky picture: not shown. Whether Apollo mixes them is in no document I found. If it does: a task of its own.
 - A program that counts on 60 blanks a second runs 17 % slower.
-- Apollo's 32-bit Copper move (FMODE bit 4) is a change of Agnus; the list goes wrong from there. `$DFF1xx` by the Copper works.
+- Apollo's Copper above `$1FF` and its 32-bit move (FMODE bit 4, S09): of those addresses `$DFF380` and `$DFF388` take the word, any other is passed over without harm. `$DFF000-1FE` works, by 16 and 32 bits.
 - `$DFF380/384`, PIP, zoom, scanlines, other reads at `$DFE0xx`/`$DFE1xx`: X01.
 - Unknown: when exactly Apollo takes `$DFF1EC`; its YUV matrix; `$0E`. A V4 owner's probe can answer these (I02 of Honig).
 - Not checked: Vivado (the slices are 93 % full); 13 rasters; any raster in step with the chipset, 313 lines above all (first test of S03).

@@ -672,7 +672,10 @@ wire  [10:1] far_a;
 wire         pl_we;        //EAGA: a colour for Denise's table is on pl
 wire  [31:0] pl;
 // EAGA: $DFF380 and 382, on an AGA machine COLOR00 and 01 once more, are the CPU's way there.  The register bus rests then
-wire         pl_cpu = EAGA != 0 && chipset_config[4] && sel_reg && {cpu_address_out[15:2], 2'b00} == 16'hF380 && (cpu_hwr || cpu_lwr);
+// (the address a clock early, out of the way to the chip RAM: the strobes are at least a clock behind it, minimig_m68k_bridge.v)
+reg          pl_adr = 1'b0;
+always @(posedge clk) pl_adr <= chipset_config[4] && sel_reg && {cpu_address_out[15:2], 2'b00} == 16'hF380;
+wire         pl_cpu = EAGA != 0 && pl_adr && (cpu_hwr || cpu_lwr);
 agnus #(.EAGA(EAGA)) AGNUS1
 (
   .clk(clk),

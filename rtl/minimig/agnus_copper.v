@@ -196,8 +196,11 @@ always @(posedge clk)
 
 wire	third = EAGA != 0 && copper_state==FETCH3;
 wire	long  = saga & ir2[15];
-wire	[15:1] target = {1'b0, ir2[14:1]} + third;		// the low word goes to the next register; $7FFE has a carry
-wire	far   = (saga | third) & |target[15:9];			// third: the CPU may clear bit 4 between the two words
+// The way from here to the chip RAM's address is short (17.6 ns), so neither an adder nor a wide compare is in it: in FETCH3, before its slot, ir2 counts up to the next register
+reg		fetched;			// ir2 is as fetched, not yet counted up
+reg		high;				// it names an address above $1FF
+wire	[15:1] target = {third & ir2[15], ir2[14:1]};	// the low word goes to the next register; bit 15: the carry of $7FFE
+wire	far   = (saga | third) & high;					// third: the CPU may clear bit 4 between the two words
 
 //copper instruction registers ir1 and ir2
 always @(posedge clk)
@@ -206,7 +209,14 @@ always @(posedge clk)
   	begin
   		ir1[15:1] <= ir2[15:1];
   		ir2[15:0] <= data_in[15:0];
+  		high <= |data_in[14:9];
   	end
+  	else if (third & fetched)
+  	begin
+  		ir2[15:1] <= {1'b0, ir2[14:1]} + 1'b1;
+  		high <= high | &ir2[8:1];
+  	end
+  	fetched <= reg_address_in[8:1]==COPINS[8:1] || !third;
   end
 
 //--------------------------------------------------------------------------------------

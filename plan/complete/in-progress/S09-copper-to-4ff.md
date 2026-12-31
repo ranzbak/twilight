@@ -40,9 +40,13 @@ Size (yosys, LCs without wide multiplexers, `EAGA=1`, before and after): whole A
 | What | Bench |
 |---|---|
 | Switch off: the same netlist; bit 4 off: the same Copper, tap and palette, for every program (proofs) | `sim/eaga/cop_same.sh`, `regs.sh same`, `regs.sh quiet` |
-| Every rule of the design's section 1 beside a model, on every clock; bit 4 off beside the old Copper | `sim/agnus_ab/run.sh`, `mutants_s09.txt` (38 faults) |
+| Every rule of the design's section 1 beside a model, on every clock; bit 4 off beside the old Copper | `sim/agnus_ab/run.sh`, `mutants_s09.txt` (55 faults) |
 | `$DFF388` by the Copper and a CPU that never pauses | `sim/eaga/regs.sh pal` |
 | The whole machine, with a watch on the register and data bus in every cycle of every run | `sim/kick`, `copper.c` |
+
+After the critic (same day): from the Copper's state to the chip RAM there are 17.6 ns, not 35. So the adder for the second word and the compare for "above `$1FF`" work a clock or more before the slot
+(`fetched`, `high`): levels of logic from the Copper to `dbr` 7, `reg_address_out` 10, `address_out` 14 (before S09: 7, 9, 14; first version: 14, 15, 20). `pl_adr` in `minimig.v` does the same for the CPU's
+`$DFF380`. Three flip-flops more, the same behaviour in every clock.
 
 ## Built, step 1, second half (2026-12-31): `$DFF380`, 24 bits for a colour of the chipset's
 

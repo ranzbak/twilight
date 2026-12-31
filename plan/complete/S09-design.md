@@ -32,8 +32,8 @@ FETCH3: selins = skip_flag; selreg = ~skip_flag; dma_req = 1; skip = skip_flag &
 | Above `$4FF` | its words are taken, nothing is written, the Copper goes on. **open**. The same for every address no unit takes |
 | Chipset's bus | shows `$1FE`, its rest value, for every address above `$1FF`. The adder's carry belongs in `far`, else `$87FE` writes `$DFF000` |
 | Bit 4 goes off in the middle (CPU) | the move ends as it began: `far` asks for `third` too, else the low word for `$382` lands in COLOR01 |
-| Reset, COPJMP, frame start in the middle | state RESET, as today. The low word never comes: a port, Natty's PTR and LEN write only with the low word, so nothing happens; a classic pair keeps its new high half, as with two moves today. `$8088` jumps to list 1; its second word is not written |
-| Limit | a 32-bit move to COPINS (`$08C`) overwrites its own address, so its low word goes anywhere. No use known |
+| Reset, COPJMP, frame start in the middle | state RESET, as today. The low word never comes: a port, Natty's PTR and LEN write only with the low word, so nothing happens; a classic pair keeps its new high half, as with two moves today. `$8088` jumps to list 1; its second word is still written, to `$08A` (COPJMP2), one slot more: list 1 is taken all the same |
+| Limit | a 32-bit move to COPINS (`$08C`) overwrites its own address, so its low word goes anywhere; the same if the CPU writes COPINS in the middle of such a move. No use known |
 
 ## 2. The way to the units, and who waits
 

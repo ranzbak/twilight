@@ -5,7 +5,8 @@
 #    their instances left as they are, have the commit's netlist: the new switch is 0 and the new pins are tied to 0 or go nowhere (../natty/netcmp.py)
 #    What is in akiko, eaga_tap and denise: ./regs.sh same (EAGA = 0) and ./regs.sh quiet (EAGA = 1, bit 4 off; denise with pl_we at 0, as EAGA = 0 has it)
 # 2  EAGA = 1 and no write that sets bit 4 of FMODE with bits 13 to 5 clear: the Copper is the commit's, every register and output in every clock (by induction)
-# 3  EAGA = 1, any state, any input: a word for an address above $1FF leaves the register bus at $1FE, and far_we comes with a cycle of the Copper's own only (by induction)
+# 3  EAGA = 1: each word of a MOVE goes to the address that it was fetched with, or to the next one, on the register bus or by far_we and far_a, never by both, and far_we comes with a cycle
+#    of the Copper's own only (by induction)
 # Then a fault in each must show.
 cd "$(dirname "$0")"; B=build/cop; mkdir -p $B
 S=$HOME/.cache/simslot.sh; [ ! -x "$S" ] || [ -n "$INSLOT" ] || INSLOT=1 exec "$S" "$PWD/${0##*/}" "$@"
@@ -59,12 +60,24 @@ module miter (input clk, $IN);
   always @(posedge clk) if (!on) assume (same); else assert (same && !far_we);
 endmodule
 module miter_far (input clk, $IN);
-  wire far_we, selreg, third, saga, dma_ack; wire [8:1] reg_address_out; wire [10:1] far_a; wire [15:1] target; wire [15:0] ir2;
+  wire far_we, selreg, third, saga, dma_ack, enable, fetched, high, bus_ena, bus_blk; wire [8:1] reg_address_out; wire [10:1] far_a; wire [15:0] ir2; wire [2:0] copper_state;
   cop_new y (.*, .reqdma(), .address_out());
-  always @(posedge clk) begin
-    if (selreg && (saga || third) && target[15:9] != 0) assert (reg_address_out == 8'hFF);
-    if (far_we) assert (dma_ack && ackdma && reg_address_out == 8'hFF && far_a[10:9] != 0);
-    if (far_we) assert (target == {5'd0, far_a});
+  reg [15:0] ir; always @(posedge clk) if (reg_address_in == 8'h46) ir <= data_in;        // as fetched
+  wire [15:1] to = {1'b0, ir[14:1]} + third; wire far = (saga || third) && to[15:9] != 0;
+  wire move = third || copper_state == 3'b101, up = third && !fetched;
+  wire inv = !move || (ir2[14:1] == (up ? to[14:1] : ir[14:1]) && ir2[0] == ir[0] && high == (up ? to[15:9] != 0 : ir[14:9] != 0) && (!up || ir2[15] == to[15]) && (up || ir2[15] == ir[15]) && (!(third && fetched) || !enable));
+  reg on = 0, h = 0; always @(posedge clk) begin on <= 1; h <= hpos[0]; end
+  always @(*) begin
+    assume (clk7_en && hpos[0] != h);                                         // what agnus.v does: the counter's lowest bit turns, the Copper's own word is on its bus,
+    if (dma_ack) assume (reg_address_in == reg_address_out);
+    if (third && !enable) assume (reg_address_in != 8'h46);                   // and in the middle of a move the CPU leaves COPINS alone (sim/agnus_ab writes it there)
+    if (!on) assume (inv);
+  end
+  always @(posedge clk) if (on) begin
+    assert (inv);
+    if (selreg && enable) assert (reg_address_out == (far ? 8'hFF : to[8:1]));
+    assert (far_we == (dma_ack && selreg && far && to[15:11] == 0));
+    if (far_we) assert (ackdma && far_a == to[10:1]);
   end
 endmodule
 V
@@ -72,13 +85,13 @@ prove() { # miter, words for expose
   yosys -p "read_verilog -sv $B/old/agnus_copper.v; proc; expose $(printf 'w:%s ' $REGS); rename agnus_copper cop_old; design -stash o
     read_verilog -sv $B/new/agnus_copper.v; chparam -set EAGA 1 agnus_copper; proc; expose $2; rename agnus_copper cop_new; design -stash n; design -copy-from o -as cop_old cop_old; design -copy-from n -as cop_new cop_new
     read_verilog -sv -formal $B/miter.sv; hierarchy -top $1; proc; flatten; opt; async2sync; dffunmap; opt_clean; sat -prove-asserts -set-assumes -tempinduct -seq 1 -maxsteps 8 -verify" > $B/$1.log 2>&1; }
-M1="$(printf 'w:%s ' $REGS) w:saga" M2="w:selreg w:third w:saga w:dma_ack w:target w:ir2"
+M1="$(printf 'w:%s ' $REGS) w:saga" M2="w:selreg w:third w:saga w:dma_ack w:enable w:fetched w:high w:bus_ena w:bus_blk w:copper_state w:ir2"
 fresh; prove miter "$M1"; say $? "the Copper, EAGA = 1, bit 4 of FMODE never set alone$(grep -o 'Induction step proven' $B/miter.log | head -1 | sed 's/^/: /')"
-prove miter_far "$M2"; say $? "a far address leaves the register bus at rest$(grep -o 'Induction step proven' $B/miter_far.log | head -1 | sed 's/^/: /')"
+prove miter_far "$M2"; say $? "each word of a MOVE goes where the list says, by one of the two ways$(grep -o 'Induction step proven' $B/miter_far.log | head -1 | sed 's/^/: /')"
 
 fresh "s/EAGA != 0 \&\& aga \&\& reg/reg/"; cop_off; hit "agnus_copper, EAGA not looked at" $? $B/off.log "unproven .equiv cells in 'equiv_status"
-for f in "s/long  = saga & ir2\[15\]/long  = ir2[15]/" "s/(saga | third) & |target/|target/" "s/saga <= data_in\[13:4\]==10'h001/saga <= data_in[4]/"; do fresh "$f"; prove miter "$M1"; hit "$f" $? $B/miter.log "proof did fail"; done
-for f in "s/(enable & selreg & ~far)/(enable \& selreg)/" "s/dma_ack & selreg & far & /selreg \& far \& /" "s/far & ~|target\[15:11\]/far/"; do fresh "$f"; prove miter_far "$M2"; hit "$f" $? $B/miter_far.log "proof did fail"; done
+for f in "s/long  = saga & ir2\[15\]/long  = ir2[15]/" "s/(saga | third) & high/high/" "s/saga <= data_in\[13:4\]==10'h001/saga <= data_in[4]/"; do fresh "$f"; prove miter "$M1"; hit "$f" $? $B/miter.log "proof did fail"; done
+for f in "s/(enable & selreg & ~far)/(enable \& selreg)/" "s/dma_ack & selreg & far & /selreg \& far \& /" "s/far & ~|target\[15:11\]/far/" "s/high | &ir2\[8:1\]/high/" "s/(third & fetched)/(third)/"; do fresh "$f"; prove miter_far "$M2"; hit "$f" $? $B/miter_far.log "proof did fail"; done
 fault() { sed "$3" $R/$1/$2.v > $B/bad.v; cmp -s $B/bad.v $R/$1/$2.v && { echo "MISSED $3: changes nothing"; rc=1; return; }
   { net $B/bad.v $2 $B/bad.json && python3 -I ../natty/netcmp.py $B/base_$2.json $B/bad.json; } > $B/bad.log; hit "$2: $3" $? $B/bad.log "that differ$"; }
 fault soc minimig_virtual_top "s/\.eaga_pal(eaga_pal),/.eaga_pal(rtg_dat),/"

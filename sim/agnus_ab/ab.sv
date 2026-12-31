@@ -112,19 +112,21 @@ assign g03_hit[5:4] = {2{d5_open && r.hpos[0] && d5_ena != r.bpd1.softena}} & {!
 // ---- S09: FMODE bit 4 gives the Copper the registers to $7FE, and MOVEs of three words ---------------------------------------------------------
 // For the slots and the pointer the third word is one more first word of an instruction (FETCH1), so the reference takes it as that: only what the bus shows and where
 // it goes on is put in.  s09_to: where the word of this slot goes.  Above $1FE the register bus must rest, and far_we, far_a say it instead
-logic        s09_on = 1'b0, s09_third = 1'b0, s09_left = 1'b0;           // the bit counts; a third word is to come; it belongs to a MOVE left out by SKIP
+// s09_late: the CPU has written COPINS in the clk7 before the low word's slot.  The new Copper then takes that address as it is (it counts up a clk7 before the slot)
+logic        s09_on = 1'b0, s09_third = 1'b0, s09_left = 1'b0, s09_late = 1'b0;           // the bit counts; a third word is to come; it belongs to a MOVE left out by SKIP
 wire  [15:0] s09_ir = r.cp1.ir2;
 wire         s09_move  = r.cp1.copper_state == r.cp1.FETCH2 && !s09_ir[0];
 wire         s09_write = s09_third ? r.cp1.copper_state == r.cp1.FETCH1 && !s09_left : s09_move && !r.cp1.skip_flag;
-wire  [15:0] s09_to    = (s09_ir & (s09_on || s09_third ? 16'h7FFE : 16'h01FE)) + (s09_third ? 16'd2 : 16'd0);
+wire  [15:0] s09_to    = (s09_ir & (s09_on || s09_third ? 16'h7FFE : 16'h01FE)) + (s09_third && !s09_late ? 16'd2 : 16'd0);
 wire         s09_far   = s09_to > 16'h01FE;
-wire         s09_we    = s09_write && s09_far && r.cp1.dma_ack && s09_to < 16'h0800;
+wire         s09_we    = s09_write && s09_far && r.cp1.dma_ack && s09_to < 16'h0800 && !(s09_late && s09_ir[15]);
 wire         n_fw;
 wire  [10:1] n_fa;
 always_ff @(posedge clk) if (clk7_en) begin
 	if (reset) s09_on <= 1'b0; else if ({r_ra, 1'b0} == 9'h1FC) s09_on <= EAGA != 0 && aga && (data_in & 16'h3FF0) == 16'h0010;
 	if (r.cp1.dma_ack) begin s09_third <= s09_move && !r.cp1.illegalreg && s09_on && s09_ir[15]; s09_left <= r.cp1.skip_flag; end
 	if (r.cp1.copper_state == r.cp1.RESET) s09_third <= 1'b0;
+	s09_late <= s09_third && r_ra == 8'h46;
 end
 wire         s09_bad = n_fw != s09_we || n_fw && (n_fa != s09_to[10:1] || n_ra != 8'hFF || !n_br || n_we);
 assign t_third = s09_third && r.cp1.copper_state == r.cp1.FETCH1, t_left = s09_left, t_far = s09_far, t_write = s09_write && r.cp1.dma_ack, t_saga = s09_on, t_to = s09_to;
