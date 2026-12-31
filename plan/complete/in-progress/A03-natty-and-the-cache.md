@@ -13,3 +13,17 @@ H01 has the door for it: the core answers `snd_ok` for the 64 bytes at `snd_ln` 
 5. `doc/natty.md`, "Fast RAM and the copyback cache".
 
 Needs the core's gate with `EXT_SOUND=1`.
+
+## Point 1, measured (2026-12-31, whole machine, core 59c18d3, 16 stereo channels at 60 kHz, all in the DDR3)
+A line lasts 7,500 clocks; up to about 1,200 is harmless, Natty reads one line ahead.
+| The CPU | `snd_req` to `snd_ok`, average | longest |
+|-|-|-|
+| copies in Fast RAM / stores only | 261 / 208 | 518 / 830 |
+| CPUSHA with 64 KB changed (`CacheClearU`) | 371 | **197,026** (1.74 ms) |
+| CPUSHL, line by line | 80 | 890 |
+| a Chip RAM read during a BLTPRI blit | 1,403 | **634,701** (5.6 ms) |
+| CPUSHP | 209 | 11,996 |
+| a push for the 3D engine / an EAGA flip | 83 / 45 | 8,467 / 3,180 |
+
+Decided: the core answers between two sets of a long push and while the CPU waits for the bus: **T089**, after H01, by its author; aim 750 clocks. H01 merges without it (`EXT_SOUND` off).
+Natty gets a time limit as a net (it then reads without the answer); with T089 in, it must never strike in the tests.
