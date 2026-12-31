@@ -114,6 +114,7 @@ CORE080=<core with EXT_WRITER> bash sim/kick/honig.sh coh cohteeth      # no cac
 `honig.sh` names the planted faults with the step that must find them. `mgfence` (a job does not wait for the CPU's last write) is one for `sim/honig/port`:
 in the whole machine the write is in memory long before the unit's first read. The steps 40 to 65 are for the clock: the log has the cycle at which each begins.
 Not in it: an RTG screen, whose scan-out takes DDR3 time from the unit.
+In every leg with `HONIG=1`, EAGA's too, the bench stops at `mg_ext_stb` in two clocks running: the CPU's data cache could miss one of the two lines (`doc/MEMORY.md` section 4 of the core). The machine gives 3 clocks.
 
 ## The screen unit and the CPU's cache
 
