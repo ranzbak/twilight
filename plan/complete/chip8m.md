@@ -1,11 +1,14 @@
 # G02: 8 MB chip RAM (design, 2026-12-30)
 
+**State: tasks 1 to 7 are built (branch cc-g02), behind the build parameter `CHIP8M`, default 0:** one parameter for the CPU's side, Agnus and the menu entry, so no image can offer the option without
+Agnus reaching the memory. Not on the board yet. Open: the core's part of task 4, task 8. Sections 1 to 6 are the design; what came out differently is in section 7.
+
 **Decision: chip RAM goes on from $200000 to $7FFFFF, in the SDRAM where the Zorro II fast RAM lies today.** The low 2 MB, slow RAM and Kickstart stay where they are.
 The CPU reaches the new part over the chip bus, as it does the low 2 MB. One OSD option, off by default, and only with AGA and 2 MB of chip RAM; the Zorro II RAM board is not
 offered while it is on. Kickstart finds 2 MB as always; a small Amiga program adds the other 6 MB.
 
-Marks: **P** proven with yosys, **S** simulated, **Y** synthesised with yosys (not Vivado), **R** read in the source, **G** a guess. P, S and Y come from a trial version outside the
-repository; no RTL has been changed.
+Marks: **P** proven with yosys, **S** simulated, **Y** synthesised with yosys (not Vivado), **R** read in the source, **G** a guess. P, S and Y in sections 3 and 4 come from a trial version outside the
+repository; section 7 has the results of the real files.
 
 ## 1. Every place that knows the size of chip RAM (R)
 
@@ -56,7 +59,12 @@ Zorro II RAM above 256 KB or Zorro II graphics card beside it (`main.cpp:383,485
 CD32 have the same limit. It makes one entry "chip memory" with the attributes $0303 (public, chip, local, 24-bit DMA) and priority -10. Two things follow:
 - At the end it writes one longword to $200000. What lies there does not survive a reset.
 - The top, $200000, goes to `ExecBase->MaxLocMem`, which is inside the block whose checksum decides about a warm start. **The program must not change it**, or every reset becomes a cold start.
-Kickstart 3.2 was not looked at.
+**Kickstart 3.1.4 (46.143), 3.2.2 (47.111) and 3.2.3 (47.115) stop at $200000 too.** Read in the ROMs ($F802D0 in 3.2.2): the loop of 3.1 with the same end, plus a jump over exec's own code for an exec that
+was loaded into RAM. The only other $200000 in the first 32 KB of the ROM is no memory test. 3.2 begins its entry at $4000 instead of $400, so `Avail` shows 16 KB less.
+Run on our RTL (`sim/kick`, option on, 3.2.2): the CPU's only access above 2 MB up to the finished memory list is that one longword at $200000, and the list is $4020-$200000.
+With the option off the list is the same.
+`Chip8M` on 3.1.4, 3.2.2 and 3.2.3 in FS-UAE: refuses, adds, is shown by `Avail` and added again after a warm start, as on 3.1.
+So no Kickstart gives out the memory above 2 MB by itself, whether Agnus reaches it or not: `Chip8M` is the only way into the list, and in a core with a 2 MB Agnus its blitter test refuses.
 
 **The Amiga program** (`amiga_sw/Chip8M`, some 150 lines of assembler, in the Startup-Sequence after SetPatch):
 1. Kickstart 2.0 or later; `TypeOfMem($210000)` is 0, else the memory is there already or belongs to a board (UAE's test, `filesys.asm:288`).
@@ -157,7 +165,7 @@ Tasks 1 to 5 leave Agnus alone, and each can be merged on its own: with the opti
 | 3 | gary, bridge, SDRAM bank, snoop address | `gary.v`, `minimig_sram_bridge.v`, `sdram_ctrl.v:228,1093,1095` | proofs of section 4; `sim/chip32` with the CPU in $200000-$7FFFFF and DMA beside it; a check in it that slot 2 never has bank 1; wrong on purpose: `dbs` forgotten, bank always 0, snoop with bit 23 |
 | 4 | CPU: `sel_chip`, the option held at reset; the core's `region()` | `TG68K.vhd:1336`, `minimig_virtual_top.v:1153`, `ap68080.sv` (core repository) | `sim/ap080_port`; dirty Zorro II lines over a reset that switches the option; code above 2 MB, overwritten by the CPU and by a snooped write |
 | 5 | `Chip8M` for the Amiga | `amiga_sw/Chip8M` | in FS-UAE with 8 MB (its own entry must be taken out for this) and 2 MB; Kickstart 3.1 in `sim/kick`: on a 2 MB Agnus it must refuse |
-| 6 | **Agnus**: only after Paul has seen G01's list and the lines below | eight files, 70 lines | `sim/agnus_ab` with `G02=1`, off and on, and its mutants; `sim/agnus_uae` with a new program: Copper list, bitplanes, sprites, sound, disk and blits above 2 MB and across $200000, UAE set to 8 MB |
+| 6 | **Agnus** (Paul, 2026-12-31: "8mb first, after that repairs") | eight files, 70 lines | `sim/agnus_ab` with `G02=1`, off and on, and its mutants; `sim/agnus_uae` with a new program: Copper list, bitplanes, sprites, sound, disk and blits above 2 MB and across $200000, UAE set to 8 MB |
 | 7 | Natty through slot 1 (if A01 is merged) | `natty_mem.v`, `sdram_ctrl.v:589,862,863,867` | `sim/natty/port.sh` with samples above 2 MB, chipset busy in bank 1 |
 | 8 | Image; board: ChipCoh and AmigaTestKit with option off and on, a demo that fills chip RAM | - | the coordinator |
 
@@ -187,4 +195,84 @@ Tasks 1 to 5 leave Agnus alone, and each can be merged on its own: with the opti
    at section 3.
 6. **Does EAGA's S08 stay?** With slot 1 as the only way it competes with the blitter and the CPU. Recommendation: measure in `sim/rtg_vram` first; it was marked as "may be dropped" already.
 
-Not looked at: Kickstart 3.2 and 3.1.4, how a Vampire puts its larger chip RAM into the memory list, the other board targets (`minimig_mist_top.v` keeps the 2 MB; its `ram_address` must not get wider).
+Not looked at: how a Vampire puts its larger chip RAM into the memory list, the other board targets (`minimig_mist_top.v` keeps the 2 MB; its `ram_address` must not get wider).
+
+## 7. What was built (tasks 1 to 7), and how it was checked
+
+**Different from the design:**
+- *Snoop address.* `sdram_ctrl.v:228` stays as it is. The chipset's round now stores `slot1_addr` without the bank bit, so the snoop has the Amiga's address by itself, and the exception of section 4
+  ("one output does differ") is gone: `sdram_ctrl` is the same machine without any condition but bit 23 = 0.
+- *Reset.* The option is **not** held with the boards. The held Zorro II board goes before it in `TG68K.vhd` (`sel_ram` before `x_c32`), so the dirty lines reach the SDRAM.
+- *Natty* (task 7). With the option on everything below $01000000 goes through the sound port, not only $200000-$7FFFFF: $800000-$9FFFFF, where nothing is then, is the same bank 1, and slot 2 must
+  not open it.
+- *`sel_chipram`* (Turbo chip RAM, always off today) ends at 2 MB: the SDRAM port's own address for the range above is right too, but that way round the chip bus is the one that was removed.
+
+**`CHIP8M` = 0 gives today's machine; so does 1 with the option off** (`sim/chip8m/proof.sh`, yosys, by induction, against ef5f6621 = core-complete without these tasks, with the parameters of the image):
+
+| Leg | Compared points | Result |
+|---|---|---|
+| the whole `minimig.v` with Agnus, `CHIP8M` = 0 | 13,809 | the same |
+| `minimig.v`, `CHIP8M` = 1, option off | 13,809 | the same |
+| `sdram_ctrl`, bit 23 = 0 | 1,079 | the same |
+| `TG68K.vhd` (GHDL to Verilog), `chip8m` = 0 | 2,890 | the same |
+
+Blocks that stay black boxes, and the memories, are compared at their inputs too (`expose -evert`); an earlier version did not do that, and a planted fault in `TG68K.vhd` went unseen. So one input
+of each box was tied to 0 in turn: 17 of 17, 6 of 6 and 2 of 2 were found. `proof.sh cover` goes through every input bit of every box and memory (2,196, 546 and 212 bits): compared, or the same constant or input on
+both sides; the only undefined ones are the clocks of memory reads that have no clock. Nine faults in the changed lines (Agnus's address, a modulo's sign,
+gary, autoconfig, userio, the SDRAM's bank for the chipset and for the sound port, snoop, CPU decode) were all found. With `CHIP8M` = 0 the flattened `minimig.v` has
+the same flip-flops, carry chains and multipliers as before; of its 244,000 gates before LUT mapping 5 come out otherwise (4 AND less, 1 OR more), so it is the same machine, but not letter for letter the same netlist.
+Agnus alone, with its input at 0, has the same number of gates of every kind. `minimig_virtual_top.v` itself is not proven: its changed lines are wires, read by eye and run in `sim/kick`.
+
+**Simulated:**
+
+| Bench | What | Result |
+|---|---|---|
+| `sim/chip32` (`SIM=vl`) | gary, bridge and SDRAM with CPU and DMA addresses over all 8 MB, the slot rules, the four blocks and the ROM apart, 1,885 snoops | `hi`, `hi_fast` pass; three planted faults found; T1-T7 with 2 MB as before |
+| `sim/autoconfig`, `sim/osd_status` | no Zorro II board; the option's bit and an old configuration | pass; faults found |
+| `sim/ap080_port` | the port of the CPU, with long cycles above 2 MB; code there, over every 2 MB border and written over by the CPU | pass; faults found |
+| `sim/kick/chip8m.sh` | the program `Chip8M` itself on the real chipset: option on and off, with a Zorro II board, ECS, 1 MB of chip RAM, started by the Workbench | 14 legs pass; the option without its condition for AGA or for 2 MB is found |
+| `fw/ctrl/test` | the menu; the two bytes that really go to the core | pass; the option's bit cut off is found |
+| `sim/kick/memtest.sh` (`c8_*`) | the whole system with the AP68080: every memory, interrupts, 8 kinds of reset, and the option switched on at a reset with dirty Zorro II lines | 4 legs pass; found: dropping the Zorro II board too early (test 12), the top megabyte over the Kickstart, and the CPU without the option (right data, but 16-bit cycles) |
+| `sim/agnus_ab` | Agnus against the one before, clock by clock, option off and on, seeds 1, 201-203; the new bits by a rule for each of the 26 pointers | no difference in 45.4 million clocks each, all 2,407 coverage points; 28 of 28 planted faults in the new bits found |
+| `sim/agnus_uae/chip8m.sh` | the whole chipset against UAE with 8 MB: 16 kinds of blits, Copper lists, bitplanes, sprites, sound over every 2 MB border, FMODE 0 and 3 | bitplanes, sprites, Copper and all 17,950 blitter slots the same; two planted faults found. Sound: see below |
+| `sim/natty/port.sh` | Natty and CD audio on the sound port, the chipset in both banks, samples over $400000 and $800000; the two slots never have the same bank | 5 legs pass; the 6 new faults and the 13 old ones found |
+| `sim/kick/natty.sh chip8m` | the whole system: the CPU writes a sample over $400000, Natty plays it | 360 samples, none wrong; without the option as before |
+| `amiga_sw/Chip8M/test.sh` | FS-UAE, 6 legs each on Kickstart 3.1, 3.1.4, 3.2.2 and 3.2.3 | pass |
+
+**Sound against UAE.** Where the Copper switches a channel off and on in every frame, ours is one word further than UAE (332 slots a frame on both sides, 71 lines differ). The same program below 2 MB differs in the same
+way, so it does not come from the 8 MB, and nothing was changed for it; Paula's repairs should look at it (it may be UAE's timing of DMACON, U8 in G01's list). Our own two records, above and below 2 MB, are alike in all
+182,209 and 74,689 slots, sound included. The disk is not in that program: above 2 MB its pointer is checked in `sim/agnus_ab` only.
+
+**What the user must know** (in `amiga_sw/Chip8M/README.md` and the OSD help):
+- Fast RAM must be on `maximum`. With less, today's list has only the Zorro II board, which the option takes away: no Fast RAM, no RTG, no network card. The menu sets `maximum` together with 8.0 MB.
+- HRTmon has the chip RAM size from its upload; after a change it takes a Reboot, not a Reset.
+- Programs that may fail: "the address is below $200000" as the test for chip RAM, rubbish in the upper pointer bits, `ExecBase->MaxLocMem` (stays 2 MB).
+- An MMU library on the AP68040 maps what it finds when it starts; memory added after SetPatch may be missing there. Not tried.
+
+**Cost** (yosys, each module alone, `CHIP8M` = 1):
+
+| Module | LUT before | LUT now |
+|---|---|---|
+| `agnus` | 1412 + 25 RAM32M | 1471 + 28 RAM32M |
+| `gary` | 120 | 141 |
+| `minimig_sram_bridge` | 28 | 29 |
+| `minimig_autoconfig` | 214 | 235 |
+| `userio_osd` | 229 | 226 |
+| `natty_mem` | 180 | 185 |
+| `sdram_ctrl` | 602 | 595 |
+
+Together some 105 LUTs, 3 RAM32M and 10 flip-flops; single figures move by up to 10 with the order yosys works in (the CPU's decode in `TG68K.vhd` not counted); with `CHIP8M` = 0 nothing. No Vivado run, so nothing is known about timing.
+
+**Still to do in the core repository (the core's part of task 4), after S04 is merged.** Without it the range is a device for the AP68080: uncached, in order, right, and slow for code. With it, code from there may be
+cached; the snoop already has the right addresses. Four places, line numbers of `cc-s04` 574f857:
+
+```
+rtl/ap68080.sv:49      input  wire logic         z2ram_ena, ..., ichip_ena, chip8m,      // chip8m: chip RAM up to $7FFFFF
+rtl/ap68080.sv:87      logic lo, fast, chip, slow, rom, isc;
+                       isc  = lo && (a[23:21] == 3'd0 || (chip8m && !a[23]));
+rtl/ap68080.sv:91      chip = isc && ichip_ena;
+rtl/ap68080.sv:96      region.mem  = fast || isc || slow || rom;
+```
+and here: the port in `ap68080_minimig.sv` beside `z2ram_ena` (`:33`, `:112`), in `TG68K.vhd` a register `cchip8m <= chip8m` beside `cz3_rtg` (`:1255`) and the AP68080's port map (`:2136`). `region.data` does not
+change: chip RAM's data is never cached. To be tested: code above 2 MB, overwritten by the CPU and by a snooped write (`sim/kick` memtest test 06 and `sim/ap080_port`'s `code*` legs do it), and the proof with `chip8m` = 0.
+`region()` is in the path from the miss address to the cache's decision; one more input there, so look at the timing.
