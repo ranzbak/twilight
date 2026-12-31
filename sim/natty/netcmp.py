@@ -1,11 +1,16 @@
 """Two netlists of one module (yosys write_json), equal up to the names of wires?  Every cell and bit gets a colour from what feeds
-it, over and over; then both must have the same colours.  Natty's new pins and switches are not in the first netlist, so they are taken
+it, over and over; then both must have the same colours.  Those of Natty's pins and switches that are not in the first netlist are taken
 out of the second, but only after this: switches and inputs are 0, and an output's net goes nowhere else (NEW_*)."""
 import hashlib, json, re, sys
 from collections import Counter
-NEW_IN = re.compile(r"(natty_new|natty_req|natty_end|nt_busy|nt_q|NATTY|natty)$")      # pins and switches of minimig and TG68K
+NEW_IN = re.compile(r"(natty_new|natty_req|natty_end|nt_busy|nt_q|nt_irq|irq_v20|ipl_v20|NATTY|natty)$")      # pins and switches of minimig and TG68K
 NEW_OUT = re.compile(r"(natty_set|natty_clr|natty_inten|nt_we|nt_a|rst_out|aux_accept|aux_valid)$")   # .., and eaga_pixel's; the last three stood open before
-NEW = lambda n: NEW_IN.match(n) or NEW_OUT.match(n)
+top = lambda path: next(m for m in json.load(open(path))["modules"].values() if not int(m["attributes"].get("blackbox", "0"), 2))
+first = top(sys.argv[1])
+known = set(first["ports"]).union(*(set(c["parameters"]) | set(c["connections"]) for n, c in first["cells"].items() if not n.startswith("$")))
+new_in = lambda n: n not in known and NEW_IN.match(n)
+new_out = lambda n: n not in known and NEW_OUT.match(n)
+NEW = lambda n: new_in(n) or new_out(n)
 def wrong(mod):
     """what is not as it must be with Natty off"""
     bad, uses = [], Counter()
@@ -14,21 +19,22 @@ def wrong(mod):
     for p in mod["ports"].values(): uses.update(p["bits"])
     for name, c in mod["cells"].items():
         if name.startswith("$"): continue
-        bad += [f"{name}: {k} = {v}" for k, v in c["parameters"].items() if NEW_IN.match(k) and int(str(v), 2)]
+        bad += [f"{name}: {k} = {v}" for k, v in c["parameters"].items() if new_in(k) and int(str(v), 2)]
         for p, bits in c["connections"].items():
-            if NEW_IN.match(p) and set(bits) != {"0"}: bad.append(f"{name}.{p} is not 0")
-            if NEW_OUT.match(p) and any(uses[b] != 1 for b in bits): bad.append(f"{name}.{p} goes somewhere")
+            if new_in(p) and set(bits) != {"0"}: bad.append(f"{name}.{p} is not 0")
+            if new_out(p) and any(uses[b] != 1 for b in bits): bad.append(f"{name}.{p} goes somewhere")
     for n, p in mod["ports"].items():         # the module's own: its new outputs are 0 (its new inputs drive nothing: a cell that used one would differ)
-        if NEW_OUT.match(n) and n != "rst_out" and set(p["bits"]) != {"0"}: bad.append(f"output {n} is not 0")
+        if new_out(n) and n != "rst_out" and set(p["bits"]) != {"0"}: bad.append(f"output {n} is not 0")
     return bad
 H = lambda *a: hashlib.md5(repr(a).encode()).hexdigest()
 def colours(path):
-    mod = next(m for m in json.load(open(path))["modules"].values() if not int(m["attributes"].get("blackbox", "0"), 2))
+    mod = top(path)
     cells = []
     for name, c in mod["cells"].items():
         own = not name.startswith("$")
         keep = lambda n: not NEW(n)
         con = {p: b for p, b in c["connections"].items() if keep(p)}
+        if con.get("audAddr", [])[23:] == ["0"]: con["audAddr"] = con["audAddr"][:23]       # sdram_ctrl's, 24 bits since the 8 MB of Chip RAM
         d = c.get("port_directions", {})
         cells.append((name + " " + c["type"], H(c["type"], name.rsplit(".", 1)[-1] if own else "", sorted((k, v) for k, v in c["parameters"].items() if keep(k))), con, d))
     col = {}

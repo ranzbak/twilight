@@ -13,6 +13,13 @@
 #                                 +noblit skips the blitter checks
 #   MUT=keepline                  a CPU write into the buffered line does not drop it (must fail)
 #
+# PASS counts what Turbo chip RAM is known to do apart ("expected failures": P2C
+# late, and with +nobg the line buffer): no image has it, minimig.v ties
+# turbochipram to 0, and nothing else that the CPU has through this port can be
+# read by the chipset (slowcells.v).  With WCOMB=0 it counts apart, too, the
+# writes that a CPU reset right behind them drops (F5): the image has that one.
+# Anything else is an error.  The parameters of the image: WCOMB=0 WAYS=0, +noblit.
+#
 # Use the FAST corner for coherency work: at the slow corner the read path is
 # one word late all by itself (findings/constraints/sdram-sim-results.md) and
 # every chipset read fails for a reason that is not coherency.
@@ -51,3 +58,4 @@ iverilog -g2012 -gspecify $DEF -DWCOMB=$W -DWAYS=$Y -o build/tb_$T -s sdram_cohe
   $R/dpram_inf_256x32.v $R/dpram_inf_be_1024x32.v $R/dpram_inf_generic.v
 set -o pipefail; nice -n 19 vvp -n build/tb_$T "$@" | grep -v "^VCD" > build/$T.log
 grep -v "^at time" build/$T.log | grep -v "^ *$" | tail -16
+grep -q "^=== PASS" build/$T.log

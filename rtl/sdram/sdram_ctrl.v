@@ -93,7 +93,7 @@ module sdram_ctrl #(
     output wire           rtgfill,
     output wire    [15:0] rtgRd,
     // Audio
-    input wire     [22:0] audAddr,
+    input wire     [23:0] audAddr,   // bank 0, or 1: chip RAM above 2 MB (chip8m)
     input wire            audce,
     output wire           audfill,
     output wire    [15:0] audRd,
@@ -586,7 +586,7 @@ always @(posedge sysclk) begin
     //  zatn <= !(|hostslot_cnt) && hostce && (slot2_type==IDLE || slot2_bank!=2'b00);
     // Don't bother throttling the host CPU - it's already lowest priority.
     zatn <= hostce && (slot2_type==IDLE || slot2_bank!=2'b00);
-    aud_slot1req <= slot1_type!=AUDIO && audce && !zatn && (slot2_type==IDLE || slot2_bank!=2'b00);
+    aud_slot1req <= slot1_type!=AUDIO && audce && !zatn && (slot2_type==IDLE || slot2_bank!={1'b0, audAddr[23]});
 end
 
 //// R11 drain buffer ////
@@ -859,12 +859,12 @@ always @ (posedge sysclk) begin
                 else if(aud_slot1req) begin
                     slot1_type          <= #1 AUDIO;
                     sdaddr              <= #1 audAddr[22:10];
-                    ba                  <= #1 2'b00; // Always bank zero for audio
-                    slot1_bank          <= #1 2'b00;
+                    ba                  <= #1 {1'b0, audAddr[23]};
+                    slot1_bank          <= #1 {1'b0, audAddr[23]};
                     slot1_dqm           <= #1 2'b00;
                     slot1_dqm2          <= #1 2'b00;
                     sd_cmd              <= #1 CMD_ACTIVE;
-                    slot1_addr          <= #1 {3'b000, audAddr};
+                    slot1_addr          <= #1 {3'b000, audAddr[22:0]};
                 end
                 else if(zatn) begin
                     //                  hostslot_cnt        <= #1 8'b00001111;

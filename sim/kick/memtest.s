@@ -31,6 +31,8 @@ NREG	equ	$428		; memories in RTAB: base, size, kind (0 chip, 1 slow, 2 board), e
 VBLS	equ	$42C		; vertical blank interrupts so far, 0: off
 NEXTZ3	equ	$430
 WMODE	equ	$434		; the mode test 02 writes in
+CODEB	equ	$438		; test 06: where the blitter's code is
+HICHIP	equ	$43C		; not 0: chip RAM above 2 MB
 RTAB	equ	$480
 STACK	equ	$4000
 COL	equ	$DFF180
@@ -137,6 +139,7 @@ erb:	lea	($E80000).l,a0
 	rts
 config:	lea	(RTAB).w,a1
 	clr.l	(NREG).w
+	clr.l	(HICHIP).w
 	move.l	#$40000000,(NEXTZ3).w
 	clr.l	(a1)+			; chip RAM
 	move.l	#$200000,(a1)+
@@ -164,11 +167,31 @@ config:	lea	(RTAB).w,a1
 	move.l	d0,(a0)
 	cmp.l	#$5A5A1234,d1
 	bne.s	.next
+	move.l	a0,(HICHIP).w
 	move.l	a0,(a1)+
 	move.l	a0,(a1)+		; $400000 bytes
 	clr.l	(a1)+
 	clr.l	(a1)+
 	addq.l	#1,(NREG).w
+	move.l	(PARAM).l,d0
+	btst	#2,d0
+	bne	.next			; the rest only without resets: the Zorro II board leaves nothing in its middle
+	lea	($780100).l,a0		; without the bank bit this would be the ROM's $F80100
+	move.l	#$5A5A1234,(a0)
+	cpusha	bc
+	move.l	#$46FC2700,d0		; "start", its first instruction
+	move.l	($F80100).l,d1
+	cmp.l	d0,d1
+	bne	bad
+	move.l	#$200000,(a1)+		; $200000-$3FFFFF
+	move.l	#$200000,(a1)+
+	clr.l	(a1)+
+	clr.l	(a1)+
+	move.l	#$700000,(a1)+		; and the top megabyte once more
+	move.l	#$100000,(a1)+
+	clr.l	(a1)+
+	clr.l	(a1)+
+	addq.l	#2,(NREG).w
 .next:	moveq	#4,d2			; er_Manufacturer, inverted: 0 or $FFFF: no board
 	bsr	erb
 	tst.b	d0
@@ -763,8 +786,9 @@ code:	stage	$06
 	addq.l	#1,d5
 	cmp.l	(NREG).w,d5
 	bne.s	.r
-	; by the blitter: 16 routines, a line each
-	lea	(CODE).l,a0
+	; by the blitter: 16 routines, a line each; then the same above 2 MB, if chip RAM is there
+	move.l	#CODE,(CODEB).w
+.hi:	move.l	(CODEB).w,a0
 	moveq	#0,d6
 	bsr	.make
 	bsr	.call
@@ -772,14 +796,15 @@ code:	stage	$06
 .b:	add.w	#$10,d6
 	lea	(NEWC).l,a0
 	bsr	.make
-	lea	(CODE).l,a1
+	move.l	(CODEB).w,a1
 	move.l	#NEWC,($050,a4)
 	move.l	#$09F00000,($040,a4)
 	move.w	#512,d0
 	bstart
 	btst	#0,d5
 	beq.s	.w
-	lea	(CODE+15*64).l,a0	; run the last one all the time: the old number, or the new
+	move.l	(CODEB).w,a0
+	lea	(15*64,a0),a0		; run the last one all the time: the old number, or the new
 	moveq	#15,d2
 	add.w	d6,d2
 .p:	jsr	(a0)
@@ -795,7 +820,14 @@ code:	stage	$06
 .w:	bwait
 	bsr	.call
 	dbra	d5,.b
-	rts
+	move.l	#CODE+$400000,d0
+	tst.l	(HICHIP).w
+	beq.s	.nohi
+	cmp.l	(CODEB).w,d0
+	beq.s	.nohi
+	move.l	d0,(CODEB).w
+	bra	.hi
+.nohi:	rts
 .make:	moveq	#15,d3
 	move.w	#$7000,d2
 	move.b	d6,d2
@@ -806,7 +838,7 @@ code:	stage	$06
 	lea	(64,a0),a0
 	dbra	d3,.m
 	rts
-.call:	lea	(CODE).l,a0
+.call:	move.l	(CODEB).w,a0
 	move.l	d6,d2
 	moveq	#15,d3
 .j:	jsr	(a0)

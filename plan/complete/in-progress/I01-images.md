@@ -61,6 +61,9 @@ Still to come: H01 (100 to 250 LUTs), S07 (80 to 150), A02 (3), and H02 if Paul 
 **i1c on the board since 2026-12-31 01:48** (JTAG; md5 9db465453fd0fe06272c95e06b3972f2).  Before: its CPU netlist in lock step with the source, 100 random programs and 712 runs of the fixed set, no difference (`t_extw` fails in both, as
 designed without its bench).  Boots with the firmware of 2026-12-22 that is on the card: SD card, Kickstart, hard disk; the HDMI chip answers on I2C.  Steps 1 to 5 of the table wait for Paul; 6 and 7 for the new firmware on the card.
 
+**i2a on the board since 2026-12-31 06:36** (JTAG; md5 9404926b5ddd05e80c27d5262e51a270), in place of i1c.  Before: 100 random programs and the 712 runs of the fixed set on its CPU netlist, no difference (`t_extw` as with i1c).
+Boots as i1c did: SD card, Kickstart, hard disk.  The first load found the HDMI chip silent, the second one, a few minutes later, had it answering: the fan's noise, as known.  Steps 1 to 5 of the first table and the table below wait for Paul.
+
 ## Board test of the first image with Natty (NATTY=1)
 | What | Right when |
 |-|-|

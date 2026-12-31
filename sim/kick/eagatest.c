@@ -1,0 +1,129 @@
+// amiga_sw/EagaTest without AmigaOS: its test pictures, its use of Apollo's screen registers and its flip on the whole machine (run.sh HONIG=1 COH=1 EAGA=1 ROM=eagatest, eagatest.sh).
+// COLOR00 is the display, as in honig.c; $Cnn: kick.cpp writes the next nn whole pictures to files that have the number in $458 (tb_kick.sv catches the pixels where the
+// scaler takes them).  +param= bits: 1 registers, formats, the way over a P96 screen and back, the pointer   2 the flips   4 sizes 1 to 10   8 sizes 11 to 21
+#include "../../amiga_sw/EagaTest/pic.h"
+#define W(r)  (*(volatile u16 *)(0xdff000 + (r)))
+#define L(r)  (*(volatile u32 *)(0xdff000 + (r)))
+#define B(a)  (*(volatile u8 *)(a))
+#define LOW(a) (*(volatile u32 *)(a))
+#define DRV(o) (*(volatile u16 *)(0xb80100 + (o)))
+#define PARAM LOW(0xf80008)
+enum { RTG = 0x40000000, FAST = 0x48000000 };
+
+static void stage(u32 n) { LOW(0x400) = n; W(0x180) = n; }
+static void bad(u32 want, u32 got, u32 at) { LOW(0x408) = want; LOW(0x40c) = got; LOW(0x410) = at; W(0x180) = 0xf00; for (;;) ; }
+static void same(u32 want, u32 got, u32 at) { if (want != got) bad(want, got, at); }
+
+static u32 er(int n) { return (B(0xe80000 + 4 * n) & 0xf0) | B(0xe80002 + 4 * n) >> 4; }     // autoconfig, as honig.c
+static void config(void)
+{
+	u32 next = RTG, found = 0;
+	for (int n = 0; n < 12; n++) {
+		const u32 m = er(4), type = er(0), flags = ~er(2) & 255;
+		u32 size = type & 7 ? 0x8000 << (type & 7) : 0x800000, at;
+		if (m == 0 || m == 255) break;
+		if ((type & 0xc0) == 0xc0) { at = type & 0x20 ? 0x200000 : 0xe90000; B(0xe8004a) = 0; B(0xe80048) = at >> 16; continue; }
+		if (flags & 0x20) size = 0x1000000 << (type & 7);
+		at = (next + size - 1) & -size; next = at + size;
+		*(volatile u16 *)0xe80044 = at >> 16; B(0xe80048) = at >> 16;
+		found |= at == RTG && size == 0x1000000 ? 1 : at == FAST && size == 0x8000000 ? 2 : 0;
+	}
+	same(3, found, 0x480);
+}
+static void blank(int n) { while (n--) { W(0x9c) = 0x20; while (!(W(0x1e) & 0x20)) ; } }      // the vertical blank interrupt's bit, polled
+static void shots(u32 number, int n) { LOW(0x458) = number; LOW(0x464) = n; stage(0xc00 + n); }
+static void shot(void) { while (LOW(0x464)) ; }           // kick.cpp counts it down
+static void shoot(u32 number) { shots(number, 1); shot(); }
+
+static char line3[12], name[12];                // (in Fast RAM: this is a ROM)
+static char *dec(char *d, int n) { int on = 0; for (int k = 1000; k; k /= 10) if (n / k || on) { *d++ = '0' + n / k; n %= k; on = 1; } return d; }
+static void draw(struct pic *p, int nr, u32 at)
+{
+	pic_make(p, nr, (u8 *)at, pic_bytes(nr));
+	char *d = dec(name, p->w); *d++ = 'X'; *dec(d, p->h) = 0;
+	line3[0] = 'N'; line3[1] = 'R'; line3[2] = ' '; *dec(line3 + 3, nr) = 0;
+	test_picture(p, name, line3);
+}
+static void show(int nr, u32 at)
+{
+	struct pic p;
+	stage(nr);
+	draw(&p, nr, at);
+	saga_show(pic_mode(nr), &p);
+	same(pic_mode(nr), BACK_W(0x1f4), 0xdfe1f4); same((u32)p.at, BACK_L(0x1ec), 0xdfe1ec);
+	struct rate r = { 0, 0, 0 };                     // the raster is this size's, and one picture a blank
+	int b = 0;
+	blank(1); shots(nr, 1);
+	while (LOW(0x464) || b < 2) { rate_look(&r); if (W(0x1e) & 0x20) { W(0x9c) = 0x20; b++; } }
+	if (r.top < size[nr / 10].lines - 3 || r.top >= size[nr / 10].lines) bad(size[nr / 10].lines - 1, r.top, 0xdff204);
+	if (r.frames < b - 1 || r.frames > b + 1) bad(b, r.frames, 0xdff204);
+}
+static void p96(u32 at)                          // a screen as minimig.card sets it up (sim/eaga/show_tb.sv): 320 x 40 in 16 bit, 800 bytes a row, no size of Apollo's
+{
+	static const u16 set[][2] = { {0x04, 1}, {0x06, 1}, {0x08, 800}, {0x0a, 320}, {0x0c, 0xfff}, {0x68, 799}, {0x6a, 159}, {0x6c, 8}, {0x6e, 40}, {0x70, 47}, {0x72, 7}, {0x74, 1}, {0x76, 3} };
+	DRV(0x78) = 0;
+	for (u32 i = 0; i < sizeof set / sizeof *set; i++) DRV(set[i][0]) = set[i][1];
+	DRV(0x00) = at >> 16 & 0xff; DRV(0x02) = at; DRV(0x7a) = 1; DRV(0x78) = 1;
+}
+static void counted(u32 at, u32 salt) { for (int i = 0; i < 800 * 40; i += 4) *(volatile u32 *)(at + i) = i * 0x10001 + salt; }
+
+void run(void)
+{
+	stage(0); config();
+	__asm__ volatile("movec %0,%%dtt0\n lea 0x48100000,%%sp\n jmp tests" :: "d"(0x00ffc020));      // copyback, as SetPatch has it; the stack from chip to Fast RAM
+}
+__attribute__((used)) void tests(void)
+{
+	static const struct saga none = { 0, 0, 0, 0 };
+	const u32 mem = FAST + 0x400000, card = RTG + 0x300000;
+	struct pic p, q;
+	struct saga was;
+
+	blank(10);                                       // the raster jumps into step after the chipset's first eight pictures: not in a test
+	if (PARAM & 1) {
+		static const u8 nr[] = { 112, 111, 113, 114, 115, 116, 117, 118 };
+		u32 reg = 0, want = 0, got = 0;
+		stage(1);
+		if (!saga_there()) bad(1, 0, 0xdfe1e6);
+		if (!saga_registers(&reg, &want, &got)) bad(want, got, 0xdfe000 + reg);
+		saga_get(&was); same(0, was.mode, 0xdfe1f4);
+		saga_palette();
+		for (u32 i = 0; i < sizeof nr; i++) show(nr[i], mem);
+		stage(2); saga_put(&was); blank(3);              // the chipset's again
+		// over a P96 screen: a program's own size, and back; its picture in the driver's raster, and back
+		counted(card, 0);
+		stage(3); p96(card); blank(3); shoot(3000000);
+		saga_get(&was); same(2, was.mode, 0xdfe1f4); same(card, was.at, 0xdfe1ec);
+		stage(4); show(32, mem);
+		stage(5); saga_put(&was); blank(3); shoot(3000001);
+		same(2, BACK_W(0x1f4), 0xdfe1f4); same(card, BACK_L(0x1ec), 0xdfe1ec);
+		counted(mem, 0x5a5a5a5a);
+		stage(6); L(0x1ec) = mem; blank(3); shoot(3000002);     // as RiVA and the samples that open a screen
+		stage(7); saga_put(&was); blank(3); shoot(3000003);
+		stage(8); DRV(0x78) = 0; blank(3);
+		// the old pointer over a size of Apollo's
+		stage(9); draw(&p, 112, mem); saga_show(0x0b02, &p);
+		pointer_image(); pointer_at(20, 10); blank(3); shoot(4000000);
+		pointer_at(604, 324); blank(3); shoot(4000001);
+		pointer_hide(); blank(3); shoot(4000002);
+		stage(10); saga_put(&none); blank(3);
+	}
+	if (PARAM & 2) for (int c = 0; c < 2; c++) {             // in Fast RAM, through the cache; in the card
+		const u32 at = c ? card : mem;
+		const int from = c ? 160 : 1;                   // (the card's bar begins at the right side)
+		stage(0x20 + c);
+		pic_make(&p, 112, (u8 *)at, 0x80000); pic_make(&q, 112, (u8 *)at + 0x80000, 0x80000);
+		flip_start(&p, "FAST RAM"); flip_start(&q, "FAST RAM");
+		saga_show(0x0b02, &p); blank(12);               // (the raster follows after eight pictures)
+		for (int n = from; n < from + 12; n++) {
+			const struct pic *b = n & 1 ? &q : &p;
+			flip_draw(b, n); blank(1); L(0x1ec) = (u32)b->at;          // draw, wait for the blank, flip: this blank's picture is n
+			if (n == from + 2) { shots(1112000 + n + 1, 8); }     // caught from the next one on: n + 1, n + 2 ...
+		}
+		blank(3); saga_put(&none); blank(3);
+	}
+	if (PARAM & 4) for (int s = 1; s <= 10; s++) show(10 * s + 2, mem);
+	if (PARAM & 8) for (int s = 11; s <= SIZES; s++) show(10 * s + 2, mem);
+	stage(0x0f0);
+	for (;;) ;
+}
