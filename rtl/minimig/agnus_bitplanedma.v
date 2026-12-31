@@ -76,6 +76,7 @@ reg  [15: 0] fmode;
 wire         hires;               // bplcon0 - high resolution display mode
 wire         shres;               // bplcon0 - super high resolution display mode
 wire [ 3: 0] bpu;                 // bplcon0 - selected number of bitplanes
+wire         bpu_over;            // more bitplanes than the mode has slots for
 
 reg  [22: 1] newpt;               // new pointer
 reg  [22:16] bplpth [7:0];        // upper 7 bits bitplane pointers
@@ -276,6 +277,11 @@ assign shres = ecs & bplcon0_delayed[5];
 assign hires = bplcon0_delayed[4];
 assign bpu = aga ? bplcon0_delayed[3:0] : {1'b0, &bplcon0_delayed[2:0] ? 3'd4 : bplcon0_delayed[2:0]};
 
+// More planes than the mode has slots for: a real Agnus or Alice fetches none at all (photos of vAmigaTS agaddf3, agaddf11: OCS, ECS, A1200).
+// It is the number as written that counts: 7 planes are 4 without AGA, but in hires still too many.
+assign bpu_over = (shres && bp_fmode0)                             ? (bplcon0_delayed[3:0] > 4'd2) :
+                  ((hires && bp_fmode0) || (shres && bp_fmode12)) && (bplcon0_delayed[3:0] > 4'd4);
+
 // fmode
 always @ (posedge clk) begin
   if (clk7_en) begin
@@ -456,8 +462,8 @@ always @ (*) begin
 end
 
 // generate dma signal
-// for a dma to happen plane must be less than BPU, dma must be enabled and data fetch must be true
-assign dma = (ddfrun) && dmaena_delayed[1] && hpos[0] && (plane[4:0] < {1'b0,bpu[3:0]}) ? 1'b1 : 1'b0;
+// for a dma to happen plane must be less than BPU, BPU not too large for the mode, dma must be enabled and data fetch must be true
+assign dma = (ddfrun) && dmaena_delayed[1] && hpos[0] && !bpu_over && (plane[4:0] < {1'b0,bpu[3:0]}) ? 1'b1 : 1'b0;
 
 // adjust BPLxMOD for scandoubling
 // Registered, one colour clock behind, instead of combinational.  A modulo
