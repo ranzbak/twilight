@@ -157,7 +157,6 @@
 #    "rtl/sdram/dpram_inf_be_1024x16.v"
 #    "rtl/sdram/dpram_inf_generic.v"
 #    "rtl/sdram/tpram_be_512x16.v"
-#    "rtl/tg68/TG68.vhd"
 #    "rtl/sdram/cpu_cache_new.v"
 #    "rtl/sdram/dpram_inf_be_1024x32.v"
 #    "rtl/minimig/minimig_m68k_bridge.v"
@@ -168,7 +167,6 @@
 #    "rtl/sdram/dpram_be_2048x16.v"
 #    "rtl/sdram/dpram_be_1024x16.v"
 #    "rtl/sdram/dpram_inf_be_2048x16.v"
-#    "rtl/tg68/TG68_fast.vhd"
 #    "rtl/sdram/sdram_ctrl.v"
 #    "rtl/soc/minimig_defines.vh"
 #    "sim/rtc_spi_clock/rtc_spi_clock_tb.sv"
@@ -346,7 +344,6 @@ proc checkRequiredFiles { origin_dir} {
  "[file normalize "$origin_dir/rtl/sdram/dpram_inf_be_1024x16.v"]"\
  "[file normalize "$origin_dir/rtl/sdram/dpram_inf_generic.v"]"\
  "[file normalize "$origin_dir/rtl/sdram/tpram_be_512x16.v"]"\
- "[file normalize "$origin_dir/rtl/tg68/TG68.vhd"]"\
  "[file normalize "$origin_dir/rtl/sdram/cpu_cache_new.v"]"\
  "[file normalize "$origin_dir/rtl/sdram/dpram_inf_be_1024x32.v"]"\
  "[file normalize "$origin_dir/rtl/minimig/minimig_m68k_bridge.v"]"\
@@ -357,7 +354,6 @@ proc checkRequiredFiles { origin_dir} {
  "[file normalize "$origin_dir/rtl/sdram/dpram_be_2048x16.v"]"\
  "[file normalize "$origin_dir/rtl/sdram/dpram_be_1024x16.v"]"\
  "[file normalize "$origin_dir/rtl/sdram/dpram_inf_be_2048x16.v"]"\
- "[file normalize "$origin_dir/rtl/tg68/TG68_fast.vhd"]"\
  "[file normalize "$origin_dir/rtl/sdram/sdram_ctrl.v"]"\
  "[file normalize "$origin_dir/rtl/soc/minimig_defines.vh"]"\
  "[file normalize "$origin_dir/sim/rtc_spi_clock/rtc_spi_clock_tb.sv"]"\
