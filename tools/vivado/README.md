@@ -31,15 +31,6 @@ script writes for the host CPU: `util_hier.rpt`, `util_hostcpu.rpt`, `clocks.rpt
 `hostcpu_cells.txt` (which CPU is in the netlist), `handshake_timing.rpt`, `failing.rpt`,
 `drc.rpt`.
 
-Building the RISC-V image (`B`, `doc/osd-riscv-exec-5.md` Task 2; `$WB` a worktree of the
-commit with its submodules and a copy of `project_1`, `$OUT` the output directory):
-
-```
-env LD_LIBRARY_PATH=$HOME/lib/tinfo5 LC_ALL=C POST_CHIP=1 POST_CI=1 \
-  /opt/Xilinx/Vivado/2023.2/bin/vivado -mode batch -nojournal -log $OUT/vivado.log \
-  -source $WB/tools/vivado/build_ap040.tcl -tclargs $OUT 0 $WB
-```
-
 The boot ROM is committed with its sources; to rebuild it, see `fw/ctrl_boot/README.md`
 (`make -C fw/ctrl_boot`, xPack riscv-none-elf-gcc 15.2 via `tools/riscv/toolchain.mk`).
 
@@ -64,9 +55,7 @@ touched. Never ship a lab bitstream: the debug module lets anyone with a JTAG ca
 the host CPU and rewrite its memory.
 
 ```
-env LD_LIBRARY_PATH=$HOME/lib/tinfo5 LC_ALL=C POST_CHIP=1 POST_CI=1 RV_DEBUG=1 \
-  /opt/Xilinx/Vivado/2023.2/bin/vivado -mode batch -nojournal -log $OUT/vivado.log \
-  -source $WB/tools/vivado/build_ap040.tcl -tclargs $OUT 0 $WB
+IMG=lab KEEP_BIT=1 XENV="RV_DEBUG=1 IMPL_EFFORT=high" tools/vivado/image_080.sh
 ```
 
 The scripts' host CPU handling is tested without Vivado (Tcl 8.6, `apt install tcl8.6`):
@@ -76,11 +65,11 @@ tclsh tools/vivado/test/hostcpu_mock_test.tcl    # ends "=== HOSTCPU MOCK PASS (
 ```
 
 It runs `build_ap040.tcl` and `hostcpu.tcl` against a mocked Vivado (recorded calls, a
-small project model, a throw-away fake repository root) and compares the default build's
-call list and output with those of commit `547693f` (the scripts before `RV_DEBUG`;
-`-base <rev>` picks another, `-keep <dir>` saves the call lists), then checks the
-`RV_DEBUG=1` additions, the restore and the crash recovery from `.hostcpu_undo`.
+small project model, a throw-away fake repository root) and checks what the run sees, the
+`RV_DEBUG=1` additions, the restore and the crash recovery from `.hostcpu_undo`
+(`-keep <dir>` saves the call lists).
 
 ## Runbook
 
-Build, program, flash and test step by step: [`doc/build-program-test.md`](../../doc/build-program-test.md).
+Building, loading and flashing step by step: [`doc/building.md`](../../doc/building.md). The logic analyser:
+[`doc/build-program-test.md`](../../doc/build-program-test.md).
