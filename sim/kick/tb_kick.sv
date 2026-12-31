@@ -206,6 +206,35 @@ always @(posedge clk_114) begin
 end
 end endgenerate
 
+//--------------------------------------------------------------------------
+// In the place of EAGA's registers (S05; eaga.c): mode and address as the CPU or the Copper wrote them, and what the data cache wants to know of them
+//--------------------------------------------------------------------------
+import "DPI-C" function void kick_scr();
+logic [15:0] e_mode = '0;
+logic [31:0] e_ptr = '0;
+wire         e_scr  = e_mode[15:8] >= 8'd1 && e_mode[15:8] <= 8'd21 && e_mode[7:4] == 4'd0 && e_mode[3:0] inside {[4'd1:4'd6], [4'd8:4'd11], 4'd14};
+wire         e_hold = e_scr && e_ptr[31:27] == 5'b01001;             // $48000000: the first DDR3 Fast RAM board
+always_ff @(posedge clk_28) if (own && vt.clk7_en && (ra == 9'h1F4 || ra == 9'h1EC || ra == 9'h1EE)) begin
+	if (ra == 9'h1F4) e_mode <= vt.minimig.custom_data_in;
+	if (ra == 9'h1EC) e_ptr[31:16] <= vt.minimig.custom_data_in;
+	if (ra == 9'h1EE) e_ptr[15:0] <= vt.minimig.custom_data_in;
+	kick_scr();
+end
+
+// +bus=1: a sum over the chipset's bus, its picture and the SDRAM's pins, every 2**20 clocks, to compare two builds clock for clock
+bit          bus = 1'b0;
+int          bus_n = 0;
+logic [63:0] bus_28 = '0, bus_114 = '0;
+initial bus = $test$plusargs("bus=1");
+always_ff @(posedge clk_28) if (bus) bus_28 <= ({bus_28[62:0], ^{bus_28[63], bus_28[62], bus_28[60], bus_28[59]}} ^
+	{ra, vt.minimig.custom_data_in, vt.minimig._cpu_ipl, vt.minimig._cpu_dtack, vt.minimig._hsync, vt.minimig._vsync, vt.minimig.dbr, vt.minimig._ram_we}) +
+	{40'd0, vt.minimig.red, vt.minimig.green, vt.minimig.blue} + {17'd0, 23'(vt.minimig.ram_address), 24'd0};
+always_ff @(posedge clk_114) if (bus) begin
+	bus_n <= bus_n + 1;
+	bus_114 <= {bus_114[62:0], ^{bus_114[63], bus_114[62], bus_114[60], bus_114[59]}} ^ {dq, sa, ba, dqm, we_n, cas_n, ras_n, cs_n};
+	if (bus_n[19:0] == '1) $display("BUS %0d %h %h", bus_n + 1, bus_28, bus_114);
+end
+
 // Shortcut: one frame of reset instead of four (minimig_syscontrol counts frames)
 int n28 = 0;
 always @(posedge clk_28) begin

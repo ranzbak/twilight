@@ -81,8 +81,11 @@ HDMI: **the scaler needs no change.** 8 of the 21 rasters ran through its RTL, f
 
 - **Any DDR3 address**, translated once a picture with `honig_mem`'s decode. Chip RAM and SDRAM boards: S08, the last part, black until then. `AllocMem(MEMF_ANY)`, what the samples use, gives DDR3 first.
 - **The CPU's cache.** Fast RAM is copyback, so a drawing may still be in the cache. **Only a store of the CPU can start a push** (`ap68080_dcache.sv` 662-683). S04: a store of a valid mode to `$DFF1F4`, or to `$DFF1EC-1EF` while a mode or a P96 screen is on, pushes all changed lines and turns write-through on;
-  EAGA then holds it with `ext_busy`, taken from the mode and address **written**, not the ones shown, for as long as they name a picture outside the card. Clearing the registers pushes nothing.
+  EAGA then holds it with `ext_busy`, taken from the mode and address **written**, not the ones shown, for as long as they name a picture outside the card. Clearing the registers pushes nothing. Over a P96 screen a size 0 with a valid format counts too (RiVA's `$0006`). An address in the card's memory pushes nothing if the store carries its top byte;
+  a mode does, the core does not know the address: with a picture in the card and the same mode written every picture that is one walk through the cache and 1.2 ms of write-through each time.
 - **Limit: a Copper write to `$1EC`/`$1F4` starts no push.** A program that lets the Copper set its pictures must write `$DFF1EC` or `$DFF1F4` once with the CPU after the mode is set; from then on write-through holds and the Copper's flips are right.
+- **More limits of S04:** a driver that opens its screen **after** the program has written its address and mode is not seen by the core: lines of that picture may still be in the cache until the program's next write of either register (RiVA writes both for every picture).
+  An address of which only the low word is written, as 0, is no name. So **S05 must let the hold follow each half as it is written**. If it waited for the low word, this order would show an old picture: the high word, more than 1.2 ms of pause with drawing, a low word of 0. The CPU write that starts it for a Copper must name a picture in Fast RAM.
 - Price: drawing with the CPU in cached fast RAM is up to 9 times slower (M, Masagin). Programs that draw with Honig pay this already; P96 with our driver pays nothing; with Apollo's P96 driver, whose screens lie in fast RAM, every program pays.
 - **The cure is T086's map, and it is one mechanism with S04**: first S04 (everything write-through), then T086 with the picture's blocks as marks. What T086 must do is in `planned/H01-write-through-per-block.md`. The largest picture (1280x1024x32) is 80 blocks of 64 KB, 81 if not aligned.
 - **Bandwidth** (C): 640x360x32 46 MB/s, 1280x720 in 16 / 32 bit 92 / 185, 1280x1024x32 262, of about 435.
@@ -118,6 +121,10 @@ HDMI: **the scaler needs no change.** 8 of the 21 rasters ran through its RTL, f
 
 **Gate of S02 to S08: with no EAGA mode set, everything is the same clock for clock as with `EAGA=0`.** Bench: `sim/kick` (whole machine, `AP080=1 DDR3=1`), built twice; Kickstart 3.1 to the boot screen, then a ROM of our own with bitplanes, sprites, Copper, blitter and interrupts that clears and fills `$DFF000-1FE`, with the CPU and with the Copper.
 Compared on every clk_28: `red`, `green`, `blue`, `_hsync`, `_vsync`, `_cpu_ipl`, `_cpu_dtack`, `dbr`, `reg_address`, `custom_data_in`, `ram_address`, `_ram_we` of `minimig`; on every clk_114 the SDRAM pins. A mutant that answers `$DFF1F4` in the port must fail.
+
+**Known exception (S04), accepted by the coordinator:** with `EAGA_COH` the CPU issues a store to `$DFF1F4` twice while no mode is on, because its value is known only at the end of the pipeline. No other store and no chipset access of
+its own changes. Measured in `sim/kick` (`ROM=eaga`, clk_114, with against without): 1,000 stores to `$DFF1F4` in a loop 97,056 both; 100 times `$DFF1C0-1FA` cleared 290,688 both, the store buffer hides it; 100 times a store
+to `$DFF1F4` and a read of `$DFF006` behind it 20,768 instead of 20,576, 2 clocks a store.
 
 | Old software that ... | Result |
 |---|---|
