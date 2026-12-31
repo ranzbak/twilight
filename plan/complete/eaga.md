@@ -17,9 +17,9 @@ Marks: **M** measured in image m6a (Vivado), **Y** a sketch through yosys, **C**
 | `$DFE1E6/1EC/1F4/1D0/1D2` read | the last value written | every sample saves and restores through them |
 | `$DFF388` L | palette `[number,R,G,B]` | the RTG palette's RAM, one table for both |
 | `$DFF204` L, read | line the screen is at, bits 19-8 | from the raster's counter, for Apollo's P96 driver |
-| `$DFF1D0/1D2` | pointer: drivers write X + 16, Y + 8; 16383 hides it | subtracted again; bit 13 set = hidden |
+| `$DFF1D0/1D2` | pointer: drivers write X + 16, Y + 8; 16383 hides it | subtracted again; a value outside -2048 to 2047 = hidden (S07; before: bit 13 set) |
 | `$DFF800-83F`, `$DFF3A2/3A4/3A6` | old pointer: 16x16, 2 bit, three colours | a second door to our sprite; `vampiregfx.card` uses it |
-| `$DFF390` W, `$DFF394` L, `$DFF3A8/3AA`; `$DFD000-7FF` | new pointer: 32x32, 8 bit, half transparent; its image at an earlier address | S07 (Paul: build it). From S05 on `$DFD000-7FF` is swallowed, since the chipset would take it for its own registers |
+| `$DFF390` W, `$DFF394` L, `$DFF3A8` W, `$DFF3AA` L; `$DFD000-7FF` | new pointer: 32x32, 256 colours of its own, solid or half transparent; its image at an earlier address | built (S07), section 2a |
 | `$DFF1F6`, `$DFF1F8` | an unexplained 1 from ApolloOS; the V2's clock generator | ignored |
 
 **How they arrive.** The chipset's register bus has only address bits 8-1 and shows CPU reads as `$FFFF` (`agnus.v:176`, `gary.v:117`), so:
@@ -64,12 +64,36 @@ The second condition is mine: moving a hidden P96 screen must not end a program'
   - `$0001` to `$0006` and the other formats alone at `$DFF1F4` change the format of a P96 screen until the driver's next panning. RiVA needs it so.
   - One register for the CPU and the Copper: if a Copper writes `$1EC` or `$1EE` between the two halves of the CPU's address, the address is a mix of both, until the next write. On Apollo's card, as far as I know, no better.
   - The hold (section 4) stays on after a high word alone until the low word, a mode of size 0 without a format, or the driver comes.
-  - Old pointer: in 640x200 (size 16, rows shown twice) it counts the raster's 400 lines, not the picture's rows: it stands at half its height and is half as high. A place above the picture by more than 8 rows is a negative number with bit 13 set, which hides it: a pointer whose hotspot lies below its eighth row disappears that much too early at the top edge.
+  - Old pointer: its half height in 640x200 and its early end at the top edge are repaired (S07).
     It has the image and the colours of the P96 pointer: after a program wrote them, ours is wrong until the driver sets its image again (Picasso96 does so when the pointer changes). Only Apollo's own P96 driver is known to use it, and that one never runs beside ours.
 - **A picture never begins with half of a write.** The raster's "address may change" time is lengthened while a register has just changed, at most 16 clocks (0.14 us); writes without any pause after that give that one picture black.
 - **RiVA on a 320x240 P96 screen** writes `$0306` (320x256): 16 rows too many, the next buffer's memory at the bottom. A V4 does the same, since 320x240 is size 2 there too. Good enough; screens of 640 and more are right.
 - The driver's own copies: start address, control, format, stride, words, split line and address, the eight raster values, ON, DISP, IE. Its registers stay and a selector chooses, so **driver 0.8 works unchanged, its pointer too**.
 - An 8-bit program leaves its colours in the palette, so an 8-bit P96 screen has wrong colours after it. Accepted.
+
+## 2a. The new pointer (S07)
+
+What Apollo says (`ApolloKnowledgeBase/core/saga-registers/pointer.md`, `ApolloLib`, the SDL patch of VCMI, PrismRTG): `$DFF390` W = where the image goes on, 0 to 511 (a long is two pixels, 16 longs a row); `$DFF394` L = two pixels, the place goes one up with each; a pixel is `{colour, transparency}`, colour 0 is transparent, `$FF` solid, `$00` half transparent; `$DFF3A8` W = a colour's number, `$DFF3AA` L = 0RGB; the place at `$DFF1D0/1D2` as for the old one, 16383 in both hides it (here in one of them is enough). No register switches it on.
+
+| Left open there | Built, and why |
+|---|---|
+| Which pointer is shown | The one whose image was written last. For the old and the P96 pointer their colours count as before; a colour of the new one alone chooses nothing (`ApolloLib` writes 256 of them before the image). In Apollo's sizes P96's new image does not take the pointer from the program (Intuition goes from busy to arrow when it likes) |
+| A program that writes a place and no image (`ApolloDemo` with `ApolloMouse`) | In Apollo's sizes P96's image stands at its place, as the one pointer of their card would. Without a place written: none |
+| A program ends (Apollo's size to 0) | P96's pointer is back, at its own place, without waiting for the mouse. **A guess against Apollo's card**, where the program's image probably stays until the system writes one; a program that goes through size 0 and on has to write its image again. `ApolloPointer` on the Workbench goes on working |
+| The system's mouse moves under a program | In Apollo's sizes it changes nothing, for the old pointer neither |
+| `$DFF390` or `$DFF392` | `$DFF390`: the only one that worked in their test, and ApolloOS uses it. `$DFF392` is answered and ignored |
+| `$DFD000-7FF` (cores up to about 13012; now nothing is there) | The same image, 2 bytes a pixel, row after row; older `ApolloLib` and VCMI write it |
+| Values between `$00` and `$FF` | Bit 7 = solid. **A guess**: the documents say "opaque or 50 %, no real alpha" and name `$FF` and `$00` only. ApolloOS writes `$AA`, which is solid here |
+| 50 % | The mean of the 8-bit colours, rounded down, in every size and format, also at a clock a pixel |
+| Place over a P96 screen | One pointer with one place, as on their card: the last one written, the P96 driver's (with its ENA) or `$DFF1D0`'s. In Apollo's sizes only `$DFF1D0`'s |
+| P96's double size | Not for this one |
+| Hot spot | Not in hardware: `ApolloLib` has the fields and does not use them; a program subtracts it from the place |
+
+- Image and colours count at once, from the next line on; the place at the next picture. Writing 512 longs takes longer than a blank, so a new image can be seen half done for one picture, as on Apollo's card.
+- A word written to `$DFF3AC` is the port's too: `$DFF3AA` is not a multiple of four, and a long there leaves the CPU as two words (`sim/ap080_port`, legs `eaga`, `eaga16`). Before S07 the second one reached the chipset, as a mirror of `$DFF1AC`, a colour of AGA's. Reads there and longs at `$DFF3AC` go to the chipset as before.
+  The bus with EAGA on differs from S05 in these writes of a word or a byte and in nothing else; what S05 changed is in section 1.
+- Over a black picture (a format or address not supported) and over the chipset's own screen there is no pointer, as with the old one.
+- P96's image and colours stay untouched, so ours is right again as soon as the driver writes its image.
 
 ## 3. Raster, flips, HDMI
 
@@ -123,13 +147,13 @@ HDMI: **the scaler needs no change.** 8 of the 21 rasters ran through its RTL, f
 | Old pointer's door in `rtg_sprite` | shared | 158 | +45 Y (30 to 70) | +5 |
 | Core: push at `$DFF1EC`/`$DFF1F4` | a compare with the value | - | +10 E (5 to 20) | +10 |
 | **Needed (S02 to S05)** | | | **+471 (336 to 791)** | **+456** |
-| New pointer (S07) | shares position and counters with the sprite; +0.5 block RAM | - | +110 Y (80 to 150) | +75 |
+| New pointer (S07) | shares position and counters with the sprite; +0.5 block RAM | - | **+143 built**: sprite 89, port and place 14, colour register 40 | +66 |
 | Chip RAM and SDRAM boards (S08) | the SDRAM port and `rtg_fetch_sdram.v` again | - | +110 Y, E (80 to 160) | +100 E |
 | Old raster through BEAMCON0, `VideoStream` for RTG (S09) | goes | in the top | -25 E (-40 to -10) | ? |
 | **All** | | | **+666 (456 to 1,091)** | **+631** |
 
 - **Blitter (`rtg_blit2`, 1,081 M) not merged into Honig**: Honig has no 8-bit target, cannot copy upwards over itself, and has no text, patterns or lines.
-- **New pointer**: the three sizes with one clock a pixel show half transparent as solid. Bit 7 of the second byte = solid is a guess that fits both sources.
+- **New pointer**: section 2a. Half transparent works in the sizes with a clock a pixel too.
 - **For Natty**: the scan-out's DDR3 port takes a second reader with one tag bit, which S02 reserves.
 
 ## 6. Old Amiga software
@@ -171,7 +195,7 @@ Each is behind `EAGA`, leaves a working image and passes the gate of section 6. 
 | **S04** Cache (AP68080 session) | push, `ext_busy` for a picture outside the card | the core's cache bench, `sim/ddr3_cpu`: draw cached, flip, DDR3 equals the drawing; zeros push nothing; a Copper flip after one CPU write; mutants | +20 (`ap68080_dcache`), core timing not worse |
 | **S05** Registers | port, tap, read-back, palette, who is shown, `$DFF204`, old pointer | the writes of `StaticCube`, `AsmSample`, `ZBuffer_v2`, driver 0.8, `vampiregfx.card` and RiVA (with its end), in turn and mixed: every row of section 2; **each alias by read and by write**; half an address; byte writes; CPU and Copper at once; `sim/rtg_sprite`; HONIG tests unchanged | +360 (`eaga_regs`, `honig_port`, `rtg_sprite`, palette) |
 | **S06** Board | Apollo's 10 samples, `vampiregfx.card` 1.56 and RiVA-0.55-apollo, unmodified; a test program: sizes x formats, read-back, flips | Paul looks. P96 modes, Mesh, Garden as before. **Old software:** AGA: Nexus 7, The Cure, Banshee, Super Stardust; OCS: Desert Dream, Turrican II, Lemmings, Pinball Dreams | no RTL |
-| **S07** New pointer | `$DFF390/394`, `$DFD000`, `$DFF3A8/3AA`; the last image written is shown | `sim/rtg_sprite`: edges, half transparent, an incomplete image | +150 (`rtg_sprite`), +0.5 block RAM |
+| **S07** New pointer, **built** | `$DFF390/394`, `$DFD000`, `$DFF3A8/3AA`; the last image written is shown | `sim/eaga/run.sh new`: edges, half transparent, an incomplete image | +150 (`rtg_sprite`), +0.5 block RAM |
 | **S08** Chip RAM, last | the SDRAM port again, for all chip RAM there is | `sim/rtg_vram`, `sim/sdram_coherency`; 640x360x16 with 8 bitplanes and the blitter | after C01 **and G02**; +160 (`sdram_ctrl`, fetch); SDRAM path not worse, else drop it |
 | **S09** Clean-up | the `NOCRTC` path goes | all RTG benches | 0 or less |
 

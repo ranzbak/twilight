@@ -10,7 +10,7 @@ module tb_port;
 logic clk = 0; always #4 clk = ~clk;
 logic reset = 0, req = 0, we = 0, wr_idle = 1, reg_we, reg_long, reg_busy, sel, done, rd_stb, job, job_taken = 0, run = 0;
 logic [1:0] size = 0; logic [31:0] addr = 0, wdata = 0, rdata, reg_d, rd_q; logic [5:1] reg_a; logic [15:0] reg_q;
-wire sel_ak, eg_we, eg_hold; wire [6:1] eg_ra; logic [15:0] eg_q = 0;      // (eaga = 0: not used)
+wire sel_ak, eg_we, eg_hold, np_we, np_win; wire [6:1] eg_ra; logic [15:0] eg_q = 0;      // (eaga = 0: not used)
 wire busy, nt_we; logic nt_busy = 0; logic [10:6] nt_a; wire [15:0] nt_q = 16'h1357 * {6'd0, nt_a, reg_a};
 honig_port dut (.*);
 honig_regs regs (.clk, .reset_n(reset), .reg_we, .reg_long, .reg_a, .reg_d, .reg_busy, .reg_q, .busy, .bad_addr(1'b1), .bad_clr(),

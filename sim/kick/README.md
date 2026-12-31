@@ -128,7 +128,7 @@ CORE080=<core with EXT_SCREEN> bash sim/kick/honig.sh eaga eagateeth
 ## The screen unit's registers
 
 `earegs.c`: what the wiring in `minimig_virtual_top.v` can get wrong. Each picture is one long word over and over; `kick.cpp` looks at every line of 16 bytes that the scan-out reads (each must hold that word) and at the pointer's colour and place.
-Pictures in the card and in all four DDR3 boards, `$DFE1F4`, `$DFF204`, both pointers, reads at `$DFF1xx`, and five kinds of reset with a picture on: the CPU's RESET, Ctrl-Amiga-Amiga, the OSD's two, the board's. The head of the file lists the steps.
+Pictures in the card and in all four DDR3 boards, `$DFE1F4`, `$DFF204`, the three pointers, reads at `$DFF1xx`, and five kinds of reset with a picture on: the CPU's RESET, Ctrl-Amiga-Amiga, the OSD's two, the board's. The head of the file lists the steps.
 
 ```
 CORE080=<core with EXT_SCREEN> bash sim/kick/honig.sh earegs earegsteeth

@@ -70,7 +70,7 @@ endtask
 
 // EAGA: its registers, the palette read back by the bench, the pointer's strobes
 bit eaga; initial eaga = $test$plusargs("eaga") != 0;
-wire eg_we, eg_hold; wire [6:1] eg_ra; wire [15:0] eg_q, h_d; wire [1:0] eg_spr; wire [8:1] h_a;
+wire eg_we, eg_hold, np_we, np_win; wire [10:6] nt_a; logic [26:0] npq [$]; wire [6:1] eg_ra; wire [15:0] eg_q, h_d; wire [1:0] eg_spr; wire [8:1] h_a;
 wire [31:0] eg_addr; wire [4:0] eg_size; wire [2:0] eg_fmt; logic [7:0] eg_idx = 0; wire [7:0] eg_r, eg_g, eg_b;
 int neg = 0, nspr = 0, ncol = 0; logic [1:0] spr_q = 0; logic [15:0] img [32], col [4];
 eaga_prog prog_regs (.clk, .reset_n(reset), .prog_n(reset), .ena_mm(1'b0), .p_we(eg_we), .p_a(mg_a), .p_d(mg_d[15:0]), .p_ra(eg_ra), .p_hold(eg_hold), .q(eg_q), .moving(), .t_tgl(1'b0), .t_a(5'd0), .t_d(16'd0),
@@ -78,6 +78,7 @@ eaga_prog prog_regs (.clk, .reset_n(reset), .prog_n(reset), .ena_mm(1'b0), .p_we
 	.addr(eg_addr), .use_addr(), .size(eg_size), .fmt(eg_fmt), .modulo(), .scr(), .hold(), .ptr_we(), .ptr_y(), .ptr_d());
 always @(posedge clk) begin
 	spr_q <= eg_spr; if (eg_we) neg++;
+	if (np_we) npq.push_back({np_win, nt_a, mg_a, mg_d[15:0]});
 	if (eg_spr[1] && !spr_q[1]) begin nspr++; img[h_a[5:1]] = h_d; end
 	if (eg_spr[0] && !spr_q[0]) begin ncol++; col[h_a[2:1]] = h_d; end
 end
@@ -89,6 +90,10 @@ task eaga_end();        // what t_eaga.s has written, twice
 	end
 	for (int i = 0; i < 32; i++) if (img[i] != 16'(16'h0100 + i)) complain($sformatf("pointer word %0d is %h", i, img[i]));
 	if (nspr != 64 || ncol != 6 || col[1] != 16'h0111 || col[2] != 16'h0222 || col[3] != 16'h0333) complain($sformatf("%0d pointer words, %0d colours", nspr, ncol));
+	begin static logic [26:0] w [12] = '{{11'h1C8, 16'h0102}, {11'h1C9, 16'h0304}, {11'h1CA, 16'h0102}, {11'h1CB, 16'h0304}, {11'h1D4, 16'h0102}, {11'h1D5, 16'h0304}, {11'h1D5, 16'h00A1}, {11'h1D6, 16'hB2C3},
+			{11'h400, 16'h0506}, {11'h401, 16'h0708}, {11'h7FE, 16'h0506}, {11'h7FF, 16'h0708}};
+		if (npq.size() != 24) complain($sformatf("%0d words for the new pointer", npq.size()));
+		foreach (npq[i]) if (npq[i] != w[i % 12]) complain($sformatf("new pointer's word %0d is %h", i, npq[i])); end
 	if (neg != 2 * 9 || nmir != 2 * 11) complain($sformatf("%0d words for EAGA, %0d chipset writes", neg, nmir));
 endtask
 
@@ -102,7 +107,7 @@ TG68K dut (
 	.fastchip(1'b0), .ichip_ok(1'b1), .rtg_clut_idx(eg_idx), .rtg_blt_q(16'd0), .rtg_crtc_q(16'd0), .audio_buf(1'b0), .host_ack(1'b0), .host_q(16'd0),
 	.addr, .data_write(dw), .data_write2(dw2), .as, .uds, .lds, .uds2, .lds2, .rw, .vma(), .wrd(),
 	.ram_req, .ram_we, .ram_ir, .ram_wadr, .ram_bs, .ram_wdat, .ddr_req, .ddr_we, .ddr_ir, .ddr_wadr, .ddr_bs, .ddr_wdat, .ddr_line_req(l_req),
-	.mg_we, .mg_long, .mg_a, .mg_d, .mg_reg_busy, .mg_q, .mg_busy, .nt_we(), .nt_a(), .nt_busy(1'b0), .nt_q(16'd0), .nt_irq(1'b0), .mg_wr_idle(1'b1), .mg_ext_stb(1'b0), .mg_ext_busy(1'b0), .mg_ext_addr(16'd0), .eaga_scr(1'b0), .eg_we, .eg_ra, .eg_hold, .eg_q, .eg_spr_we(eg_spr),
+	.mg_we, .mg_long, .mg_a, .mg_d, .mg_reg_busy, .mg_q, .mg_busy, .nt_we(), .nt_a, .nt_busy(1'b0), .nt_q(16'd0), .nt_irq(1'b0), .mg_wr_idle(1'b1), .mg_ext_stb(1'b0), .mg_ext_busy(1'b0), .mg_ext_addr(16'd0), .eaga_scr(1'b0), .eg_we, .eg_ra, .eg_hold, .eg_q, .eg_spr_we(eg_spr), .eg_np_we(np_we), .eg_np_win(np_win),
 	.dbg_pc, .dbg_fault_addr(), .dbg_ir(), .dbg_sr(), .dbg_exc_vec(), .dbg_flags(), .dbg_phist(), .dbg_rtg(), .sel_eth(), .cache_inhibit(), .cacheline_clr(),
 	.nResetOut(), .skipFetch(), .CACR_out(), .VBR_out(), .rtg_addr(), .rtg_vbend(), .rtg_ext(), .rtg_pixelclock(), .rtg_clut(), .rtg_16bit(),
 	.rtg_clut_r(eg_r), .rtg_clut_g(eg_g), .rtg_clut_b(eg_b), .rtg_spr_we(), .rtg_blt_we(), .rtg_blt_we32(), .rtg_blt_a32(), .rtg_blt_d32(), .rtg_crtc_we(),
@@ -132,7 +137,7 @@ always @(posedge clk) begin
 			end
 			else if (eaga && cust) begin
 				if (addr[15:12] == 4'hD && !addr[11] || addr[15:0] inside {[16'hE1C0:16'hE1FF], [16'hF204:16'hF207], [16'hF388:16'hF38B], [16'hF390:16'hF397],
-					[16'hF3A2:16'hF3AB], [16'hF800:16'hF83F]} && (rw || addr[15:12] == 4'hF)) complain($sformatf("chipset cycle at %h", addr));
+					[16'hF3A2:16'hF3AD], [16'hF800:16'hF83F]} && (rw || addr[15:12] == 4'hF)) complain($sformatf("chipset cycle at %h", addr));
 				if (!rw) begin nmir++; if (trace) $display("chipset write %h %h", addr, dw); end
 			end
 			else if (addr[31:20] != 0 && !(chip8m && addr[31:23] == 0)) complain("chipset cycle outside chip RAM");
