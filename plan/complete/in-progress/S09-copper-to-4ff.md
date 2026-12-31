@@ -1,6 +1,8 @@
 # S09 The Copper reaches $DFF000 to $DFF4FF, with 16-bit and 32-bit moves
 
-Asked for by Paul, 2026-12-31.  **Waits for Paul's yes to build.**  Needs G01 and G03 (done): it changes Agnus.
+Asked for by Paul, 2026-12-31.  **Paul's yes, 2026-12-31:** the design starts now; it is built after H01 is merged, and goes into an image only if it fits and meets timing. If not: back to Paul with the figures.  Needs G01 and G03 (done): it changes Agnus.
+
+**Design: `../S09-design.md`** (2026-12-31).
 
 ## What Apollo's cards do
 Source: ApolloKnowledgeBase, `core/saga-registers/colour-ports.md` ("Copper: 32-bit MOVE"; its rules are marked as told by the core's developer).
@@ -26,3 +28,6 @@ Not in the source, to be decided in the design: what the danger bit (COPCON) doe
 - Board: `EagaTest` gets a part with colour bars out of the Copper.
 
 Size: with the colour ports 200 to 400 LUTs (estimate of 2026-12-24, not measured). Order: before V01 and D01.
+
+**Paul, 2026-12-31, on Honig:** "If a programmer uses copper and Honig at the same time, they should be able to take that risk, so why block it in hardware?" So the Copper reaches Honig as well, as it reaches the blitter: a write at a wrong moment may spoil the picture, never hang the machine. Step 3 in the design.
+**Paul, 2026-12-31, on the CPU's `$DFF380`:** "follow the appolo card": it works without FMODE bit 4.

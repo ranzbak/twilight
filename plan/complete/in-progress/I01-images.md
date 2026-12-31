@@ -102,6 +102,8 @@ By eye all correct but one thing: under the two flips in the driver's raster (RI
 | RIVA CARD, $0006 | 1.1 ms | 12.2 ms | 12.2 ms |
 
 The SD card has the new firmware and HRTmon 2.39 since 10:55, EagaTest and Natty's AHI driver since 10:58; what was there before is kept as RV32OSDB.D22 and HRTMON.235.  i4a loaded again at 11:52: the firmware says 2026-12-31-6-22 and starts.
+- **EagaTest 0.2 on the board, i4a, 2026-12-31 12:35:** `FLIP` and `OVER` both `All right`. Four times 250 pictures, 0 late; Picasso96 gave a 640x480 mode (517 lines), the 120 rows beneath are made black; an RTG screen reads back as mode `$0002`, right before and after. Whole picture 640x360x16 in 12.2 ms (card), 22.7 to 25.0 ms (Fast RAM, not shown), 12.1 ms (Fast RAM, shown). Paul's word on the black rows is still open.
+- **RiVA through EAGA, i4a, 2026-12-31** (Paul's photo): `RiVA-0.55-apollo ram:singularity-30s.mpg FPS=1000 NOSKIP VERBOSE NOAUDIO` = 751 pictures, 0 skipped, 51.08 s, **14.70 fps = 68.0 ms a picture**, screen mode 640x480. Picture perfect (Paul). The same options with `DISPLAY=WINDOW` on a 16-bit 720p Workbench: 751 pictures, 0 skipped, 65.38 s, **11.49 fps = 87.1 ms**. So EAGA's YUV screen saves 19 ms a picture (28 % more pictures). RiVA opens a window only on 16-bit and deeper screens; on 8 bit it goes full screen.
 
 **Natty on the board, i4a, 2026-12-31** (Paul): `arne.audio` of SAGADriver 3.4 through AHI, 16 bit, in Eagle Player: sounds good.  Not reported yet: Paula and AHI together, channels 4 to 15 from a program, an hour of playing.
 

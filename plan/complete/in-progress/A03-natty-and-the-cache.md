@@ -27,3 +27,6 @@ A line lasts 7,500 clocks; up to about 1,200 is harmless, Natty reads one line a
 
 Decided: the core answers between two sets of a long push and while the CPU waits for the bus: **T089**, after H01, by its author; aim 750 clocks. H01 merges without it (`EXT_SOUND` off).
 Natty gets a time limit as a net (it then reads without the answer); with T089 in, it must never strike in the tests.
+
+## State, 2026-12-31 13:35
+Handed in on cc-a03 (e5848973): the question, the wait for stores, the time limit; off = as before. `wait` and `fill` pass only with T089 in the core. The critic started. Its author also found the INTREQ fault of A01 (FFFF on the chipset's bus, channels 0-3): repaired on core-complete as 861f765b, image i4c.

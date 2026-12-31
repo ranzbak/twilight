@@ -22,6 +22,7 @@ declare -A M=(   # sed-expressions on natty_paula.v and the piece of minimig.v
   [grab]="s/(on \& ~en_ok \& ~d\[3:0\]) |/(on \& ~en_ok) |/"
   [inten]="s/inten <= d\[15\]/inten <= 1'b1/"
   [id]="s/{14'd0, reg_address == 8'h0B, 1'b0}/16'd0/"
+  [answer]="s/paula_reg_address == reg_address ? paula_q : 16'd0/paula_q/"    # Paula's FFFF on the bus in a foreign cycle
   [reset]="s/if (reset) begin on <= 4'd0;/if (reset) begin/"
 )
 if [ "$1" = mutants ]; then
