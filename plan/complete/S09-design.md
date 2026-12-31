@@ -49,7 +49,7 @@ FETCH3: selins = skip_flag; selreg = ~skip_flag; dma_req = 1; skip = skip_flag &
 | Natty | the engine at that channel (16), a line from memory (8 + 1), a CPU word (1); in the worst order twice | 36 | proven, with the change below |
 | Pointers (step 4) | the CPU's word on the same bus, as the chunky port | about 5 | same way as the chunky port, not simulated |
 
-- **Natty.** Today a write waits up to two passes (512 clocks) behind any DMA start, in one register; that would lose Copper words, and a FIFO of any length can be filled by a list that starts channels. So the Copper gets a way of its own into the RAM (`natty.v`, port A: Copper, CPU, memory) that does not wait for DMA starts.
+- **Natty.** The CPU's write waits behind a DMA start (until 2026-12-31 up to two passes behind any, now up to one behind its own channel's), in one register; that would lose Copper words, and a FIFO of any length can be filled by a list that starts channels. So the Copper gets a way of its own into the RAM (`natty.v`, port A: Copper, CPU, memory) that does not wait for DMA starts.
   **Limit:** PTR or LEN written by the Copper less than 16 colour clocks after the start of the same channel may already count for that start. The CPU's order stays. The CPU goes first in the one clock both could share (`$296-$29C`); the Copper's turn is one clock.
 - Both writing the same colour or register: the later one stays. Each writer has its own high half, so two halves never mix.
 
@@ -94,14 +94,16 @@ For the compatibility notes (`eaga.md` section 6): *on a real AGA machine `$DFF3
 - **Natty: nothing to tell either.** With `NATTY_COH` it asks for the 64 bytes it is about to read, by address, whoever wrote PTR; T089 changes only how fast the core answers. Without `NATTY_COH`: flush first, as for the CPU.
 - **Honig: a job of the Copper's names nothing for the core.** So Honig may read old textures, old lines may be written over its pixels later, and the CPU reads the old target: wrong pictures.
   **Worse, with H01's map as it is:** the core drops the lines that Honig writes, by address modulo 4 MB, and relies on marked targets to have no changed lines there. A Copper's target in fast RAM is not marked, so **changed data of another program could be thrown away** (not with a target in the card, not in today's core).
-  **Cure, in `minimig_virtual_top.v` only, part of step 3:** one flip-flop, `cop <= x_we | (cop & mg_busy)`. It holds back `mg_ext_stb`: nothing is dropped. And it raises `eaga_all` and bit 0 of `eaga_n` ("somebody else has named it"): the core then pushes its changed lines by itself and writes through until 1.2 ms after the last job. The push takes up to 1.5 ms, so it helps from then on. Read in the core's source, not simulated.
+  **Cure, in `minimig_virtual_top.v` only, part of step 3:** one flip-flop, `cop <= x_we | (cop & mg_busy)`. It holds back `mg_ext_stb`: nothing is dropped. And it raises `eaga_all` and bit 0 of `eaga_n` ("somebody else has named it"): the core then writes through while the job runs.
+  Simulated since (`cophonig.c`, the critic's `cophcrit.c`). What stays, and is in `doc/honig.md` as a rule:
+  - *The core does not replace the program's flush.* It ends write-through 1.2 ms after the last job, so with jobs further apart each one starts anew; no time makes the flush unnecessary.
+  - *With a picture in Fast RAM write-through does not end by itself* after one word of the Copper's (stores three times slower) until the CPU names the picture again. **Proposal, not built:** the core clears `flp` ("the picture is marked, copyback is
+    right") for a word of Honig's as it does for a picture of the Copper's, because `eaga_all` says no more than "somebody else". With `eaga_all` = 1 bits 1-6 of `eaga_n` are free, so one of them could say "a job only"; the core then keeps `flp` and goes back
+    after the job. A few LUTs in `ap68080_dcache.sv`, one wire here; but then every group of jobs costs the core a walk through its cache (up to 1.5 ms of push). So not free, and only for programs that mix the two.
+  - *The Copper names the target, the CPU starts:* `cop` is 0, the lines at Honig's addresses are dropped, and the core had not written out changed ones there. Without an end, with `CORE_MAP=1`.
 - cc-a03 changes `natty.v` and `natty_mem.v` (`hurry`): the Natty part comes after it.
 
-**For `doc/honig.md`, with step 3:**
-> The Copper can write `$DFF250-$DFF28F` (FMODE bit 4). As with the blitter, nothing stops it when Honig is busy.
-> - Safe: only one of CPU and Copper uses Honig at a time, and a list writes a job only when none waits. The Copper **cannot WAIT for Honig** (only for the blitter): leave time by the beam. A write while a job waits may be lost.
-> - `CacheClearU()` after the CPU's last write to textures and targets and before the list runs; again before the CPU reads what was drawn.
-> - Do not poll `$DFF264` without an end while such a list runs.
+The rules for programs: `doc/honig.md`, "The Copper".
 
 ## 5. Size
 

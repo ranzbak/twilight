@@ -6,6 +6,7 @@
 //   D  wait until idle                                    R  a reset, at once
 //   S  wait until idle, start measuring
 //   N <number> a speed case's number                       E <pixels> <jobs>  wait until idle, print
+//   G <1>  the Copper writes rubbish beside the CPU's, and Honig may write anywhere;  G 0  its last word, which starts a job
 //   Z  blits beside the unit, checked, until the end
 // Plusargs: +stream=<file> +lazy (random gaps between writes; without it the CPU writes as fast as reg_busy lets it) +cpu (CPU traffic on DDR3)
 reg          rg_we = 1'b0, rg_long = 1'b0;
@@ -13,8 +14,14 @@ reg  [5:1]   rg_a = 5'h12;               // the status
 reg  [31:0]  rg_d = 32'd0;
 wire         rg_busy, un_busy;
 wire [15:0]  rg_q;
+// the Copper: a word every 64 clocks or later, for Honig or for another unit; it waits for nothing
+reg          xt = 1'b0, xh = 1'b0, cop_on = 1'b0;
+reg  [5:1]   xa = 5'd0;
+reg  [15:0]  xd = 16'd0;
+wire         xw;
 honig `ifdef UNIT_PARAM #(`UNIT_PARAM) `endif mu (
   .clk(clk), .reset_n(mm_rst_n), .reg_we(rg_we), .reg_long(rg_long), .reg_a(rg_a), .reg_d(rg_d), .reg_busy(rg_busy), .reg_q(rg_q), .busy(un_busy),
+  .x_tgl(xt), .x_hit(xh), .x_a(xa), .x_d(xd), .x_we(xw),
   .z3_base({8'h56, 8'h54, 8'h50, 8'h48}), .z3_ena(4'b1111), .rtg_ena(1'b1), .hold(vid_low),
   .b_req_valid(bp_valid), .b_req_wr(bp_wr), .b_req_addr(bp_addr), .b_req_wdata(bp_wdata), .b_req_accept(bp_accept),
   .b_resp_valid(bp_ack), .b_resp_rdata(bp_rdata),
@@ -38,6 +45,39 @@ always @(posedge clk) begin
   end
   px_d <= mm_rst_n && mu.px_valid && mu.px_ready;
   if (px_d && (mu.draw_idle || mu.px_idle)) begin mg_err = mg_err + 1; if (mg_err <= 10) $display("FAIL idle after a pixel at %0t", $time); end
+end
+
+// The Copper's word: taken in the first clock that is free, once, while it stands and not in the clock of the next one; then it is in the register.
+// And no word of the two is lost behind that register: as many go in as come out.
+integer      n_x = 0, n_xw = 0, n_xfree = 0, n_we = 0, n_put = 0;
+reg          xt_q = 1'b0, xm = 1'b0, xw_q = 1'b0, bz_q = 1'b0;
+reg  [20:0]  xq;
+task xbad(input [8*30-1:0] s); begin mg_err = mg_err + 1; if (mg_err <= 10) $display("FAIL Copper: %0s at %0t", s, $time); end endtask
+always @(posedge clk) begin
+  xt_q <= xt; bz_q <= rg_busy;
+  xm <= mm_rst_n && (xt != xt_q ? xh : xm && !xw);
+  if (xw != (xm && xt == xt_q && !rg_busy && !rg_we)) xbad("taken or not at a wrong time");
+  if (xw && !mm_rst_n) xw_q <= 1'b0; else xw_q <= xw;
+  xq <= {xa, xd};
+  if (xw_q && {mu.u_regs.w_v, mu.u_regs.w_long, mu.u_regs.w_a, mu.u_regs.w_d[15:0]} != {2'b10, xq}) xbad("the word is another one");
+  if (rg_a == 5'h12 && (rg_q[15:2] != 0 || rg_q[0] != un_busy)) xbad("the CPU reads something else");
+  if (xt != xt_q && xh) n_x = n_x + 1;
+  if (xw) begin n_xw = n_xw + 1; if (bz_q) n_xfree = n_xfree + 1; end
+  if (!mm_rst_n) begin n_we = 0; n_put = 0; end
+  else begin n_we = n_we + rg_we + xw; n_put = n_put + mu.u_regs.put; end
+  if (mm_rst_n && n_we != n_put + (mu.u_regs.w_v && mu.u_regs.job) + rg_we + xw) begin xbad("words in and out"); n_put = n_we; end
+end
+integer      x_n;
+initial forever begin
+  @(negedge clk);
+  if (cop_on) begin
+    if (($random & 3) == 0) begin x_n = 0; while (rg_busy && x_n < 5000) begin @(negedge clk); x_n = x_n + 1; end end      // about the clock in which the unit gets free
+    xh = ($random & 7) != 0; xa = $random; xd = $random;
+    if ($random & 1) begin xa = 5'b01111; if ($random & 7) xd[10:0] = 1 + ($random & 63); end      // $DFF25E
+    else if (($random & 1) && xa[5:4] == 2'b01 && !xa[1]) xd = {8'h40, 8'h40 | xd[7:0]};              // an address in the card
+    xt = !xt;
+    repeat (63 + (($random & 3) == 0 ? {$random} % 200 : 0)) @(negedge clk);
+  end
 end
 
 // where the clocks go, while measuring
@@ -72,7 +112,7 @@ task un_idle;      // polls the status, as a program does
   begin
     un_n = 0;
     repeat (3) @(posedge clk);
-    while (rg_q[0] && un_n < 200000) begin @(posedge clk); un_n = un_n + 1; end
+    while (rg_q[0] && un_n < 500000) begin @(posedge clk); un_n = un_n + 1; end
     if (rg_q[0]) begin mg_err = mg_err + 100; $display("FAIL not idle at %0t", $time); end
   end
 endtask
@@ -144,6 +184,10 @@ task mg_legs;
             @(posedge clk); mm_rst_n <= 1'b0; repeat (1 + ({$random} % 3)) @(posedge clk); mm_rst_n <= 1'b1; n_res = n_res + 1;
           end
           "Z": blits = 1'b1;
+          "G": begin
+            cop_on = mg_a[0]; wild = 1'b1;
+            if (!cop_on) begin repeat (400) @(negedge clk); xh = 1'b1; xa = 5'b01111; xd = 16'd5; xt = !xt; un_idle; wild = 1'b0; end
+          end
           "N": mg_case = mg_a;
           "S": begin
             un_idle;
@@ -174,6 +218,7 @@ task mg_legs;
     join
     $display("RTG_DDR3 scan-out: %0d words, %0d underruns, FIFO lowest %0d, %0d wrong words", n_words, n_under, minlvl, n_bad);
     $display("HONIG unit: %0d jobs, %0d checks, %0d resets, %0d blits, %0d clocks, %0d errors", n_job, n_check, n_res, n_z, $time / T, mg_err);
+    if (n_x != 0) $display("COPPER %0d words for the unit, %0d taken, %0d of them in the clock in which it got free", n_x, n_xw, n_xfree);
     if (n_cpu != 0) $display("CPU %0.1f clocks for a long written and one read", $time / T * 1.0 / n_cpu);
     if (mg_err == 0 && n_under == 0 && n_bad == 0 && n_blit_err == 0 && n_fold == 0 && n_bad_cpu == 0 && n_job != 0) $display("RTG_DDR3 TB: PASS");
     else $display("RTG_DDR3 TB: FAIL");

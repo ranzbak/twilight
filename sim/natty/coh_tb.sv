@@ -12,7 +12,7 @@ module coh_tb;
   bit rst_n = 0; int errors = 0;
   task bad(string s); if (errors++ < 8) $display("FAIL %s at %0t", s, $time); endtask
   bit we = 0, lng = 1; bit [10:1] a; bit [31:0] d; wire busy, rd_req, hurry, f_we, f_last; wire [31:4] rd_addr; wire [2:0] f_idx; wire [15:0] f_d;
-  natty dut (.clk, .reset_n(rst_n), .we, .lng, .a, .d, .busy, .q(), .c_set(4'd0), .c_clr(4'd0), .c_new(), .c_req(), .c_end(), .inten(1'b1), .irq(), .rd_req, .rd_addr, .hurry, .f_we, .f_idx, .f_d, .f_last, .left(), .right());
+  natty dut (.x_tgl(1'b0), .x_hit(2'b00), .x_a(7'd0), .x_d(16'd0), .x_hi(16'd0), .clk, .reset_n(rst_n), .we, .lng, .a, .d, .busy, .q(), .c_set(4'd0), .c_clr(4'd0), .c_new(), .c_req(), .c_end(), .inten(1'b1), .irq(), .rd_req, .rd_addr, .hurry, .f_we, .f_idx, .f_d, .f_last, .left(), .right());
   wire aud_req, sd_req, x_req, snd_req; wire [23:0] aud_addr; wire [25:0] sd_addr; wire [27:4] x_addr; wire [31:6] snd_ln; wire push;
   bit aud_fill = 0, sd_fill = 0, x_accept = 0, x_valid = 0, snd_ok = 0; bit [15:0] aud_d, sd_d; bit [127:0] x_data; wire [1:0] took, sent;
   natty_mem #(.DDR3(1), .SIZE_LOG2(27), .EXTRA(3), .COH(1)) mem (.clk, .reset_n(rst_n), .chip8m(1'b0), .rd_req, .rd_addr, .f_we, .f_idx, .f_d, .f_last, .cd_req(1'b0), .cd_addr(23'd0), .cd_fill(),

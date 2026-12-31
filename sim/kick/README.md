@@ -36,7 +36,7 @@ On the simulation VM (`tools/cloud/hzsim.sh run`, which leaves out `lib/AP68040*
 | `EAGA=0\|1` | Apollo's screen is built in, with its registers; with `HONIG=1`. `ECOH=1` has it too |
 | `ECOH=0\|1` | the same cache knows of the screen unit too (`EAGA_COH`); with `COH=1` and a core with the parameter `EXT_SCREEN` |
 | `CMAP=0\|1` | ... and only the blocks that these units use are write-through (`CORE_MAP`); a core with the parameter `EXT_MAP`. `eaga.c` then has step 19 as well: what neither unit uses stays in the cache |
-| `ROM=<path>\|memtest\|blitf\|chip8m\|honig\|honig_coh\|natty\|nattyco\|nattyfill\|eaga\|eagatest\|earegs\|copper`, `TAG=<name>` | the ROM, or one of the tests below; the name of the log, `build/kick/<TAG>.log` |
+| `ROM=<path>\|memtest\|blitf\|chip8m\|honig\|honig_coh\|natty\|nattyco\|nattyfill\|eaga\|eagatest\|earegs\|copper\|cophonig\|copnatty\|cophcrit`, `TAG=<name>` | the ROM, or one of the tests below; the name of the log, `build/kick/<TAG>.log` |
 | `FAULT=<name>` | a fault planted in a copy of the RTL (below) |
 | `BUILD=0`, `RUN=0`, `THREADS=n` | skip the build or the run; Verilator threads (1 is the fastest) |
 | `+stop=<n>` | pass at milestone n (8); 9 goes on to the boot screen, with `+w_ms=6000` |
@@ -157,6 +157,21 @@ CORE080=<core with EXT_SCREEN> bash sim/kick/honig.sh copper copperteeth
 In every run, whatever the ROM, the bench looks at the chipset's buses in each cycle: with the register bus at rest (`$1FE`) no unit may drive the data bus; beside a word that the blitter or the disk writes
 no other unit may; at a word of the Copper's above `$1FF` the register bus must be at rest, and the word be the one in chip RAM; at a word of the CPU's to `$DFF380` it must be at rest too. A unit that answers in somebody else's cycle stops the run (`FAULT=cbus`).
 
+`cophcrit.c`: the critic's mixes of Copper and CPU on Honig: WaitBlit() against a list that keeps the engine busy, the time of the CPU's
+stores after a word of the Copper's, rubbish by both with interrupts, targets and steps named by the one and started by the other, resets
+with the list running. In the log an even stage in 40-47 means that nothing went wrong, an odd one that it did:
+
+```sh
+CORE080=<core with EXT_MAP> bash sim/kick/honig.sh cophcrit
+```
+
+`cophonig.c`: the Honig 3D engine by the Copper: its jobs give the CPU's picture; the CPU's changed lines and textures in the copyback cache, which hears of no address that the Copper writes; reads and
+writes by the CPU at the same time; rubbish by both. Two legs, the second with `CMAP=1`; the faults need that one. The unit alone beside a Copper without a rule is `sim/honig/run.sh w1`.
+
+```
+CORE080=<core with EXT_MAP> bash sim/kick/honig.sh cophonig cophonigteeth
+```
+
 ## The test pictures, pixel by pixel
 
 `eagatest.c`: the pictures, registers, flips and pointer of `amiga_sw/EagaTest`, in a ROM of our own. `+shots=<folder>` writes what the FPGA's picture output shows, before the scaler, as PPM files;
@@ -248,6 +263,8 @@ and on channel 0 with Paula's DMACON and INTREQ. `./natty.sh` compares what goes
 
 **With `NCOH=1`** (`NATTY_COH`: Natty asks the CPU's data cache before it reads Fast RAM; `wait` and `fill` pass with a core that has T089, `CORE080=<folder>`):
 
+- `./natty.sh cop [<fault>]` (`copnatty.c`): Copper lists write the registers and start the channels, from chip RAM and both boards in the DDR3; the CPU meanwhile starts another channel and writes the same registers; a next block
+  behind a start. `COH=1 ./natty.sh cop`: with `NATTY_COH`, and samples that the CPU has written a moment before (a core with `EXT_SOUND`). Faults: `ntxhit`, `ntxhi`, `ntxa`, and with `COH=1` `ntask`.
 - `./natty.sh wait` (`nattyco.c`): 16 channels at 60 kHz from Fast RAM, and in each step the CPU does something else (the list is in the file's head). At the end of a step the bench prints a line
   `ASK`: the number of questions, clocks from question to answer (average, longest, how many over 750), the wait for the stores under way behind it (`FENCE`), the whole lines; `LIMIT`, lines read without an answer because a sample was due;
   `LATE`, samples that were a pass (2.2 us) late. Fails when an answer took more than 750 clocks (`MAX`; 1,000 in step 16, `MORE`), when the stores

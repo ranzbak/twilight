@@ -59,3 +59,38 @@ Size (as above): tap 9 to 27, `denise` 1,004 to 1,002, the address in `minimig.v
 | Switch off: the same netlist; no write to `$DFF380`: the same Denise and tap (proofs) | `sim/eaga/cop_same.sh`, `regs.sh quiet` |
 | Both tables beside a model in every clock, Copper, CPU and registers in any order | `sim/eaga/regs.sh table` (15 faults) |
 | The whole machine: 256 colours each way and both at the same time, the mirrors, ECS, OCS | `sim/kick`, `copper.c` stages 50 to 60 |
+## Built, step 3 (2026-12-31): Honig by the Copper
+
+`eaga_tap.v` (`hn_tgl`, `hn_hit`, beside its `a` and `d`), `honig_regs.v` (the Copper's word before the register that holds one write), `minimig_virtual_top.v` (`mg_cop`: a job of the Copper's drops no line of the
+CPU's cache and makes the core write everything through). Switches: `EAGA` and `HONIG`. Nothing stops the Copper or a program that uses both at once; the rules for programs are in `doc/honig.md`, "The Copper".
+Size (as above): tap 27 to 30, `honig_regs` 30 to 65, the top 1: **+39 LUTs, +5 flip-flops** (the design said 38 and 5). No block RAM.
+
+| What | Bench |
+|---|---|
+| Switch off: the same netlist; no word for Honig (bit 4 off): the same `honig_regs`, `mg_cop` stays 0 (proofs) | `sim/eaga/cop_same.sh`, `regs.sh quiet` |
+| The tap's words beside a model | `sim/eaga/regs.sh table` (5 faults more) |
+| The whole unit beside a Copper without a rule: each word at the right clock, once, unchanged; none of the CPU's lost; idle in the end, and the next jobs right byte for byte | `sim/honig/run.sh w1` to `w4`, `mutants` (6 faults more) |
+| The whole machine with the core's cache | `sim/kick`, `cophonig.c` (6 faults) |
+
+
+## Built, step 2 (2026-12-31): Natty by the Copper
+
+`eaga_tap.v` (`nt_hit`, `nt_a`, beside Honig's `hn_tgl`), `natty.v` (`x_*`: the Copper's word goes into the RAM before the CPU's, between the engine's turns and the memory's words, and does not wait for a DMA start).
+Switches: `EAGA` and `NATTY`. The rules for programs are in `doc/natty.md`, "The Copper". With `NATTY_COH=1` a Copper's start has the same fence as the CPU's, as Natty asks before every line; without it the program flushes.
+Size (as above): `natty` 445 to 453, tap 30 to 34: **+12 LUTs, +6 flip-flops** (the design said 55 and 7). No block RAM.
+
+| What | Bench |
+|---|---|
+| Switch off: the same netlist; no word for Natty (bit 4 off): the same `natty.v` (proofs) | `sim/eaga/cop_same.sh`, `sim/natty/same.sh` |
+| The tap's words beside a model | `sim/eaga/regs.sh table` (4 faults more) |
+| The unit beside its model: words 64 clocks apart at any moment, with the CPU writing and starting channels; both writing INTENA2 and INTREQ2 in the same clock | `sim/natty/run.sh` legs 8 to 12 (8 faults) |
+| The whole machine, down to the mixer | `sim/kick/natty.sh cop`, `COH=1` too (3 faults) |
+
+## After the critic (2026-12-31), steps 2 and 3
+
+- **A list could hold the CPU at Natty's registers**, without step 2 too: repaired by itself (`26eeda49`); a write waits only for a start of its own channel that the engine has not taken. `sim/natty/run.sh` 14, and the critic's 21 to 25.
+  yosys counts `natty` at 501 LUTs with both, 453 with step 2 and the old wait, but 487 with no wait at all: most of the difference is the mapper's.
+- Benches of the critic's: `sim/natty/run.sh` 13 (a word of the Copper's waits 26 clocks at most, 64 are there), `sim/honig/words.sh` (a proof that the register before Honig loses and changes no word), `sim/kick` `cophcrit.c`; fault `hxstay`.
+- The random legs with the Copper (9 to 12) keep to PER 59 and more, the documented minimum: below it a sample behind a start may be a pass late, in the file before step 2's repair too.
+- Honig: no fault in the RTL. Rules added to `doc/honig.md`: gaps between a list's jobs (`WaitBlit()`), slow stores after a word of the Copper's beside a picture in Fast RAM, half an address, the target by the Copper with the start by the CPU.
+  Proposal for the second, not built, in `S09-design.md`, section 4.

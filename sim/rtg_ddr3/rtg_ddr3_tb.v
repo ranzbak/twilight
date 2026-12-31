@@ -138,6 +138,7 @@ reg [127:0] mem [0:MSZ - 1];
 reg [23:0]  mln [0:MSZ - 1];
 reg         wrt [0:MSZ - 1];
 integer     li, n_fold = 0;
+reg         wild = 1'b0;                // Honig writes anywhere: ../honig/unit/mg_mem.vh
 initial for (li = 0; li < MSZ; li = li + 1) wrt[li] = 1'b0;
 function [20:0] mix(input [23:0] l);
   mix = &l[23:20] ? {1'b0, l[19:0]} : {4'b1000, l[23:19], l[11:0]};
@@ -147,7 +148,7 @@ function [127:0] mrd(input [23:0] l);
 endfunction
 task mwr(input [23:0] l, input [127:0] v);
   begin
-    if (wrt[mix(l)] && mln[mix(l)] != l) begin
+    if (wrt[mix(l)] && mln[mix(l)] != l && !wild) begin
       n_fold = n_fold + 1; $display("FAIL write to DDR3 %h0, where %h0 is", l, mln[mix(l)]);
     end
     mem[mix(l)] = v; wrt[mix(l)] = 1'b1; mln[mix(l)] = l;
