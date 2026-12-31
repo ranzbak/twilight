@@ -409,7 +409,11 @@ denise_sprites sprm0
 // masked with the same window_ena a few lines above.  It is written out anyway
 // to match the reference, so that a later change to the bpldata masking cannot
 // quietly take this with it.
-wire [2:1] nplayfield_masked = nplayfield & {window_ena, window_ena};
+//
+// A sprite is only behind the playfield that is seen at this dot: the hidden
+// one of two playfields does not cover it (photo: vAmigaTS reenable1, G04 L1).
+wire [2:1] nplayfield_masked = {nplayfield[2] & ( bplcon2[6] | ~nplayfield[1]),
+                                nplayfield[1] & (~bplcon2[6] | ~nplayfield[2])} & {window_ena, window_ena};
 
 // instantiate video priority logic module
 denise_spritepriority spm0
