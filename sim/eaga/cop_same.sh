@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The Copper above $DFF1FF (S09, plan/complete/S09-design.md) changes nothing when it is off.  yosys and ghdl.
-#   ./cop_same.sh [commit]    against that commit (2e0c831b, core-complete, the last without it); BASEDIR=<folder> with rtl/.. of it where there is no git
+#   ./cop_same.sh [commit]    against that commit (2e0c831b, core-complete, the last without it); later merges need a base of their own: this tree without the S09 commits, in BASEDIR=<folder> with rtl/.. of it where there is no git
 # 1  EAGA = 0: agnus_copper is the commit's, every register and output (yosys equiv).  agnus.v only has lines more.  minimig.v, minimig_virtual_top.v and TG68K.vhd by themselves,
 #    their instances left as they are, have the commit's netlist: the new switch is 0 and the new pins are tied to 0 or go nowhere (../natty/netcmp.py)
 #    What is in akiko, eaga_tap and denise: ./regs.sh same (EAGA = 0) and ./regs.sh quiet (EAGA = 1, bit 4 off; denise with pl_we at 0, as EAGA = 0 has it)
