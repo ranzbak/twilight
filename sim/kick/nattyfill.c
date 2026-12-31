@@ -13,12 +13,16 @@
 enum { PART = 256, MOD = 2039, ROUNDS = 11, WORK = FAST + 0x1800000 };
 #define RING(c) (at + 0x4000 * (c) + 0x30)       // (each begins with the last 16 bytes of 64: the store that leaves the cache last is the first that Natty wants)
 #define FRAMES(c) (1400 + 90 * (c))
-static void fill(u32 at, u32 size, u32 n, u32 count)       // frames n .. of a ring
+// (not inline: the stack is in chip RAM, and a loop that keeps a variable there takes twice as long)
+static void __attribute__((noinline)) run_of(u32 *p, u32 v, u32 count) { do { *p++ = v << 20 | (-16 * v & 0xffff); if (++v == MOD) v = 0; } while (--count); }
+static void __attribute__((noinline)) fill(u32 at, u32 size, u32 n, u32 count)       // frames n .. of a ring
 {
-	u32 i = n % size, v = n % MOD;
-	while (count--) { put(at + 4 * i, v << 20 | (-16 * v & 0xffff)); if (++i == size) i = 0; if (++v == MOD) v = 0; }
+	const u32 i = n % size, k = size - i < count ? size - i : count;
+	run_of((u32 *)at + i, n % MOD, k);
+	if (k < count) run_of((u32 *)at, (n + k) % MOD, count - k);
+	__asm__ volatile("" ::: "memory");
 }
-static void dirty(u32 a, u32 n) { for (u32 i = 0; i < n; i += 4) put(a + i, i); }
+static void __attribute__((noinline)) dirty(u32 a, u32 n) { for (u32 i = 0; i < n; i += 4) put(a + i, i); }
 static u32 line(void) { return L(4) >> 8 & 0x1ff; }
 static void lines(u32 from, u32 n) { u32 d; do { d = line() - from; if ((int)d < 0) d += 313; } while (d < n); }
 static int tick(void) { int w = 0; while (!(W(0x21e) & 0x800)) w = 1; W(0x29c) = 0x800; return w; }      // 0: we are behind
@@ -43,6 +47,7 @@ static void rings(u32 at, int n)
 	for (u32 k = 1; k < ROUNDS; k++) {                // frame k * 256 - 128 begins
 		const int early = tick();
 		const u32 t = line();
+		if (n < 3) same(1, early, k);                   // behind: then the samples come too late, whatever Natty does
 		if (n == 3 && early) dirty(WORK, 0x4000 * (1 + k % 3));      // (before: then the samples are what stays in the cache)
 		for (int c = 0; c < 15; c++) fill(RING(c), FRAMES(c), PART * k + 160, PART);
 		if (early) load(n, k, t);
@@ -60,7 +65,7 @@ static void film(int n)
 		while (!(W(0x21e) & 1)) ;
 		W(0x29c) = 1;
 		at += 0x100000 + 0x440;
-		for (u32 i = 0; i < PART; i++) { const u32 v = (k * PART + i) % MOD; put(at + 4 * i, v << 20 | (-16 * v & 0xffff)); }
+		run_of((u32 *)at, k * PART % MOD, PART); __asm__ volatile("" ::: "memory");
 		r[0] = at;
 		if (n && k % 3 == 0) { dirty(WORK, 0xc000); __asm__ volatile("cpusha %%dc" ::: "memory"); }
 	}
