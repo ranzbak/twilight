@@ -1,7 +1,7 @@
 # N06 ZModem over the card
 
 An Amiga device that behaves like `serial.device` (NComm: name and unit are free to choose) and takes its bytes over the card to the PC's virtual serial port.
-Status 2026-12-30: way A accepted and built.  Results: section 6.  Not on the board yet.
+Status 2026-12-31: way A built, looked over by a critic, repaired and merged.  Results: section 6.  Not on the board yet.
 Sections 1 to 5 are the plan as it was written; what counts for the protocol is `net-contract.md`, section 8.
 
 ## 1. Decided (way A): the way between the Amiga and the line

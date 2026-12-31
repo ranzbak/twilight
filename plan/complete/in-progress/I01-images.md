@@ -28,6 +28,7 @@ Order: 1 to 4 without the network program, so that a fault of the network card i
 | 4 | HiColor modes, AGA screens, a game, a demo, Garden or Ink, 3 mode changes | as before |
 | 5 | Files: copy 50 MB on the hard disk and compare, with and without network traffic | equal |
 | 6 | Network: steps below | ping without loss, a file up and down with the same checksum |
+| 7 | ZModem over the card (N06): `oaserial.device` in `DEVS:`, NComm with that device name, unit 0; on the PC `sz` / `rz` on the port that `openaars-net` names (`amiga_sw/OaSerial/README.md`) | a 1 MB file each way with the same checksum, at about 180 KB/s |
 
 Network, PC (once per start of the PC; `tools/net/README.md`): `oanet0` with 192.168.70.1, then `./openaars-net --port /dev/serial/by-id/usb-Silicon_Labs_CP2105_*_if00-port0`.
 Network, Amiga: Roadshow 1.15 installed, `a2065.device` 2.16 in `DEVS:Networks/`, and `DEVS:NetInterfaces/A2065` from Roadshow's `Storage/NetInterfaces/A2065` with `configure=dhcp` replaced by
