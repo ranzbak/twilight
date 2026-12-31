@@ -479,6 +479,7 @@ denise_collision col0
   .reg_address_in(reg_address_in),
   .data_in(data_in),
   .data_out(col_out),
+  .window(window_ena),
   .dblpf(dpf),
   .bpldata(bpldata),
   .nsprite(nsprite)

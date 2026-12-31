@@ -10,6 +10,7 @@ module denise_collision
   input   [8:1] reg_address_in,  //register adress inputs
   input   [15:0] data_in,      //bus data in
   output  [15:0] data_out,    //bus data out
+  input  window,        //inside the display window
   input  dblpf,        //dual playfield signal, required to support undocumented feature
   input  [7:0] bpldata,      //bitplane serial video data in
   input  [7:0] nsprite
@@ -107,7 +108,7 @@ always @(posedge clk)
   //  if (reg_address_in[8:1]==CLXDAT[8:1])    //if clxdat is read, clxdat is cleared to all zero's
     if (!clxdat_read & clxdat_read_del)  //if clxdat is read, clxdat is cleared to all zero's after read
       clxdat <= 0;
-    else //else register collisions
+    else if (window) //else register collisions; the border has none (vAmigaTS sprcollbrd1 and 2, G04 L9)
       clxdat <= clxdat[14:0] | cl[14:0];
   end
 
