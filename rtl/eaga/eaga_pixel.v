@@ -16,6 +16,7 @@
 //   step_own  1: step is the whole way from row to row (the driver's stride);
 //             0: the bytes to skip after a row, signed (Apollo's modulo)
 //   split     (driver) from this row on the picture is at sbase in the card; $FFF off
+//   twice     each row is shown two times
 //   reset_n   low for at least five clocks, once a picture
 //   adv       once a pixel; the next pixel's colour is in rgb two clocks later
 //   line_end  once after each shown row, 20 clocks or more before the next
@@ -41,6 +42,7 @@ module eaga_pixel #(
   input  wire [15:0]  step,
   input  wire [11:0]  split,
   input  wire [23:0]  sbase,
+  input  wire         twice,
   // ddr3_top vid_*
   output wire         vreq,
   output wire [31:0]  vaddr,
@@ -103,7 +105,7 @@ module eaga_pixel #(
   eaga_rows rows (
     .clk(clk), .reset_n(reset_n), .show(show),
     .base({top, base[23:1], base[0] | f32_r}), .sbase({sbase[23:1], sbase[0] | f32_r}), .split(split),
-    .width(width), .unit(unit), .step_own(step_own), .step_in(step),
+    .width(width), .unit(unit), .step_own(step_own), .step_in(step), .twice(twice),
     .ln_addr(ln_addr), .ln_bytes(ln_bytes), .ln_valid(ln_valid), .ln_next(ln_next)
   );
   eaga_fetch fetch (
