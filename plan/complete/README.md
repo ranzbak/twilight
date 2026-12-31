@@ -33,7 +33,7 @@ Start: image m6a, 48,479 LUTs, 121 of 135 block RAMs, 93.3 % of the slices, WNS 
 | G03 | Repairs in Agnus: D1, D4, D5 with D6 (list in `done/G01-agnus-suite.md`) | G02 task 6 | small | 0 |
 | G04 | Denise and Lisa against real Amigas: 302 test programs; a list, no repairs | G01's bench | - | - |
 | G05 | Paula, CIAs, ports against real Amigas: 305 test programs; a list, no repairs | G01's bench | - | - |
-| G06 | Repairs in Denise after the list of G04; groups 1 and 2 handed in (cc-g06 5c8cd76c), critic running | G04 | small | 0 |
+| G06 | Repairs in Denise after the list of G04; groups 1 and 2 handed in; critic: merge after two small repairs (L7 at the end of a line, L9), its author does them | G04 | small | 0 |
 | G07 | Repairs in Paula and the CIAs after the list of G05; running | G05 | small | 0 |
 | H01 | CPU writes at full speed beside the 3D engine (core task T086); second image | C01, B01, N01-N03 merged | 100-250 | 0-1 |
 | H02 | A whole cache line in one request (core task T045): memory in 52 -> about 145 MB/s (calculated); A (stores gathered), B (line read), C (dirty blocks) are built in this order, each its own switch | S04, H01 | 15 + 91 + 113 | 0 |
