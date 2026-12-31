@@ -260,22 +260,23 @@ always @(posedge clk_114) begin
 end
 // nattyfill.c (+fill), steps 10 to 3F: each sample that a channel takes, but channel 15, is 16 times the number of its frame from the start on, modulo 2039, right
 // the negative of it
-int  f_n = 0, f_bad = 0, f_next[16];
+int  f_n = 0, f_bad = 0, f_next[16], f_off[16];       // f_off: by how much the last one was wrong; only a change is printed
 logic [7:0] f_step = '0;
 wire [3:0] f_ch = vt.g_natty.mynatty.ch;
 always @(posedge clk_114) if (fill) begin
 	if (vt.g_natty.mynatty.t == 4'd10 && vt.g_natty.mynatty.step && f_ch != 4'd15 && f_step >= 8'h10 && f_step < 8'h40) begin
 		f_n <= f_n + 1;
 		f_next[f_ch] <= f_next[f_ch] == 2038 ? 0 : f_next[f_ch] + 1;
+		f_off[f_ch] <= 32'(vt.g_natty.mynatty.smp) - {16'(16 * f_next[f_ch]), -16'(16 * f_next[f_ch])};
 		if (vt.g_natty.mynatty.smp != {16'(16 * f_next[f_ch]), -16'(16 * f_next[f_ch])}) begin
 			f_bad <= f_bad + 1;
-			if (f_bad < 5) $display("FILL step %h channel %0d frame %0d: heard %h", f_step, f_ch, f_next[f_ch], vt.g_natty.mynatty.smp);
+			if (f_off[f_ch] != 32'(vt.g_natty.mynatty.smp) - {16'(16 * f_next[f_ch]), -16'(16 * f_next[f_ch])}) $display("FILL step %h channel %0d frame %0d: heard %h", f_step, f_ch, f_next[f_ch], vt.g_natty.mynatty.smp);
 		end
 	end
 	if (own && ra == 9'h180 && vt.clk7_en && f_step != vt.minimig.custom_data_in[7:0]) begin
 		if (f_n != 0) $display("FILL step %h samples %0d wrong %0d", f_step, f_n, f_bad);
 		f_step <= vt.minimig.custom_data_in[7:0]; f_n <= 0; f_bad <= 0;
-		for (int i = 0; i < 16; i++) f_next[i] <= 0;
+		for (int i = 0; i < 16; i++) begin f_next[i] <= 0; f_off[i] <= 0; end
 	end
 end
 // NATTY_COH, a line at every write of COLOR00: the clocks from Natty's question to the core's answer, from there until it may read, for a whole line of any
