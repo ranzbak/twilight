@@ -483,7 +483,8 @@ always @(*) begin
   else if (sprsel) // select sprites
     clut_data = sprdata;
   else // select playfield
-    clut_data = plfdata ^ bplxor;
+    // OCS and ECS have 32 colours: without half-bright the sixth plane counts for nothing (vAmigaTS killehb2, G04 L16)
+    clut_data = {plfdata[7:6], plfdata[5] & (aga | ehb_en), plfdata[4:0]} ^ bplxor;
 end
 
 reg window_del;
