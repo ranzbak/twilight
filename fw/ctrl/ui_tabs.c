@@ -290,7 +290,7 @@ static const struct ui_item main_items[] = {
 
 static const char *const v_chipset[] = { "OCS-A500", "OCS-A1000", "ECS", "AGA" };
 static const char *const v_video[] = { "PAL", "NTSC" };
-static const char *const v_chip[] = { "0.5 MB", "1.0 MB", "1.5 MB", "2.0 MB" };
+static const char *const v_chip[] = { "0.5 MB", "1.0 MB", "1.5 MB", "2.0 MB", "8.0 MB" };
 static const char *const v_slow[] = { "none", "0.5 MB", "1.0 MB", "1.5 MB" };
 static const char *const v_fast[] = { "none", "2.0 MB", "4.0 MB", "maximum" };
 static const char *const v_boards[] = { "all", "DDR3 only" };
@@ -304,14 +304,21 @@ static void kick_act(unsigned char arg)
 	ui_fs_open(UI_FS_KICK, 0);
 }
 
+static const char *chip_help(unsigned char arg)
+{
+	(void)arg;
+	return mm_chip8m ? "8.0 MB: AGA only, in place of the Zorro II Fast RAM. The Amiga program Chip8M adds it. Needs a reset."
+	                 : "Chip memory (graphics, sound, the custom chips). Memory changes need a reset: leaving System offers one.";
+}
+
 static const struct ui_item system_items[] = {
 	{ "Chipset", "OCS (A500 or A1000), ECS or AGA. Takes full effect after a reset: leaving System offers one.",
 	  .values = v_chipset, .get = mm_get_chipset, .set = mm_set_chipset, .kind = UI_CYCLE, .nvalues = 4 },
 	{ "Video standard", "PAL (50 Hz) or NTSC (60 Hz).",
 	  .values = v_video, .get = mm_get_field, .set = mm_set_field, .kind = UI_CYCLE, .arg = MMF_NTSC, .nvalues = 2 },
 	SEP,
-	{ "Chip RAM", "Chip memory (graphics, sound, the custom chips). Memory changes need a reset: leaving System offers one.",
-	  .values = v_chip, .get = mm_get_field, .set = mm_set_field, .kind = UI_CYCLE, .arg = MMF_CHIP, .nvalues = 4 },
+	{ "Chip RAM", 0, .helpf = chip_help,
+	  .values = v_chip, .get = mm_get_chip, .step = mm_step_chip, .kind = UI_CYCLE, .nvalues = 5 },
 	{ "Slow RAM", "Memory at 0xC00000 (A500 trapdoor style). Needs a reset.",
 	  .values = v_slow, .get = mm_get_field, .set = mm_set_field, .kind = UI_CYCLE, .arg = MMF_SLOW, .nvalues = 4 },
 	{ "Fast RAM", "Fast memory for the CPU. Needs a reset.",

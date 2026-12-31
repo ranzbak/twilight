@@ -300,7 +300,7 @@ void osd2_init(unsigned char attr)
 	osd2_commit(0, 1, 0, 0, 0, 0);
 }
 
-unsigned char osd2_rtg_active(void)
+unsigned char osd2_status(void)
 {
 	unsigned i;
 	unsigned char st;
@@ -312,5 +312,10 @@ unsigned char osd2_rtg_active(void)
 		SPI_reply();
 	st = SPI_reply();
 	DisableOsd();
-	return (st & OSD2_ST_RTG) ? 1 : 0;
+	return st;
+}
+
+unsigned char osd2_rtg_active(void)
+{
+	return osd2_status() & OSD2_ST_RTG;
 }

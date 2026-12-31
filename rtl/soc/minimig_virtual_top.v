@@ -94,6 +94,8 @@ module minimig_virtual_top #(
     parameter NET_A2065 = 0,
     // 1: the scan-out is EAGA's one pixel path (rtl/eaga, plan/complete/eaga.md), needs RTG_DDR3.  0: rtl/rtg's, as before.
     parameter EAGA = 0,
+    // 1: the OSD can switch on 8 MB of chip RAM (plan/complete/chip8m.md); 0: 2 MB, as before
+    parameter CHIP8M = 0,
     // 1: the audio unit Natty (rtl/natty, doc/natty.md), compatible with Apollo's Arne.  Needs HONIG (the CPU's register port).
     parameter NATTY = 0,
     parameter cpu_clk_divide = 30,
@@ -332,6 +334,7 @@ wire [ 47-1:0] cpu_boards;     // the fast RAM boards as the CPU sees them (belo
 // The first ZIII board (SDRAM) is offered as RTG video memory (OSD System,
 // "SDRAM Z3 board"); minimig_autoconfig.v, TG68K.vhd.
 wire           z3ram_rtg;
+wire           chip8m;         // $200000-$7FFFFF is chip RAM (minimig.v)
 // Chipset DMA write snoop out of sdram_ctrl, into a CPU that has its own data
 // cache.  Unused by the TG68K.
 wire           snoop_stb;
@@ -418,7 +421,7 @@ wire [ 16-1:0] ram_data; // sram data bus
 wire [ 16-1:0] ram_data2; // sram data bus 2nd word
 wire [ 16-1:0] ramdata_in; // sram data bus in
 wire [ 48-1:0] chip48; // big chip read
-wire [ 23-1:1] ram_address; // sram address bus
+wire [ 24-1:1] ram_address; // sram address bus
 wire           _ram_bhe; // sram upper byte select
 wire           _ram_ble; // sram lower byte select
 wire           _ram_bhe2; // sram upper byte select 2nd word
@@ -1471,6 +1474,7 @@ TG68K #(
     .ziiiram2_active(cpu_boards[45] ),
     .ziiiram3_active(cpu_boards[46] ),
     .z3ram_rtg    (z3ram_rtg        ), // board 1 is the RTG video memory: write-through
+    .chip8m       (chip8m           ), // not held like the boards: a held Zorro II board goes before it
     .z3ram3_base  (cpu_boards[32 +: 8]),
     .z3ram2_base  (cpu_boards[24 +: 8]),
     .z3ram3x_base (cpu_boards[ 0 +: 24]),
@@ -1625,7 +1629,7 @@ sdram_ctrl #(.WCOMB(WCOMB), .BLIT(BLIT != 0 && WCOMB != 0 && havertg && !RTG_DDR
     //  .cpu_dma      (tg68_cdma        ),
     .chipWR       (ram_data         ),
     .chipWR2      (tg68_dat_out2    ),
-    .chipAddr     ({1'b0, ram_address[22:1]}),
+    .chipAddr     (ram_address      ),
     .chipU        (_ram_bhe         ),
     .chipL        (_ram_ble         ),
     .chipU2       (_ram_bhe2        ),
@@ -2038,6 +2042,7 @@ minimig #(
     .RTG_DDR3(RTG_DDR3 ? 1'b1 : 1'b0),
     .Z3RAM3_EXTRA(haveddr3 ? ddr3_extra_boards : 0),
     .NET_A2065(NET_A2065 != 0 ? 1'b1 : 1'b0),
+    .CHIP8M(CHIP8M != 0 ? 1'b1 : 1'b0),
     .EAGA(EAGA != 0 ? 1'b1 : 1'b0),
     // the SD card engine's Gayle side; clk_114 / clk_28 = 4 (amiga_clk)
     .SD_ENGINE(SD_ENGINE != 0 ? 1'b1 : 1'b0),
@@ -2063,7 +2068,7 @@ minimig #(
     //sram pins
     .ram_data     (ram_data         ), // SRAM data bus
     .ramdata_in   (ramdata_in       ), // SRAM data bus in
-    .ram_address  (ram_address[22:1]), // SRAM address bus
+    .ram_address  (ram_address      ), // SRAM address bus
     ._ram_bhe     (_ram_bhe         ), // SRAM upper byte select
     ._ram_ble     (_ram_ble         ), // SRAM lower byte select
     ._ram_bhe2    (_ram_bhe2        ), // SRAM upper byte select 2nd word
@@ -2150,6 +2155,7 @@ minimig #(
     .z3ram3x_base (z3ram3x_base     ), // -> TG68K: the extra DDR3 boards
     .z3ram3x_cfg  (z3ram3x_cfg      ),
     .z3ram_rtg    (z3ram_rtg        ), // -> TG68K: board 1 is RTG memory
+    .chip8m       (chip8m           ),
     .turbochipram (turbochipram     ), // turbo chipRAM
     .ichip_ok     (ichip_ok         ), // chip code may be cached (TG68K ap040_fast_ichip)
     .turbokick    (turbokick        ), // turbo kickstart

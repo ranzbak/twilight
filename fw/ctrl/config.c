@@ -4,6 +4,7 @@
 #include "mmc.h"
 #include "fat.h"
 #include "osd.h"
+#include "osd2.h"     // osd2_status
 #include "fpga.h"
 #include "fdd.h"
 #include "hdd.h"
@@ -240,6 +241,8 @@ char UploadActionReplay()
 
 		adr = (unsigned char *)(((0xa10000 + 68) & 0x7fffff) ^ HOSTMAP_ADDR);
 		data = ((config.memory&0x3) + 1) * 512 * 1024; // maxchip, 4 bytes TODO is this correct?
+		if (CONFIG_CHIP8M_ON && (osd2_status() & OSD2_ST_CHIP8M))
+			data = 8 * 1024 * 1024;
 		*adr++=(data>>24)&0xff;
 		*adr++=(data>>16)&0xff;
 		*adr++=(data>>8)&0xff;
@@ -618,7 +621,7 @@ int ApplyConfiguration(char reloadkickstart, char applydrives)
 	}
 
     ConfigCPU(config.cpu);
-    ConfigMemory(config.memory, config.autofire & CONFIG_Z3RTG);
+    ConfigMemory(config.memory, config.autofire);
     ConfigChipset(config.chipset);
     ConfigFloppy(config.floppy.drives, config.floppy.speed);
     // out of range (not written by this firmware): off

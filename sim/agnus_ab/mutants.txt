@@ -11,18 +11,18 @@ agnus s/if (!bls || bltpri)/if (!bls)/
 agnus s/assign  bplen = dmacon\[8\] & dmacon\[9\]/assign  bplen = dmacon[8]/
 agnus s/{1'b0, blit_busy, blit_zero,/{1'b0, blit_busy, ~blit_zero,/
 agnus s/(vpos > 8 || ecs)/(vpos > 9 || ecs)/
-agnus s/address_out = address_aud;/address_out = {1'b0, address_aud[19:1]};/
+agnus s/address_mux = address_aud;/address_mux = {1'b0, address_aud[19:1]};/
 agnus s/dmacon\[12:0\] & ~data_in\[12:0\]/dmacon[12:0] \& ~{1'b0, data_in[11:0]}/
 # --- refresh, disk, audio
 agnus_refresh s/9'b0000_1010_1 : dma = 1'b1/9'b0000_1100_1 : dma = 1'b1/
 agnus_diskdma s/8'h10:	 dmaslot = 1;/8'h12:	 dmaslot = 1;/
 agnus_diskdma s/8'h06:	 dmaslot = speed;/8'h06:	 dmaslot = 0;/
-agnus_diskdma s/{data_in\[4:0\],data_in\[15:1\]}/{1'b0,data_in[3:0],data_in[15:1]}/
-agnus_diskdma s/address_out\[20:16\] <= address_outnew\[20:16\]/if (!dma) &/
+agnus_diskdma s/{data_in\[6:0\],data_in\[15:1\]}/{1'b0,data_in[3:0],data_in[15:1]}/
+agnus_diskdma s/address_out\[22:16\] <= address_outnew\[22:16\]/if (!dma) &/
 agnus_audiodma s/9'b0001_1000_1 : dmal = audio_dmal\[3\]/9'b0001_1010_1 : dmal = audio_dmal[3]/
 agnus_audiodma s/9'b0001_0110_1 : dmas = audio_dmas\[2\]/9'b0001_0110_1 : dmas = audio_dmas[1]/
-agnus_audiodma s/audlch\[audlcsel\] <= #1 data_in\[4:0\]/audlch[audlcsel] <= #1 {1'b0, data_in[3:0]}/
-agnus_audiodma s/audptout\[20:1\] + 1'b1;/{audptout[20:16], audptout[15:1] + 1'b1};/
+agnus_audiodma s/audlch\[audlcsel\] <= #1 data_in\[6:0\]/audlch[audlcsel] <= #1 {1'b0, data_in[3:0]}/
+agnus_audiodma s/audptout\[22:1\] + 1'b1;/{audptout[22:16], audptout[15:1] + 1'b1};/
 # --- beam counter
 agnus_beamcounter s/VTOTAL_NTSC_VAL = 11'd262/VTOTAL_NTSC_VAL = 11'd263/
 agnus_beamcounter s/VBSTOP_NTSC_VAL = 9'd20/VBSTOP_NTSC_VAL = 9'd21/
@@ -39,8 +39,8 @@ agnus_beamcounter s/varvsyen && varbeamen ? vsstop_reg/varvsyen ? vsstop_reg/
 agnus_beamcounter s/vpos == vbstop+1/vpos == vbstop/
 agnus_beamcounter s/hpos==hsstrt-(hsstop-hsstrt)/hpos==hsstrt-(hsstop-hsstrt)+1/
 # --- Copper
-agnus_copper s/cop2lch\[20:16\] <= data_in\[4:0\]/cop2lch[20:16] <= {1'b0, data_in[3:0]}/
-agnus_copper s/address_out\[20:1\] <= address_out\[20:1\] + 1'b1/address_out[19:1] <= address_out[19:1] + 1'b1/
+agnus_copper s/cop2lch\[22:16\] <= data_in\[6:0\]/cop2lch[22:16] <= {1'b0, data_in[3:0]}/
+agnus_copper s/address_out\[22:1\] <= address_out\[22:1\] + 1'b1/address_out[19:1] <= address_out[19:1] + 1'b1/
 agnus_copper s/ir2\[8:7\]==2'b00 && !cdang || ir2\[8:6\]==3'b000 && !ecs/ir2[8:7]==2'b00 \&\& !cdang/
 agnus_copper s/ir2\[8:7\]==2'b00 && !cdang/ir2[8:6]==3'b000 \&\& !cdang/
 agnus_copper s/horcmp\[2\] = (ir2\[1\])/horcmp[2] = (1'b1)/
@@ -54,7 +54,7 @@ agnus_copper s/if (!ir2\[0\] && illegalreg) /if (!ir2[0] \&\& illegalreg \&\& !s
 # --- bitplanes
 agnus_bitplanedma s/vdiwstop\[10:8\] <= #1 {2'b00,~data_in\[15\]}/vdiwstop[10:8] <= #1 3'b000/
 agnus_bitplanedma s/vpos\[10:0\]==0 && a1k ||/1'b0 ||/
-agnus_bitplanedma s/data_in\[4:0\];/{1'b0, data_in[3:0]};/
+agnus_bitplanedma s/data_in\[6:0\];/{1'b0, data_in[3:0]};/
 agnus_bitplanedma s/{ddfstrt\[8:3\], ddfstrt\[2\] & ecs, 1'b0}/{ddfstrt[8:3], ddfstrt[2], 1'b0}/
 agnus_bitplanedma s/hpos\[8:1\]==8'hD8/hpos[8:1]==8'hD9/
 agnus_bitplanedma s/hpos\[8:1\]==8'h18/hpos[8:1]==8'h17/
@@ -72,7 +72,7 @@ agnus_bitplanedma s/&bplcon0_delayed\[2:0\] ? 3'd4/\&bplcon0_delayed[2:0] ? 3'd7
 agnus_bitplanedma s/bplcon0_delayed  <= #1 bplcon0_delay\[1\]/bplcon0_delayed  <= #1 bplcon0_delay[0]/
 # --- sprites
 agnus_spritedma s/2'b11   : spr_fmode_ptradd = 3'd4/2'b11   : spr_fmode_ptradd = 3'd2/
-agnus_spritedma s/ackdma ? newptr\[20:16\] : data_in\[4:0\]/ackdma ? newptr[20:16] : {1'b0, data_in[3:0]}/
+agnus_spritedma s/ackdma ? newptr\[22:16\] : data_in\[6:0\]/ackdma ? newptr[22:16] : {1'b0, data_in[3:0]}/
 agnus_spritedma s/{ecs&vstop\[9\],vstop\[8:0\]}==vpos\[9:0\]))$/vstop[9:0]==vpos[9:0]))/
 agnus_spritedma s/fmode\[15\] && spr_sscan2/fmode[15]/
 agnus_spritedma s/sprvstop && ~vbl/sprvstop/
@@ -93,9 +93,9 @@ agnus_blitter s/enable && decbsh/enable \&\& 1'b0/
 agnus_blitter s/ash==4'b1111/ash==4'b1110/
 agnus_blitter s/else if (store_result && |fill_out\[15:0\])/else if (store_result \&\& |fill_out[14:0])/
 agnus_blitter s/  	else if (enable)$/  	else if (bltbdat_wrtn)/
-agnus_blitter_adrgen s/enaptr ? newptr\[20:1\] : {data_in\[4:0\]/enaptr ? newptr[20:1] : {1'b0, data_in[3:0]/
-agnus_blitter_adrgen s/newptr = t_newptr - {{5{bltmod_out\[15\]}}/newptr = t_newptr - {5'd0/
-agnus_blitter_adrgen s/bltptr_out - 20'h1/{bltptr_out[20:16], bltptr_out[15:1] - 15'h1}/
+agnus_blitter_adrgen s/enaptr ? newptr\[22:1\] : {data_in\[6:0\]/enaptr ? newptr[22:1] : {1'b0, data_in[3:0]/
+agnus_blitter_adrgen s/newptr = t_newptr - {{7{bltmod_out\[15\]}}/newptr = t_newptr - {7'd0/
+agnus_blitter_adrgen s/bltptr_out - 20'h1/{bltptr_out[22:16], bltptr_out[15:1] - 15'h1}/
 agnus_blitter_barrelshifter s/5'h1F : shift_onehot = 18'h08000/5'h1F : shift_onehot = 18'h04000/
 agnus_blitter_barrelshifter s/shifted_new\[31:16\] | shifted_old\[15:0\]/shifted_new[31:16]/
 agnus_blitter_fill s/carry\[15:0\] | in\[15:0\]/carry[15:0]/
@@ -135,10 +135,10 @@ agnus_blitter s/~|data_in\[15:6\]/~|data_in[15:6] \& ~line/
 agnus_beamcounter s/vtotal_reg  <= #1 pal ?/vtotal_reg  <= #1 1'b1 ?/
 agnus_spritedma s/if (vbl || (/if (vbl || (vpos[9:0]==10'd0) || (/
 agnus_blitter s/last_line = height_cnt\[14:0\]==1/last_line = (height_cnt[14:0]==1 || height_cnt==15'd16384 \&\& width[10:0]>11'd64)/
-agnus_blitter_adrgen s/{{5{bltmod_out\[15\]}},bltmod_out\[15:1\]}; \/\/ add/{{5{bltmod_out[15] \& ~(bltptr_sel==2'b01 \& ptrsel==modsel \& bltmod_out[14:1]==0)}},bltmod_out[15:1]}; \/\/ add/
+agnus_blitter_adrgen s/{{7{bltmod_out\[15\]}},bltmod_out\[15:1\]}; \/\/ add/{{7{bltmod_out[15] \& ~(bltptr_sel==2'b01 \& ptrsel==modsel \& bltmod_out[14:1]==0)}},bltmod_out[15:1]}; \/\/ add/
 agnus_diskdma s/assign wr = ~dmas;/reg dw; always @(posedge clk) if (clk7_en \&\& hpos==9'd16) dw <= ~dmas;\nassign wr = hpos>9'd16 ? dw : ~dmas;/
 agnus s/if (reg_address\[8:1\]==DMACONR\[8:1\])/if (reg_address[8:1]==DMACONR[8:1] || aen \&\& rd \&\& reg_address[4:1]==DMACONR[4:1])/
 agnus_bitplanedma s/if (reg_address_in\[8:1\]==DDFSTOP_REG\[8:1\])/if (reg_address_in[8:1]==DDFSTOP_REG[8:1] \&\& !soft_stop)/
-agnus_copper s/address_out\[20:1\] <= address_out\[20:1\] + 1'b1/address_out[20:1] <= address_out[20:1] + (vpos==8'd200 \&\& hpos[8:1]==8'd101 ? 20'd2 : 20'd1)/
+agnus_copper s/address_out\[22:1\] <= address_out\[22:1\] + 1'b1/address_out[22:1] <= address_out[22:1] + (vpos==8'd200 \&\& hpos[8:1]==8'd101 ? 20'd2 : 20'd1)/
 agnus_beamcounter s/if (reg_address_in\[8:1\]==VHPOSW\[8:1\])$/if (reg_address_in[8:1]==VHPOSW[8:1] \&\& !end_of_line)/
 agnus_beamcounter s/if (reg_address_in\[8:1\]==VPOSW\[8:1\])$/if (reg_address_in[8:1]==VPOSW[8:1] \&\& !vpos_inc)/

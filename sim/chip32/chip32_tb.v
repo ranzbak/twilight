@@ -15,6 +15,10 @@
 // S_state process in rtl/soc/TG68K.vhd), the clock enables (a copy of
 // rtl/clock/amiga_clk.v's), and Agnus (dbr/dbwe/address/data only).
 //
+// +hi: 8 MB of chip RAM (gary's chip8m; plan/complete/chip8m.md).  Every chip
+// address of the CPU and of Agnus goes through hi_of(), so three in four of
+// them lie in $200000-$7FFFFF and T1-T10 run there as they are; T11 is added.
+//
 // Usage: ./run.sh   -- pass build and two mutants, run in parallel
 `timescale 1ps / 1ps
 `define SOC_SIM
@@ -73,6 +77,13 @@ reg         dma_busy = 1'b0;
 reg         cck_d    = 1'b0;
 reg  [20:1] dma_adr  = 20'h40000;        // $080000, a window nothing else uses
 reg         dma_we   = 1'b0;
+reg         chip8m   = 1'b0;             // +hi
+reg         map_hi   = 1'b0;             // hi_of() at work: +hi, but not in T11
+function [23:0] hi_of;                   // one to one, by bits 6:5: 0 stays below 2 MB
+  input [23:0] a;
+  hi_of = (map_hi && a[23:21] == 3'b000) ? {1'b0, a[6:5], a[20:0]} : a;
+endfunction
+wire [23:0] dma_hi = (map_hi) ? {1'b0, dma_adr[6:5], dma_adr, 1'b0} : {3'b000, dma_adr, 1'b0};
 reg  [15:0] dma_wd   = 16'h0000;
 // T9 (the slot schedule): with dma_auto set, every DMA CCK takes the next
 // address of a 256-word ring at $080000 and writes four in every eight
@@ -148,7 +159,7 @@ always @(posedge clk114) begin
                lds2_n <= !m_wide;
                dw     <= m_wd[31:16];
                if (m_wide) dw2 <= m_wd[15:0];
-               adr    <= m_adr;
+               adr    <= ovl ? m_adr : hi_of(m_adr);
                S      <= 2'b01;
              end
       2'b01: begin
@@ -205,7 +216,10 @@ wire [2:0]  sel_slow;
 wire        sel_kick, sel_kickext, sel_kick1mb, sel_cia;
 wire [7:0]  bank;
 wire        _ram_bhe, _ram_ble, _ram_bhe2, _ram_ble2, _ram_we, _ram_oe;
-wire [22:1] ram_address;
+wire [23:1] ram_address;
+wire        sel_chiphi;
+wire        snoop_stb;
+wire [31:0] snoop_addr;
 wire [15:0] ram_data;
 wire [15:0] chipRD;
 wire [47:0] chip48;
@@ -238,11 +252,12 @@ minimig_m68k_bridge CPU1 (
 );
 
 gary GARY1 (
-  .clk(clk28), .cpu_address_in(cpu_address_out), .dma_address_in(dma_adr),
+  .clk(clk28), .cpu_address_in(cpu_address_out), .dma_address_in(dma_hi[22:1]),
   .ram_address_out(ram_address_out), .cpu_data_out(cpu_data_out), .cpu_data_in(gary_data_out),
   .custom_data_out(dma_bus), .custom_data_in(), .ram_data_out(ram_data_out), .ram_data_in(ram_data_in),
   .a1k(1'b0), .cpu_rd(cpu_rd), .cpu_hwr(cpu_hwr), .cpu_lwr(cpu_lwr), .cpu_hwr2(cpu_hwr2), .cpu_lwr2(cpu_lwr2),
   .cpu_hlt(hlt), .ovl(ovl), .dbr(dbr), .dbwe(dbwe), .dbs(dbs), .xbs(xbs),
+  .chip8m(chip8m), .sel_chiphi(sel_chiphi),
   .memory_config(memcfg), .ecs(1'b1), .hdc_ena(2'b00),
   .ram_rd(ram_rd), .ram_hwr(ram_hwr), .ram_lwr(ram_lwr), .ram_hwr2(ram_hwr2), .ram_lwr2(ram_lwr2),
   .sel_reg(), .sel_chip(sel_chip), .sel_slow(sel_slow), .sel_kick(sel_kick), .sel_kickext(sel_kickext),
@@ -259,7 +274,7 @@ minimig_bankmapper BMAP1 (
 );
 
 minimig_sram_bridge RAM1 (
-  .clk(clk28), .c1(c1), .c3(c3), .bank(bank), .address_in(ram_address_out),
+  .clk(clk28), .c1(c1), .c3(c3), .bank(bank), .chiphi(sel_chiphi), .address_in(ram_address_out),
   .data_in(ram_data_in), .data_out(ram_data_out), .rd(ram_rd), .hwr(ram_hwr), .lwr(ram_lwr),
   .hwr2(ram_hwr2), .lwr2(ram_lwr2), ._bhe(_ram_bhe), ._ble(_ram_ble), ._bhe2(_ram_bhe2), ._ble2(_ram_ble2),
   ._we(_ram_we), ._oe(_ram_oe), .address(ram_address), .data(ram_data), .ramdata_in(chipRD)
@@ -273,13 +288,13 @@ wire [15:0] sdata_fpga;
 sdram_ctrl sdc (
   .sysclk(clk114), .clk7_en(clk7_en), .reset_in(reset_in), .cache_rst(reset_in),
   .cache_inhibit(1'b0), .cacheline_clr(1'b0), .cpu_cache_ctrl(4'b0011), .reset_out(reset_out),
-  .snoop_stb_out(), .snoop_addr_out(),
+  .snoop_stb_out(snoop_stb), .snoop_addr_out(snoop_addr),
   .sdaddr(sdaddr), .sd_cs(sd_cs), .ba(ba), .sd_we(sd_we), .sd_ras(sd_ras), .sd_cas(sd_cas),
   .dqm(dqm), .sdata(sdata_fpga),
   .hostWR(32'd0), .hostAddr(22'd0), .hostce(1'b0), .hostwe(1'b0), .hostbytesel(4'b0000),
   .hostRD(), .hostena(),
   // exactly minimig_virtual_top.v: chipWR2 is the wrapper's data_write2, direct
-  .chipAddr({1'b0, ram_address[22:1]}), .chipL(_ram_ble), .chipU(_ram_bhe),
+  .chipAddr(ram_address), .chipL(_ram_ble), .chipU(_ram_bhe),
 `ifdef MUT_NOWR2
   .chipL2(1'b1), .chipU2(1'b1),          // MUTANT: word 2 of a write never enabled
 `else
@@ -294,6 +309,35 @@ sdram_ctrl sdc (
   .cpu_ack(), .cpu_hit()
 );
 
+`ifdef VL
+// For Verilator (run.sh SIM=vl): the vendor model has a tri-state form it
+// cannot do.  A cycle model as in sim/kick/tb_kick.sv instead: CL 3, bursts
+// of 8, no timing checks and no board delays.
+reg  [15:0] mem [0:16777215];            // {ba, row, col}
+reg  [12:0] row [0:3];
+reg  [23:0] m_a;
+reg  [3:0]  m_left = 4'd0;               // words of the burst still to come
+reg  [15:0] q1, q2, q3;
+reg         v1 = 1'b0, v2 = 1'b0, v3 = 1'b0;
+wire        m_cas = !sd_cs[0] && sd_ras && !sd_cas;
+assign sdata_fpga = v3 ? q3 : 16'hzzzz;
+always @(posedge clk114) begin
+  if (!sd_cs[0] && !sd_ras && sd_cas && sd_we) row[ba] <= sdaddr;
+  v1 <= 1'b0;
+  if (m_cas && !sd_we) begin
+    if (!dqm[1]) mem[{ba, row[ba], sdaddr[8:0]}][15:8] <= sdata_fpga[15:8];
+    if (!dqm[0]) mem[{ba, row[ba], sdaddr[8:0]}][7:0]  <= sdata_fpga[7:0];
+    m_left <= 4'd0;
+  end else if (m_cas) begin
+    q1 <= mem[{ba, row[ba], sdaddr[8:0]}]; v1 <= 1'b1;
+    m_a <= {ba, row[ba], sdaddr[8:3], sdaddr[2:0] + 3'd1}; m_left <= 4'd7;
+  end else if (m_left != 4'd0) begin
+    q1 <= mem[m_a]; v1 <= 1'b1; m_a[2:0] <= m_a[2:0] + 3'd1; m_left <= m_left - 4'd1;
+  end
+  q2 <= q1; v2 <= v1;
+  q3 <= q2; v3 <= v2;
+end
+`else
 // board / IOB delay model, as sim/sdram_coherency
 wire [12:0] pin_addr;  assign #T_CO pin_addr = sdaddr;
 wire [1:0]  pin_ba;    assign #T_CO pin_ba   = ba;
@@ -316,6 +360,7 @@ sdr16mx16 sdram (
 // The vendor model prints every command; that alone made a run take half an
 // hour.  +sdramdebug turns it back on.
 initial if (!$test$plusargs("sdramdebug")) force sdram.Debug = 1'b0;
+`endif
 
 // ---------------------------------------------------------------- slot counter
 // CPU chip slots: sdram_ctrl allocates slot 1 to CHIP at ph1; count those the
@@ -351,7 +396,8 @@ integer    t8_li;
 integer    t8_last = -1, t8_n = 0, t8_sum = 0;
 integer    t8_hist [0:4];            // 0..3 CCK, 4 = 4 or more
 // T10 P2C: a DMA read in the CCK right after the CPU's write must see it
-localparam [22:1] T10_A = 22'h048800;    // byte $091000, nothing else uses it
+localparam [22:1] T10_A = 22'h048830;    // byte $091060, nothing else uses it
+reg [22:1] t10_a = 22'd0;                // where hi_of() puts it
 reg        t10_on = 1'b0, t10_valid = 1'b0, t10_rec = 1'b0;
 reg [15:0] t10_exp = 16'd0, t10_exp_q = 16'd0;
 integer    t10_n = 0, t10_bad = 0;
@@ -388,7 +434,7 @@ always @(posedge clk114) begin
     if (dbr_ph1) begin
       cc_dma   = 1'b1;
       cc_dma_n = cc_dma_n + 1;
-      if (t10_on && t10_valid && !sdc.slot1_write && sdc.slot1_addr[22:1] == T10_A) begin
+      if (t10_on && t10_valid && !sdc.slot1_write && sdc.slot1_addr[22:1] == t10_a) begin
         t10_rec   = 1'b1;
         t10_exp_q = t10_exp;
       end
@@ -399,10 +445,10 @@ always @(posedge clk114) begin
         t9_wd  = ram_data;
         t9_cck = cck_idx - t9_start;
       end
-    end else if (sdc.slot1_addr[22:21] == 2'b00) begin      // chip RAM
+    end else if (sdc.slot1_addr[22:21] == 2'b00 || sdc.slot1_bank == 2'b01) begin      // chip RAM
       cc_cpu   = 1'b1;
       cc_cpu_n = cc_cpu_n + 1;
-      if (t10_on && sdc.slot1_write && sdc.slot1_addr[22:1] == T10_A) begin
+      if (t10_on && sdc.slot1_write && sdc.slot1_addr[22:1] == t10_a) begin
         t10_exp   = ram_data;            // what the CPU's slot writes (chipWR)
         t10_valid = 1'b1;
       end
@@ -431,6 +477,26 @@ always @(posedge clk114) begin
   if (sdc.sdram_state == 4'd11 && t9_rec) begin
     $fdisplay(t9_fd, "%0d %06h %s %04h", t9_cck, {t9_a, 1'b0}, t9_we ? "W" : "R", t9_we ? t9_wd : chipRD);
     t9_rec = 1'b0;
+  end
+end
+
+// ---------------------------------------------------------------- snoop
+// The snoop names the Amiga's address of every chip RAM write, for the CPU's cache.
+reg  [23:0] sn_exp;
+reg         sn_due = 1'b0;
+integer     sn_n = 0;
+always @(posedge clk114) begin
+  if (sdc.sdram_state == 4'd2 && sdc.slot1_type == 3'd1 && sdc.slot1_write) begin
+    sn_exp = dbr_ph1 ? dma_hi : adr;
+    sn_due = sn_exp[23:21] == 3'b000 || (chip8m && !sn_exp[23]);
+  end
+  if (snoop_stb && sn_due) begin
+    sn_due = 1'b0;
+    sn_n   = sn_n + 1;
+    if (snoop_addr !== {8'd0, sn_exp[23:1], 1'b0}) begin
+      errors = errors + 1;
+      if (errors <= 30) $display("FAIL snoop: %08h for a write to %06h at %t", snoop_addr, sn_exp, $time);
+    end
   end
 end
 
@@ -582,6 +648,8 @@ initial begin
   for (i = 0; i < 4; i = i + 1) slot_hist[i] = 0;
   for (i = 0; i < 5; i = i + 1) t8_hist[i] = 0;
   fast      = $test$plusargs("fast");
+  chip8m    = $test$plusargs("hi");
+  map_hi    = chip8m;
   gate_fast = $test$plusargs("gate_fast");
   stopfail  = $test$plusargs("stopfail");
   if (!$value$plusargs("lat=%d", lat)) lat = 0;
@@ -755,6 +823,7 @@ initial begin
   // must return the CPU's most recent write.
   @(posedge clk28);
   dma_adr = {T10_A[20:1]};
+  t10_a   = hi_of({1'b0, T10_A, 1'b0}) >> 1;
   dma_we  = 1'b0;
   dma_pat = 16'h5555;
   t10_on  = 1'b1;
@@ -778,6 +847,31 @@ initial begin
     $display("FAIL T10 P2C: only %0d DMA reads checked", t10_n);
   end
 
+  // T11 the four 2 MB blocks and the Kickstart ROM hold different words at the
+  // same offset: nothing of the new range lands on something else in the SDRAM.
+  // $780000 is the ROM's own offset in bank 0.
+  if (chip8m) begin
+    map_hi = 1'b0;
+    hlt = 1'b1;
+    for (i = 0; i < 8; i = i + 1) cpu_acc(1, 0, 24'hF80000 + 2*i, {16'hF000 + i[15:0], 16'h0000});
+    hlt = 1'b0;
+    for (i = 0; i < 32; i = i + 1)
+      cpu_acc(1, 0, {1'b0, i[4:3], 21'h180000} + 2*i[2:0], {16'h1100 + i[15:0], 16'h0000});
+    for (i = 0; i < 32; i = i + 1) begin
+      a = {1'b0, i[4:3], 21'h180000} + 2*i[2:0];
+      cpu_acc(0, 0, a, 32'd0);
+      check16("T11 blocks", a, r_data, 16'h1100 + i[15:0]);
+    end
+    for (i = 0; i < 8; i = i + 1) begin
+      a = 24'hF80000 + 2*i;
+      cpu_acc(0, 0, a, 32'd0);
+      check16("T11 rom", a, r_data, 16'hF000 + i[15:0]);
+    end
+  end
+
+  $display("CHIP32 snoops checked: %0d", sn_n);
+  checks = checks + 1;
+  if (sn_n < 1000) begin errors = errors + 1; $display("FAIL snoop: only %0d seen", sn_n); end
   $display("CHIP32 CCK accounting: %0d CCKs, DMA %0d, CPU chip %0d, CPU ROM %0d, steal %0d, b2b %0d",
            cc_n, cc_dma_n, cc_cpu_n, cc_rom_n, cc_steal, cc_b2b);
   $display("CHIP32 slots per CPU access: 0:%0d 1:%0d 2:%0d 3+:%0d",

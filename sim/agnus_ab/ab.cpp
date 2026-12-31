@@ -123,6 +123,8 @@ static struct Acc { bool on, wr, reg, granted; int a; u16 d; int lane; } acc;   
 static u16 rdata;                                     // what the last register read returned
 static int cpu_load = 0, aud_p = 0, audr_p = 0, dsk_p = 0, dskw_p = 0;    // percent: chip RAM accesses of the CPU, audio and disk requests
 static int gap = 0;
+static u32 hiu = 0, hid = 0;                          // over all machines: pointers seen to cross a 2 MB border by stepping
+static const u32 HID = 0x3C01FE0;                     // the blitter's four and the bitplanes' eight
 static bool aen = false;                              // the CPU's address is a register's; stays after the access, as the address does (gary.v, sel_reg)
 
 struct Fld { const char *n; int w; };                 // as packed in ab.sv, from bit 0 up
@@ -268,6 +270,7 @@ static void clk28(int ph) {                            // one period of clk_28, 
 		if (!t->reset) cover();
 	}
 	if (t->bad) report();
+	hiu |= t->hi_up; hid |= t->hi_down;
 	t->clk = 1; t->eval();
 	nclk++;
 	if (ph != 3) t->data_in = (u16)(nclk * 0x9E37);     // the RAM's answer comes only at the end of the cycle
@@ -795,6 +798,9 @@ int main(int argc, char **argv) {
 	ctx->coveragep()->write("coverage.dat");
 #endif
 	if (failed) { printf("AGNUS_AB FAIL: a difference\n"); return 1; }
+	// every pointer must have stepped over a 2 MB border, and those with a modulo or a descending mode back over one
+	if (only < 0) printf("  pointers over a 2 MB border: up %d of 26, down %d of 12\n", __builtin_popcount(hiu), __builtin_popcount(hid & HID));
+	if (only < 0 && (hiu != 0x3FFFFFF || (hid & HID) != HID)) { printf("AGNUS_AB FAIL: no difference, but not every pointer went over a 2 MB border\n"); return 2; }
 	if (only < 0 && miss) { printf("AGNUS_AB FAIL: no difference, but %d of %d coverage points not reached\n", miss, want); return 2; }
 	printf("AGNUS_AB PASS: no difference%s\n", only < 0 ? S(", all %d coverage points reached", want).c_str() : "");
 	return 0;

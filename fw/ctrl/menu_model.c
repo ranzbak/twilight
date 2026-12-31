@@ -297,12 +297,28 @@ void mm_set_field(unsigned char f, unsigned char v)
     switch (fields[f].apply)
     {
     case F_CHIPSET: ConfigChipset(config.chipset); break;
-    case F_MEMORY:  ConfigMemory(config.memory, config.autofire & CONFIG_Z3RTG); break;
+    case F_MEMORY:  ConfigMemory(config.memory, config.autofire); break;
     case F_CPU:     ConfigCPU(config.cpu); break;
     case F_JOY:     ConfigAutofire(config.autofire); break;
     case F_FLOPPY:  ConfigFloppy(config.floppy.drives, config.floppy.speed); break;
     case F_VIDEO:   ConfigVideo(config.scanlines, config.crt_mask, config.crt_bloom, config.crt_beam); break;
     }
+}
+
+unsigned char mm_chip8m;
+
+unsigned char mm_get_chip(unsigned char arg)
+{
+    (void)arg;
+    return mm_chip8m && CONFIG_CHIP8M_ON ? 4 : config.memory & 3;
+}
+
+void mm_step_chip(unsigned char arg, int dir)
+{
+    unsigned char n = mm_chip8m && (config.chipset & CONFIG_AGA) ? 5 : 4;
+    unsigned char v = (mm_get_chip(arg) + n + dir) % n;
+    config.autofire = (config.autofire & ~CONFIG_CHIP8M) | (v == 4 ? CONFIG_CHIP8M : 0);
+    mm_set_field(MMF_CHIP, v == 4 ? 3 : v);
 }
 
 // config.chipset bits 4:2: 0 OCS-A500, A1000, ECS, AGA | ECS (the classic

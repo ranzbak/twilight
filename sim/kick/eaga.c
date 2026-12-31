@@ -68,6 +68,7 @@ void run(void)
 	stage(0x15);
 	W(0x1f4) = MODE; L(0x1ec) = CARD; lapse();
 	drawn(NONE, pic(2)); now();                     // the card is written through, Fast RAM is not
+	note(NONE, pic(2), SIZE); L(0x1ec) = CARD + 0x20000; pause(20);                  // a flip in the card
 	note(ALL, pic(2), SIZE); L(0x1ec) = pic(2); pause(20);
 	L(0x1ec) = CARD; lapse();
 	drawn(ALL, pic(3)); W(0x1ec) = pic(3) >> 16; W(0x1ee) = pic(3); pause(20);       // in two halves
@@ -116,5 +117,8 @@ void run(void)
 	draw(pic(0), 0x10000); note(ALL, pic(0), 0x10000);
 	stage(0x46); L(0x1ec) = pic(0); (void)W(6);
 	stage(0x47); pause(20);
+	L(0x1ec) = CARD; lapse();
+	stage(0x48); W(0x1f4) = MODE; (void)W(6);       // the same mode again, nothing to push
+	stage(0x49); pause(20);
 	stage(0x70);
 }
