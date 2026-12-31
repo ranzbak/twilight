@@ -49,7 +49,7 @@ synth() { # TG68K.vhd, Verilog, more generics
 }
 synth "$R/rtl/soc/TG68K.vhd" build/tg68k.v
 CORE=$(cd "$C" && for f in $(bash tools/rtl_files.sh); do echo "$C/$f"; done)
-COH=$(grep -q EXT_WRITER "$C/rtl/ap68080.sv" && echo +define+HONIG_COH || true)      # a core with the ports for a unit behind its cache gets them connected
+COH=$(grep -q EXT_WRITER "$C/rtl/ap68080.sv" && echo +define+HONIG_COH || true; grep -q EXT_SCREEN "$C/rtl/ap68080.sv" && echo +define+EAGA_COH || true)      # a core with the ports for a unit behind its cache gets them connected
 build() { # name, tg68k.v, wrapper
 	verilator --binary --timing -j "${JOBS:-2}" -O3 -Wno-fatal -Werror-PINMISSING -Werror-IMPLICIT \
 		-Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-UNUSEDSIGNAL -Wno-PINCONNECTEMPTY -Wno-DECLFILENAME \

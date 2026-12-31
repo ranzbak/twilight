@@ -69,7 +69,7 @@ bit eaga; initial eaga = $test$plusargs("eaga") != 0;
 wire eg_we, eg_hold; wire [6:1] eg_ra; wire [15:0] eg_q, h_d; wire [1:0] eg_spr; wire [8:1] h_a;
 wire [31:0] eg_addr; wire [4:0] eg_size; wire [2:0] eg_fmt; logic [7:0] eg_idx = 0; wire [7:0] eg_r, eg_g, eg_b;
 int neg = 0, nspr = 0, ncol = 0; logic [1:0] spr_q = 0; logic [15:0] img [32], col [4];
-eaga_prog prog_regs (.clk, .reset_n(reset), .p_we(eg_we), .p_a(mg_a), .p_d(mg_d[15:0]), .p_ra(eg_ra), .p_hold(eg_hold), .q(eg_q), .t_tgl(1'b0), .t_a(5'd0), .t_d(16'd0),
+eaga_prog prog_regs (.clk, .reset_n(reset), .p_we(eg_we), .p_a(mg_a), .p_d(mg_d[15:0]), .p_ra(eg_ra), .p_hold(eg_hold), .q(eg_q), .moving(), .t_tgl(1'b0), .t_a(5'd0), .t_d(16'd0),
 	.we(1'b0), .a(7'd0), .d(16'd0), .start(23'd0), .clut(1'b0), .f16(1'b0), .fmt32(1'b0), .cur(eg_size), .line(12'h123), .in_board(1'b1), .in_card(1'b0),
 	.addr(eg_addr), .use_addr(), .size(eg_size), .fmt(eg_fmt), .modulo(), .scr(), .hold(), .ptr_we(), .ptr_y(), .ptr_d());
 always @(posedge clk) begin
@@ -98,7 +98,7 @@ TG68K dut (
 	.fastchip(1'b0), .ichip_ok(1'b1), .rtg_clut_idx(eg_idx), .rtg_blt_q(16'd0), .rtg_crtc_q(16'd0), .audio_buf(1'b0), .host_ack(1'b0), .host_q(16'd0),
 	.addr, .data_write(dw), .data_write2(dw2), .as, .uds, .lds, .uds2, .lds2, .rw, .vma(), .wrd(),
 	.ram_req, .ram_we, .ram_ir, .ram_wadr, .ram_bs, .ram_wdat, .ddr_req, .ddr_we, .ddr_ir, .ddr_wadr, .ddr_bs, .ddr_wdat, .ddr_line_req(l_req),
-	.mg_we, .mg_long, .mg_a, .mg_d, .mg_reg_busy, .mg_q, .mg_busy, .mg_wr_idle(1'b1), .mg_ext_stb(1'b0), .mg_ext_busy(1'b0), .mg_ext_addr(16'd0), .eaga_scr(1'b0), .eg_we, .eg_ra, .eg_hold, .eg_q, .eg_spr_we(eg_spr),
+	.mg_we, .mg_long, .mg_a, .mg_d, .mg_reg_busy, .mg_q, .mg_busy, .nt_we(), .nt_a(), .nt_busy(1'b0), .nt_q(16'd0), .mg_wr_idle(1'b1), .mg_ext_stb(1'b0), .mg_ext_busy(1'b0), .mg_ext_addr(16'd0), .eaga_scr(1'b0), .eg_we, .eg_ra, .eg_hold, .eg_q, .eg_spr_we(eg_spr),
 	.dbg_pc, .dbg_fault_addr(), .dbg_ir(), .dbg_sr(), .dbg_exc_vec(), .dbg_flags(), .dbg_phist(), .dbg_rtg(), .sel_eth(), .cache_inhibit(), .cacheline_clr(),
 	.nResetOut(), .skipFetch(), .CACR_out(), .VBR_out(), .rtg_addr(), .rtg_vbend(), .rtg_ext(), .rtg_pixelclock(), .rtg_clut(), .rtg_16bit(),
 	.rtg_clut_r(eg_r), .rtg_clut_g(eg_g), .rtg_clut_b(eg_b), .rtg_spr_we(), .rtg_blt_we(), .rtg_blt_we32(), .rtg_blt_a32(), .rtg_blt_d32(), .rtg_crtc_we(),
