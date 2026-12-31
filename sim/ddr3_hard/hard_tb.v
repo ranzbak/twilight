@@ -60,6 +60,9 @@ module ddr3_dfi_phy #(parameter REFCLK_FREQUENCY = 200.0, DQ_TAP_DELAY_INIT = 0,
     end
 endmodule
 
+`ifndef L64
+`define L64 0       // 1: ddr3_fastram LINE64, lines of 64 bytes, each block and the long word its register shows a clock later
+`endif
 module hard_tb;
 reg clk = 1'b0; always #4.4 clk = !clk;
 reg [1:0] ph = 0; always @(posedge clk) ph <= ph + 1;
@@ -107,7 +110,7 @@ always @(posedge clk) begin
     if (ddr3_rst) begin nf = 0; nv = 0; nr = 0; nw = 0; if (ddr3_rst_l && (f_rv || v_rv || h_rv)) begin errs = errs + 1; $display("ACCOUNT: an answer in the reset, %0t", $time); end end
     else begin
         if (f_rv) nf = nf - 1; if (v_rv) nv = nv - 1; if (h_rv && h_rd) nr = nr - 1; if (h_rv && !h_rd) nw = nw - 1;
-        if (nf < 0 || nv < 0 || nr < 0 || nw < 0) begin errs = errs + 1; $display("ACCOUNT: an answer to nobody %0d %0d %0d %0d, %0t", nf, nv, nr, nw, $time); nf = 0; nv = 0; nr = 0; nw = 0; end
+        if (nf < 0 || nf > 4 || nv < 0 || nr < 0 || nw < 0) begin errs = errs + 1; $display("ACCOUNT: an answer to nobody %0d %0d %0d %0d, %0t", nf, nv, nr, nw, $time); nf = 0; nv = 0; nr = 0; nw = 0; end
         if (f_v && f_acc) nf = nf + 1; if (v_v && v_acc) nv = nv + 1;
         if (h_v && h_acc) if (h_wr == 0) nr = nr + 1; else nw = nw + 1;
     end
@@ -116,15 +119,22 @@ end
 // ------------------------------------------------ p0: ddr3_fastram: four stores, the line back; a line of the pattern
 integer nd [0:5]; integer ed [0:5]; integer u;
 initial for (u = 0; u < 6; u = u + 1) begin nd[u] = 0; ed[u] = 0; end
-wire rdy, cack, lack; wire [127:0] lq; wire [31:0] cq;
+wire rdy, cack, lack, lbeat; reg [2:0] lb = 0; reg [31:0] lw_e = 0; reg lw_v = 0; wire [127:0] lq; wire [31:0] cq;
 reg  creq = 0, cwe = 0, lreq = 0; reg [27:1] wadr = 0; reg [31:0] wdat = 0; reg [15:0] cn = 0; reg [3:0] cs = 0; reg [27:4] pl = 24'h15;
-ddr3_fastram #(.L2(0), .POST(1), .LINE64(0), .RTG_WIN(4'hF)) fr (.sysclk(clk), .reset_in(sdctl_rst), .cache_rst(cpu_n), .cacheline_clr(1'b0), .cpu_cache_ctrl(4'd0),
+ddr3_fastram #(.L2(0), .POST(1), .LINE64(`L64), .RTG_WIN(4'hF)) fr (.sysclk(clk), .reset_in(sdctl_rst), .cache_rst(cpu_n), .cacheline_clr(1'b0), .cpu_cache_ctrl(4'd0),
     .ddr_ready(rdy), .wr_idle(), .wr_took(), .wr_sent(), .wr_push(1'b0), .rtg_wr(h_v && h_acc && h_wr != 0), .cpu_req(creq), .cpu_we(cwe), .cpu_ir(1'b0),
-    .cpu_wadr(wadr), .cpu_bs(4'hF), .cpu_wdat(wdat), .cpu_rdat(cq), .cpu_ack(cack), .line_req(lreq), .line_ack(lack), .line_rdat(lq), .line_all(1'b0), .line_go(f_go),
+    .cpu_wadr(wadr), .cpu_bs(4'hF), .cpu_wdat(wdat), .cpu_rdat(cq), .cpu_ack(cack), .line_req(lreq), .line_ack(lack), .line_rdat(lq), .line_all(`L64 != 0), .line_go(f_go), .line_beat(lbeat),
     .clk_mem(clk), .init_done(done), .req_valid(f_v), .req_wr(f_wr), .req_addr(f_a), .req_wdata(f_wd), .req_accept(f_acc), .resp_valid(f_rv), .resp_rdata(f_q));
 reg [23:0] sl;
 always @(posedge clk)
-    if (!cpu_n) begin creq <= 0; lreq <= 0; cs <= 0; end
+    if (!cpu_n) begin creq <= 0; lreq <= 0; cs <= 0; lb <= 0; end
+    else if (`L64 != 0 && rdy && (cs == 9 || cs == 11)) begin
+        if (lb == 0 && !lreq) lreq <= 1;
+        if (lbeat) begin
+            lreq <= 0; lb <= lb + 1; nd[0] = nd[0] + 1;
+            if (cs == 9 ? lb == 0 && lq !== {16'd3, cn, 16'd2, cn, 16'd1, cn, 16'd0, cn} : lq[15:0] !== {pl[16:6], pl[5:4] + lb[1:0], 3'd0})
+                begin ed[0] = ed[0] + 1; $display("CPU line, block %0d: %h, %0t", lb, lq, $time); end
+            if (lb == 3) begin lb <= 0; cs <= cs + 1; end end end
     else if (rdy) case (cs)
         0: begin sl = 24'h004000 + (cn % 4096); wadr <= {sl, 3'd0}; wdat <= {cn, 16'h0000}; cwe <= 1; cs <= 1; end
         1, 3, 5, 7: begin creq <= 1; if (creq && cack) begin creq <= 0; cs <= cs + 1; wadr[3:2] <= wadr[3:2] + 1; wdat <= wdat + 1; end end
@@ -136,6 +146,8 @@ always @(posedge clk)
         11: begin lreq <= 1; if (lreq && lack) begin lreq <= 0; cs <= 12; nd[0] = nd[0] + 1; if (lq[15:0] !== {pl[16:4], 3'd0}) begin ed[0] = ed[0] + 1; $display("CPU line: %h, %0t", lq, $time); end end end
         default: if (!lack) begin cs <= 0; cn <= cn + 1; pl <= pl == 24'h15 * 60 ? 24'h15 : pl + 24'h15; end
     endcase
+
+always @(posedge clk) begin lw_v <= cpu_n && lbeat; lw_e <= {lq[15:0], lq[31:16]}; if (lw_v && cpu_n && cq !== lw_e) begin ed[0] = ed[0] + 1; $display("CPU line's long word %h for %h, %0t", cq, lw_e, $time); end end
 
 // ------------------------------------------------ p1: the picture and Natty; a picture's end every 3000 clocks, none while the chipset is in reset
 integer fc = 0; reg frame_n = 0;

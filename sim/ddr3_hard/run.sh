@@ -12,7 +12,7 @@ comp() { # <name> <folder with changed files> [defines]
   # the DRAM's start in 0.03 ms, only for the bench
   mkdir -p build/$n; sed 's/localparam START_DELAY = .*/localparam START_DELAY = 3000;/' $R/ddr3/ddr3_sched.v > build/$n/s.v; s=${s/$R\/ddr3\/ddr3_sched.v/build/$n/s.v}
   sed -n '/^module ap68080_reset/,/^endmodule/p' $R/soc/ap68080_minimig.sv > build/$n/r.sv
-  iverilog -g2012 -DSOC_SIM -DDDR3_SCHED_ASSERT "$@" -o build/$n/tb -s hard_tb hard_tb.v build/$n/r.sv $s $R/sdram/{cpu_cache_new,dpram_inf_256x32,dpram_inf_be_1024x32,dpram_inf_generic}.v || exit 2
+  iverilog -g2012 -DL64=${L64:-0} -DSOC_SIM -DDDR3_SCHED_ASSERT "$@" -o build/$n/tb -s hard_tb hard_tb.v build/$n/r.sv $s $R/sdram/{cpu_cache_new,dpram_inf_256x32,dpram_inf_be_1024x32,dpram_inf_generic}.v || exit 2
 }
 rc=0
 if [ "$1" = mutants ]; then
@@ -29,6 +29,9 @@ if [ "$1" = mutants ]; then
   go fast ddr3/ddr3_fastram.v "s/if (!reset_in) begin req_hold/if (1'b0) begin req_hold/"
   go fasthold ddr3/ddr3_fastram.v "s/begin req_hold <= #1 1'b0; inflight/begin inflight/"
   go late - -DM_LATE
+  go flykeep ddr3/ddr3_fastram.v "s/inflight <= #1 1'b0; fly <= #1 3'd0; end/inflight <= #1 1'b0; end/"
+  go flyinfl ddr3/ddr3_fastram.v "s/if (!reset_in) begin req_hold <= #1 1'b0; inflight <= #1 1'b0; fly/if (!reset_in) begin req_hold <= #1 1'b0; fly/"
+  go lnstale ddr3/ddr3_fastram.v "s/if (!cache_rst) ln_rd <= #1 1'b0;/;/"
   go lateend - -DM_LATEEND
   go cpu - -DM_CPU
   go cpuonly - -DM_CPUONLY
