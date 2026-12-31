@@ -2,6 +2,8 @@
 
 Asked for by Paul, 2026-12-31.  **Paul's yes, 2026-12-31:** the design starts now; it is built after H01 is merged, and goes into an image only if it fits and meets timing. If not: back to Paul with the figures.  Needs G01 and G03 (done): it changes Agnus.
 
+**Design: `../S09-design.md`** (2026-12-31).
+
 ## What Apollo's cards do
 Source: ApolloKnowledgeBase, `core/saga-registers/colour-ports.md` ("Copper: 32-bit MOVE"; its rules are marked as told by the core's developer).
 - Bit 4 of FMODE (`$DFF1FC`) switches it on. Off: the Copper reaches `$DFF000-1FF` only.
