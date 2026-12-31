@@ -1,270 +1,202 @@
-# Minimig AGA with a pipelined 68040, for OpenAARS
+# OpenAARS-080: an AGA Amiga with a 68080-compatible CPU
 
-An Amiga in an FPGA: the Minimig AGA chipset with a pipelined MC68040 CPU
-(MMU and FPU included), for the [OpenAARS](https://github.com/ranzbak/qmtech_minimig)
-IO board, versions 4.0 and 5.0, with a QMTech XC7A100T DDR3 core board (the
-older one or the V01: [doc/building.md](doc/building.md#choose-the-board)).
-This is the `openaars-040-56mhz` branch.
+An Amiga in an FPGA: the Minimig AGA chipset with the [AP68080](https://github.com/ranzbak/AP68080), a CPU core
+that runs 68040 programs, the 68080's extra instructions and AMMX. It is made for the
+[OpenAARS](https://github.com/ranzbak/qmtech_minimig) IO board (KiCad 5, free to use) with a QMTech XC7A100T DDR3
+core board, which eBay and AliExpress sell.
 
-The IO board design is at
-[github.com/ranzbak/qmtech_minimig](https://github.com/ranzbak/qmtech_minimig).
-It's made in KiCad 5 and is free to use. The core board can be bought on eBay
-or AliExpress.
+**Experimental.** It boots and runs real software on one board. See [Status](#status).
 
-**Only these boards are built and maintained.** The other ports under `fpga/`
-(MiST, Chameleon v1/v2, DE0-Nano, DE10-Lite, virtual) share RTL with this
-build but don't build from this branch. Tag `d3_stable` is the last version
-that builds them, with the TG68K CPU; tag `osd-832-final` is the last one with
-their EightThirtyTwo OSD host CPU ([fpga/README.md](fpga/README.md)).
+It grew out of [MinimigAGA_TC64](https://github.com/ranzbak/MinimigAGA_TC64), where the version with a 68040 stays;
+the whole history came along. This project has no relation to the Apollo team and is not endorsed by them. "Apollo",
+"Vampire", "SAGA", "Maggie" and "Arne" are used here only to say what a part tries to be compatible with; please
+do not ask them about it.
 
 ## What you get
 
-- **CPU:** a pipelined MC68040 with MMU, FPU (the 68040's hardware subset)
-  and instruction and data caches. The default build uses the `faster` core of
-  [AP68040](https://github.com/ranzbak/AP68040) (branch `minimig-56mhz`) at
-  56.7 MHz; `FASTER=0` builds the earlier
-  [AP68040-pipelined](https://github.com/ranzbak/AP68040-pipelined) at 37.8 MHz.
-- **AMMX (optional):** a part of the Apollo 68080's 64-bit vector instructions,
-  built in with `FAST_AMMX=1` and off by default. It holds the instructions we
-  found in existing 68080 software, as far as they fit on the FPGA; it does not
-  make the CPU a 68080 ([doc/workbench-setup.md](doc/workbench-setup.md#8-ammx-programs)).
-- **Honig 3D engine (optional, experimental):** draws textured, lit and blended
-  spans into the graphics card's or the fast RAM's memory. It tries to be
-  compatible with the Maggie 3D engine of the Apollo team's Vampire cards
-  ([below](#the-honig-3d-engine)). Off by default.
-- **Chipset:** OCS, ECS or AGA, PAL or NTSC.
-- **Memory:** up to 2 MB chip RAM, 1.5 MB slow RAM, 8 MB Zorro II fast RAM,
-  and Zorro III fast RAM on the SDRAM and, 256 MB, on the core board's DDR3.
-- **Video:** HDMI at 1280x720, 50 or 60 Hz, the Amiga picture scaled with
-  its true pixel shape (or wider, OSD Aspect: fill; use Scaling: area for
-  superhires) and CRT effects, plus a Picasso96 RTG screen scaled to fill
-  the height; RTG modes need a ~50 or 60 Hz frame rate ([doc/workbench-setup.md](doc/workbench-setup.md)).
-- **Sound:** Paula, a Toccata-compatible Zorro II sound card, floppy drive
-  sounds.
+- **CPU:** the AP68080 at 113.4 MHz, two instructions per clock, FPU, 64-bit AMMX, 32 KB instruction and 64 KB data
+  cache. **No MMU.** What it has and what it lacks: [the core's README](https://github.com/ranzbak/AP68080).
+- **Chipset:** OCS, ECS or AGA, PAL or NTSC. 2 MB of chip RAM, or 8 MB with `CHIP8M=1`.
+- **Memory:** 1.5 MB slow RAM, 8 MB Zorro II fast RAM, and Zorro III fast RAM on the SDRAM and on the core board's
+  DDR3.
+- **Video:** HDMI at 1280x720, 50 or 60 Hz; the Amiga picture scaled with its true pixel shape, or a Picasso96 RTG
+  screen.
+- **Sound:** Paula, a Toccata-compatible card, floppy drive sounds.
 - **Storage:** hard disk images (HDF) and floppy images (ADF) on a FAT32 SD card.
-- **Input:** PS/2 keyboard and mouse (scroll wheel supported), two joystick ports.
-- **Also:** a battery-backed real-time clock, HRTmon, an on-screen menu (OSD)
-  run by a VexRiscv RV32IMC soft CPU.
+- **Input:** PS/2 keyboard and mouse, two joystick ports.
+- **Also:** a battery-backed clock, HRTmon, an on-screen menu (OSD) run by a small RISC-V CPU.
 
-Details and addresses: [doc/hardware.md](doc/hardware.md).
+Four parts of our own are built in with a switch. Each imitates a part of a Vampire V4, from public documents and
+from programs that run on one; the names are ours, because the hardware is not theirs.
 
-### The Honig 3D engine
+| Switch | Name | Tries to be compatible with | More |
+|---|---|---|---|
+| `EAGA=1` | EAGA, Extended AGA | the screen and pointer registers of SAGA | [plan/complete/eaga.md](plan/complete/eaga.md) |
+| `NATTY=1` | Natty | Arne, 16 channels of 16-bit sound | [doc/natty.md](doc/natty.md) |
+| `HONIG=1` | Honig | Maggie, the 3D span engine | [doc/honig.md](doc/honig.md) |
+| `NET_A2065=1` | | a Commodore A2065 network card, over a serial line to a PC | [plan/complete/net-contract.md](plan/complete/net-contract.md) |
 
-The Honig 3D engine tries to be compatible with the Apollo team's Maggie 3D
-engine: the same registers, addresses and ID numbers, so that programs and the
-`maggie.library` written for Maggie should run on it unmodified. It is a
-reimplementation, written from scratch from public documentation and the
-library's source, and not the Apollo team's hardware or a project of theirs.
-That is why it has a name of its own.
+**Why Honig?** Maggie sounds just like Maggi, the brand of soups. In a Dutch supermarket Maggi shares the shelf with
+Honig, another brand of soups. And Honig happens to be the surname of this core's author.
 
-**Why Honig?** Maggie sounds just like Maggi, the brand of soups and stock
-cubes. In a Dutch supermarket, Maggi shares the shelf with Honig, another brand
-of soups. And Honig happens to be the surname of this core's author.
+## Status
 
-What is known, what we had to guess and what is not built yet:
-[doc/honig.md](doc/honig.md). It needs the 68080 core, the RTG card on the DDR3,
-and the build switch `HONIG=1`. Its test program is
-[amiga_sw/HonigFlag](amiga_sw/HonigFlag/README.md); `maggie.library` itself has
-not been tried on the board yet.
+December 2026, one board (OpenAARS v5 with the older QMTech core board):
 
-## Status (October 2026)
+- Kickstart 3.1 and Workbench boot from hard disk images; SysInfo, AIBB, RTG, AMMX and 3D demos run.
+- The image with all switches on (below) meets timing with 0.12 ns to spare and fills 79 % of the LUTs, 96 % of the
+  slices and 94 % of the block RAM. There is hardly any room left: a change can fail to fit.
+- **Put a fan on the FPGA.** Without one it reached about 68 degrees and programs became unstable.
+- Programs that need an MMU (Enforcer, MuForce, virtual memory) do not work.
+- The other three board pairs of [doc/building.md](doc/building.md#choose-the-board) have never run an image with this
+  CPU.
 
-Experimental and still under test. Seen on the board so far:
+## Quick start: from a clean Linux machine to a booting board
 
-- Kickstart 3.1.4 boots to Workbench.
-- xSysInfo reports **1.44x** the speed of an A4000/040 at 25 MHz
-  (47,413 Dhrystones) with the DDR3 fast RAM set to CopyBack in the MMU
-  configuration (how: [doc/workbench-setup.md](doc/workbench-setup.md#fast-ram-needs-copyback);
-  left WriteThrough it runs at about a quarter of that speed); 1.13x (37,324) before the copyback cache and the
-  misaligned-access work went in. A prototype with write-allocate on top
-  (in development) reaches **1.50x (49,444)**, about 99 % of a real 68040
-  per clock.
-- With CopyBack on, restart with the OSD's reboot or a power cycle, not
-  Ctrl-Amiga-Amiga: the keyboard reset does not yet write the cache back first
-  ([doc/backlog.md](doc/backlog.md)).
-- The WinUAE cputest 68040 disk ran for 2 hours without an error, Frontier:
-  Elite II ran all night, and AIBB's Beachball test (68020 code with the FPU)
-  completes.
-- **Open problem:** the AIBB FPU FLOPS test crashes.
-- **Serial port: 57600 baud is the practical maximum**, as on a real Amiga.
-  Paula has a one-byte receive buffer, so at 115200 the CPU must read every
-  byte within 87 us; under load (disk writes, heavy chipset DMA) it sometimes
-  cannot, and bytes are lost (ZMODEM recovers, but slowly). 57600 is clean:
-  a full ADF over ZMODEM with one retry. Real Amigas had the same limit and
-  used buffered serial hardware (A2232, GVP IO Extender, Silversurfer) for
-  115200\. Chip slots Fast (OSD, Chipset page) makes short bursts at 115200
-  clean, but not a transfer to disk.
+In bash, from the repository root, for Ubuntu and what is made from it. Copy the blocks in order. Every option is
+in [doc/building.md](doc/building.md).
 
-The 68040 has no hardware for some FPU instructions (sine, logarithms and so
-on). As on a real 68040, those need an FPU emulation library such as
-`68040.library`. See [doc/workbench-setup.md](doc/workbench-setup.md).
+> **What was tried.** Steps marked **(run)** were run as printed on 2026-12-31, on Linux Mint 27
+> (GHDL 5.0.1, Verilator 5.032). Steps marked **(not run)** were not: they need the network, Vivado or the board.
+> Most of them are older commands that worked before; the text says which are new.
 
-## Quick start: from a clone to a booting board
-
-The commands are for Linux (written on Ubuntu 24.04), in bash or zsh, from the
-repository root. Details and every option: [doc/building.md](doc/building.md).
-
-### Which board do you have?
-
-There are two QMTech core boards and two OpenAARS IO boards, and each pair has
-its own build. [doc/building.md](doc/building.md#choose-the-board) shows how to
-tell the core boards apart and lists, per pair, the `BOARD` value for step 3
-and the flash part for step 6.
-
-### 1. Get the source
+### 1. Packages **(not run: they were installed already)**
 
 ```bash
-git clone --recursive -b openaars-040-56mhz https://github.com/ranzbak/MinimigAGA_TC64.git
-cd MinimigAGA_TC64
+sudo apt update
+sudo apt install -y git build-essential gcc-multilib curl wget python3 xxd mtools dosfstools fdisk \
+    ghdl verilator iverilog tcl
 ```
 
-### 2. Install the tools (once)
+GHDL 5 and Verilator 5 are needed for the simulations only. Ubuntu 24.04 brings GHDL 4.1 and Verilator 5.020: not tried.
 
-- **Vivado 2023.2** (the free ML Standard edition covers the XC7A100T) from
-  AMD, installed in `/opt/Xilinx`, with Artix-7 support. Other versions won't
-  open the project. Then the JTAG cable drivers:
-
-  ```bash
-  sudo /opt/Xilinx/Vivado/2023.2/data/xicom/cable_drivers/lin64/install_script/install_drivers/install_drivers
-  ```
-
-- **The `libtinfo.so.5` shim** Vivado 2023.2 needs on current Ubuntu.
-  `tools/vivado/viv` runs Vivado with it; every Vivado command below goes
-  through it. It calls the binary by its full path: never pass `-stack` to
-  Vivado 2023.2 (its router crashes), which some `vivado` aliases do.
-
-  ```bash
-  mkdir -p ~/lib/tinfo5
-  ln -sf /lib/x86_64-linux-gnu/libtinfo.so.6 ~/lib/tinfo5/libtinfo.so.5
-  tools/vivado/viv -version
-  ```
-
-- **The RISC-V toolchain** for the OSD firmware (the pinned xPack
-  `riscv-none-elf-gcc` 15.2.0-1, downloaded into `~/opt` and checked) and the
-  host packages:
-
-  ```bash
-  sudo apt install build-essential gcc-multilib git curl python3 xxd mtools dosfstools fdisk
-  bash tools/riscv/fetch-xpack.sh
-  bash tools/riscv/check-toolchain.sh
-  ```
-
-### 3. Build the bitstream
+### 2. The source **(not run: the address does not exist yet)**
 
 ```bash
-./rebuild.sh                    # once: creates the Vivado project project_1/
-export BOARD=                   # your board's value (doc/building.md); empty = the older QMTech board
-N=my_build                      # output directory under build/
-mkdir -p build
-tools/vivado/viv -mode batch -nolog -nojournal -source tools/vivado/build_ap040.tcl \
-    -tclargs $PWD/build/$N 0 $PWD 1 20 1024 > build/$N.log 2>&1
-grep -q "=== ALL DONE ===" build/$N.log && echo BUILD OK || grep "^ERROR" build/$N.log
+git clone --recurse-submodules https://github.com/ranzbak/OpenAARS-080.git
+cd OpenAARS-080
+ls lib/AP68080/rtl/ap68080.sv       # must be there; if not: git submodule update --init
 ```
 
-It takes about 40 minutes. The bitstream is
-`build/$N/minimig_openaars_top.bit`. Always build with this script, not with
-Vivado's Generate Bitstream on `project_1` alone (that builds an incomplete
-design; [doc/building.md](doc/building.md#3-building-the-bitstream) says why).
+There is one submodule, the CPU. The history is large (2,660 commits, about 240 MB); add `--depth 1` if you only want to build.
 
-### 4. Build the OSD firmware and prepare the SD card
+### 3. The assembler and the RISC-V compiler **(not run: they were installed already)**
+
+vasm (the simulations and the Amiga programs) and the pinned xPack `riscv-none-elf-gcc` 15.2.0-1 (the OSD firmware).
+The second goes to `~/opt` and is checked against its sha256.
+
+```bash
+mkdir -p ~/src ~/bin
+(cd ~/src && wget http://sun.hasenbraten.de/vasm/release/vasm.tar.gz && tar xf vasm.tar.gz \
+    && make -C vasm CPU=m68k SYNTAX=mot && cp vasm/vasmm68k_mot ~/bin/)
+export PATH=$HOME/bin:$PATH         # also in ~/.profile
+bash tools/riscv/fetch-xpack.sh
+bash tools/riscv/check-toolchain.sh
+```
+
+### 4. Try it without the board **(run)**
+
+The CPU in its wrapper runs small programs on models of the memories. It takes about a minute and needs no Vivado:
+
+```bash
+(cd sim/ap080_port && LEGS=honig MUT=0 ./run.sh)     # ends in "=== AP080 PORT BENCH OK"
+```
+
+[doc/simulation.md](doc/simulation.md) lists the other benches; `sim/kick` boots a Kickstart.
+
+### 5. Vivado **(not run)**
+
+**Vivado 2023.2** exactly, with Artix-7 support, in `/opt/Xilinx`, from AMD (an account is needed; the free ML Standard
+edition covers the XC7A100T). Then its cable drivers and the `libtinfo.so.5` that it wants and Ubuntu no longer has:
+
+```bash
+sudo /opt/Xilinx/Vivado/2023.2/data/xicom/cable_drivers/lin64/install_script/install_drivers/install_drivers
+sudo apt install -y libtinfo6
+mkdir -p ~/lib/tinfo5
+ln -sf /lib/x86_64-linux-gnu/libtinfo.so.6 ~/lib/tinfo5/libtinfo.so.5
+tools/vivado/viv -version
+```
+
+Never give Vivado 2023.2 the option `-stack`: its router crashes. Some `vivado` aliases do.
+
+### 6. The bitstream **(not run; new: `image_080.sh` makes the project itself since 2026-12-31)**
+
+Without switches, the plain machine with the AP68080:
+
+```bash
+IMG=plain KEEP_BIT=1 tools/vivado/image_080.sh
+```
+
+Everything on, with the settings of the image that is on the board (`i4a`):
+
+```bash
+IMG=all KEEP_BIT=1 XENV="SDRAM_L2=0 SDRAM_WCOMB=0 HONIG=1 HONIG_COH=1 EAGA=1 EAGA_COH=1 NATTY=1 CHIP8M=1 \
+    NET_A2065=1 FPU_BANK=2 MAX_BRAM=300 CTRL_SET=8 IMPL_EFFORT=high \
+    PLACE_DIRECTIVE=ExtraNetDelay_high OPT_DIRECTIVE=ExploreArea" tools/vivado/image_080.sh
+```
+
+About 35 minutes, and one minute more the first time, when it makes `project_1`. The bitstream is
+`build/<IMG>/minimig_openaars_top.bit`; without `KEEP_BIT=1` it is deleted. The last lines show the timing: **WNS must not
+be negative**, or do not use the image. Another board: put `BOARD=...` of
+[doc/building.md](doc/building.md#choose-the-board) into `XENV`.
+
+Vivado's own Generate Bitstream on `project_1` builds something else and incomplete; use the script.
+
+### 7. The OSD firmware and the SD card **(the build: run)**
 
 ```bash
 make -C fw/ctrl_boot && make -C fw/ctrl
-cp fw/ctrl/build/RV32OSDB.BIN /path/to/sdcard/
+ls -l fw/ctrl/build/RV32OSDB.BIN
 ```
 
-The firmware is the same for every board. **Build it from the same commit as
-the bitstream:** the boot loader in the bitstream checks the version trailer
-of `RV32OSDB.BIN` and, when it doesn't match, stops with **FIRMWARE MISMATCH**
-on the screen. The card is FAT32 and also needs a Kickstart ROM (`KICK.ROM`);
-the full list is in [doc/getting-started.md](doc/getting-started.md#preparing-the-sd-card).
-(Bitstreams from before the SD card peripheral load `RV32OSDA.BIN`; keep both
-files on the card to boot either.)
+Copy `RV32OSDB.BIN` to the root of a FAT32 card, with your Kickstart as `KICK.ROM`. Firmware and bitstream belong
+together: build both from the same commit, or the boot loader may stop with **FIRMWARE MISMATCH**. What else can be on
+the card: [doc/getting-started.md](doc/getting-started.md#preparing-the-sd-card).
 
-### 5. Load the bitstream over JTAG (until the next power-off)
+HRTmon is not part of this repository: [github.com/wepl/hrtmon](https://github.com/wepl/hrtmon). The image goes on the
+card as `HRTMON.ROM`. HRTmon 2.35 takes this CPU for a 68060 once `Set68080` has run, and crashes; the card of the
+test board has a 2.39 that was changed for it, which is not published yet.
 
-Connect a JTAG cable Vivado supports to the core board's JTAG header, power
-the board, then:
+### 8. Load it over JTAG, until the next power-off **(not run)**
 
 ```bash
 tools/vivado/viv -mode batch -nolog -nojournal -source tools/vivado/program.tcl \
-    -tclargs $PWD/build/$N/minimig_openaars_top.bit 2>&1 | grep -E "^===|ERROR"
+    -tclargs $PWD/build/all/minimig_openaars_top.bit 2>&1 | grep -E "^===|ERROR"
 ```
 
-It prints `=== DONE: ... loaded, DONE pin = 1 ===`. With the SD card in,
-the board boots: press **F12** for the menu, pick a hard disk or floppy image.
-No picture after a JTAG load can just mean the board wants a power cycle
-([doc/troubleshooting.md](doc/troubleshooting.md)).
+It prints `=== DONE: ... loaded, DONE pin = 1 ===`. **F12** opens the menu. No picture after a JTAG load can just mean
+that the board wants a power cycle ([doc/troubleshooting.md](doc/troubleshooting.md)).
 
-### 6. Write the flash (boots by itself at every power-on)
+### 9. Write it to the flash, for good **(not run)**
 
-Only flash an image that worked when loaded over JTAG. This converts the
-bitstream to an `.mcs` file next to it, then writes, verifies and boots the
-flash over JTAG. The flash part comes from `BOARD` (step 3, same shell):
+Only an image that worked in step 8. `BOARD` picks the flash chip; empty is the older core board:
 
 ```bash
-tools/vivado/viv -mode batch -nolog -nojournal -source tools/vivado/flash.tcl \
-    -tclargs $PWD/build/$N/minimig_openaars_top.bit \
-    2>&1 | tee build/flash.log | grep -E "^===|ERROR"
+BOARD= tools/vivado/viv -mode batch -nolog -nojournal -source tools/vivado/flash.tcl \
+    -tclargs $PWD/build/all/minimig_openaars_top.bit 2>&1 | grep -E "^===|ERROR"
 ```
 
-It prints the flash part it uses and ends with `=== FLASHED and verified ... ===`;
-the board starts from the flash. Power-cycle it once to check. For a board with
-another flash chip, add its Vivado part and size in MB after the bitstream.
+It ends in `=== FLASHED and verified ... ===`. Power-cycle the board once to check.
 
-### 7. The same in the Vivado GUI
+### 10. Workbench
 
-- **Open the design:** `tools/vivado/viv project_1/project_1.xpr &` opens the project to
-  browse the sources. Don't press Run Synthesis, Run Implementation or
-  Generate Bitstream there: build with the script. Close the project before a
-  command-line build (both use `project_1`).
-
-- **Build from the GUI:** start Vivado with the build. It opens `project_1`,
-  runs synthesis and implementation (Design Runs tab) and ends with
-  `=== ALL DONE ===` in the Tcl Console and the implemented design open, for
-  timing and utilisation reports:
-
-  ```bash
-  tools/vivado/viv -mode gui -log build/$N.log -nojournal -source tools/vivado/build_ap040.tcl \
-      -tclargs $PWD/build/$N 0 $PWD 1 20 1024
-  ```
-
-  A Vivado that is already running can run the build from its Tcl Console:
-  [doc/building.md](doc/building.md#from-the-vivado-gui).
-
-- **Program the FPGA:** Flow Navigator → **Open Hardware Manager** → **Open
-  Target** → **Auto Connect**, then **Program Device** → `xc7a100t_0`,
-  Bitstream file `build/<name>/minimig_openaars_top.bit` → **Program**.
-
-- **Write the flash:** **Tools → Generate Memory Configuration File** (MCS,
-  your board's flash part, SPIx4, the `.bit` at address 0), then in the
-  Hardware Manager right-click `xc7a100t_0` → **Add Configuration Memory
-  Device** → the same part → **Program Configuration Memory Device** with the
-  `.mcs`, Erase, Program and Verify ticked. Step by step:
-  [doc/building.md](doc/building.md#5-writing-the-flash-permanent).
-
-Only one program can use the JTAG cable at a time: close the Hardware Manager
-in the GUI before you run the command-line scripts, and the other way round.
-
-### 8. Next
-
-A Workbench with the FPU, MMU and RTG screen working:
-[doc/workbench-setup.md](doc/workbench-setup.md).
-
-Something odd? Read [doc/troubleshooting.md](doc/troubleshooting.md) first:
-several symptoms have a simple cause, such as a board that needs a power cycle.
+[doc/workbench-setup.md](doc/workbench-setup.md): the 68040.library, the RTG screen, sound, and `Set68080`, by which
+programs find the 68080.
 
 ## Documentation
 
-| Document                                               | For        | What's in it                                                        |
-| ------------------------------------------------------ | ---------- | ------------------------------------------------------------------- |
-| [doc/getting-started.md](doc/getting-started.md)       | users      | SD card, first boot, OSD keys and menus                             |
-| [doc/workbench-setup.md](doc/workbench-setup.md)       | users      | Workbench HDF, 68040/FPU/MMU libraries, RTG, sound, clock, fast RAM |
-| [doc/troubleshooting.md](doc/troubleshooting.md)       | users      | symptom, cause, fix                                                 |
-| [doc/hardware.md](doc/hardware.md)                     | everyone   | the emulated machine and its memory map                             |
-| [doc/building.md](doc/building.md)                     | developers | toolchains, bitstream and firmware builds, JTAG, flash              |
-| [doc/simulation.md](doc/simulation.md)                 | developers | the test benches and how to run them                                |
-| [doc/build-program-test.md](doc/build-program-test.md) | developers | the detailed build, program and hardware-test runbook               |
+| Document | For | What's in it |
+|---|---|---|
+| [doc/getting-started.md](doc/getting-started.md) | users | SD card, first boot, OSD keys and menus |
+| [doc/workbench-setup.md](doc/workbench-setup.md) | users | Workbench HDF, libraries, RTG, sound, clock, fast RAM |
+| [doc/troubleshooting.md](doc/troubleshooting.md) | users | symptom, cause, fix |
+| [doc/hardware.md](doc/hardware.md) | everyone | the emulated machine and its memory map |
+| [doc/building.md](doc/building.md) | developers | bitstream and firmware builds, every switch, JTAG, flash |
+| [doc/simulation.md](doc/simulation.md) | developers | the benches and how to run them |
+| [doc/build-program-test.md](doc/build-program-test.md) | developers | looking into the running machine with the logic analyser |
+| [doc/references.md](doc/references.md) | developers | documents by others, and where they came from |
+
+`plan/` and `findings/` are the working notes of the project, the older ones about the 68040.
 
 ## No warranty
 
@@ -286,7 +218,7 @@ Rok Krajnc's page [somuch.guru](http://somuch.guru/).
 
 Further info about minimig can be found on the [Minimig Discussion Forum](http://www.minimig.net/).
 
-The Turbo Chameleon 64 - [Individual Computers]http://wiki.icomp.de/wiki/Chameleon
+The Turbo Chameleon 64 - [Individual Computers](http://wiki.icomp.de/wiki/Chameleon)
 
 MiST board support & other cores on the [MiST Project Page](https://github.com/mist-devel/mist-board/wiki)
 
@@ -305,19 +237,16 @@ This project contains code written by:
 
 All code is copyright © 2005 - 2020 and the property of its respective authors.
 
-### The 68040 CPU core
+### The CPU core
 
-The CPU is [AP68040-pipelined](https://github.com/ranzbak/AP68040-pipelined)
-(the `lib/AP68040-pipelined` submodule), a fork of
-[AP68040](https://github.com/nonarkitten/AP68040):
+The CPU is the [AP68080](https://github.com/ranzbak/AP68080) (submodule `lib/AP68080`) by Paul Honig. Its
+arithmetic units, the base of its FPU and AMMX units, its decoder tables and its microcode come from
+**Adam Polkosnik**'s GPL-licensed AP68040; [doc/ORIGIN.md](https://github.com/ranzbak/AP68080/blob/main/doc/ORIGIN.md)
+in the core's repository has the details.
 
-- **Adam Polkosnik** wrote AP68040, the original sequential 68040 core with its
-  MMU, FPU, caches and test benches, as part of
-  [Minimig-AGA_MiSTer](https://github.com/apolkosnik/Minimig-AGA_MiSTer).
-- **Renee Cousins (nonarkitten)** started the six-stage pipelined core.
-- **Paul Honig** completed the pipelined core (the full integer ISA,
-  exceptions, MMU, FPU, split read paths and timing closure) and its Minimig
-  integration.
+### The OSD's CPU
+
+[VexRiscv](https://github.com/SpinalHDL/VexRiscv), MIT licence: [rtl/host/vexriscv/LICENSE](rtl/host/vexriscv/LICENSE).
 
 ## License
 
@@ -333,6 +262,9 @@ GNU General Public License for more details.
 
 You should have received a copy of the GNU General Public License
 along with this program. If not, see <http://www.gnu.org/licenses/>.
+
+Some parts have a licence of their own, next to them: VexRiscv (MIT, `rtl/host/vexriscv/LICENSE`), the Picasso96 driver
+(LGPL 2.1, `amiga_sw/rtg/LICENSE`) and `rtl/soc/gen_reset.vhd` (LGPL 3, `rtl/soc/gen_reset.LICENSE`).
 
 ## Sources
 
