@@ -140,7 +140,7 @@ if [ "${LEGS:-all}" = all ] || [ "$LEGS" = post ]; then
 	leg post_port p1 PASS +prog=build/t_port.hex +turbo=1 +minline=100
 	leg post_mix  p1 PASS +prog=build/t_port.hex +turbo=0 +aga=0 +minline=100
 	[ "$COMB" = "0 1" ] || for p in $LP; do
-		leg line_port$p p$p PASS +prog=build/t_port.hex +turbo=1 +minline=100 $(lw)
+		leg line_port$p p$p PASS +prog=build/t_port.hex +turbo=1 +minline=100
 		leg line_mix$p  p$p PASS +prog=build/t_port.hex +turbo=0 +aga=0 +minline=100
 		leg line_sd$p   p$p PASS +prog=build/t_skel.hex +turbo=1
 		rnd rnd$p     p$p PASS $(lw)

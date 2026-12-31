@@ -131,7 +131,7 @@ TG68K dut (
 ap68080_reset #(.LIMIT(17)) rst (.clk, .ram_ok(memrdy && !hard && !cut), .nreset_in(nrst_in), .nreset(reset), .rst_req, .rst_ack, .hurry());
 
 int   nmid = 0; bit   hard = 0, cut = 0, hard_on; initial hard_on = $test$plusargs("hard") != 0;
-//                                        // the board's reset: the front end's too, not the scheduler's
+//                                        // the board's reset: the front end's and the scheduler's too
 
 // ---- the DDR3: the real front end and scheduler, and a memory whose reads come 9 clocks after dfi_rddata_en (sim/kick/tb_kick.sv: g_sched)
 wire         req_v, req_acc, rsp_v, init, fr_idle; wire [15:0] req_wr; wire [31:0] req_a; wire [127:0] req_d, rsp_d;
@@ -149,7 +149,7 @@ wire [14:0] fa; wire [2:0] fba; wire cas_n, cs_n, ras_n, we_n, wd_en, rd_en; wir
 // in ap040_ram_seq when the core is ready for a reset, for it goes through all its cache first
 bit   stall_on; initial stall_on = $test$plusargs("stall") != 0; int stall = 0; wire req_vs = req_v && stall == 0, sch_acc; assign req_acc = sch_acc && stall == 0;
 always @(posedge clk) stall <= stall != 0 ? stall - 1 : stall_on && req_v && req_acc && rnd(63) == 0 ? rnd(4095) : 0;
-ddr3_sched #(.DDR_MHZ(1)) sch (.clk_i(clk), .rst_i(!sysrst), .init_done_o(init),
+ddr3_sched #(.DDR_MHZ(1)) sch (.clk_i(clk), .rst_i(!sysrst || hard), .init_done_o(init),
 	.p0_valid_i(req_vs), .p0_wr_i(req_wr), .p0_addr_i(req_a), .p0_wdata_i(req_d), .p0_accept_o(sch_acc), .p0_ack_o(rsp_v), .p0_rdata_o(rsp_d), .p0_go_o(l_go),
 	.p1_valid_i(p1_v), .p1_addr_i(p1_a), .p1_accept_o(p1_acc), .p1_ack_o(p1_ack),
 	.p2_valid_i(p2_v), .p2_wr_i(p2_wr), .p2_addr_i(p2_a), .p2_wdata_i({4{p2_a}}), .p2_accept_o(p2_acc), .p2_ack_o(), .p2_ack_rd_o(), .rdata_o(),
@@ -168,6 +168,7 @@ always @(posedge clk) begin
 	end
 	en_d <= {en_d[7:0], rd_en}; rd_valid <= en_d[8];
 	if (en_d[8]) begin rd <= rqd[rq_r][32 * rb +: 32]; rb <= rb + 1; if (rb == 3) rq_r <= rq_r + 1; end
+	if (hard) begin en_d <= 0; rd_valid <= 0; wb <= 0; rb <= 0; wq_r <= wq_w; rq_r <= rq_w; end        // the controller forgets them too
 	if (p2_acc || !p2_v) begin p2_v <= eng && init && (engfull || rnd(3) != 0); p2_wr <= !engfull && rnd(1) != 0 ? 16'hFFFF : 16'h0; p2_a <= 32'h00800000 + 32'(16 * rnd(4095)); end
 end
 int  w1 = 0, maxw = 0, lvl = 128, fly = 0, hc = 0, minl = 128, nmark = 0, mark0 = 0, nrd = 0, nwr = 0;
