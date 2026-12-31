@@ -36,4 +36,30 @@ What, test and gate: `plan/complete/eaga.md` section 7, row S07. What Apollo's d
 
 ## Result
 
-RESULT
+Built on branch `cc-s07`, 2026-12-31. Not on the board, not through Vivado.
+
+**Size** (yosys, EAGA = 1, before and after): **+143 LUTs, +64 flip-flops, half a block RAM.**
+
+| | LUTs before | after | more |
+|---|---|---|---|
+| `rtg_sprite` (5 RAM32M of it new) | 229 | 318 | 89 |
+| `honig_port` | 165 | 172 | 7 |
+| `eaga_prog` | 113 | 120 | 7 |
+| the three colour registers and what is before them | 49 | 89 | 40 |
+
+The last one should come out smaller in Vivado, which puts the adder's two functions of one bit into one LUT.
+
+**Shown**
+
+- `run.sh new`: 17 legs, 1,852 pictures, 94.5 million pixels, 339,000 of them the pointer's: all 21 sizes, all six formats at 640x360 with every edge, corner and last place outside, eight kinds of P96 screen and a program's format over one, image and palette written while they are shown, moves and hiding in mid-picture, who is shown, and 6 x 260 pictures of everything in any order.
+- 24 of 24 planted faults found there, all of `regs.sh`'s, 15 of 15 in the whole machine.
+- Without EAGA nothing changed (whole designs, 12,586 points compared; Natty and 8 MB of chip RAM on and off). With EAGA and no word for the new pointer nothing changed but `$DFF3AC`.
+- The whole machine writes it as `ApolloLib` does: `$DFF394` over a P96 screen, `$DFD000` half transparent, P96's own again, Apollo's size 1, hidden.
+
+**What the tests found**
+
+- The CPU's long at `$DFF3AA` comes as two words, so the second one, at `$DFF3AC`, needs the port too. A bench that hands the port a whole long does not see it; `sim/ap080_port` and `sim/kick` do.
+- `sim/eaga/run.sh storm` left its small raster behind, so that `raster` after it failed in one call. Repaired.
+- `earegs.c`: its read loop for `$DFF204` kept in step with the raster's lines, and whether the fault `etear` was found was luck; its last step did not wait for the chipset's blank.
+
+**Not checked:** timing and slices in Vivado; a real program (Apollo's `ApolloLib` samples, S06); interlace.
