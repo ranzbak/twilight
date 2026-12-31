@@ -3,7 +3,7 @@
 # in the beam frame.  See cia_tod_tb.v.
 #
 #   ./run.sh                     the bench
-#   ./run.sh wrgate latch        teeth checks, both of which MUST fail
+#   ./run.sh wrgate latch carry        teeth checks, all of which MUST fail
 #
 # iverilog: a few modules, finishes in seconds.  RUNTAG names the run
 # directory, as everywhere else in sim/.
@@ -18,7 +18,7 @@ MODES="$*"
 rc=0
 for mode in $MODES; do
 	want=PASS
-	defs=""
+	defs="" mut=""
 	case "$mode" in
 		normal) ;;
 		# The old counter: any CPU write anywhere (the CIA's wr is the CPU's
@@ -30,11 +30,15 @@ for mode in $MODES; do
 		latch) defs="-DCIA_TOD_LATCH_MUTANT"; want=FAIL ;;
 		# The RTL as it was before both fixes (for the record).
 		old) defs="-DCIA_TOD_WRGATE_MUTANT -DCIA_TOD_LATCH_MUTANT"; want=FAIL ;;
-		*) echo "unknown mode: $mode (use normal, wrgate, latch or old)"; exit 2 ;;
+		# Faults planted in a copy: the lines as they were before G07
+		carry) mut="s/ || carry_eq;/;/"; want=FAIL ;;
+		*) echo "unknown mode: $mode (use normal, wrgate, latch, old or carry)"; exit 2 ;;
 	esac
 
 	run="$HERE/run_${RUNTAG:-$mode}"
 	mkdir -p "$run"
+	sed "$mut" "$ROOT/rtl/minimig/cia_timerd.v" > "$run/cia_timerd.v"
+	[ -z "$mut" ] || ! cmp -s "$run/cia_timerd.v" "$ROOT/rtl/minimig/cia_timerd.v" || { echo "$mode: changes nothing"; exit 2; }
 
 	iverilog -g2005 -o "$run/sim.vvp" $defs \
 		-s cia_tod_tb \
@@ -44,7 +48,7 @@ for mode in $MODES; do
 		"$ROOT/rtl/minimig/cia_int.v" \
 		"$ROOT/rtl/minimig/cia_timera.v" \
 		"$ROOT/rtl/minimig/cia_timerb.v" \
-		"$ROOT/rtl/minimig/cia_timerd.v" \
+		"$run/cia_timerd.v" \
 		"$ROOT/rtl/minimig/agnus_beamcounter.v" \
 		> "$run/compile.log" 2>&1 || {
 			echo "$mode: COMPILE FAILED"; sed -n '1,30p' "$run/compile.log"; exit 1; }

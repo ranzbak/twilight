@@ -164,13 +164,19 @@ always @(posedge clk)
   end
 
 // delayed count enable signal
+// The 8520's carry from bit 11 to 12 is slow: between 0FFF and 1000 the counter is 0000 for a
+// moment, and an ALARM of 0000 gets its interrupt then (vAmigaTS todbug1 and 3 on an A500;
+// Pit-Fighter and Torvak the Warrior need it).  Only a count does that, not a write.
+wire   hi_eq = tod[23:12]==alarm[23:12];
+reg    carry_eq;          // the counter was the ALARM in the middle of the last count
 always @(posedge clk)
   if (clk7_en) begin
     count_del <= count & count_ena;
+    carry_eq  <= count & count_ena & (&tod[11:0]) & (alarm[11:0]==12'd0) & hi_eq;
   end
 
 // alarm interrupt request
-assign irq = (tod[23:0]==alarm[23:0] && count_del) ? 1'b1 : 1'b0;
+assign irq = (hi_eq && tod[11:0]==alarm[11:0] && count_del) || carry_eq;
 
 
 endmodule
