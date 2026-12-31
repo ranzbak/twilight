@@ -75,12 +75,13 @@ synth() { # TG68K.vhd, Verilog, more generics
 synth "$R/rtl/soc/TG68K.vhd" build/tg68k.v
 CORE=$(cd "$C" && for f in $(bash tools/rtl_files.sh); do echo "$C/$f"; done)
 COH="$(grep -q EXT_WRITER "$C/rtl/ap68080.sv" && echo +define+HONIG_COH || true) $(grep -q EXT_SCREEN "$C/rtl/ap68080.sv" && echo +define+EAGA_COH || true) $(grep -qw chip8m "$C/rtl/ap68080.sv" && echo +define+AP080_CHIP8M || true) $(grep -q ipl_v20 "$C/rtl/ap68080.sv" && echo +define+AP080_V20 || true) $(grep -q EXT_MAP "$C/rtl/ap68080.sv" && echo +define+CORE_MAP +define+NATTY_COH || true)"      # a core with the ports for a unit behind its cache gets them connected
-build() { # name, tg68k.v, wrapper; POST, LINE64, FAST, SCHED and BIU (another ddr3_fastram.v, ddr3_sched.v, ap68080_biu.sv) in the environment
+build() { # name, tg68k.v, wrapper; POST, LINE64, LINEW, FAST, SCHED and BIU (another ddr3_fastram.v, ddr3_sched.v, ap68080_biu.sv) in the environment
 	local L64=; ! grep -qw LONG_LINE "$C/rtl/ap68080.sv" || L64=+define+CORE_LONG_LINE=${LINE64:-0}
+	! grep -qw LINE_WB "$C/rtl/ap68080.sv" || L64="$L64 +define+CORE_LINE_WB=${LINEW:-0}"
 	[ "${B2B:-0}" = 0 ] || { grep -qw STORE_B2B "$C/rtl/ap68080.sv" || { echo "run.sh: B2B=1 needs a core with STORE_B2B"; exit 1; }; L64="$L64 +define+CORE_STORE_B2B=1"; }
 	verilator --binary --timing -j "${JOBS:-2}" -O3 -Wno-fatal -Werror-PINMISSING -Werror-IMPLICIT \
 		-Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-UNUSEDSIGNAL -Wno-PINCONNECTEMPTY -Wno-DECLFILENAME \
-		--top-module tb_ap080_port -GPOST="${POST:-0}" -GLINE64="${LINE64:-0}" $L64 --Mdir "build/obj_$1" -o tb -I"$C/rtl" -I"$C/rtl/fpu" -I"$C/rtl/gen" -CFLAGS -O1 $COH \
+		--top-module tb_ap080_port -GPOST="${POST:-0}" -GLINE64="${LINE64:-0}" -GLINEW="${LINEW:-0}" $L64 --Mdir "build/obj_$1" -o tb -I"$C/rtl" -I"$C/rtl/fpu" -I"$C/rtl/gen" -CFLAGS -O1 $COH \
 		$R/rtl/honig/honig_regs.v $R/rtl/eaga/eaga_prog.v $(sed "s|.*/ap68080_biu.sv$|${BIU:-&}|" <<< "$CORE") "$3" "$LIB040/ap040_bus16_adapter.v" "$2" ${FAST:-$R/rtl/ddr3/ddr3_fastram.v} ${SCHED:-$R/rtl/ddr3/ddr3_sched.v} \
 		store_rules.sv tg68k_rules.sv tb_ap080_port.sv > "build/verilate_$1.log" 2>&1 \
 		|| { grep -A3 "%Error" "build/verilate_$1.log" | head -30; exit 1; }
@@ -123,25 +124,34 @@ if [ "${LEGS:-all}" = all ] || [ "$LEGS" = post ]; then
 		LINE64=1 build p2 build/tg68k_p2.v "$W"
 		POST=1 LINE64=1 build p3 build/tg68k_p3.v "$W"
 	fi
+	LP="2 3"
+	if grep -qw LINE_WB "$C/rtl/ap68080.sv"; then
+		COMB="$COMB 4 7"; LP="$LP 4 7"
+		synth "$R/rtl/soc/TG68K.vhd" build/tg68k_p4.v "$BOARDS -ghonig=1 -gddr_linew=1"
+		synth "$R/rtl/soc/TG68K.vhd" build/tg68k_p7.v "$BOARDS -ghonig=1 -gddr_post=1 -gddr_line64=1 -gddr_linew=1"
+		LINEW=1 build p4 build/tg68k_p4.v "$W"
+		POST=1 LINE64=1 LINEW=1 build p7 build/tg68k_p7.v "$W"
+	fi
+	lw() { [ $p -lt 4 ] || echo +minlw=${1:-100}; }          # (the legs that have to write lines)
 	for p in $COMB; do for a in "" +scan; do
 		leg rate$p$a p$p PASS +prog=build/t_rate.hex +turbo=1 $a
 		awk '/^mark/ {k = $2 + 0; if (k == 10 || k >= 13) m = m " " int($3 / 102.4) / 10} END {print "   clocks a store; a line read, .. and written, .. with four dirty blocks out, a store that does so, a read with one block out:" m}' build/rate$p$a.log
 	done; done
 	leg post_port p1 PASS +prog=build/t_port.hex +turbo=1 +minline=100
 	leg post_mix  p1 PASS +prog=build/t_port.hex +turbo=0 +aga=0 +minline=100
-	[ "$COMB" = "0 1" ] || for p in 2 3; do
-		leg line_port$p p$p PASS +prog=build/t_port.hex +turbo=1 +minline=100
+	[ "$COMB" = "0 1" ] || for p in $LP; do
+		leg line_port$p p$p PASS +prog=build/t_port.hex +turbo=1 +minline=100 $(lw)
 		leg line_mix$p  p$p PASS +prog=build/t_port.hex +turbo=0 +aga=0 +minline=100
 		leg line_sd$p   p$p PASS +prog=build/t_skel.hex +turbo=1
-		rnd rnd$p     p$p PASS
+		rnd rnd$p     p$p PASS $(lw)
 		rnd rnd${p}load p$p PASS +scan +eng
-		P=far rnd far$p     p$p PASS +scan +eng
+		P=far rnd far$p     p$p PASS +scan +eng $(lw)
 		P=far rnd rnd${p}rst p$p PASS +resets=200 +eng +stall
 		P=lrst SEEDS=2 rnd line_rst$p p$p PASS +resets=60 +eng +stall +hard
 		leg line_full$p p$p PASS +prog=build/t_rate.hex +turbo=1 +scan +eng +engfull +maxwait=${MAXWAIT:-95}
 	done
 	# a core with LONG_LINE where nothing takes 64 bytes: the SDRAM, the 7 MHz bus, 8 MB of chip RAM, the units' registers
-	[ "$COMB" = "0 1" ] || for p in 2 3; do
+	[ "$COMB" = "0 1" ] || for p in $LP; do
 		leg ref_chip32_$p p$p PASS +prog=build/t_skel.hex +turbo=0 +aga=1
 		leg ref_chip16_$p p$p PASS +prog=build/t_skel.hex +turbo=0 +aga=0
 		leg ref_hi32_$p   p$p PASS +prog=build/t_chip8m.hex +chip8m +turbo=0 +aga=1 +minhi=400
