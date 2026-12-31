@@ -103,6 +103,8 @@ By eye all correct but one thing: under the two flips in the driver's raster (RI
 
 The SD card has the new firmware and HRTmon 2.39 since 10:55, EagaTest and Natty's AHI driver since 10:58; what was there before is kept as RV32OSDB.D22 and HRTMON.235.
 
+**Natty on the board, i4a, 2026-12-31** (Paul): `arne.audio` of SAGADriver 3.4 through AHI, 16 bit, in Eagle Player: sounds good.  Not reported yet: Paula and AHI together, channels 4 to 15 from a program, an hour of playing.
+
 **i5t, a trial with H01** (2026-12-31, i4a's state with cc-h01 in the worktree -i3, a8523a0d, core 59c18d3, CORE_MAP=1; ExtraNetDelay_high; not for the board): 50,332 LUTs (i4a + 191), 15,378 slices (97.0 %), 1,213 control sets,
 128 block RAMs (+ 0.5), WNS +0.047 ns, WHS +0.055 ns.  The worst path is Natty's read address into the SDRAM's address register; none of the 14 worst is in H01.  No undriven net and no critical warning that i4a does not have.
 
