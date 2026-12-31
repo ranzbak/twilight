@@ -259,7 +259,7 @@ always @(*) begin
       begin
         audio_next = AUDIO_STATE_3;
         AUDxDR = 1'b0;
-        AUDxIR = 1'b1;
+        AUDxIR = cck;  //with the transition: half a colour clock earlier (AUDxDAT by the Copper) its own request would forbid it
         dmasen = 1'b0;
         lencntrld = 1'b0;
         pbufld1 = 1'b1;

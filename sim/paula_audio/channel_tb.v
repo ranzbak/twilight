@@ -57,7 +57,7 @@ module channel_tb;
   initial begin
     repeat (4) @(posedge clk); #1 reset = 0;
     dma_rounds(2); dma_rounds(3); dma_rounds(5); dma_rounds(1);
-    by_hand(0);
+    by_hand(0); by_hand(1);
     if (fails == 0) $display("TB: PASS"); else $display("TB: FAIL (%0d)", fails);
     $finish;
   end
