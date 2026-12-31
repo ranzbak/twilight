@@ -196,3 +196,7 @@ Coordinator, 2026-12-31: "with Honig in use the write side gives nothing" holds 
 **Paul, 2026-12-31: "start building long bursts".** Order A, B, C (`../H02-contract.md`), an image with A alone first; the gather register after those have run on the board.
 
 **Paul, 2026-12-31 15:45:** "let's wait for H02", "put that image on the board when it finishes".  So the next image on the board is the first one with H02 (it has H01 too); i5a is kept as the step before it and is not loaded.  Conditions as always: timing met, the processor check through, the boot watched over serial; if it does not boot, i4c again.  Then Ocean Machine (hanging notes in heavy effects), Masagin (27.6 fps) and Garden (49.3).
+
+## Critic of part A (2026-12-31 18:00)
+
+No failing case; Kickstart 3.1 reaches its first disk access with POST=1 in simulation (776.5 ms).  `DDR3_POST` stays 0 by default and in no image but i6b until i6a's black screen is explained.  To repair by the author: the card's blitter waits for a pause in the CPU's stores (`rtg_blit2.v:98`, up to 8,214 clocks measured), the port bench stays inside one board, `store_rules.sv` misses two kinds of fault.  Open: a stricter reset test.  Bench: cc-h02crit 16f74a38, `sim/ap080_port/crit`.
