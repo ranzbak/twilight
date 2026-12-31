@@ -35,7 +35,9 @@ module natty_paula (
   reg         dmaen = 1'b0;
   wire        w_dma  = {ra, 1'b0} == 9'h096;
   wire        w_ena  = {ra, 1'b0} == 9'h09A;
-  wire        w_aud  = ra[8:7] == 2'b01 && ra[6] != ra[5];           // $0A0-$0DF
+  // $0A0-$0DF, a program's writes.  Not AUDxDAT: that is what the Agnus writes while the voice plays; a program that
+  // writes it plays by hand, without a start, and Paula gets that write whatever sel says
+  wire        w_aud  = ra[8:7] == 2'b01 && ra[6] != ra[5] && ra[3:1] != 3'd5;
   wire [3:0]  voice  = {ra[6:4] == 3'd5, ra[6:4] == 3'd4, ra[6:4] == 3'd3, ra[6:4] == 3'd2};
 
   // ---- requests and ends come over from clk_114, and are taken back when they have got there

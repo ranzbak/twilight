@@ -154,6 +154,23 @@ module paula_tb;
     voice(2, B, 100, 5, 65); W(9'h0C8, 0); N(12'h428, 32'h80800005, 1);
     pass(2); W(9'h096, 16'h8004); pass(20); check(nl != 0, "voice 2 does not play"); W(9'h096, 16'h0004); pass(80);
 
+    // 5b Paula plays voice 0 and a program changes over: $DFF40x before DMACON off, after it, or stopped only for a moment.  The Agnus
+    //    goes on writing AUD0DAT until the voice is off; that is no write of a program, and Natty must get the start
+    paula_quiet = 0; fill(A, 200, 1000); fill(B, 200, 1);
+    for (k = 0; k < 24; k++) begin
+      W(9'h0A0, A >> 16); W(9'h0A2, A); W(9'h0A4, 100); W(9'h0A6, 124); W(9'h0A8, 64); W(9'h096, 16'h8001); pass(30 + $urandom % 40);
+      if (k % 3 == 0) voice(0, B, 100, 5, 65);
+      if (k % 3 == 0) pass(150);
+      W(9'h096, 16'h0001);
+      if (k % 3 != 0) voice(0, B, 100, 5, 65);
+      if (k % 3 != 2) pass(150);
+      W(9'h096, 16'h8001); pass(20); check(nl != 0, $sformatf("Natty does not get the start from Paula, order %0d", k % 3));
+      W(9'h096, 16'h0001); pass(150); W(9'h09C, 16'h0780);
+    end
+    //    ... and by hand after that, AUD0DAT without DMA: heard from Paula
+    natty_quiet = 1; pmoves = 0; W(9'h0AA, 16'h5A3C); pass(100); check(pmoves > 0, "Paula does not play by hand"); pass(100); W(9'h09C, 16'h0780); natty_quiet = 0;
+    W(9'h0A8, 0); pass(1); paula_quiet = 1;
+
     // 6  DMAEN stops and starts channels 0-3, not 4-15; Paula's master enable holds the line of 4-15; the chip ID
     voice(3, B, 100, 5, 65); W(9'h096, 16'h8008); pass(20); check(nl != 0, "voice 3 does not play");
     W(9'h096, 16'h0200); pass(2); natty_quiet = 1; pass(20); natty_quiet = 0; W(9'h096, 16'h8200); pass(20); check(nl != 0, "DMAEN on again"); W(9'h096, 16'h0008);

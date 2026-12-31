@@ -12,6 +12,7 @@ declare -A M=(   # sed-expressions on natty_paula.v and the piece of minimig.v
   [noreq]="s/c_req(natty_req)/c_req(4'd0)/"
   [keepsel]="s/(sel \& ~(old \& ~old_q))/sel/"
   [level]="s/(sel \& ~(old \& ~old_q))/(sel \& ~old)/"     # a write to \$DFF4nx close behind one of Paula's is lost
+  [dat]="s/ \&\& ra\[3:1\] != 3'd5;/;/"                    # the Agnus's own writes to AUDxDAT count as a program's
   [voice]="s/ra\[6:4\] == 3'd3, ra/1'b0, ra/"
   [mask]="s/{4{reg_address == 8'h01}}/4'd0/"
   [ended]="s/(ended | en_ok) \& ~d\[3:0\]/ended | en_ok/"
