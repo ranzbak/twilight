@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# run.sh [AP080=0|1] [ROM=<path>|memtest|blitf|chipspd|chip8m|honig|natty|nattyco|nattyfill|eaga|eagatest|earegs|copper|cophonig|copnatty] [DDR3=0|1] [HONIG=0|1 [EAGA=0|1] [COH=0|1 [ECOH=0|1: with EAGA [CMAP=0|1]]] [NATTY=0|1: with EAGA [NCOH=0|1]]] [POST=0|1: DDR3_POST] [LINE64=0|1: DDR3_LINE64] [L2=0|1: SDRAM_L2] [WC=0|1: SDRAM_WCOMB] [CHIP8M=0|1] [THREADS=n] [BUILD=0|1] [RUN=0|1] [TAG=name] [+plusarg...]
+# run.sh [AP080=0|1] [ROM=<path>|memtest|blitf|chipspd|chip8m|honig|natty|nattyco|nattyfill|eaga|eagatest|earegs|copper|cophonig|copnatty|cophcrit] [DDR3=0|1] [HONIG=0|1 [EAGA=0|1] [COH=0|1 [ECOH=0|1: with EAGA [CMAP=0|1]]] [NATTY=0|1: with EAGA [NCOH=0|1]]] [POST=0|1: DDR3_POST] [LINE64=0|1: DDR3_LINE64] [L2=0|1: SDRAM_L2] [WC=0|1: SDRAM_WCOMB] [CHIP8M=0|1] [THREADS=n] [BUILD=0|1] [RUN=0|1] [TAG=name] [+plusarg...]
 # Kickstart from reset to the first disk access; the last lines say KICK PASS or KICK FAIL (README.md).
 # Log: build/kick/<TAG>.log. In the environment: JOBS=n compile jobs (3), CORE080=<folder> another AP68080 (COH=1 needs one with EXT_WRITER, ECOH=1 one with EXT_SCREEN, CMAP=1 one with EXT_MAP, NCOH=1 one with EXT_SOUND),
 # EXTRA=<files> more sources (sim/agnus_uae/tap.sv).
@@ -38,7 +38,7 @@ if [ "$ROM" = memtest ] || [ "$ROM" = blitf ] || [ "$ROM" = chipspd ] || [ "$ROM
 	[ "$RUN" = 0 ] || "${VASM:-/opt/vbcc/bin/vasmm68k_mot}" -quiet -Fbin -m68040 -no-opt -DM080="$AP080" $D -L "$B/$(basename "$S").lst" -o "$ROM" $S.s
 	PLUS=(+own=1 "${PLUS[@]}")
 fi
-if [ "$ROM" = honig ] || [ "$ROM" = honig_coh ] || [ "$ROM" = natty ] || [ "$ROM" = nattyco ] || [ "$ROM" = nattyfill ] || [ "$ROM" = eaga ] || [ "$ROM" = earegs ] || [ "$ROM" = eagatest ] || [ "$ROM" = copper ] || [ "$ROM" = cophonig ] || [ "$ROM" = copnatty ]; then            # honig_coh, eaga, earegs, copper, cophonig: without a cache push around the jobs
+if [ "$ROM" = honig ] || [ "$ROM" = honig_coh ] || [ "$ROM" = natty ] || [ "$ROM" = nattyco ] || [ "$ROM" = nattyfill ] || [ "$ROM" = eaga ] || [ "$ROM" = earegs ] || [ "$ROM" = eagatest ] || [ "$ROM" = copper ] || [ "$ROM" = cophonig ] || [ "$ROM" = copnatty ] || [ "$ROM" = cophcrit ]; then            # honig_coh, eaga, earegs, copper, cophonig: without a cache push around the jobs
 	[ $ROM != nattyco ] || PLUS=(+pictures=4 "${PLUS[@]}")
 	[ $ROM != nattyfill ] || PLUS=(+fill "${PLUS[@]}")
 	[ $ROM != eaga ] || PLUS=(+pictures=$([ $CMAP = 0 ] && echo 66 || echo 83) "${PLUS[@]}")
@@ -151,6 +151,7 @@ hxstb)   plant TOP -e "s/mg_busy \&\& !mg_cop \&\& DDR3/mg_busy \&\& DDR3/" ;;
 hxall)   plant TOP -e "s/(eaga_all | mg_cop)/(eaga_all)/" ;;
 hxname)  plant TOP -e "s/mg_cop | (eaga_all ?/(eaga_all ?/" ;;
 hxend)   plant TOP -e "s/mg_x_we || (mg_cop \&\& mg_busy)/mg_x_we/" ;;
+hxstay)  plant TOP -e "s/(mg_cop \&\& mg_busy)/mg_cop/" ;;
 # Natty's (copnatty.c)
 ntxhit)  plant TOP -e "s/\.x_hit(eaga_nt_hit)/.x_hit(2'b00)/" ;;
 ntxhi)   plant TOP -e "s/\.x_hi(eaga_pal\[31:16\])/.x_hi(eaga_pal[15:0])/" ;;

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Natty by itself (rtl/natty/natty.v, doc/natty.md) against a model: unit.cpp.  Verilator, about a minute.
-#   ./run.sh               the rules, and random legs 1 to 6; 7: long blocks and periods; 8: the Copper's words while DMA starts keep the CPU's out; 9 to 12: random, by CPU and Copper; 14: no list of starts keeps the CPU out
+#   ./run.sh               the rules, and random legs 1 to 6; 7: long blocks and periods; 8: the Copper's words while DMA starts keep the CPU's out; 9 to 12: random, by CPU and Copper;
+#                          13: the Copper's longest wait, distances behind a start, a reset; 14: no list of starts keeps the CPU out
 #   ./run.sh <seed> ..     legs by number (0: the rules)
 #   MUT=<name> ./run.sh    a planted fault, MUST FAIL
 #   ./run.sh mutants       all of them
@@ -51,7 +52,7 @@ declare -A M=(   # sed-expressions on natty.v
   [drift]="s/next <= next + (step/next <= (step ? {now, 3'd0} : next) + (step/"
 )
 if [ "$1" = mutants ]; then
-  one() { if MUT=$1 "$PWD/${0##*/}" 0 1 7 8 9 > build/mut_$1.log 2>&1; then echo "MISSED  $1"; exit 1
+  one() { if MUT=$1 "$PWD/${0##*/}" 0 1 7 8 9 13 14 > build/mut_$1.log 2>&1; then echo "MISSED  $1"; exit 1
     elif grep -q "TB: FAIL" build/mut_$1.log; then echo "found   $1: $(grep -m1 '^FAIL' build/mut_$1.log)"
     else echo "BROKEN  $1"; tail -3 build/mut_$1.log; exit 1; fi; }
   rc=0; n=0
@@ -66,8 +67,8 @@ if [ -n "$MUT" ]; then
   sed -i "${M[$MUT]}" $B/natty.v
   ! cmp -s $B/natty.v ../../rtl/natty/natty.v || { echo "MUT=$MUT changes nothing"; exit 2; }
 fi
-verilator --cc --exe --build -j 2 -O3 --x-initial unique -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-MULTIDRIVEN -CFLAGS "-O2 -Wall" --top-module natty --Mdir $B/v \
+verilator --cc --exe --build -j 2 -O3 --x-initial unique --public-flat-rw -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-MULTIDRIVEN -CFLAGS "-O2 -Wall" --top-module natty --Mdir $B/v \
   $B/natty.v unit.cpp > $B/build.log 2>&1 || { grep -A3 "%Error\|%Warn\|error:" $B/build.log | head -30; exit 2; }
 rc=0
-for s in ${@:-0 1 2 3 4 5 6 7 8 9 10 11 12 14}; do echo "leg $s:"; $B/v/Vnatty $s | tee $B/leg$s.log; grep -q "TB: PASS" $B/leg$s.log || rc=1; done
+for s in ${@:-0 1 2 3 4 5 6 7 8 9 10 11 12 13 14}; do echo "leg $s:"; $B/v/Vnatty $s | tee $B/leg$s.log; grep -q "TB: PASS" $B/leg$s.log || rc=1; done
 exit $rc
