@@ -89,6 +89,11 @@ What the sound port gives, measured in `port.sh` with the real SDRAM controller,
 | half of its slots | half of the time | 159 (1,023) | 11 MB/s: 12 channels at 60 kHz, none late |
 | three quarters | without a pause | 542 (3,967) | 3.3 MB/s: 12 channels at 44 kHz, of which 6 on this port, none late; at 60 kHz some are |
 
+**With 8 MB of Chip RAM** all samples below `$01000000` share this one port, so all in Chip RAM, wherever they lie; without it the port beside it (`rtg`) takes what lies at `$200000`-`$9FFFFF`. The legs of
+`port.sh` for 8 MB therefore run with the chipset in half of its slots (`+chip=50`), 12 channels at 44 kHz with the CPU and the OSD CPU without a pause, and none is late. Half is fair: the heaviest programs
+measured in the whole machine (bitplanes, blitter and the CPU copying in Chip RAM at once, with Natty and Paula playing) took 49 % of the slots. Beyond that a line can come too late: the channel then holds
+its sample until the line is there and goes on with the next one; nothing is skipped and nothing wrong is read, it only sounds longer.
+
 A stereo sound of AHI needs 0.18 MB/s. If the chipset takes every slot, the port gets nothing, Natty no more than CD audio today.
 
 ### Fast RAM and the copyback cache
@@ -179,10 +184,10 @@ In `sim/natty`; Verilator 5, Icarus Verilog, yosys and GHDL. Each takes about a 
 |---|---|
 | `./run.sh`, `./run.sh mutants` | the unit alone, sample for sample against a model in C++ written from this page: a ring of buffers renewed at every request with memory that answers after 0, 30 and 2,000 clocks; late memory; once, length 1, restarts, short stops; 16 channels at 60 kHz; the registers; then random formats, periods, volumes, starts and stops on all 16; a block of 65,537 pairs, periods up to 65,535 |
 | `./paula.sh`, `./paula.sh mutants` | channels 0-3 beside the real Paula and Agnus, wired as in `minimig.v`: the order in which `arne.audio` writes, one interrupt a buffer, Paula silent; once; all four with the CPU on the bus without a pause; the table above; a voice that Paula was playing goes over to Natty, the registers written before or after the stop; DMAEN, INTENA, chip ID, reset |
-| `./port.sh`, `./port.sh mutants` | the memory: the real SDRAM controller and the vendor's SDRAM with chipset, CPU and OSD CPU busy, CD audio on the same port, the DDR3 through the real `eaga_fetch` beside a picture. Every word is right, no sample and no word of the CD is late; the same with 8 MB of Chip RAM and the chipset in both banks. The two slots of the SDRAM controller never have the same bank |
+| `./port.sh`, `./port.sh mutants` | the memory: the real SDRAM controller and the vendor's SDRAM with chipset, CPU and OSD CPU busy, CD audio on the same port, the DDR3 through the real `eaga_fetch` beside a picture. Every word is right, no sample and no word of the CD is late; also with 8 MB of Chip RAM, the chipset in both banks and in half of its slots (see "Memory"). The two slots of the SDRAM controller never have the same bank |
 | `./same.sh` | `NATTY=0` leaves the netlists of `minimig.v` and `minimig_virtual_top.v` as they were, with the board's parameters too; every new input and switch is 0, every new output goes nowhere; `honig_port` and the mixer proven equal |
 | `./size.sh` | the size with yosys |
-| `sim/kick/natty.sh`, `teeth` | the whole machine: the CPU writes a sample into every memory it has and Natty plays it, down to the mixer |
+| `sim/kick/natty.sh`, `teeth`, `chip8m`, `teeth8` | the whole machine: the CPU writes a sample into every memory it has and Natty plays it, down to the mixer; the same with 8 MB of Chip RAM |
 | `sim/honig/port/run.sh` | the CPU's side: `honig_port` with and without Natty's registers |
 
 ## Missing beside a V4

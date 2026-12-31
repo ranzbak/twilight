@@ -26,7 +26,7 @@ void run(void)
 		stage(0x10 + i);
 		play(15 - i, i + 1, (i == n ? 0xc00000 : t[4 * i] ? t[4 * i] : hi) + 0x5fff0);      // (over a 64 KB border)
 		W(0x296) = 0x8000 | bit; same(bit, W(0x202), 0xdff202);
-		while (W(0x202)) ;
+		while (W(0x202)) (void)*(volatile u32 *)(hi + 0x60800);     // (chipset cycles in the bank that Natty may be reading)
 		same(bit, W(0x21e), 0xdff21e); W(0x29c) = 0x0fff; same(0, W(0x21e), 0xdff21e);
 	}
 	stage(0x20);

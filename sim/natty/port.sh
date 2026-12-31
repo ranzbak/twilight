@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Natty's memory: every kind of RAM, and CD audio beside it on the SDRAM's sound port (port_tb.sv), iverilog with the vendor's SDRAM.
 #   ./port.sh              12 channels at 44 kHz and a real CD with the others as busy as can be; at 60 kHz and a CD 6 times as fast with half of that;
-#                          the same with 8 MB of Chip RAM; no chipset, and the CPU in the bank that Natty reads
+#                          with 8 MB of Chip RAM both again, but the chipset with half of its slots (+chip=50) in the first too: everything below
+#                          $01000000 shares the one sound port then, Zorro II RAM's own port is not used (doc/natty.md, "What the sound port gives");
+#                          no chipset, and the CPU in the bank that Natty reads
 #   ./port.sh mutants      planted faults in natty_mem.v and in sdram_ctrl.v's sound port, each must be found
 cd "$(dirname "$0")"; mkdir -p build
 S=$HOME/.cache/simslot.sh; [ ! -x $S ] || [ -n "$INSLOT" ] || INSLOT=1 exec $S "$PWD/${0##*/}" "$@"
