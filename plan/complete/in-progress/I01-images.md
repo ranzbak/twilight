@@ -47,6 +47,9 @@ Then: reset with the network running, Offline and Online, the PC program stopped
 CTRL_SET=8 stays.  Block RAM (read from the reports by the space session): 5.5 more than n1b through MAX_BRAM=300: crt_post's tables 3 (saves 756 LUTs, keep), `rtg_sprite` m0 to m3 2 (73 LUTs: back
 into LUTs, S05 does it), VexOsd's cache tags 0.5 (82 LUTs: `ram_style` in a generated file, only if block RAM runs out).
 
+**i1c on the board since 2026-12-31 01:48** (JTAG; md5 9db465453fd0fe06272c95e06b3972f2).  Before: its CPU netlist in lock step with the source, 100 random programs and 712 runs of the fixed set, no difference (`t_extw` fails in both, as
+designed without its bench).  Boots with the firmware of 2026-12-22 that is on the card: SD card, Kickstart, hard disk; the HDMI chip answers on I2C.  Steps 1 to 5 of the table wait for Paul; 6 and 7 for the new firmware on the card.
+
 ## Board test of the first image with Natty (NATTY=1)
 | What | Right when |
 |-|-|
