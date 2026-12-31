@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# run.sh [AP080=0|1] [ROM=<path>|memtest|chipspd|honig|eaga] [DDR3=0|1] [HONIG=0|1 [EAGA=0|1] [COH=0|1 [ECOH=0|1: with EAGA]]] [L2=0|1: SDRAM_L2] [THREADS=n] [BUILD=0|1] [RUN=0|1] [TAG=name] [+plusarg...]
+# run.sh [AP080=0|1] [ROM=<path>|memtest|chipspd|honig|eaga|natty] [DDR3=0|1] [HONIG=0|1 [EAGA=0|1] [COH=0|1 [ECOH=0|1: with EAGA]] [NATTY=0|1: with EAGA]] [L2=0|1: SDRAM_L2] [THREADS=n] [BUILD=0|1] [RUN=0|1] [TAG=name] [+plusarg...]
 # Kickstart from reset to the first disk access; the last lines say KICK PASS or KICK FAIL (README.md).
-# Log: build/kick/<TAG>.log. In the environment: JOBS=n compile jobs (3), CORE080=<folder> another AP68080 (COH=1 needs one with EXT_WRITER, ECOH=1 one with EXT_SCREEN).
+# Log: build/kick/<TAG>.log. In the environment: JOBS=n compile jobs (3), CORE080=<folder> another AP68080 (COH=1 needs one with EXT_WRITER, ECOH=1 one with EXT_SCREEN),
+# EXTRA=<files> more sources (sim/agnus_uae/tap.sv).
 set -euo pipefail
 cd "$(dirname "$0")"
 R=$(cd ../.. && pwd)
-AP080=0 DDR3=0 L2=${L2:-1} THREADS=1 BUILD=1 RUN=1 TAG=run HONIG=0 EAGA=0 COH=0 ECOH=0
+AP080=0 DDR3=0 L2=${L2:-1} THREADS=1 BUILD=1 RUN=1 TAG=run HONIG=0 EAGA=0 COH=0 ECOH=0 NATTY=0
 ROM=/home/paul/work/amiga/sdcard/kickstart/Kickstart-v3.1-rev-40.68-1993-Commodore-A1200.rom
 [ -f "$ROM" ] || ROM=$R/vm_rom/$(basename "$ROM")      # on the VM
 plant() { # <variable with a file's name> <sed arguments>: that file, edited, in a copy
@@ -17,12 +18,12 @@ plant() { # <variable with a file's name> <sed arguments>: that file, edited, in
 lib() { [ -d "$R/lib/$1/rtl" ] && echo "$R/lib/$1" || echo "$R/vm_lib/$1"; }
 PLUS=() FAULT=
 for a in "$@"; do case $a in
-	AP080=[01]|DDR3=[01]|HONIG=[01]|COH=[01]|ECOH=[01]|EAGA=[01]|L2=[01]|THREADS=[0-9]*|BUILD=[01]|RUN=[01]|TAG=*|ROM=*|FAULT=*) declare "$a" ;;
+	AP080=[01]|DDR3=[01]|HONIG=[01]|COH=[01]|ECOH=[01]|EAGA=[01]|NATTY=[01]|L2=[01]|THREADS=[0-9]*|BUILD=[01]|RUN=[01]|TAG=*|ROM=*|FAULT=*) declare "$a" ;;
 	+*) PLUS+=("$a") ;;
 	*) echo "run.sh: unknown argument $a"; exit 2 ;;
 esac; done
-[ $ECOH = 0 ] || EAGA=1
-B=build/ap080_${AP080}_ddr3_${DDR3}_t${THREADS}$([ $L2 = 1 ] || echo _l2off)$([ $HONIG = 0 ] || echo _mg)$([ $COH = 0 ] || echo _coh)$([ $EAGA = 0 ] || echo _eaga)$([ $ECOH = 0 ] || echo _ecoh)${FAULT:+_$FAULT}
+[ $ECOH$NATTY = 00 ] || EAGA=1
+B=build/ap080_${AP080}_ddr3_${DDR3}_t${THREADS}$([ $L2 = 1 ] || echo _l2off)$([ $HONIG = 0 ] || echo _mg)$([ $COH = 0 ] || echo _coh)$([ $EAGA = 0 ] || echo _eaga)$([ $ECOH = 0 ] || echo _ecoh)$([ $NATTY = 0 ] || echo _nt)${FAULT:+_$FAULT}
 mkdir -p "$B"
 if [ "$ROM" = memtest ] || [ "$ROM" = chipspd ]; then
 	S=$ROM
@@ -30,19 +31,19 @@ if [ "$ROM" = memtest ] || [ "$ROM" = chipspd ]; then
 	[ "$RUN" = 0 ] || "${VASM:-/opt/vbcc/bin/vasmm68k_mot}" -quiet -Fbin -m68040 -no-opt -DM080="$AP080" -L "$B/$S.lst" -o "$ROM" $S.s
 	PLUS=(+own=1 "${PLUS[@]}")
 fi
-if [ "$ROM" = honig ] || [ "$ROM" = honig_coh ] || [ "$ROM" = eaga ]; then            # honig_coh, eaga: without a cache push around the jobs
-	SRC=honig.c; [ $ROM = eaga ] && { SRC=eaga.c; PLUS=(+pictures=65 "${PLUS[@]}"); }
+if [ "$ROM" = honig ] || [ "$ROM" = honig_coh ] || [ "$ROM" = eaga ] || [ "$ROM" = natty ]; then            # honig_coh, eaga: without a cache push around the jobs
+	[ $ROM != eaga ] || PLUS=(+pictures=65 "${PLUS[@]}")
 	# honig.c needs the m68k compiler of amiga_sw/HonigFlag/Makefile; without it (the VM) the image of an earlier run
-	D=$([ $ROM = honig ] || echo -DCOH)
+	D=$([ $ROM != honig_coh ] || echo -DCOH) S=${ROM%_coh}.c
 	ROM=$R/vm_lib/$ROM.rom
 	X=$(ls -d "$HOME"/.vscode/extensions/bartmanabyss.amiga-debug-*/bin/linux/opt/bin 2>/dev/null | tail -1) || true
 	[ -z "$X" ] || { mkdir -p "$R/vm_lib"
 	python3 "$R/tools/honig/png2dds.py" "$R/tools/honig/flag.png" "$B/flag.dds"
 	"$X/m68k-amiga-elf-gcc" $D -std=gnu11 -m68060 -msoft-float -O2 -nostdlib -fomit-frame-pointer -fno-tree-loop-distribute-patterns -Wall -Wextra \
 		-Wno-pointer-sign -Wno-array-bounds -Wno-sign-compare -I"$B" -Wa,-I"$B" -Wl,-Ttext=0xf80000,-Tbss=0x48000100,--no-warn-rwx-segments,--oformat=binary \
-		honig_start.S $SRC "$R/amiga_sw/HonigFlag/flag.c" -o "$ROM"
+		honig_start.S $S "$R/amiga_sw/HonigFlag/flag.c" -o "$ROM"
 	truncate -s 512K "$ROM"; }
-	PLUS=("${PLUS[@]}" +own=1 +param=1 +fmode=3 +w_total=1500)      # (the first one counts)
+	PLUS=("${PLUS[@]}" +own=1 +param=1 $([ $S = natty.c ] || echo +fmode=3) +w_total=1500)      # (the first one counts)
 fi
 if [ "$BUILD" = 1 ]; then
 if [ "$AP080" = 1 ]; then
@@ -73,6 +74,7 @@ hurry)  plant TOP -e "s/ & ~cpu_rst_hurry/ \& 1'b1/" ;;
 mgbusy)  plant TG  -e 's/ OR mg_dmaconr;/;/' ;;
 mgresp)  plant TOP -e 's/\.resp_rd(DDR3_RTG_RESP_RD)/.resp_rd(1'"'b1"')/' ;;
 mgstb)   plant TOP -e 's/\.mg_ext_stb(mg_ext_stb)/.mg_ext_stb(1'"'b0"')/' ;;
+ntaddr)  plant TOP -e 's/(rtg_addr_mangled | nt_sd_addr)/(rtg_addr_mangled)/' ;;
 mgfence) plant TOP -e 's/\.mg_wr_idle(ddr3_wr_idle)/.mg_wr_idle(1'"'b1"')/' ;;
 scroff)  plant W   -e "s/^\t\.EXT_SCREEN .*//" ;;
 scrlow)  plant TOP -e "s/\.eaga_scr(eaga_scr)/.eaga_scr(1'b0)/" ;;
@@ -80,7 +82,7 @@ scrhold) plant TOP -e "s/ | eaga_hold)/)/" ;;
 ""|norstreq|nosnoop|noack|scrany) ;;
 *) echo "run.sh: unknown FAULT=$FAULT"; exit 2 ;;
 esac
-ghdl --synth --std=08 -fsynopsys --out=verilog -gap040_free_core=1 -ghavertg=$([ $HONIG = 1 ] && echo true || echo false) -ghonig=$HONIG -geaga=$EAGA -ghaveaudio=false -ghavec2p=false $G \
+ghdl --synth --std=08 -fsynopsys --out=verilog -gap040_free_core=1 -ghavertg=$([ $HONIG = 1 ] && echo true || echo false) -ghonig=$HONIG -geaga=$EAGA -gnatty=$NATTY -ghaveaudio=false -ghavec2p=false $G \
 	"$SEQ" "$R/rtl/akiko/cornerturn.vhd" "$R/rtl/akiko/akiko.vhd" "$TG" -e TG68K \
 	> "$B/tg68k.v" 2> "$B/ghdl.log" || { tail "$B/ghdl.log"; exit 1; }
 # the top, in a copy: no generics on TG68K (they are fixed above), the two hooks for the planted faults
@@ -94,13 +96,13 @@ sed -E 's/^(\s+out)=mem/\1<=mem/' "$R/rtl/minimig/paula_floppy_fifo.v" > "$B/pau
 [ "$(cat "$B/agnus_copper.v" "$B/paula_floppy_fifo.v" | grep -cE '^\s+(copjmp[12]|strobe[12]?|out) ?<= ?')" = 10 ] || { echo "run.sh: the edit of agnus_copper.v or paula_floppy_fifo.v failed"; exit 1; }
 verilator --cc --exe --build -j "${JOBS:-3}" --threads "$THREADS" -O3 --x-assign fast --x-initial fast --no-timing \
 	-Wno-fatal -Werror-PINMISSING -Werror-IMPLICIT -Wno-lint -Wno-style -Wno-MULTIDRIVEN -Wno-STMTDLY -Wno-TIMESCALEMOD \
-	--top-module tb_kick -GAP080="$AP080" -GDDR3="$DDR3" -GL2="$L2" -GHONIG="$HONIG" -GEAGA="$EAGA" $([ $HONIG = 0 ] || echo +define+XILINX_SIMULATOR) $([ $COH = 0 ] || echo +define+HONIG_COH) $([ $ECOH = 0 ] || echo +define+EAGA_COH) --Mdir "$B/obj" -o kick -CFLAGS "-DAP080=$AP080" \
+	--top-module tb_kick -GAP080="$AP080" -GDDR3="$DDR3" -GL2="$L2" -GHONIG="$HONIG" -GEAGA="$EAGA" -GNATTY="$NATTY" $([ $HONIG = 0 ] || echo +define+XILINX_SIMULATOR) $([ $COH = 0 ] || echo +define+HONIG_COH) $([ $ECOH = 0 ] || echo +define+EAGA_COH) --Mdir "$B/obj" -o kick -CFLAGS "-DAP080=$AP080" \
 	-MAKEFLAGS "OPT_FAST='-O2 -march=native' OPT_SLOW=-O1 OPT_GLOBAL=-O2" \
 	-I"$C/rtl" -I"$C/rtl/fpu" -I"$C/rtl/gen" -I"$R/rtl/soc" -I"$R/fpga/openaars" \
-	kick.vlt -y "$R/rtl/minimig" -y "$R/rtl/sdram" -y "$R/rtl/rtg" -y "$R/rtl/fifo" -y "$R/rtl/io" -y "$R/rtl/clock" -y "$R/rtl/ddr3" -y "$R/rtl/honig" -y "$R/rtl/eaga" \
+	kick.vlt -y "$R/rtl/minimig" -y "$R/rtl/sdram" -y "$R/rtl/rtg" -y "$R/rtl/fifo" -y "$R/rtl/io" -y "$R/rtl/clock" -y "$R/rtl/ddr3" -y "$R/rtl/honig" -y "$R/rtl/natty" -y "$R/rtl/eaga" \
 	-y "$R/rtl/openaars/pcf2123" +libext+.v+.sv "$R/rtl/openaars/pcf2123/spi_master.v" "$R/rtl/soc/openaars_defines.vh" \
 	"$R/rtl/sdram/dpram_inf_generic.v" "$R/rtl/minimig/minimig_autoconfig_rom.v" $CORE "$(lib AP68040)/rtl/ap040_bus16_adapter.v" \
-	"$B/tg68k.v" "$B/top.v" "$B/agnus_copper.v" "$B/paula_floppy_fifo.v" tb_kick.sv kick.cpp > "$B/verilate.log" 2>&1 || { grep -A4 "%Error\|error:" "$B/verilate.log" | head -60; exit 1; }
+	"$B/tg68k.v" "$B/top.v" "$B/agnus_copper.v" "$B/paula_floppy_fifo.v" ${EXTRA:-} tb_kick.sv kick.cpp > "$B/verilate.log" 2>&1 || { grep -A4 "%Error\|error:" "$B/verilate.log" | head -60; exit 1; }
 fi
 [ "$RUN" = 1 ] || exit 0
 O=$R/build/kick; mkdir -p "$O"

@@ -28,9 +28,36 @@ Order: 1 to 4 without the network program, so that a fault of the network card i
 | 4 | HiColor modes, AGA screens, a game, a demo, Garden or Ink, 3 mode changes | as before |
 | 5 | Files: copy 50 MB on the hard disk and compare, with and without network traffic | equal |
 | 6 | Network: steps below | ping without loss, a file up and down with the same checksum |
+| 7 | ZModem over the card (N06): `oaserial.device` in `DEVS:`, NComm with that device name, unit 0; on the PC `sz` / `rz` on the port that `openaars-net` names (`amiga_sw/OaSerial/README.md`) | a 1 MB file each way with the same checksum, at about 180 KB/s |
 
 Network, PC (once per start of the PC; `tools/net/README.md`): `oanet0` with 192.168.70.1, then `./openaars-net --port /dev/serial/by-id/usb-Silicon_Labs_CP2105_*_if00-port0`.
 Network, Amiga: Roadshow 1.15 installed, `a2065.device` 2.16 in `DEVS:Networks/`, and `DEVS:NetInterfaces/A2065` from Roadshow's `Storage/NetInterfaces/A2065` with `configure=dhcp` replaced by
 `address=192.168.70.2` and `netmask=255.255.255.0`; then `AddNetInterface DEVS:NetInterfaces/A2065`, `ping -c 10 192.168.70.1`, `ShowNetStatus INTERFACE=A2065`.
 Note the figures: file down, file up (about 190 KB/s is the line's limit), the same while a file is copied on the disk, "Longest read" and the checksum counter.
 Then: reset with the network running, Offline and Online, the PC program stopped and started.  `NetShutdown` does not come back with this driver, on UAE's own card either.
+
+## Built 2026-12-30: i1a to i1d (e2fd2cb8, core e79716e; HONIG_COH=1 FPU_BANK=2 NET_A2065=1 MAX_BRAM=300)
+| | Placement | CTRL_SET | WNS | LUTs | Slices | Control sets | Block RAM |
+|-|-|-|-|-|-|-|-|
+| i1a | ExtraNetDelay_high | auto | +0.017 | 48,320 | 15,269 | 1,585 | 128 |
+| i1b | AltSpreadLogic_high | auto | +0.039 | 48,441 | 15,285 | 1,597 | 128 |
+| i1c | ExtraNetDelay_high | 8 | +0.132 | 48,924 | 15,103 | 1,207 | 128 |
+| i1d | AltSpreadLogic_high | 8 | +0.048 | 49,129 | 15,278 | 1,223 | 128 |
+
+CTRL_SET=8 stays.  Block RAM (read from the reports by the space session): 5.5 more than n1b through MAX_BRAM=300: crt_post's tables 3 (saves 756 LUTs, keep), `rtg_sprite` m0 to m3 2 (73 LUTs: back
+into LUTs, S05 does it), VexOsd's cache tags 0.5 (82 LUTs: `ram_style` in a generated file, only if block RAM runs out).
+
+**a1b, a trial for the space** (2026-12-31, cc-a01 020573d1, core e79716e, as i1c with EAGA=1 NATTY=1; not for the board: Natty before its repairs, EAGA's registers not wired): 49,475 LUTs (78.0 %, i1c + 551), 14,748 slices (93.1 %),
+1,216 control sets, 129 block RAMs, 128 DSP, WNS +0.007, no failing path.  Natty about 500 LUTs in the image (688 by yosys), EAGA's pixel path 213.
+Still to come, estimated: S03 160, S05 180, H01 100-250, G02 100-130, A02 5, H02 310-500 if Paul wants it: 850 to 1,200 LUTs.
+
+**i1c on the board since 2026-12-31 01:48** (JTAG; md5 9db465453fd0fe06272c95e06b3972f2).  Before: its CPU netlist in lock step with the source, 100 random programs and 712 runs of the fixed set, no difference (`t_extw` fails in both, as
+designed without its bench).  Boots with the firmware of 2026-12-22 that is on the card: SD card, Kickstart, hard disk; the HDMI chip answers on I2C.  Steps 1 to 5 of the table wait for Paul; 6 and 7 for the new firmware on the card.
+
+## Board test of the first image with Natty (NATTY=1)
+| What | Right when |
+|-|-|
+| Paula as before: a MOD player, a game, a demo, CD audio, Toccata | no difference |
+| `arne.audio` of SAGADriver 3.4 with AHI, a file in 16 bit stereo | clean sound, right pitch, no stop after minutes |
+| A MOD and an AHI player one after the other, and both together on other voices | each voice starts, none is lost |
+| A program on channels 4 to 15 (polling), two sounds at once | both heard |

@@ -901,7 +901,7 @@ static void t_budget(void)
 	outn = 0;
 }
 
-/* HELLO while connected, at every speed the PC uses; STREAM is not there yet: features 0, and its frames change nothing */
+/* HELLO while connected, at every speed the PC uses; features 0 */
 static void t_again(void)
 {
 	static const struct { uint32_t baud; unsigned step; } s[] = { { 1000000, 289 }, { 460800, 133 }, { 115200, 33 }, { 2000000, 578 } };
@@ -910,8 +910,6 @@ static void t_again(void)
 		uint8_t h[5] = { 1, s[i].baud >> 24, s[i].baud >> 16, s[i].baud >> 8, s[i].baud };
 		unsigned pos = 0;
 		uint32_t bad = net_count[NC_BAD];
-		pc_send(0x20, (const uint8_t *)"\0\0\0\0\0abc", 8);
-		pc_send(0x21, (const uint8_t *)"\0\0\0\1\0", 5);
 		outn = 0;
 		pc_send(0, h, 5); settle();
 		CHECK(ucfg == (1 | s[i].step << 1) && net_count[NC_BAD] == bad);

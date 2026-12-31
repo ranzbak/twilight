@@ -32,7 +32,8 @@ declare -A M=(   # test file sed-expression
   [modulo]="rows eaga_prog.v s/w_a == MOD\) modulo/w_a == AH) modulo/"
   [again]="riva eaga_prog.v s/^      own    <= 1'b0;/&/;s/^      if \(w_we \&\& w_a == AL\) own <= 1'b1;/&\n      if (w_mode) own <= 1'b0;/"      # the same mode again forgets the address
   [blink]="riva eaga_prog.v s/^        m_fmt  <= black/        m_fmt <= m_fmt == 0 || w_d[2:0] != m_fmt ? w_d[2:0] : 3'd0; if (0) m_fmt  <= black/"      # ... or is black for every second picture
-  [stale]="riva eaga_prog.v s/assign hold        = scr \&\& mine/assign hold        = mine/"                     # hold after the end
+  [stale]="riva eaga_prog.v s/assign hold        = scr \&\& /assign hold        = /"                     # hold after the end
+  [halfhold]="rows eaga_prog.v s/half <= 1'b1/half <= 1'b0/"                                 # the hold waits for the address's low word
   # reads
   [rdmode]="rows eaga_prog.v s/\(!written \|\| \(on && m_fmt == 3'd0\)\)/!written/"
   [rdold]="random eaga_prog.v s/!written \|\| \(on/1'b0 || (on/"                            # a mode from before the driver took the screen
@@ -49,7 +50,8 @@ declare -A M=(   # test file sed-expression
   [swallow]="rows honig_port.vhd s/e_sel <= NOT addr\(11\)/NULL/"
   [dfewr]="rows honig_port.vhd s/THEN e_sel <= NOT we/THEN e_sel <= '1'/"
   [bytes]="rows honig_port.vhd s/X\"0000\" & wsh\(31 DOWNTO 24\) & wsh/X\"0000\" \& X\"00\" \& wsh/"
-  [long]="rows honig_port.vhd s/\"00\" AND eg = '0' ELSE/\"00\" ELSE/"
+  [long]="rows honig_port.vhd s/\"00\" AND eg = '0' AND/\"00\" AND/"
+  [natty]="random honig_port.vhd s/(in_nt  <= .*) AND eg = '0'/\1/"                          # \$DFD400 written into the audio unit
   [mirror]="random honig_port.vhd s/CASE addr\(31 DOWNTO 12\) IS/CASE std_logic_vector'(X\"00\" \& addr(23 DOWNTO 12)) IS/"
   [palend]="rows honig_port.vhd s/16#388# TO 16#38A#/16#388# TO 16#388#/"
   # palette and pointer
@@ -79,14 +81,14 @@ vhd() { ghdl --synth --std=08 -fsynopsys --workdir=$B --out=verilog "$@" 2> $B/g
 built=
 build() {
   [ -z "$built" ] || return 0; built=1
-  vhd -geaga=1 $B/honig_port.vhd -e honig_port > $B/honig_port.v
+  vhd -geaga=1 -gnatty=1 $B/honig_port.vhd -e honig_port > $B/honig_port.v
   vhd -geaga=true -ghavec2p=false $R/akiko/cornerturn.vhd $B/akiko.vhd -e akiko > $B/akiko.v
   $SLOT verilator --binary --timing -j 2 -Wno-fatal -Wno-lint -Wno-style -Werror-IMPLICIT -Werror-PINMISSING --top-module regs_tb --Mdir $B/tb \
     regs_tb.sv $B/honig_port.v $B/akiko.v $B/eaga_{tap,prog,regs,pixel,rows,fetch,unpack,yuv}.v $B/rtg_sprite.v > $B/build.log 2>&1 || { grep -A3 "%Error\|error:" $B/build.log | head -30; exit 2; }
 }
 run() { build; $SLOT $B/tb/Vregs_tb +test=$1 +verilator+seed+${2:-1} | tee $B/$1.log; grep -q "TB: PASS" $B/$1.log && ! grep -q "^FAIL" $B/$1.log; }
 t_same() {
-  local b=${BASE:-e76c441e} d m rc=0; mkdir -p $B/base
+  local b=${BASE:-ef5f6621} d m rc=0; mkdir -p $B/base
   src() { if [ -d "$b" ]; then cat "$b/$1"; else git show "$b:$1"; fi; }
   src rtl/soc/TG68K.vhd | sed -n '/^-- BEGIN honig_port/,/^-- END honig_port/p' > $B/base/honig_port.vhd
   src rtl/akiko/akiko.vhd > $B/base/akiko.vhd; src rtl/rtg/rtg_sprite.v > $B/base/s_rtg_sprite.v; cp $B/rtg_sprite.v $B/s_rtg_sprite.v

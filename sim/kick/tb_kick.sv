@@ -13,6 +13,7 @@ module tb_kick #(
 	parameter int DDR3  = 0,
 	parameter int L2    = 1,                   // SDRAM_L2
 	parameter int HONIG = 0,                  // the span unit, the RTG blitter and the real DDR3 scheduler (with AP080, DDR3)
+	parameter int NATTY = 0,                  // the audio unit (with HONIG, and EAGA for its reader of the DDR3)
 	parameter int EAGA = 0                     // Apollo's screen (with HONIG)
 )(
 	input logic clk_114, clk_cpu, clk_28,      // rising edges aligned, as the MMCM's
@@ -37,7 +38,7 @@ wire  [31:0]  v_addr, r_addr;
 wire  [127:0] r_wdata, r_rdata;
 
 minimig_virtual_top #(
-	.havertg(HONIG), .HONIG(HONIG), .EAGA(EAGA), .haveaudio(0), .havec2p(0), .havespirtc(0), .havei2c(0), .SD_ENGINE(0),
+	.havertg(HONIG), .HONIG(HONIG), .NATTY(NATTY), .EAGA(EAGA), .haveaudio(0), .havec2p(0), .havespirtc(0), .havei2c(0), .SD_ENGINE(0),
 	.haveddr3(DDR3), .z3ram3_size_log2(DDR3 ? 27 : 24), .ddr3_extra_boards(DDR3 ? 3 : 0), .RTG_DDR3(DDR3), .DDR3_L2(0), .SDRAM_L2(L2),
 	.ap040_has_mmu(AP080 ? 0 : 1), .ap040_free_core(1), .ap040_faster(AP080 ? 0 : 1), .ap080(AP080), .cpu_clk_divide(AP080 ? 10 : 20)
 ) vt (
@@ -212,6 +213,15 @@ always_ff @(posedge clk_114) if (bus) begin
 	bus_114 <= {bus_114[62:0], ^{bus_114[63], bus_114[62], bus_114[60], bus_114[59]}} ^ {dq, sa, ba, dqm, we_n, cas_n, ras_n, cs_n};
 	if (bus_n[19:0] == '1) $display("BUS %0d %h %h", bus_n + 1, bus_28, bus_114);
 end
+
+// what Natty gives to the mixer
+generate if (NATTY != 0) begin : g_nt
+logic [39:0] nt_o = 0;
+always @(posedge clk_114) begin
+	nt_o <= {vt.nt_left, vt.nt_right};
+	if (nt_o != {vt.nt_left, vt.nt_right}) $display("NATTY %0d %0d", $signed(vt.nt_left), $signed(vt.nt_right));
+end
+end endgenerate
 
 // Shortcut: one frame of reset instead of four (minimig_syscontrol counts frames)
 int n28 = 0;

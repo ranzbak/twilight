@@ -49,7 +49,7 @@ module eaga_prog (
   output wire        moving,       // one of these changed in the last four clocks: no picture may begin with them
   // the CPU's data cache (S04)
   output wire        scr,          // a mode or the driver's screen is on, as written
-  output wire        hold,         // ... and names a picture outside the card
+  output wire        hold,         // ... and names a picture outside the card, or half of an address is written
   // rtg_sprite: the old pointer's place
   output wire        ptr_we,
   output wire        ptr_y,
@@ -89,6 +89,7 @@ module eaga_prog (
   reg  [2:0]  m_fmt;
   reg         written;             // the mode, since the driver took the screen
   reg         own;                 // the address, since the driver took the screen
+  reg         half = 1'b0;         // its high word is here, the low word is not
   always @(posedge clk) begin
     if (w_we && w_a == AH)  ah     <= w_d;
     if (w_we && w_a == AL)  addr   <= {ah, w_d};
@@ -104,6 +105,8 @@ module eaga_prog (
       end
       if (w_we && w_a == AL) own <= 1'b1;
     end
+    if (!reset_n || take || (w_we && w_a == AL)) half <= 1'b0;
+    else if (w_we && w_a == AH) half <= 1'b1;
     if (!reset_n || take) written <= 1'b0;
     else if (w_mode)      written <= 1'b1;
   end
@@ -124,7 +127,8 @@ module eaga_prog (
   assign fmt         = can && now ? m_fmt : 3'd0;
   assign use_addr    = mine && now && (board_r || card_r);
   assign scr         = on || m_size != 5'd0;
-  assign hold        = scr && mine && board_r;
+  // (the cache pushes for the high word, and for a low word of 0 it does not: held from the one to the other, wherever it leads)
+  assign hold        = scr && (half || (mine && board_r));
 
   // ---- reads
   reg  [11:0] line_q;

@@ -16,10 +16,10 @@
 #                          P96 screen, its own size, both ways back (show_tb.sv)
 #   ./run.sh driver        S03: with no Apollo size the raster is rtl/rtg/rtg_crtc.v clock for clock, proven by yosys
 #   ./run.sh decode        the address translation against TG68K.vhd's (ghdl)
-#   BASE=<commit> [EAGA=1] ./run.sh zero   EAGA = 0 is the scan-out of minimig_virtual_top.v in that commit (from
-#                          before EAGA), proven by yosys; the blocks in it are the same files.  EAGA=1: that
-#                          path against its own in that commit (not across S03: another raster).  The strobe VGA_PIXEL is
-#                          left out in 256 colours: it comes a clock later since 2026-12-30 (STROBE=1 compares it too)
+#   BASE=<commit or file> ./run.sh zero   EAGA = 0 is the scan-out of minimig_virtual_top.v in that commit, proven by yosys: every
+#                          output, register and input of the five blocks in it (the same files) is a compared point.
+#                          STROBE=0 for a commit from before cc-clut (12765fce): the strobe VGA_PIXEL left out in 256 colours,
+#                          since it comes a clock later on purpose.  Its own mutants need BASE as well
 #   MUT=<name> ./run.sh <same|pixel|strobe|driver|decode>   a planted fault, MUST FAIL; the names are below
 #   ./run.sh mutants [name ..]  these or all of them, each in the test named with it
 # The size: ./size.sh
@@ -62,9 +62,9 @@ declare -A M=(   # test file sed-expression
   [dense]="pixel eaga_pixel s/ \&\& !(f32 \&\& dense)//"
   # S03, raster:leg
   [size0]="driver eaga_raster s/wire        want    = .*/wire        want    = 1'b1;/"                   # the driver's raster put in step too
-  [address]="raster:flip eaga_raster s/else if (h == ha \&\& v == va) frame_n/else if (h == 14'd40) frame_n/"     # the address taken at the blank's start
-  [nofollow]="raster:sizes_10_10 eaga_raster s/good <= fits;/good <= 1'b0;/"
-  [only312]="raster:sizes_9_9 eaga_raster s/len\[21:14\] == 8'd138/len[21:11] == 11'd1106/"
+  [address]="raster:flip eaga_raster s/apollo ? h == ha \&\& v == va :/apollo ? h == 14'd40 :/"     # the address taken at the blank's start
+  [nofollow]="raster:sizes_10_10 eaga_raster s/goods + 3'd1/3'd0/"
+  [only312]="raster:sizes_9_9 eaga_raster s/len\[21:13\] == 9'h100/len[21:11] == 11'h400/"
   [any]="raster:modes_0_2 eaga_raster s/wire        fits  = .*/wire        fits  = 1'b1;/"                    # NTSC and the rest followed too
   [still]="raster:modes_3_5 eaga_raster s/wire        over  = .*/wire        over  = 1'b0;/"                  # still in step with a beam that stands
   [vsync]="raster:sizes_10_10 eaga_raster s/12'd5  : vsstrt/12'd1  : vsstrt/;s/12'd7  : vsstop/12'd2  : vsstop/"   # before the latest pulse
@@ -73,9 +73,28 @@ declare -A M=(   # test file sed-expression
   [atonce]="raster:sizes_10_11 eaga_raster s/end else if (picture) begin/end else begin/"                     # a size taken in the middle of a picture
   [row]="raster:sizes_9_9 eaga_raster s/row( 304,  224/row( 304,  223/"
   [first]="raster:sizes_18_18 path s/eaga_app \&\& !rtg_pal ? rtg_blank_d :/1'b0 ? rtg_blank_d :/"            # the first column black at a clock a pixel
-  [held]="raster:sizes_10_11 path s/if (EAGA != 0 \&\& eaga_open \&\& rtg_blank_d2)/if (1)/"
+  [held]="raster:sizes_10_11 path s/if (EAGA != 0 \&\& eaga_open \&\& rtg_blank_d2)/if (1)/"           # modulo and format changed in a running picture
   [lastpal]="raster:sizes_18_19 path s/eaga_open \&\& rtg_blank_d2)/eaga_open)/"                        # a new format under the last pixel of a palette picture
-  [late8]="raster:sizes_18_18 path s/(rtg_pal ? rtg_clut_stb : rtg_pixel_d)/rtg_pixel_d/"             # Apollo's 8 bit a pixel to the right                              # modulo and format changed in a running picture
+  [late8]="raster:sizes_18_18 path s/(rtg_pal ? rtg_clut_stb : rtg_pixel_d)/rtg_pixel_d/"             # Apollo's 8 bit a pixel to the right
+  # what the critic of S03 found
+  # (the old size with the new address or format, the program's address in the driver's last picture: eaga_prog.v has them now, regs.sh garble, and [use] below)
+  [late]="same eaga_raster s/: hblank \&\& !hblank_d \&\& !first) frame_n/: h == ha \&\& v == va) frame_n/"   # the driver's address taken late too
+  [relock]="raster:jit eaga_raster s/goods == 3'd7/goods[0]/"                                              # in step again at once
+  [line311]="raster:dual eaga_raster s/len\[21:13\] == 9'h100/len[21:13] == 9'h100 || len[21:13] == 9'h0FF/"     # 311 lines followed, and what is shorter than the raster
+  [ext]="raster:sizes_18_18 path s/ \&\& rtg_ext \&\& !eaga_app/ \&\& rtg_ext/"                             # the driver's extend bit: a pixel more
+  # the driver's screen beneath
+  [disp]="raster:sizes_9_9 eaga_raster s/drv_disp || apollo/drv_disp/"
+  [half]="raster:sizes_9_9 path s/rtg_clut \&\& !eaga_app;/rtg_clut;/"
+  [palsel]="raster:sizes_9_9 path s/eaga_own ? eaga_fmt_q == 3'd1 : rtg_clut;/rtg_clut || (eaga_own \&\& eaga_fmt_q == 3'd1);/"
+  [dsplit]="raster:sizes_9_9 path s/\.split(eaga_app || eaga_use_q ? 12'hfff : e_split)/.split(e_split)/"
+  [ddense]="raster:sizes_9_9 path s/\.dense(rtg_pw == 4'd0)/.dense(rtg_pixelwidth == 4'd0)/"
+  [yuvrow]="raster:sizes_6_6 path s/eaga_fmt_q == 3'd5 ? 2'd3 : 2'd1)/eaga_fmt_q >= 3'd5 ? 2'd3 : 2'd1)/"      # YUV rows of 4 bytes a pixel
+  [lineno]="raster:sizes_9_9 eaga_raster s/assign line = v;/assign line = {v[10:0], 1'b0};/"
+  [early40]="raster:sizes_9_9 eaga_raster s/apollo ? h == ha \&\&/apollo ? h == ha - 14'd40 \&\&/"
+  # the proof zero itself: an input of one of the blocks in it
+  [z_we]="zero path s/\.we(rtg_crtc_we & havertg)/.we(1'b0)/"
+  [z_sprite]="zero path s/(rtg_clut_pixel & rtg_half)/rtg_clut_pixel/;s/\.clut(rtg_pal)/.clut(1'b0)/"
+  [z_frame]="zero path s/crtc_fstart || crtc_l0 ||/crtc_l0 ||/"
   [no2x]="raster:sizes_16_16 eaga_raster s/cur == 5'd16/1'b0/"
   [alpha]="same eaga_pixel s/ base\[0\] | f32_r/ base[0]/"
   # S05's wiring (t_show)
@@ -147,7 +166,8 @@ wire _15khz = 1, cs = 0, vs = 0, hs = 0; reg cs_reg, vs_reg, hs_reg; wire [7:0] 
     echo 'assign rtg_ena_mm = ena_mm, hblank_out = hbl, vblank_out = vbl, rtg_vbend = 0, rtg_crtc_we = crtc_we, rtg_spr_we = {reg_we, spr_we}, rtg_baseaddr = 0, rtg_fromram = 0, rtg_fill = 0;
 reg [23:0] pal; always @(posedge CLK_114) pal <= {rtg_clut_idx, ~rtg_clut_idx, rtg_clut_idx[3:0], rtg_clut_idx[7:4]};   // akiko.vhd: a clock
 assign {rtg_clut_r, rtg_clut_g, rtg_clut_b} = pal;
-'; ! grep -q 'wire .*eaga_use;' $T || echo "assign eg_spr_we = 0, eg_ptr_we = 0, eg_ptr_y = 0, eg_ptr_d = 0;   // no program (rtl/eaga/eaga_prog.v)
+'; ! grep -q 'nt_x_req,' $T || echo "assign nt_x_req = 0, nt_x_addr = 0;                 // Natty, the second reader, is silent"
+    ! grep -q 'wire .*eaga_use;' $T || echo "assign eg_spr_we = 0, eg_ptr_we = 0, eg_ptr_y = 0, eg_ptr_d = 0;   // no program (rtl/eaga/eaga_prog.v)
 assign eaga_size = 5'd0;
 assign eaga_base = 32'd0;
 assign eaga_modulo = 16'd0;
@@ -168,23 +188,29 @@ t_strobe() {
   vl strobe_tb strobe_tb.sv $B/path.v $RTG $SRC
 }
 t_zero() {
-  git show ${BASE:?a commit}:rtl/soc/minimig_virtual_top.v > $B/top_base.v
-  cut_path $B/top_base.v; mv $B/path.v $B/path_base.v; cut_path
-  sed -i "s/parameter EAGA = 0/parameter EAGA = ${EAGA:-0}/" $B/path_base.v $B/path.v
-  [ -n "$STROBE" ] || sed -i 's/^assign VGA_PIXEL=\(.*\);/assign VGA_PIXEL = !rtg_clut \&\& (\1);/' $B/path_base.v $B/path.v
-  local old="$RTG $([ "$EAGA" != 1 ] || echo $SRC)"
-  $SLOT yosys -q -l $B/zero.log -p "read_verilog -sv -lib $old; read_verilog -sv $B/path_base.v; prep -flatten -top path; rename path gold; design -stash g
-    read_verilog -sv -lib $old; read_verilog -sv $B/path.v; prep -flatten -top path; rename path gate; design -stash n
-    design -copy-from g -as gold gold; design -copy-from n -as gate gate
-    equiv_make gold gate eq; hierarchy -top eq; opt -full; equiv_simple -undef; equiv_induct -undef; equiv_status -assert" \
-    && echo "ZERO TB: PASS $(grep -h 'Found .* cells' $B/zero.log | tail -1)" || { tail -5 $B/zero.log; echo "ZERO TB: FAIL"; return 1; }
+  local blocks="t:rtg_crtc t:rtg_linegen t:rtg_fetch_ddr3 t:rtg_fifo t:rtg_sprite" p t=$f
+  if [ -f "${BASE:?a commit or its minimig_virtual_top.v}" ]; then cp "$BASE" $B/top_base.v; else git show $BASE:rtl/soc/minimig_virtual_top.v > $B/top_base.v; fi
+  f=; cut_path $B/top_base.v; mv $B/path.v $B/path_base.v; f=$t; cut_path      # the planted fault in the new one alone
+  [ "$STROBE" != 0 ] || sed -i 's/^assign VGA_PIXEL=\(.*\);/assign VGA_PIXEL = !rtg_clut \&\& (\1);/' $B/path_base.v $B/path.v
+  # the blocks' inputs become outputs, their outputs inputs; a block's name may hold numbers of generate blocks
+  for p in path_base path; do
+    $SLOT yosys -q -p "read_verilog -sv -lib $RTG; read_verilog -sv $B/$p.v; prep -flatten -top path; expose -evert $blocks; rename path $p; delete =A:blackbox; write_rtlil $B/$p.il" || return 1
+    sed -i 's/genblk[0-9]*\.//g' $B/$p.il
+  done
+  $SLOT yosys -q -l $B/zero.log -p "read_rtlil $B/path_base.il; read_rtlil $B/path.il; equiv_make path_base path eq; hierarchy -top eq; opt -full; equiv_simple -undef; equiv_induct -undef; equiv_status -assert" > /dev/null 2>&1 && t=0 || t=1
+  grep "^ *Unproven" $B/zero.log | sed 's/.*: /FAIL not the same: /' | sort -u | head -4
+  echo "ZERO TB: $([ $t = 0 ] && echo PASS || echo FAIL) $(grep -o '[0-9]* are proven and [0-9]* are unproven' $B/zero.log | tail -1) (compared points)"
+  return $t
 }
-# with no Apollo size the raster is the driver's (rtl/rtg/rtg_crtc.v) clock for clock, whatever the chipset does; frame_n's rise is new
+# with no Apollo size the raster is the driver's (rtl/rtg/rtg_crtc.v) clock for clock, whatever the chipset does; frame_n is what
+# minimig_virtual_top.v makes of its fstart (crtc_l0)
 t_driver() {
-  echo 'module crtc_n (input clk, reset_n, we, input [4:1] a, input [15:0] d, input vbl, output [15:0] q, output on, disp, hs, vs, hblank, vblank, irq);
-eaga_raster r (.clk(clk), .reset_n(reset_n), .we(we), .a(a), .d(d), .q(q), .size(5'"'"'d0), .vbl(vbl), .on(on), .disp(disp), .hs(hs), .vs(vs), .hblank(hblank), .vblank(vblank), .irq(irq)); endmodule
-module crtc_o (input clk, reset_n, we, input [4:1] a, input [15:0] d, input vbl, output [15:0] q, output on, disp, hs, vs, hblank, vblank, irq);
-rtg_crtc r (.clk(clk), .reset_n(reset_n), .we(we), .a(a), .d(d), .q(q), .on(on), .disp(disp), .hs(hs), .vs(vs), .hblank(hblank), .vblank(vblank), .irq(irq)); endmodule' > $B/crtc_two.v
+  echo 'module crtc_n (input clk, reset_n, we, input [4:1] a, input [15:0] d, input vbl, output [15:0] q, output on, disp, hs, vs, hblank, vblank, irq, frame_n);
+eaga_raster r (.clk(clk), .reset_n(reset_n), .we(we), .a(a), .d(d), .q(q), .size(5'"'"'d0), .vbl(vbl), .on(on), .disp(disp), .hs(hs), .vs(vs), .hblank(hblank), .vblank(vblank), .irq(irq), .frame_n(frame_n)); endmodule
+module crtc_o (input clk, reset_n, we, input [4:1] a, input [15:0] d, input vbl, output [15:0] q, output on, disp, hs, vs, hblank, vblank, irq, frame_n);
+rtg_crtc r (.clk(clk), .reset_n(reset_n), .we(we), .a(a), .d(d), .q(q), .on(on), .disp(disp), .hs(hs), .vs(vs), .hblank(hblank), .vblank(vblank), .irq(irq), .fstart(fstart));
+wire fstart; reg l0 = 0, hb_d = 0; assign frame_n = !(fstart || l0);
+always @(posedge clk) begin hb_d <= hblank; if (fstart) l0 <= 1; else if (hblank && !hb_d) l0 <= 0; end endmodule' > $B/crtc_two.v
   $SLOT yosys -q -l $B/driver.log -p "read_verilog -sv $R/rtg/rtg_crtc.v $B/eaga_raster.v $B/crtc_two.v; prep -flatten -top crtc_o; opt -full; rename crtc_o gold; design -stash g
     read_verilog -sv $B/eaga_raster.v $R/rtg/rtg_crtc.v $B/crtc_two.v; prep -flatten -top crtc_n; opt -full; memory_map; opt -full; opt_dff -sat; opt -full; clean -purge; cd crtc_n; rename r.eof r.eof_eol; cd ..; rename crtc_n gate; design -stash n
     design -copy-from g -as gold gold; design -copy-from n -as gate gate
@@ -192,7 +218,7 @@ rtg_crtc r (.clk(clk), .reset_n(reset_n), .we(we), .a(a), .d(d), .q(q), .on(on),
     && echo "DRIVER TB: PASS $(grep -h 'Found .* cells' $B/driver.log | tail -1)" || { tail -5 $B/driver.log; echo "DRIVER TB: FAIL"; return 1; }
 }
 # the raster (raster_tb.sv): one program, its legs side by side (JOBS at a time, default 2)
-RASTER="sizes_1_4 sizes_5_8 sizes_9_12 sizes_13_16 sizes_17_18 sizes_19_21 flip modes_0_2 modes_3_5 modes_6_8 modes_9_11"
+RASTER="mix jit dual sizes_1_4 sizes_5_8 sizes_9_12 sizes_13_16 sizes_17_18 sizes_19_21 flip modes_0_2 modes_3_5 modes_6_8 modes_9_11"
 raster_leg() { local t f n; IFS=_ read -r t f n <<< "$1"; $SLOT $B/raster_tb/Vraster_tb +test=$t ${f:++from=$f +to=$n} > $B/raster_$1.log; }
 t_raster() {
   python3 raster_table.py $B/eaga_raster.v | tail -1 | tee $B/table.log

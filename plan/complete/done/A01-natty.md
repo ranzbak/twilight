@@ -16,3 +16,5 @@ its own memory port (shared with S01`s) so that Agnus stays as it is.  Channels 
 - Channels 4-15 without a better source: level 4, as Paula's sound, marked as our guess.
 
 First test: this driver, unchanged, in a simulation with a small AHI-like caller, then on the board. A test for a second sound at the same time through channels 4-15 with polling.
+
+Merged 2026-12-31 (critic's points repaired).  Open: size and timing in an image (a1b), sound on the board, `arne.audio` itself.

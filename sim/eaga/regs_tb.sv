@@ -18,7 +18,9 @@ task bad(string s); if (errors++ < 12) $display("FAIL %s at %0t", s, $time); end
 logic req = 0, cwe = 0; logic [1:0] csize = 0; logic [31:0] caddr = 0, cdata = 0; wire [31:0] prd;
 wire sel, sel_ak, done, rd_stb, eg_we, eg_hold, reg_we, reg_long; wire [5:1] reg_a; wire [31:0] reg_d; wire [6:1] eg_ra; wire [15:0] eg_q;
 honig_port port (.clk, .reset(rst), .req, .we(cwe), .size(csize), .addr(caddr), .wdata(cdata), .sel, .done, .rd_stb, .rdata(prd), .wr_idle(1'b1),
-	.reg_we, .reg_long, .reg_a, .reg_d, .reg_busy(1'b0), .reg_q(16'hBAD0), .sel_ak, .eg_we, .eg_ra, .eg_hold, .eg_q);
+	.reg_we, .reg_long, .reg_a, .reg_d, .reg_busy(1'b0), .reg_q(16'hBAD0), .sel_ak, .eg_we, .eg_ra, .eg_hold, .eg_q,
+	.nt_we, .nt_a(), .nt_busy(1'b0), .nt_q(16'hBAD1));
+wire nt_we; always @(posedge clk) if (nt_we) bad("a write reaches Natty");        // (its own registers are not written here)
 
 logic dbr = 0; logic [8:1] ra = 8'hFF; logic [15:0] rd = 0;
 wire t_tgl; wire [5:1] t_a; wire [15:0] t_d;
@@ -55,7 +57,8 @@ bit          m_on; logic [23:0] m_start; logic [15:0] m_ctl, m_ctl2; logic [23:0
 bit          mode_wr, addr_wr;                                // a program has written its mode, its address, since the driver took the screen
 logic [31:0] m_addr;
 logic [15:0] m_img [0:3][0:31]; logic [23:0] m_c [1:3]; logic [13:0] m_x, m_y;
-function void m_reset(); mode_wr = 0; addr_wr = 0; m_on = 0; m_ctl2[2] = 0; endfunction
+bit m_half = 0;                                // the address's high word is written, the low word not
+function void m_reset(); m_half = 0; mode_wr = 0; addr_wr = 0; m_on = 0; m_ctl2[2] = 0; endfunction
 function mode_t parse(logic [15:0] v);        // eaga.md section 1: size 0 to 21, a format of Apollo's list, else 0
 	mode_t m; m.size = v >> 8; m.fmt = v & 255; m.listed = m.size <= 21 && (m.fmt inside {1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 14});
 	if (!m.listed) begin m.size = 0; m.fmt = 0; end
@@ -80,11 +83,12 @@ endfunction
 function void m_prog(int n, logic [15:0] v);  // a word to $1C0 + 2 n by CPU or Copper
 	last[n] = v;
 	if (n == 23) begin m_addr = {last[22], v}; addr_wr = 1; end
+	if (n == 22 || n == 23) m_half = n == 22;
 	if (n == 26) begin mode_wr = 1; if (!parse(v).listed) addr_wr = 0; end            // given back
 	if (n == 8) m_x = v[13:0];
 	if (n == 9) m_y = v[13:0];
 endfunction
-function void m_take(); mode_wr = 0; addr_wr = 0; endfunction
+function void m_take(); m_half = 0; mode_wr = 0; addr_wr = 0; endfunction
 function void m_drv(int o, logic [15:0] v);   // a word to $B80000 + o
 	if (o == 'h100) m_start[23:16] = v[7:0];
 	if (o == 'h102) begin m_start[15:0] = v & 16'hFFFE; if (m_on) m_take(); end
@@ -122,8 +126,9 @@ endfunction
 logic [31:0] got, rq;
 always @(posedge clk) if (rd_stb) rq <= prd;
 always @(posedge clk) if (host_req && ak_eg) bad("an access of ours at the RISC-V's door");
-function bit honig(logic [31:0] a);           // touches the Honig registers, which are not part of this
-	return a + 3 >= 32'hDFF250 && a <= 32'hDFF28F || a + 3 >= 32'hDFF3EA && a <= 32'hDFF3EB || a + 3 >= 32'hDFF3FC && a <= 32'hDFF3FD;
+function bit honig(logic [31:0] a);           // touches the Honig registers or Natty's, which are not part of this
+	return a + 3 >= 32'hDFF400 && a <= 32'hDFF4FF || a + 3 >= 32'hDFF202 && a <= 32'hDFF203 || a + 3 >= 32'hDFF21C && a <= 32'hDFF21F || a + 3 >= 32'hDFF294 && a <= 32'hDFF29F ||
+		a + 3 >= 32'hDFF250 && a <= 32'hDFF28F || a + 3 >= 32'hDFF3EA && a <= 32'hDFF3EB || a + 3 >= 32'hDFF3FC && a <= 32'hDFF3FD;
 endfunction
 bit serial = 1;       // one thing at a time: the model follows, and the chipset's bus shows the CPU's cycles
 // Each of the long tasks runs in a process of its own (Verilator copies a task into every place that calls it).
@@ -220,7 +225,7 @@ task frame_body(string s);
 	if (!same(p, e)) bad($sformatf("%s: %s, must be %s", s, show(p), show(e)));
 	a = m_on && !addr_wr ? m_daddr() : m_addr;
 	if (scr != (m_on || m_mode().size != 0)) bad({s, ": scr"});
-	if (hold != ((m_on || m_mode().size != 0) && a < 32'h1F000000 && a >= 32'h10000000)) bad({s, ": hold"});
+	if (hold != ((m_on || m_mode().size != 0) && (m_half || (a < 32'h1F000000 && a >= 32'h10000000)))) bad({s, ": hold"});
 endtask
 task pointer(string s);
 	repeat (4) @(posedge clk);
@@ -264,6 +269,11 @@ task t_rows();
 	flip(F0); want("StaticCube over AGA", PROGRAM, 11, 5, F0, 16'hFFF0); flip(F1); want("flip", PROGRAM, 11, 5, F1, 16'hFFF0);
 	cube_end(); want("StaticCube ends", CHIPSET);
 	asm_begin(F2); want("AsmSample over AGA", PROGRAM, 11, 5, F2, 16'hFFF0); asm_end(); want("AsmSample ends", CHIPSET);
+	// an address in two parts: the cache is held from the high word on (it pushed for that one; for a low word of 0 it does not)
+	card_open(11, 5, C + 32'h100, 16'hFFF0); want("a picture in the card", PROGRAM, 11, 5, C + 32'h100, 16'hFFF0); if (hold) bad("hold in the card");
+	ww(32'hDFF1EC, F0[31:16]); want("half an address", PROGRAM, 11, 5, C + 32'h100, 16'hFFF0); if (!hold) bad("half an address: no hold");
+	ww(32'hDFF1EE, 0); want("and its low word", PROGRAM, 11, 5, {F0[31:16], 16'd0}, 16'hFFF0); if (!hold) bad("a low word of 0: no hold");
+	flip(C); want("back in the card", PROGRAM, 11, 5, C, 16'hFFF0); if (hold) bad("hold back in the card"); ww(32'hDFF1F4, 0);
 	// over a driver's screen
 	ww(32'hDFF1E6, 0);
 	p96_open(C + 32'h12340, 2); want("P96", P96, 0, 2, C + 32'h12340);
@@ -355,7 +365,7 @@ always @(negedge clk) if (watch) begin
 	w_n++;
 	if (size != w_size || fmt != w_fmt || !use_addr || modulo != w_mod || !scr) bad($sformatf("RiVA: size %0d format %0d own %b while running", size, fmt, use_addr));
 	if (addr != w_old && addr != w_new) bad($sformatf("RiVA: address %h between %h and %h", addr, w_old, w_new));
-	if (hold != w_hold) bad("RiVA: hold");
+	if (w_hold && !hold) bad("RiVA: hold");                  // (in the card: up between the halves of an address, frame() looks after them)
 end
 task riva_play(logic [15:0] mode, logic [31:0] buf0, int len, bit again, bit held);       // 16 buffers, from the last one on
 	automatic int b = 15; automatic pic_t e;

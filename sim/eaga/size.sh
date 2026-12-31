@@ -41,10 +41,10 @@ eaga_pixel p (.clk(clk), .reset_n(reset_n), .z3_base(zb), .z3_ena(ze), .card_ena
   .vdata(vdata), .low(low), .aux_req(ar), .aux_addr(aa), .aux_accept(ac), .aux_valid(av), .adv(adv), .line_end(line_end), .rgb(rgb), .black(black));
 endmodule
 // the lines of minimig_virtual_top.v that take the raster's size: beside eaga_pixel's and the driver's signals
-module glue (input clk, take, input [4:0] cur, input [3:0] apw, input [11:0] aw, input [31:0] ab, input [15:0] am, input [2:0] af, input clut, f32, f16, input [3:0] dpw,
+module glue (input clk, take, input [4:0] size, cur, input [3:0] apw, input [11:0] aw, input [31:0] ab, input [15:0] am, input [2:0] af, input clut, f32, f16, input [3:0] dpw,
   input [23:1] st, input [15:1] str, input [11:0] w, sp, output app, pal, half, own, dense, output [3:0] pw, output [31:0] base, output [2:0] fmt, output [11:0] width, split, output [1:0] unit, output [15:0] step);
 reg [15:0] m; reg [2:0] f;
-always @(posedge clk) if (take) {m, f} <= {am, af};
+always @(posedge clk) if (take) {m, f} <= {am, size == cur ? af : 3'd0};
 assign app = cur != 0, pal = app ? f == 1 : clut, half = clut && !app, own = !app, pw = app ? apw : dpw, dense = pw == 0;
 assign base = app ? ab : {8'h40, st, 1'b0}, fmt = app ? f : clut ? 3'd1 : f32 ? 3'd5 : f16 ? 3'd2 : 3'd3;
 assign width = app ? aw : w, split = app ? 12'hfff : sp, unit = !app ? 2'd1 : f == 1 ? 2'd0 : f == 4 ? 2'd2 : f == 5 ? 2'd3 : 2'd1, step = app ? m : {str, 1'b0};
@@ -72,9 +72,9 @@ if [ "$1" = regs ]; then
   [ $s -le 360 ]; exit
 fi
 if [ "$1" = raster ]; then
-  o=$(size rtg_crtc); r=$(size eaga_raster); echo "$o"; echo "$r"; size glue
+  o=$(size rtg_crtc); r=$(size eaga_raster); g=$(size glue); echo "$o"; echo "$r"; echo "$g"
   d=$(( $(awk '{print $2}' <<< "$r") - $(awk '{print $2}' <<< "$o") ))
-  echo "S03: $d LUTs over rtg_crtc (gate +130)"
+  echo "S03: $d LUTs over rtg_crtc (gate +130), $(( d + $(awk '{print $2}' <<< "$g") )) with the selectors"
   [ $d -le 130 ]; exit
 fi
 old=$(size old_path); new=$(size new_path); full=$(size full_path)

@@ -225,7 +225,9 @@ initial longnl = $test$plusargs("long");
 integer    field_no = 0;   // vcnt wraps so far
 reg        ntsc_f = 0;     // this field is an NTSC one
 initial #1 ntsc_f = ntsc || (ntscfrom == 0);
-wire [8:0] vlast = ntsc_f ? (long_field ? 9'd262 : 9'd261) : (long_field ? 9'd312 : 9'd311);
+reg        jit = 0;        // +jit: every third field a line longer
+initial jit = $test$plusargs("jit");
+wire [8:0] vlast = (ntsc_f ? (long_field ? 9'd262 : 9'd261) : (long_field ? 9'd312 : 9'd311)) + (jit && field_no % 3 == 0);
 wire [8:0] hpos = hcnt[12:4];
 wire [12:0] h2 = (hcnt >= 13'd3632) ? hcnt - 13'd3632 : hcnt;   // +dbl: position in the half line
 wire [8:0]  h2pos = h2[12:4];
@@ -406,6 +408,7 @@ end
 //   +size=N +sizeon=F   Apollo's size N (1..21) asked for at field F (default 1)
 //   +size2=N +size2on=F   ... then size N (0: none, the driver's or the chipset's picture)
 //   +clut8       the picture in 8 bit
+//   (the raster takes the chipset's first fields for the end of a long steady run: in step from the first field it may)
 //   +vbloff=F +vblon=G   no vertical blank pulses of the chipset in fields F..G-1
 //   +nofollow, +badtap (MUTANTS): the raster never in step / the blank ends as for the driver
 //   +wrdx=N      the writer check's pixel offset (default 0), and
@@ -476,7 +479,8 @@ always @(posedge clk_114) begin
 end
 initial begin
 	#1;
-	if ($test$plusargs("nofollow")) force cr.good = 1'b0;
+	if ($test$plusargs("nofollow")) force cr.goods = 3'd0;
+	else begin force cr.goods = 3'd7; wait (field_no == 2); release cr.goods; end
 end
 `else
 rtg_crtc cr (.clk(clk_114), .reset_n(1'b1), .we(cr_we), .a(cr_a), .d(cr_d), .q(cr_q),
