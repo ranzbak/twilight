@@ -4,7 +4,7 @@ FS-UAE runs a test program and writes down the state of the machine at the start
 A small simulation of only our Agnus and Denise (`chips.sv`) starts from that state, gets the same writes at the same colour clocks, and draws the frame.  `picture.py`
 compares the two pictures dot by dot, in super hires (1664 dots of 35 ns in a line).  Where they differ, a photo of a real Amiga in vAmigaTS decides.
 There is no CPU of ours in it, so programs that count CPU clocks can be compared too.  UAE takes about 4 seconds a program, our side less than 2.
-The differences found are in `plan/complete/in-progress/G04-denise.md` (or `done/`).  Agnus has its own suite, `sim/agnus_uae`; this one writes its slot record as well.
+The differences found are in `plan/complete/done/G04-denise.md` (or `done/`).  Agnus has its own suite, `sim/agnus_uae`; this one writes its slot record as well.
 
 ## Build and run on a fresh Ubuntu 24.04
 

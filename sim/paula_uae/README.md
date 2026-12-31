@@ -4,7 +4,7 @@ FS-UAE runs a test program twice on an A500 (68000, 1 MB): once by itself, and o
 wires `paula.v`, `ciaa.v`, `ciab.v`, `userio.v` and `agnus_beamcounter.v` as `minimig.v` does; Verilator makes a shared object of it, and `uae.patch` lets UAE send it every
 register access in the same colour clock, ask it what the CPU reads, take its audio DMA requests and its interrupt level. The 68000, Agnus, the memory and the disks stay UAE's.
 So programs that count 68000 clocks work too, and the picture is the one that an A500 with our chips would show: it can be laid beside the photos of real Amigas in vAmigaTS.
-The differences found are in `plan/complete/in-progress/G05-paula-cia.md`. The method for Agnus is in `sim/agnus_uae`.
+The differences found are in `plan/complete/done/G05-paula-cia.md`. The method for Agnus is in `sim/agnus_uae`.
 
 ## Build and run on a fresh Ubuntu 24.04
 
