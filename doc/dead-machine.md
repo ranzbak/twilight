@@ -31,6 +31,7 @@ The line about the DDR3 memory:
 | `DDR3: read window 4 (51-54), tries 2` | good now, but the first try failed: note it |
 | `DDR3: WARNING: narrow read window 2 (..)` | it runs at the edge: wrong data are possible |
 | `DDR3: WARNING: calibration FAILED, tries 4: no DDR3 memory` | the CPU waits for ever at its first access to that memory, early in the boot. Step 2 |
+| `DDR3: WARNING: the calibration has not ended` | the DDR3's PLL never locked, or the DDR3 part is held in reset. New tries and step 2 do not reset that PLL: only a new load or power off does. Note it, then step 4 |
 | `DDR3: unknown (an older core)` | the image is older than this message |
 | no line at all | the firmware did not get that far: SD card, or firmware and bitstream that do not match ([troubleshooting.md](troubleshooting.md)) |
 
@@ -41,6 +42,10 @@ As a short press of the reset button:
 ```sh
 tools/vivado/viv -mode batch -nolog -nojournal -source tools/vivado/remote_button.tcl -tclargs 1 300 0
 ```
+
+The firmware reads the reset button, so this step needs a living firmware: the
+OSD opens, or a new boot log appears on UART1. If neither happens, nothing was
+reset and this step says nothing; go on with step 2.
 
 It lives again: the FPGA and its memories are good. Something went wrong in the
 start itself: the order in which things woke up, the ROM's upload, the SD card.
@@ -54,8 +59,13 @@ is started and calibrated anew. The bitstream stays:
 tools/vivado/viv -mode batch -nolog -nojournal -source tools/vivado/remote_button.tcl -tclargs 2 100 0
 ```
 
-It lives again: a memory controller, most likely the DDR3's calibration. Compare
-the DDR3 line of the new boot log with the first one.
+It lives again, and the firmware was alive in step 1: a memory controller, most
+likely the DDR3's calibration. Compare the DDR3 line of the new boot log with the
+first one.
+
+This step also restarts the host CPU, which runs the firmware. If the firmware
+was dead in step 1, a machine that lives again proves nothing about the DDR3: it
+may have been the firmware alone.
 
 In images from before task B03 (i8b and older) a hard reset could itself leave
 the DDR3 port dead, so with those only a machine that comes back says something.

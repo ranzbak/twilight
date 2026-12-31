@@ -1,6 +1,7 @@
 // The start-up calibration of ddr3_top with the real controller (ddr3_sched) and a stand-in for the PLL and for the PHY with its
 // DRAM, which holds one line and gives it back right only at the sample points +first=<P> .. +first + +len - 1; before the
-// controller has been reset +bad=<n> times by the calibration, or with +stuck, at none.  (The real PHY and Micron's DRAM: ../ddr3_island, xsim.)
+// controller has been reset +bad=<n> times by the calibration, or with +stuck, at none; and only when the controller has
+// written the four mode registers since the DRAM's last reset.  (The real PHY and Micron's DRAM: ../ddr3_island, xsim.)
 `timescale 1ns / 1ps
 module ddr3_pll #(parameter CLK114 = 1) (input clkref_i, input rst_i, output clk100_o, clk400_o, clk200_o, clk400_90_o, output reg locked_o = 1'b0);
     assign clk100_o = clkref_i;
@@ -15,13 +16,13 @@ module ddr3_dfi_phy #(parameter REFCLK_FREQUENCY = 200.0, DQ_TAP_DELAY_INIT = 0,
     output reg [31:0] dfi_rddata_o, output reg dfi_rddata_valid_o, output [1:0] dfi_rddata_dnv_o,
     output ddr3_ck_p_o, ddr3_ck_n_o, ddr3_cke_o, ddr3_reset_n_o, ddr3_ras_n_o, ddr3_cas_n_o, ddr3_we_n_o, ddr3_cs_n_o, ddr3_odt_o,
     output [2:0] ddr3_ba_o, output [13:0] ddr3_addr_o, output [1:0] ddr3_dm_o, inout [1:0] ddr3_dqs_p_io, ddr3_dqs_n_io, inout [15:0] ddr3_dq_io);
-    integer first = 51, len = 4, bad = 0, resets = 0, low = 0, minlow = 100000;
+    integer first = 51, len = 4, bad = 0, inits = 0, resets = 0, low = 0, minlow = 100000;
     reg [127:0] line = 128'd0;
     reg [1:0]   wb = 2'd0, rb = 2'd0;
     reg [4:0]   en = 5'd0;
     reg [5:0]   p;
     reg         rst_d = 1'b0;
-    wire        eye = p >= first && p < first + len && resets > bad && !$test$plusargs("stuck");
+    wire        eye = p >= first && p < first + len && resets > bad && inits == 4 && !$test$plusargs("stuck");
     assign dfi_rddata_dnv_o = 2'b00;
     initial begin
         if ($value$plusargs("first=%d", first)) ; if ($value$plusargs("len=%d", len)) ; if ($value$plusargs("bad=%d", bad)) ;
@@ -30,9 +31,10 @@ module ddr3_dfi_phy #(parameter REFCLK_FREQUENCY = 200.0, DQ_TAP_DELAY_INIT = 0,
         rst_d <= rst_i;
         if (rst_i) begin
             if (rst_d !== 1'b1) begin resets = resets + 1; low = 0; end
-            low = low + 1; {wb, rb, en} <= 9'd0; dfi_rddata_valid_o <= 1'b0; line <= 128'd0;       // (and the DRAM forgets)
+            low = low + 1; inits = 0; {wb, rb, en} <= 9'd0; dfi_rddata_valid_o <= 1'b0; line <= 128'd0;       // (and the DRAM forgets)
         end else begin
             if (rst_d && resets > 1 && low < minlow) minlow = low;
+            if ({dfi_cs_n_i, dfi_ras_n_i, dfi_cas_n_i, dfi_we_n_i} == 4'd0) inits = inits + 1;
             if (cfg_valid_i) p <= {cfg_i[10:8], cfg_i[2:0]};
             if (dfi_wrdata_en_i) begin line[32 * wb +: 32] <= dfi_wrdata_i; wb <= wb + 2'd1; end
             en <= {en[3:0], dfi_rddata_en_i};

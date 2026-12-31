@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The hard reset with reads and writes under way (reset_tb.v), iverilog, a minute.
 #   ./run.sh         every unit must work again
-#   ./run.sh teeth   the units take no notice of the controller's reset: every one must fail; ddr3_fastram's count for LINE64 alone: only that one
+#   ./run.sh teeth   the units take no notice of the controller's reset: every one must fail; ddr3_fastram's count for LINE64 alone: only that one;
+#                    the counts cleared with the CPU's reset too: the two that run on through it (eaga_fetch, rtg_fetch_ddr3)
 set -e
 cd "$(dirname "$0")"; mkdir -p build; R=../../rtl
 run() { # <name> <units that must fail> <ddr3_fastram.v> [define]
@@ -15,3 +16,4 @@ if [ -z "$1" ]; then run all 0 $FA; exit; fi
 mut() { sed "$1" $FA > build/fa_$2.v; ! cmp -s $FA build/fa_$2.v; }
 mut "s/if (!reset_in) begin req_hold/if (1'b0) begin req_hold/" none; run none 7 build/fa_none.v -DTEETH
 mut "s/ fly <= #1 3'd0; end/ end/" fly; run fly 1 build/fa_fly.v
+run cpu 2 $FA -DTOOTH_CPU

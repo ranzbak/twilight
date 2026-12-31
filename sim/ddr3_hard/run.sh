@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # hard_tb.v: the DDR3's users over hard resets and CPU resets with the real controller and calibration, iverilog.
 #   ./run.sh            two scan-outs, three seeds each
-#   ./run.sh pll        the DDR3's own PLL loses its lock: known to leave ports dead (the critic of B03)
+#   ./run.sh pll        the DDR3's own PLL loses its lock.  EXPECTED TO FAIL: ports stay dead or give wrong lines, a known limit (minimig_virtual_top.v, ddr3_rst)
 #   ./run.sh mutants    planted faults (JOBS=3 at a time, ten minutes).  MISSED is right for: honigov (the request waits and goes out later), fasthold, late, lateend
 #                       (the reset is long and quiet at its ends), early (a request is taken once the controller is ready), short, stale and phyno (../ddr3_cal has them)
 cd "$(dirname "$0")"; mkdir -p build; R=../../rtl

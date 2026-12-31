@@ -2,7 +2,7 @@
 // eaga_fetch with Natty's lines or (-DVID_RTG) rtg_fetch_ddr3, honig_mem with rtg_blit2, ap68080_reset; ddr3_rst as in minimig_virtual_top.
 // The PHY and the DRAM are a stand-in at the DFI: 16 bytes a line, right data only while +bad resets have been seen.
 // Checked: every unit's data; no answer that nobody waits for; after each reset all units work again.
-//   +rounds=<n> +seed=<n> +hold=<longest hard reset, in clk_28>   +pll: the DDR3's own PLL loses its lock in place of the hard reset
+//   +rounds=<n> +seed=<n> +hold=<longest hard reset, in clk_28>   +pll: the DDR3's own PLL loses its lock in place of the hard reset (expected to FAIL, see run.sh)
 `timescale 1ns / 1ps
 module ddr3_pll #(parameter CLK114 = 1) (input clkref_i, input rst_i, output clk100_o, clk400_o, clk200_o, clk400_90_o, output reg locked_o = 1'b0);
     assign clk100_o = clkref_i;

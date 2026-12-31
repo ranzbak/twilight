@@ -1,5 +1,6 @@
 // The board's hard reset (RESET_N) also resets the DDR3 controller: whatever a unit had asked it is never answered.  The CPU's
 // reset alone does not, and then the answers still come.  Every unit that counts them must work again after both.
+// The picture and Natty (0, 1) run on through the CPU's reset; the others are reset with it, and their old answers are in long before its end.
 //   0 eaga_fetch (picture and Natty's lines)   1 rtg_fetch_ddr3   2 rtg_blit2 alone
 //   3 honig_mem with rtg_blit2 behind it       4 rtg_blit_ddr3
 //   5 ddr3_fastram's line port, 6 the same with LINE64 (its writes and single reads: ../ddr3, test f)
@@ -41,10 +42,13 @@ module reset_tb;
 reg clk = 1'b0;
 always #5 clk = !clk;
 reg cpu_n = 1'b0, hard = 1'b1;                  // tg68_rst_114; the controller's reset
+reg vid_n = 1'b0;                               // units 0 and 1: low in the hard reset only
 reg ddr3_rst = 1'b1;                            // minimig_virtual_top's
 always @(posedge clk) ddr3_rst <= hard;
 `ifdef TEETH
 wire mr = 1'b0;                                 // as before the repair
+`elsif TOOTH_CPU
+wire mr = ddr3_rst || !cpu_n;                   // cleared with the CPU's reset too
 `else
 wire mr = ddr3_rst;
 `endif
@@ -57,6 +61,7 @@ wire mr = ddr3_rst;
 reg  [6:0] go = 7'd0;                           // start the unit's work
 reg  [6:0] ok = 7'd0;                           // it is done
 integer    bad [0:6];
+reg        r_we = 1'b0; reg [5:0] r_a; reg [31:0] r_d;
 integer    k, n, u, fails = 0, late;
 initial for (k = 0; k < 7; k = k + 1) bad[k] = 0;
 
@@ -66,35 +71,36 @@ wire [31:0] e_a; wire [127:0] e_q; wire [35:0] e_wd; wire [8:0] e_wa; wire [6:0]
 reg  [6:0] e_rl = 7'd0; reg e_x = 1'b0, e_out = 1'b0; reg [27:4] e_xa = 24'h001000; reg [7:0] e_nx = 8'd0, e_np = 8'd0;
 assign e_free = e_rl != e_wl;
 mem_port m0(clk, hard, e_v, 16'd0, e_a, e_acc, e_rv, , e_q, , );
-eaga_fetch u0(.clk(clk), .reset_n(cpu_n), .stream(1'b0), .fmt32(1'b0), .show(1'b1), .card(1'b0),
+eaga_fetch u0(.clk(clk), .reset_n(vid_n), .stream(1'b0), .fmt32(1'b0), .show(1'b1), .card(1'b0),
     .ln_addr(28'h0000000), .ln_bytes(13'd512), .ln_valid(1'b1), .ln_next(e_next), .vreq(e_v), .vaddr(e_a), .vaccept(e_acc),
     .vvalid(e_rv), .vdata(e_q), .aux_req(e_x), .aux_addr(e_xa), .aux_accept(e_xacc), .aux_valid(e_xv),
     .we(e_we), .waddr(e_wa), .wd(e_wd), .wline(e_wl), .line_free(e_free), .low() `MR);
 always @(posedge clk) begin
-    e_rl <= cpu_n ? e_rl + e_free : 7'd0;
-    e_out <= cpu_n && !e_xv && (e_out || e_xacc);          // Natty: one line at a time
+    e_rl <= vid_n ? e_rl + e_free : 7'd0;
+    e_out <= vid_n && !e_xv && (e_out || e_xacc);          // Natty: one line at a time
     if (e_xacc) begin e_x <= 1'b0; e_xa[7:4] <= e_xa[7:4] + 4'd1; end
-    if (!cpu_n) {e_x, e_nx, e_np} <= 17'd0;
-    else if (go[0]) begin
-        if (e_xv) begin e_nx <= e_nx + 8'd1; if (!e_q[15]) bad[0] = bad[0] + 1; end       // Natty got a line of the picture
+    if (!vid_n) {e_x, e_nx, e_np} <= 17'd0;
+    else begin
+        if (e_xv) begin e_nx <= e_nx + (e_nx != 8'd255); if (!e_q[15]) bad[0] = bad[0] + 1; end       // Natty got a line of the picture
         else if (!e_x && !e_out) e_x <= 1'b1;
         if (e_we) begin e_np <= e_np + (e_np != 8'd255); if (e_wd[31]) bad[0] = bad[0] + 1; end   // the picture got Natty's
         ok[0] <= e_nx >= 8'd8 && e_np == 8'd255;
+        if (r_we) {e_nx, e_np} <= 16'd0;                   // new work: count again
     end
 end
 // ---------------------------------------------------------------- 1: rtg_fetch_ddr3
-wire f_v, f_acc, f_rv, f_we; wire [31:0] f_a; wire [127:0] f_q; wire [15:0] f_wd; reg [15:0] f_n = 16'd0;
+wire f_v, f_acc, f_rv, f_we; wire [31:0] f_a; wire [127:0] f_q; wire [15:0] f_wd; reg [15:0] f_n = 16'd0, f_k = 16'd0;
 mem_port m1(clk, hard, f_v, 16'd0, f_a, f_acc, f_rv, , f_q, , );
-rtg_fetch_ddr3 u1(.clk(clk), .reset_n(cpu_n), .enable(1'b1), .ln_addr(25'd0), .ln_words(12'd64), .ln_next(), .vreq(f_v), .vaddr(f_a),
+rtg_fetch_ddr3 u1(.clk(clk), .reset_n(vid_n), .enable(1'b1), .ln_addr(25'd0), .ln_words(12'd64), .ln_next(), .vreq(f_v), .vaddr(f_a),
     .vaccept(f_acc), .vvalid(f_rv), .vdata(f_q), .we(f_we), .wd(f_wd), .level(11'd0), .low() `MR);
 always @(posedge clk)
-    if (!cpu_n) f_n <= 16'd0;
-    else if (go[1]) begin
-        if (f_we) begin f_n <= f_n + 16'd1; if (f_wd[5:0] !== f_n[5:0]) bad[1] = bad[1] + 1; end
-        ok[1] <= f_n > 16'd300;
+    if (!vid_n) {f_n, f_k} <= 32'd0;
+    else begin
+        if (f_we) begin f_n <= f_n + 16'd1; f_k <= f_k + 16'd1; if (f_wd[5:0] !== f_n[5:0]) bad[1] = bad[1] + 1; end
+        ok[1] <= f_k > 16'd300;
+        if (r_we) f_k <= 16'd0;
     end
 // ---------------------------------------------------------------- 2, 3: rtg_blit2, alone and behind honig_mem
-reg         r_we = 1'b0; reg [5:0] r_a; reg [31:0] r_d;
 wire [1:0]  b_busy, b_v, b_acc, b_rv; wire [15:0] b_wr [0:1]; wire [31:0] b_a [0:1]; wire [127:0] b_wd [0:1], b_q [0:1];
 wire        h_v, h_acc, h_rv, h_rd; wire [15:0] h_wr; wire [31:0] h_a; wire [127:0] h_q;
 wire        t_acc, t_rv; wire [127:0] t_q; reg [7:0] t_n = 8'd0; reg [15:0] t_a = 16'd0;
@@ -173,7 +179,7 @@ integer was [0:6], hangs [0:6], wrong [0:6];
 initial begin
     for (u = 0; u < 7; u = u + 1) begin hangs[u] = 0; wrong[u] = 0; end
     for (n = 0; n < 240; n = n + 1) begin       // even: the board's reset, odd: the CPU's alone
-        if (n == 0) begin repeat (20) @(posedge clk); hard <= 1'b0; repeat (300) @(posedge clk); cpu_n <= 1'b1; end
+        if (n == 0) begin repeat (20) @(posedge clk); hard <= 1'b0; repeat (300) @(posedge clk); cpu_n <= 1'b1; vid_n <= 1'b1; end
         repeat (3) @(posedge clk);
         for (u = 0; u < 7; u = u + 1) was[u] = bad[u];
         work;
@@ -187,11 +193,11 @@ initial begin
         go <= 7'd0; cpu_n <= 1'b0; repeat (60) @(posedge clk); cpu_n <= 1'b1; repeat (60) @(posedge clk);
         work;
         repeat (n / 2) @(posedge clk);
-        hard <= !n[0]; cpu_n <= 1'b0; go <= 7'd0;
+        hard <= !n[0]; vid_n <= n[0]; cpu_n <= 1'b0; go <= 7'd0;
         repeat (50) @(posedge clk);
         hard <= 1'b0;
         repeat (200) @(posedge clk);
-        cpu_n <= 1'b1;
+        cpu_n <= 1'b1; vid_n <= 1'b1;
     end
     for (u = 0; u < 7; u = u + 1) begin
         $display("%s: of 240 rounds %0d without an end, %0d with wrong data", u == 0 ? "eaga_fetch    " : u == 1 ? "rtg_fetch_ddr3" :

@@ -514,6 +514,8 @@ assign pll_rst          = 1'b0;
 assign sdctl_rst        = PLL_LOCKED & RESET_N;
 // The DDR3 controller gets this reset too (minimig_openaars_top), and the CPU's reset not: whoever counts
 // answers still to come clears its count with this one, and only with it.
+// Known limit: the controller also resets when its own PLL loses its lock (ddr3_top.v, arst_w), and neither ddr3_rst nor
+// the users' ddr_ready follows that: ports can stay dead or give wrong lines until the next hard reset.  The DRAM's contents are lost then anyway.
 reg ddr3_rst = 1'b1;
 always @(posedge CLK_114) ddr3_rst <= !sdctl_rst;
 reg [17:0] ddr3_cal_q;                  // (clk_28 reads it; it stands still from the first milliseconds on)
