@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# run.sh [AP080=0|1] [ROM=<path>|memtest|chipspd|honig|eaga|natty] [DDR3=0|1] [HONIG=0|1 [EAGA=0|1] [COH=0|1 [ECOH=0|1: with EAGA]] [NATTY=0|1: with EAGA]] [L2=0|1: SDRAM_L2] [THREADS=n] [BUILD=0|1] [RUN=0|1] [TAG=name] [+plusarg...]
+# run.sh [AP080=0|1] [ROM=<path>|memtest|chipspd|honig|eaga|eagatest|natty] [DDR3=0|1] [HONIG=0|1 [EAGA=0|1] [COH=0|1 [ECOH=0|1: with EAGA]] [NATTY=0|1: with EAGA]] [L2=0|1: SDRAM_L2] [THREADS=n] [BUILD=0|1] [RUN=0|1] [TAG=name] [+plusarg...]
 # Kickstart from reset to the first disk access; the last lines say KICK PASS or KICK FAIL (README.md).
 # Log: build/kick/<TAG>.log. In the environment: JOBS=n compile jobs (3), CORE080=<folder> another AP68080 (COH=1 needs one with EXT_WRITER, ECOH=1 one with EXT_SCREEN),
 # EXTRA=<files> more sources (sim/agnus_uae/tap.sv).
@@ -31,19 +31,20 @@ if [ "$ROM" = memtest ] || [ "$ROM" = chipspd ]; then
 	[ "$RUN" = 0 ] || "${VASM:-/opt/vbcc/bin/vasmm68k_mot}" -quiet -Fbin -m68040 -no-opt -DM080="$AP080" -L "$B/$S.lst" -o "$ROM" $S.s
 	PLUS=(+own=1 "${PLUS[@]}")
 fi
-if [ "$ROM" = honig ] || [ "$ROM" = honig_coh ] || [ "$ROM" = eaga ] || [ "$ROM" = natty ]; then            # honig_coh, eaga: without a cache push around the jobs
+if [ "$ROM" = honig ] || [ "$ROM" = honig_coh ] || [ "$ROM" = eaga ] || [ "$ROM" = natty ] || [ "$ROM" = eagatest ]; then            # honig_coh, eaga: without a cache push around the jobs
 	[ $ROM != eaga ] || PLUS=(+pictures=65 "${PLUS[@]}")
 	# honig.c needs the m68k compiler of amiga_sw/HonigFlag/Makefile; without it (the VM) the image of an earlier run
 	D=$([ $ROM != honig_coh ] || echo -DCOH) S=${ROM%_coh}.c
+	T=$R/amiga_sw/HonigFlag/flag.c; [ $ROM != eagatest ] || T="$R/amiga_sw/EagaTest/pic.c $R/amiga_sw/EagaTest/saga.c"
 	ROM=$R/vm_lib/$ROM.rom
 	X=$(ls -d "$HOME"/.vscode/extensions/bartmanabyss.amiga-debug-*/bin/linux/opt/bin 2>/dev/null | tail -1) || true
 	[ -z "$X" ] || { mkdir -p "$R/vm_lib"
 	python3 "$R/tools/honig/png2dds.py" "$R/tools/honig/flag.png" "$B/flag.dds"
 	"$X/m68k-amiga-elf-gcc" $D -std=gnu11 -m68060 -msoft-float -O2 -nostdlib -fomit-frame-pointer -fno-tree-loop-distribute-patterns -Wall -Wextra \
 		-Wno-pointer-sign -Wno-array-bounds -Wno-sign-compare -I"$B" -Wa,-I"$B" -Wl,-Ttext=0xf80000,-Tbss=0x48000100,--no-warn-rwx-segments,--oformat=binary \
-		honig_start.S $S "$R/amiga_sw/HonigFlag/flag.c" -o "$ROM"
+		honig_start.S $S $T -o "$ROM"
 	truncate -s 512K "$ROM"; }
-	PLUS=("${PLUS[@]}" +own=1 +param=1 $([ $S = natty.c ] || echo +fmode=3) +w_total=1500)      # (the first one counts)
+	PLUS=("${PLUS[@]}" +own=1 +param=1 $([ $S = natty.c ] || [ $S = eagatest.c ] || echo +fmode=3) +w_total=1500)      # (the first one counts)
 fi
 if [ "$BUILD" = 1 ]; then
 if [ "$AP080" = 1 ]; then

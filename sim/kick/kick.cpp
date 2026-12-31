@@ -222,10 +222,31 @@ static int own_reset = 0, own_seen = 0, own_flushes = 0; static u64 own_at = 0;
 static std::vector<int> spi;                         // SPI frames to send
 static int own_end = 0; static u64 own_end_at = 0;   // the verdict: read what the program left a little later, the controller may still hold it
 static bool scr_look();
+// eagatest.c: whole pictures of the screen unit as files, shot_<number>_<i>.ppm in +shots=<folder>
+static std::vector<uint8_t> pic_now; static int pic_w = 0, pic_n = 0, shots = 0, shot_i = 0; static bool pic_skip = true;
+void kick_pix(int rgb, svBit row) {
+	if (row && !pic_w) pic_w = pic_n;                    // the first row's end
+	pic_n++;
+	if (shots) { pic_now.push_back(rgb >> 16); pic_now.push_back(rgb >> 8); pic_now.push_back(rgb); }
+}
+void kick_picture() {                                        // a new one begins
+	if (shots && !pic_skip && pic_n) {
+		const std::string f = arg("shots", ".") + "/shot_" + std::to_string(peek(0x458)) + "_" + std::to_string(shot_i++) + ".ppm";
+		FILE *o = fopen(f.c_str(), "wb");
+		if (!o) { fail("cannot write %s", f.c_str()); return; }
+		const int w = pic_w ? pic_w : pic_n;
+		fprintf(o, "P6\n%d %d\n255\n", w, pic_n / w); fwrite(pic_now.data(), 1, pic_now.size(), o); fclose(o);
+		say("%s: %d x %d, %d pixels left over", f.c_str(), w, pic_n / w, pic_n % w);
+		shots--;
+	}
+	pic_skip = false; pic_now.clear(); pic_n = pic_w = 0;
+}
+void kick_screen(int cur, svBit on) { if (own) say("screen: %s, size %d", on ? "the screen unit's" : "the chipset's", cur); }
 static void own_color(int d) {
 	if ((d == 0x0F0 || d == 0xF00) && !own_end) { own_end = d; own_end_at = cyc + 3000; }
 	else if (d >> 8 == 0xA) { own_reset = d & 0xFF; own_at = cyc + 500 + rand() % 3000; }
 	else if (d == 0xB00) scr_look();
+	else if (d >> 8 == 0xC) { shots = d & 0xFF; shot_i = 0; pic_skip = true; }
 	else if (!own_end) { say("test %02x", d); if (d > 0x10) { if (d != own_phase) own_seen += d < 0x19; own_phase = d; } }
 }
 // eaga.c: the picture in the note must be in DDR3 (1), or next to nothing of it (2; a store or two may have gone past the cache), 256 clocks after the last change of the screen's registers

@@ -200,6 +200,26 @@ end
 import "DPI-C" function void kick_scr();
 always_ff @(posedge clk_28) if (own && vt.clk7_en && (ra == 9'h1F4 || ra == 9'h1EC || ra == 9'h1EE)) kick_scr();
 
+//--------------------------------------------------------------------------
+// eagatest.c: the pictures of the screen unit, where the scaler takes them: the colour a clock after the strobe VGA_PIXEL
+//--------------------------------------------------------------------------
+import "DPI-C" function void kick_pix(input int rgb, input bit row);      // row: the first of a row, not of the picture
+import "DPI-C" function void kick_picture();
+import "DPI-C" function void kick_screen(input int cur, input bit on);
+bit         sh_on = 1'b0;
+logic       sh_q = 1'b0, sh_gap = 1'b0, sh_any = 1'b0, sh_f = 1'b1, sh_ena = 1'b0;
+logic [4:0] sh_cur = '0;
+initial sh_on = $test$plusargs("shots");
+always_ff @(posedge clk_114) if (sh_on) begin
+	sh_q <= vt.rtg_ena && vt.VGA_PIXEL && (vt.eaga_cur != 0 || !vt.rtg_blank_d2);     // (the driver's rtg_ext gives one strobe behind a row)
+	if (vt.rtg_blank_d2) sh_gap <= 1'b1;
+	if (sh_q) begin kick_pix({8'd0, vt.red_reg[7:0], vt.green_reg[7:0], vt.blue_reg[7:0]}, sh_gap && sh_any); sh_gap <= 1'b0; sh_any <= 1'b1; end
+	sh_f <= vt.rtg_frame_n;
+	if (sh_f && !vt.rtg_frame_n) begin kick_picture(); sh_any <= 1'b0; end
+	sh_cur <= vt.eaga_cur; sh_ena <= vt.rtg_ena;
+	if (sh_cur != vt.eaga_cur || sh_ena != vt.rtg_ena) kick_screen({27'd0, vt.eaga_cur}, vt.rtg_ena);
+end
+
 // +bus=1: a sum over the chipset's bus, its picture and the SDRAM's pins, every 2**20 clocks, to compare two builds clock for clock
 bit          bus = 1'b0;
 int          bus_n = 0;
