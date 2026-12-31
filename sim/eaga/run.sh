@@ -196,7 +196,7 @@ raster_path() {   # the same with what eaga_prog.v drives there as ports, for ra
 show_path() {   # the same with eaga_prog.v as it stands in minimig_virtual_top.v, for show_tb
   cut_path
   sed -n '/^generate if (EAGA != 0) begin : g_eaga_prog/,/^end endgenerate/p' $R/soc/minimig_virtual_top.v > $B/prog.v
-  sed -i -E '/^assign eaga_(size|base|modulo|fmt|use|moving) =/d; s/^(assign eg_spr_we = 0), .*/\1;/; /^wire \[46:0\] cpu_boards/d; s/^  input \[1:0\] spr_we/  input chipset_reset, eg_we, eg_hold, eaga_t_tgl, input [6:1] eg_ra, input [5:1] mg_a, eaga_t_a, input [31:0] mg_d, input [15:0] eaga_t_d, input [46:0] cpu_boards, output [15:0] eg_q, output eaga_scr, eaga_hold,\n&/' $B/path.v
+  sed -i -E '/^assign eaga_(size|base|modulo|fmt|use|moving) =/d; s/^(assign eg_spr_we = 0), .*/\1;/; /^wire \[46:0\] cpu_boards/d; s/^  input \[1:0\] spr_we/  input chipset_reset, eg_we, eg_hold, eaga_t_tgl, input [6:1] eg_ra, input [5:1] mg_a, eaga_t_a, input [31:0] mg_d, input [15:0] eaga_t_d, input [46:0] cpu_boards, output [15:0] eg_q, output [6:0] eaga_n, output eaga_scr, eaga_hold, eaga_all,\n&/' $B/path.v
   sed -i "/^assign rgb = /{
     r $B/prog.v
     N }" $B/path.v

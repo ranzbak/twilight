@@ -16,6 +16,7 @@
 //           "write, wait, draw".  In the driver's raster it is low for line 0 and a
 //           clock, as rtg_crtc's frame start in minimig_virtual_top.v.
 //   line    the line the raster is at, 0 = the blank's first ($DFF204, S05)
+//   vt, va  the last line and the last blank line of the raster shown (eaga_prog.v)
 //   pw, width, twice   of Apollo's size: clocks a pixel - 1, pixels, each row shown twice
 //
 // The table's rasters are 0 to 1392 clocks shorter than 312 chipset lines, so one
@@ -39,6 +40,7 @@ module eaga_raster (
   output wire [11:0] width,
   output wire        twice,
   output wire [11:0] line,
+  output wire [11:0] vt, va,
   // the raster
   output wire        on,
   output wire        disp,
@@ -123,8 +125,8 @@ module eaga_raster (
   reg         apollo = 1'b0;         // cur != 0; a register because that takes 60 LUTs less
   wire [13:0] ht  = apollo ? {t[55:46], 4'hF} : htotal;
   wire [13:0] ha  = apollo ? {t[45:36], 4'hF} : hact;
-  wire [11:0] vt  = apollo ? t[35:24] : vtotal;
-  wire [11:0] va  = apollo ? t[23:12] : vact;
+  assign      vt  = apollo ? t[35:24] : vtotal;
+  assign      va  = apollo ? t[23:12] : vact;
   wire [13:0] hs0 = apollo ? 14'd16 : hsstrt;
   wire [13:0] hs1 = apollo ? 14'd80 : hsstop;
   wire [11:0] vs0 = apollo ? 12'd5  : vsstrt;

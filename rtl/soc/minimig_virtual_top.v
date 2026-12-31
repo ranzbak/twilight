@@ -551,6 +551,8 @@ wire [4:0]  eaga_cur;       // the size shown, 0: the driver's picture or the ch
 wire        eaga_take;      // 1 from a picture's start until a line before its first (the driver's raster: for its line 0): address,
                             // modulo and format may change.  All three and the size must stand still in its last two clocks and one more
 wire [11:0] eaga_line;      // the raster's line, 0 = the blank's first ($DFF204)
+wire [11:0] eaga_vt, eaga_va;   // its last line and last blank line
+wire [15:1] eaga_stride;    // the driver's bytes from line to line
 wire [3:0]  eaga_pw;
 wire [11:0] eaga_width;
 wire        eaga_twice;
@@ -598,6 +600,8 @@ if (EAGA != 0) begin : g_raster
         .width(eaga_width),
         .twice(eaga_twice),
         .line(eaga_line),
+        .vt(eaga_vt),
+        .va(eaga_va),
         .on(crtc_on),
         .disp(crtc_disp),
         .hs(crtc_hs),
@@ -636,6 +640,7 @@ if (EAGA == 0) begin : g_noraster
     assign eaga_cur   = 5'd0;
     assign eaga_take  = 1'b0;
     assign eaga_line  = 12'd0;
+    assign {eaga_vt, eaga_va} = 24'd0;
     assign eaga_pw    = 4'd0;
     assign eaga_width = 12'd0;
     assign eaga_twice = 1'b0;
@@ -797,6 +802,7 @@ eaga_regs myregs
     .fmt32(rtg_fmt32)
 );
 assign eaga_start = e_start;
+assign eaga_stride = e_stride;
 // the boards as TG68K.vhd's z3_ddr3_decode gets them, as for the Honig unit below
 reg  [31:0] e_z3_base = 32'd0;
 reg  [3:0]  e_z3_ena  = 4'd0;
@@ -952,6 +958,7 @@ assign nt_x_valid  = 1'b0;
 assign eaga_rgb   = 24'd0;
 assign eaga_black = 1'b0;
 assign eaga_start = 23'd0;
+assign eaga_stride = 15'd0;
 assign {eaga_in_board, eaga_in_card} = 2'b00;
 end
 endgenerate
@@ -1042,6 +1049,9 @@ reg  [21:6]  mg_ext_addr = 16'd0;
 // EAGA's screen, for the same cache (EAGA_COH, plan/complete/in-progress/S04-cache.md): a mode or a P96 screen is on; its registers
 // name a picture outside of the card.  Both as written, by the CPU or by the Copper, not as shown
 wire         eaga_scr, eaga_hold;
+// for H01, nothing takes them yet: the length of that picture in blocks of 64 KB, rounded up; eaga_all: it does not count (eaga.md section 4)
+wire  [6:0]  eaga_n;
+wire         eaga_all;
 // EAGA: the programs' registers, on the unit's port and off the Copper's
 wire         eg_we, eg_hold;
 wire [6:1]   eg_ra;
@@ -1061,9 +1071,9 @@ eaga_prog myprog
     .p_we(eg_we), .p_a(mg_a), .p_d(mg_d[15:0]), .p_ra(eg_ra), .p_hold(eg_hold), .q(eg_q),
     .t_tgl(eaga_t_tgl), .t_a(eaga_t_a), .t_d(eaga_t_d),
     .we(rtg_spr_we[2]), .a(tg68_host_addr[7:1]), .d(tg68_host_d), .start(eaga_start), .clut(rtg_clut), .f16(rtg_16bit), .fmt32(rtg_fmt32), .ena_mm(rtg_ena_mm),
-    .cur(eaga_cur), .line(eaga_line), .in_board(eaga_in_board), .in_card(eaga_in_card),
+    .cur(eaga_cur), .line(eaga_line), .vt(eaga_vt), .va(eaga_va), .width(eaga_width), .stride(eaga_stride), .in_board(eaga_in_board), .in_card(eaga_in_card),
     .addr(eaga_base), .use_addr(eaga_use), .size(eaga_size), .fmt(eaga_fmt), .modulo(eaga_modulo), .moving(eaga_moving),
-    .scr(eaga_scr), .hold(eaga_hold),
+    .scr(eaga_scr), .hold(eaga_hold), .n(eaga_n), .all(eaga_all),
     .ptr_we(eg_ptr_we), .ptr_y(eg_ptr_y), .ptr_d(eg_ptr_d)
 );
 end else begin : g_no_eaga_prog
@@ -1075,6 +1085,7 @@ assign eaga_fmt    = 3'd0;
 assign eaga_use    = 1'b0;
 assign eaga_moving = 1'b0;
 assign {eaga_scr, eaga_hold} = 2'b00;
+assign {eaga_n, eaga_all} = {7'd0, 1'b1};
 assign {eg_ptr_we, eg_ptr_y, eg_ptr_d} = 16'd0;
 end endgenerate
 generate
