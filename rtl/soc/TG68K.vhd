@@ -735,6 +735,8 @@ entity TG68K is
 		mg_ext_card     : in     std_logic                     := '0'; -- that write went into the card (CORE_MAP)
 		eaga_n          : in     std_logic_vector(6 downto 0)  := (others => '0'); -- the picture's length in 64 KB, rounded up; ...
 		eaga_all        : in     std_logic                     := '0'; -- ... is not that
+		eaga_pal_tgl    : in     std_logic                     := '0'; -- the Copper's colours for the RTG palette (akiko.vhd)
+		eaga_pal        : in     std_logic_vector(31 downto 0) := (others => '0');
 		-- a sound unit asks before it reads 64 bytes (NATTY_COH): a level, until snd_ok
 		snd_req         : in     std_logic                     := '0';
 		snd_ln          : in     std_logic_vector(31 downto 6) := (others => '0');
@@ -2674,6 +2676,8 @@ BEGIN
 			ack            => akiko_ack,
 			eg             => ak_eg,
 			eg_spr_we      => eg_spr_we,
+			pal_tgl        => eaga_pal_tgl,
+			pal            => eaga_pal,
 			host_req       => host_req_r,
 			host_ack       => host_ack,
 			host_q         => host_q,

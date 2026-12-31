@@ -4,6 +4,7 @@
 //   +test=riva      RiVA 0.55's own sequence, every clock looked at
 //   +test=random    anything in any order against the model below, made from eaga.md and not from the RTL
 //   +test=both      CPU and Copper at once at every distance; an address written as the raster takes it; $DFF204 as it moves
+//   +test=pal       $DFF388 by the Copper (S09), alone and with the CPU writing colours beside it without a pause
 `timescale 1ns/1ps
 module regs_tb;
 logic clk = 0, clk28 = 0, en7 = 0; int ph = 0;
@@ -24,12 +25,13 @@ wire np_we, np_win; wire [10:6] nt_a;
 wire nt_we; always @(posedge clk) if (nt_we) bad("a write reaches Natty");        // (its own registers are not written here)
 
 logic dbr = 0; logic [8:1] ra = 8'hFF; logic [15:0] rd = 0;
-wire t_tgl; wire [5:1] t_a; wire [15:0] t_d;
-eaga_tap tap (.clk(clk28), .clk7_en(en7), .dbr, .reg_address(ra), .reg_data(rd), .tgl(t_tgl), .a(t_a), .d(t_d));
+logic far_we = 0; logic [10:1] far_a = 10'h1C5;      // Agnus's words above $DFF1FF; at rest the address of a colour's low word
+wire t_tgl, pal_tgl; wire [5:1] t_a; wire [15:0] t_d; wire [31:0] pal_d;
+eaga_tap tap (.clk(clk28), .clk7_en(en7), .dbr, .reg_address(ra), .reg_data(rd), .far_we, .far_a, .tgl(t_tgl), .a(t_a), .d(t_d), .pal_tgl, .pal(pal_d));
 
 logic [10:0] ak_a = 0; logic [15:0] ak_d = 0; logic ak_req = 0, ak_wr = 0, ak_eg = 0; wire ak_ack, host_req; wire [15:0] ak_q;
 wire [2:0] spr_we; wire [1:0] eg_spr; wire clut, f16; logic [7:0] idx = 0; wire [7:0] pr, pg, pb; wire crtc_we;
-akiko ak (.clk, .reset_n(rst), .addr(ak_a), .req(ak_req), .wr(ak_wr), .ack(ak_ack), .eg(ak_eg), .eg_spr_we(eg_spr), .d(ak_d), .q(ak_q), .host_req, .host_ack(host_req), .host_q(16'h1234),
+akiko ak (.clk, .reset_n(rst), .addr(ak_a), .req(ak_req), .wr(ak_wr), .ack(ak_ack), .eg(ak_eg), .eg_spr_we(eg_spr), .pal_tgl, .pal(pal_d), .d(ak_d), .q(ak_q), .host_req, .host_ack(host_req), .host_q(16'h1234),
 	.rtg_addr(), .rtg_vbend(), .rtg_ext(), .rtg_pixelclock(), .rtg_clut(clut), .rtg_16bit(f16), .rtg_clut_idx(idx), .rtg_clut_r(pr), .rtg_clut_g(pg), .rtg_clut_b(pb),
 	.rtg_spr_we(spr_we), .rtg_blt_we(), .rtg_blt_q(16'd0), .rtg_crtc_we(crtc_we), .rtg_crtc_q(16'd0), .audio_buf(1'b0), .audio_ena(), .audio_int());
 
@@ -55,7 +57,7 @@ typedef struct {int size, fmt; bit listed;} mode_t;           // fmt 7: listed, 
 typedef enum {CHIPSET, P96, PROGRAM} who_t;
 typedef struct {who_t who; int size, fmt; logic [31:0] addr; logic [15:0] mod;} pic_t;
 logic [15:0] last [0:31];                                     // $1C0 + 2 n: the last value written
-bit          m_on, m_drv_on, m_mm = 0; logic [23:0] m_start; logic [15:0] m_ctl, m_ctl2; logic [23:0] m_pal [0:255]; logic [7:0] m_no, m_red;
+bit          m_on, m_drv_on, m_mm = 0; logic [23:0] m_start; logic [15:0] m_ctl, m_ctl2; logic [23:0] m_pal [0:255]; logic [7:0] m_no, m_red; logic [15:0] m_far;
 bit          mode_wr, addr_wr;                                // a program has written its mode, its address, since the driver took the screen
 logic [31:0] m_addr;
 logic [15:0] m_img [0:3][0:31]; logic [23:0] m_c [1:3]; logic [13:0] m_x, m_y;
@@ -118,6 +120,10 @@ function void m_eg(int o, logic [15:0] v);    // a word to $DFF000 + o, off the 
 	if (o >= 'h800 && o < 'h840 || o inside {['h3A0:'h3A7]}) m_np = 0;
 	if (o >= 'h800 && o < 'h840) m_img[(o & 2) != 0 ? 2 : 0][(o >> 2) & 15] = v;
 endfunction
+function void m_copfar(int o, logic [15:0] v);        // a word to $DFF000 + o by the Copper, o above $1FF: only $388 is there for it, with a high half of its own
+	if ((o & 2) == 0) m_far = v;
+	if (o == 'h38A) m_pal[m_far[15:8]] = {m_far[7:0], v};
+endfunction
 function logic [15:0] m_read(int n);          // $DFE1C0 + 2 n
 	if (n == 26 && (!mode_wr || (m_on && !m_mode().listed))) return m_on ? 16'(m_dfmt()) : 16'd0;
 	if (n inside {22, 23} && m_on && !addr_wr) return n == 22 ? 16'(m_daddr() >> 16) : 16'(m_daddr());
@@ -153,6 +159,9 @@ initial forever begin wait (c_fin != c_go); cpu_body(c_a, c_n, c_w, c_v); c_fin+
 logic [8:1] b_r; logic [15:0] b_v; int b_go = 0, b_fin = 0;
 task dma(logic [8:1] r, logic [15:0] v); b_r = r; b_v = v; b_go++; wait (b_fin == b_go); endtask      // a cycle of the chipset's own
 initial forever begin wait (b_fin != b_go); dma_body(b_r, b_v); if (serial && b_r >= 8'hE0 && b_r != 8'hFF) m_prog(int'(b_r[5:1]), b_v); b_fin++; end
+logic [10:1] a_r; logic [15:0] a_v; int a_go = 0, a_fin = 0;
+task copfar(int o, logic [15:0] v); a_r = 10'(o >> 1); a_v = v; a_go++; wait (a_fin == a_go); endtask      // the Copper: MOVE to $DFF000 + o above $DFF1FF
+initial forever begin wait (a_fin != a_go); far_body(a_r, a_v); if (serial) m_copfar(int'({a_r, 1'b0}), a_v); a_fin++; end
 string f_s; pic_t f_e; bit f_hand; int f_go = 0, f_fin = 0;
 task frame(string s); f_s = s; f_hand = 0; f_go++; wait (f_fin == f_go); endtask
 task want(string s, who_t w, int sz = 0, int f = 0, logic [31:0] a = 0, logic [15:0] m = 0);      // the outcome by hand
@@ -211,6 +220,11 @@ task dma_body(logic [8:1] r, logic [15:0] v);
 	while (ph != 1) @(posedge clk);
 	dbr <= 1; ra <= r; rd <= v; repeat (16) @(posedge clk); dbr <= 0; ra <= 8'hFF; rd <= 16'hDEAD;
 endtask
+task far_body(logic [10:1] r, logic [15:0] v);
+	while (ph != 1) @(posedge clk);
+	dbr <= 1; far_we <= 1; far_a <= r; rd <= v; repeat (16) @(posedge clk); dbr <= 0; far_we <= 0; far_a <= 10'h1C5; rd <= 16'hDEAD;
+endtask
+task copfarl(int o, logic [31:0] v); copfar(o, v[31:16]); repeat (40) @(posedge clk); copfar(o + 2, v[15:0]); endtask     // (its slots are 64 clocks apart)
 task cop(int n, logic [15:0] v); dma(8'(8'hE0 + n), v); endtask     // the Copper: MOVE to $1C0 + 2 n
 task copl(int n, logic [31:0] v); cop(n, v[31:16]); cop(n + 1, v[15:0]); endtask
 
@@ -494,7 +508,7 @@ endfunction
 function logic [31:0] any_or(); return rnd(9) == 0 ? m_daddr() : any_addr(); endfunction      // the driver's own too
 task t_random(int n);
 	for (int i = 0; i < n && errors < 12; i++) begin
-		automatic int k = rnd(25); automatic logic [31:0] a;
+		automatic int k = rnd(26); automatic logic [31:0] a;
 		case (k)
 			0, 1: ww(32'hDFF1F4, any_mode());
 			2, 3: flip(any_or());
@@ -513,6 +527,7 @@ task t_random(int n);
 			19: begin line <= 12'($urandom); repeat (4) @(posedge clk); cpu(32'hDFF204 + rnd(3), 1 << rnd(2), 0); end
 			20: dma(8'(rnd(8'hDF)), 16'($urandom));
 			21: begin wl(32'hDFF388, $urandom); if (rnd(1) != 0) drvl('h400 + 4 * rnd(255), $urandom); end
+			26: if (rnd(1) != 0) copfarl('h388, $urandom); else copfar(rnd(3) == 0 ? 'h388 + 2 * rnd(1) : 'h200 + 2 * rnd('h2FF), 16'($urandom));
 			24: case (rnd(3)) 0: ww(32'hDFF390, 16'($urandom)); 1: repeat (rnd(5)) wl(32'hDFF394, $urandom); 2: wl(32'hDFD000 + 4 * rnd(511), $urandom); default: begin if (rnd(1) != 0) ww(32'hDFF3A8, 16'($urandom)); wl(32'hDFF3AA, $urandom); end endcase
 			22: if (rnd(1) != 0) wl(32'hDFF800 + rnd(60), $urandom); else drvw('h180 + 2 * rnd(9), 16'($urandom));
 			23: if (rnd(4) == 0) mm(1'(rnd(1))); else if (rnd(4) == 0) chip_reset();
@@ -581,11 +596,73 @@ task t_both();
 	end
 endtask
 
+// $DFF388 by the Copper.  The colours go into one memory with the CPU's: every one of both must be there at the end
+int n_late = 0, n_ptgl = 0;
+logic pt_q = 0; int pt_n = 0;
+always @(posedge clk) begin                    // clocks from the change to the memory's write
+	pt_q <= pal_tgl; if (pt_q != pal_tgl) n_ptgl++;
+	if (pal_tgl != ak.pal_seen) begin pt_n <= pt_n + 1; if (pt_n >= n_late) n_late <= pt_n + 1; end else pt_n <= 0;
+end
+task cpu_fast(logic [31:0] a, logic [31:0] v);        // the sequencer's two cycles, one straight behind the other
+	@(posedge clk); ak_eg <= a[31:12] == 20'h00DFF; ak_wr <= 1; ak_a <= a[10:0]; ak_d <= v[31:16];
+	@(posedge clk); ak_req <= 1; do @(posedge clk); while (!ak_ack);
+	ak_req <= 0; ak_a <= a[10:0] + 11'd2; ak_d <= v[15:0];
+	@(posedge clk); ak_req <= 1; do @(posedge clk); while (!ak_ack);
+	ak_req <= 0;
+endtask
+task t_pal();
+	automatic logic [31:0] v; automatic int n0;
+	for (int i = 0; i < 256; i++) copfarl('h388, {8'(i), 24'($urandom)}); palette("the Copper's colours");
+	copfar('h388, 16'h2A11); repeat (48) @(posedge clk); copfar('h38A, 16'h2233); palette("a colour in two words");
+	copfar('h38A, 16'h4455); palette("the low word alone: the same colour again"); copfar('h388, 16'h2B66); palette("the high word alone: nothing");
+	// each has a high half of its own
+	ww(32'hDFF388, 16'h1177); copfarl('h388, 32'h12345678); ww(32'hDFF38A, 16'h8899); palette("the Copper between the CPU's halves");
+	copfar('h388, 16'h139A); wl(32'hDFF388, 32'h14ABCDEF); repeat (48) @(posedge clk); copfar('h38A, 16'hBCDE); palette("the CPU between the Copper's halves");
+	copfar('h388, 16'h15A5); drvl('h400 + 4 * 22, 32'h005A5A5A); repeat (48) @(posedge clk); copfar('h38A, 16'h5AA5); palette("the driver between them");
+	// a MOVE to EAGA's own registers behind it, and before the low word
+	copfar('h388, 16'h1611); repeat (48) @(posedge clk); cop(19, 16'h0040); repeat (48) @(posedge clk); copfar('h38A, 16'h2212); repeat (48) @(posedge clk); cop(19, 16'h0080); palette("a modulo between the halves and behind them");
+	want("the modulo", CHIPSET); if (modulo != 16'h0080) bad("the modulo lost");
+	// no other address above $1FF is one of ours, and none is one of $DFF1C0-1FE, the pointer or the new pointer
+	for (int o = 'h200; o < 'h800; o += 2) begin n0 = n_ptgl; copfar(o, 16'h0B05 ^ 16'(o << 4)); repeat (8) @(posedge clk); if ((n_ptgl != n0) != (o == 'h38A)) bad($sformatf("a word to $%h by the Copper", o)); end
+	palette("every other address"); pointer("every other address"); want("every other address", CHIPSET);
+	// a reset leaves the memory, and the next colour comes as it should
+	copfar('h388, 16'h1733); rst <= 0; m_reset(); repeat (5) @(posedge clk); rst <= 1; repeat (48) @(posedge clk); copfar('h38A, 16'h3334); palette("a reset between the halves");
+	checks += 10;
+	// both at once without a pause: the Copper's long in 128 clocks, the CPU's as fast as the sequencer goes, $DFF388 or the driver's palette
+	serial = 0;
+	for (int r = 0; r < 40 && errors < 12; r++) begin
+		automatic logic [31:0] cv [0:63], pv [0:255]; automatic int np = 0; automatic bit stop = 0;
+		for (int i = 0; i < 64; i++) cv[i] = {8'(2 * i + 1), 24'($urandom)};
+		repeat (rnd(200)) @(posedge clk);
+		fork
+			begin for (int i = 0; i < 64; i++) begin copfar('h388, cv[i][31:16]); while (ph != 8) @(posedge clk); repeat (32) @(posedge clk); copfar('h38A, cv[i][15:0]); while (ph != 8) @(posedge clk); repeat (32) @(posedge clk); end stop = 1; end
+			while (!stop) begin
+				automatic logic [31:0] x = {8'(2 * np), 24'($urandom)};
+				if (rnd(3) != 0) cpu_fast(32'hDFF388, x); else cpu_fast(32'h00B80400 + 4 * int'(x[31:24]), {8'd0, x[23:0]});
+				m_pal[x[31:24]] = x[23:0]; np++;
+				if (r % 4 == 3) repeat (rnd(5)) @(posedge clk);
+			end
+		join
+		for (int i = 0; i < 64; i++) m_pal[cv[i][31:24]] = cv[i][23:0];
+		palette("CPU and Copper without a pause"); checks++;
+		if (np < 500) bad("the CPU was not at it");
+	end
+	// the same colour by both at once: one of them, whole
+	for (int gap = 0; gap < 160 && errors < 12; gap++) begin
+		automatic logic [31:0] x = {8'd7, 24'($urandom)}, y = {8'd7, 24'($urandom)};
+		fork copfarl('h388, x); begin repeat (gap) @(posedge clk); cpu_fast(32'hDFF388, y); end join
+		repeat (8) @(posedge clk); idx <= 7; repeat (3) @(posedge clk); checks++;
+		if ({pr, pg, pb} != x[23:0] && {pr, pg, pb} != y[23:0]) bad($sformatf("one colour by both, distance %0d: %h of %h and %h", gap, {pr, pg, pb}, x, y));
+	end
+	$display("the Copper's colours: %0d, the longest wait %0d clocks", n_ptgl, n_late);
+	if (n_late < 2 || n_late > 16) bad("the wait for the CPU's writes: not seen, or too long");
+endtask
+
 initial begin
 	automatic string t = "rows"; automatic int n = 20000;
 	void'($value$plusargs("test=%s", t)); void'($value$plusargs("n=%d", n));
 	for (int i = 0; i < 32; i++) last[i] = 0;
-	m_ctl = 0; m_ctl2 = 0; m_start = 0; m_reset();
+	m_ctl = 0; m_ctl2 = 0; m_far = 0; m_start = 0; m_reset();
 	repeat (8) @(posedge clk); rst <= 1; repeat (4) @(posedge clk);
 	// what a reset leaves as it was, set once
 	drvl('h100, 0); drvw('h104, 0); drvw('h106, 2);
@@ -593,7 +670,7 @@ initial begin
 	for (int i = 0; i < 6; i++) drvw('h188 + 2 * i, 0);
 	for (int i = 0; i < 256; i++) drvl('h400 + 4 * i, 0);
 	wl(32'hDFF1D0, 0); flip(0); ww(32'hDFF1E6, 0); ww(32'hDFF388, 0);
-	case (t) "rows": t_rows(); "riva": t_riva(); "random": t_random(n); default: t_both(); endcase
+	case (t) "rows": t_rows(); "riva": t_riva(); "random": t_random(n); "pal": t_pal(); default: t_both(); endcase
 	$display("REGS %s: %0d checks, %0d errors", t, checks, errors);
 	$display("REGS TB: %s", errors == 0 && checks > 0 ? "PASS" : "FAIL");
 	$finish;

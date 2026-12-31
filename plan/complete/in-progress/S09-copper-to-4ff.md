@@ -31,3 +31,15 @@ Size: with the colour ports 200 to 400 LUTs (estimate of 2026-12-24, not measure
 
 **Paul, 2026-12-31, on Honig:** "If a programmer uses copper and Honig at the same time, they should be able to take that risk, so why block it in hardware?" So the Copper reaches Honig as well, as it reaches the blitter: a write at a wrong moment may spoil the picture, never hang the machine. Step 3 in the design.
 **Paul, 2026-12-31, on the CPU's `$DFF380`:** "follow the appolo card": it works without FMODE bit 4.
+
+## Built, step 1, first half (2026-12-31): the Copper to `$DFF7FE` with 32-bit moves, and `$DFF388`
+
+`agnus_copper.v` (`saga`, `third`, `far`, state FETCH3), `eaga_tap.v` (`hi`, `pal_tgl`), `akiko.vhd` (the palette's write port waits for the CPU's word). Switch: `EAGA`, as for the other EAGA parts.
+Size (yosys, LCs without wide multiplexers, `EAGA=1`, before and after): whole Agnus 1,073 to 1,110, tap 2 to 9, `akiko` 77 to 98: **+65 LUTs, +20 flip-flops** (the design said 59 and 20). No block RAM.
+
+| What | Bench |
+|---|---|
+| Switch off: the same netlist; bit 4 off: the same Copper, tap and palette, for every program (proofs) | `sim/eaga/cop_same.sh`, `regs.sh same`, `regs.sh quiet` |
+| Every rule of the design's section 1 beside a model, on every clock; bit 4 off beside the old Copper | `sim/agnus_ab/run.sh`, `mutants_s09.txt` (38 faults) |
+| `$DFF388` by the Copper and a CPU that never pauses | `sim/eaga/regs.sh pal` |
+| The whole machine, with a watch on the register and data bus in every cycle of every run | `sim/kick`, `copper.c` |

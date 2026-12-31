@@ -329,6 +329,8 @@ module minimig #(
   output  eaga_tgl, // EAGA: changes with each word the Copper writes to $DFF1C0-1FC
   output  [5:1] eaga_a,
   output  [15:0] eaga_d,
+  output  eaga_pal_tgl, // EAGA: changes with each colour the Copper writes to $DFF388
+  output  [31:0] eaga_pal,
   input   rtg_crtc_on,   // RTG on by its own raster (rtl/rtg/rtg_crtc.v, R9), not by DUAL: for the OSD status
   output reg ntsc = NTSC, //PAL/NTSC video mode selection
   input   ext_int2, // External interrupt for Akiko
@@ -665,7 +667,9 @@ assign init_b = vsync_t;
 //--------------------------------------------------------------------------------------
 
 //instantiate agnus
-agnus AGNUS1
+wire         far_we;       //EAGA: the Copper's word for $DFF200-$DFF7FE is on custom_data_in
+wire  [10:1] far_a;
+agnus #(.EAGA(EAGA)) AGNUS1
 (
   .clk(clk),
   .clk7_en(clk7_en),
@@ -711,7 +715,9 @@ agnus AGNUS1
   .floppy_speed(floppy_config[0]),
   .turbo(turbo),
   .rtg_ena(rtg_ena),
-  .hblank_out(hblank_out)
+  .hblank_out(hblank_out),
+  .far_we(far_we),
+  .far_a(far_a)
 );
 
 // what Paula's register inputs see, and what of her and Agnus's answers reaches the bus
@@ -1553,11 +1559,14 @@ assign rst_out = reset;
 
 // EAGA only looks at the register bus
 generate if (EAGA) begin : g_eaga_tap
-eaga_tap myeagatap (.clk(clk), .clk7_en(clk7_en), .dbr(dbr), .reg_address(reg_address), .reg_data(custom_data_in), .tgl(eaga_tgl), .a(eaga_a), .d(eaga_d));
+eaga_tap myeagatap (.clk(clk), .clk7_en(clk7_en), .dbr(dbr), .reg_address(reg_address), .reg_data(custom_data_in), .tgl(eaga_tgl), .a(eaga_a), .d(eaga_d),
+  .far_we(far_we), .far_a(far_a), .pal_tgl(eaga_pal_tgl), .pal(eaga_pal));
 end else begin : g_no_eaga_tap
 assign eaga_tgl = 1'b0;
 assign eaga_a   = 5'd0;
 assign eaga_d   = 16'd0;
+assign eaga_pal_tgl = 1'b0;
+assign eaga_pal     = 32'd0;
 end endgenerate
 
 

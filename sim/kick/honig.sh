@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# honig.sh [plain|coh|teeth|cohteeth|eaga|eagateeth|earegs|earegsteeth|map|mapteeth]...: the span unit in the whole machine (honig.c, README.md).  JOBS_T legs at a time (default 4).
+# honig.sh [plain|coh|teeth|cohteeth|eaga|eagateeth|earegs|earegsteeth|copper|copperteeth|map|mapteeth]...: the span unit in the whole machine (honig.c, README.md).  JOBS_T legs at a time (default 4).
 # coh legs need a core with EXT_WRITER: CORE080=<folder> in the environment, or lib/AP68080.
 # eaga legs: the CPU's cache and a picture for the screen unit (eaga.c); earegs legs: that unit's registers, pointer and resets (earegs.c); a core with EXT_SCREEN.  map legs: honig.c and eaga.c, a core with EXT_MAP.  Logs: build/kick/mg_*.log.
 set -uo pipefail
@@ -44,6 +44,10 @@ earegsteeth)                                                                    
 	w() { leg x_$1 "test $2" HONIG=1 COH=1 ECOH=1 ROM=earegs FAULT=$1 & free; }
 	w eboards 21; w ecard 62; w efmt 10; w eline 30; w etear 30; w eapp 44; w edoors 41; w eprst 60; w erst 60; w edbr 50
 	w enpwe 46; w enpwin 47; w enpa 47; w ehalf 47; w enpend 46 ;;
+copper) leg copper PASS HONIG=1 COH=1 ECOH=1 NATTY=1 ROM=copper & free ;;
+copperteeth)
+	c() { leg x_$1 "$2" HONIG=1 COH=1 ECOH=1 NATTY=1 ROM=copper FAULT=$1 & free; }
+	c cfar "not alone"; c cbits "test 41"; c clong "test 2"; c ctap "test 10"; c cbus "no register is named"; c cpal "test 10" ;;
 *) echo "honig.sh: $a?"; exit 2 ;;
 esac; done
 wait

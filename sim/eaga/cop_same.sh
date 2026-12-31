@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# The Copper above $DFF1FF (S09, plan/complete/S09-design.md) changes nothing when it is off.  yosys and ghdl.
+#   ./cop_same.sh [commit]    against that commit (3e41a5d8, the last without it); BASEDIR=<folder> with rtl/.. of it where there is no git
+# 1  EAGA = 0: agnus_copper is the commit's, every register and output (yosys equiv).  agnus.v only has lines more.  minimig.v, minimig_virtual_top.v and TG68K.vhd by themselves,
+#    their instances left as they are, have the commit's netlist: the new switch is 0 and the new pins are tied to 0 or go nowhere (../natty/netcmp.py)
+#    What is in akiko and eaga_tap: ./regs.sh same (EAGA = 0) and ./regs.sh quiet (EAGA = 1, bit 4 off)
+# 2  EAGA = 1 and no write that sets bit 4 of FMODE with bits 13 to 5 clear: the Copper is the commit's, every register and output in every clock (by induction)
+# 3  EAGA = 1, any state, any input: a word for an address above $1FF leaves the register bus at $1FE, and far_we comes with a cycle of the Copper's own only (by induction)
+# Then a fault in each must show.
+cd "$(dirname "$0")"; B=build/cop; mkdir -p $B
+S=$HOME/.cache/simslot.sh; [ ! -x "$S" ] || [ -n "$INSLOT" ] || INSLOT=1 exec "$S" "$PWD/${0##*/}" "$@"
+BASE=${1:-3e41a5d8}; R=../../rtl; rc=0
+base() { if [ -n "$BASEDIR" ]; then cat "$BASEDIR/$1"; else git show "$BASE:$1"; fi; }
+say() { if [ "$1" = 0 ]; then echo "same:  $2"; else echo "FAIL:  $2"; rc=1; fi; }
+hit() { if [ $2 != 0 ] && grep -q "$4" $3; then echo "found: $1"; else echo "MISSED $1"; rc=1; fi; }      # name, result, log, what it must say
+mkdir -p $B/old $B/new; base rtl/minimig/agnus_copper.v > $B/old/agnus_copper.v
+fresh() { cp $R/minimig/agnus_copper.v $B/new/; [ -z "$1" ] || { sed -i "$1" $B/new/agnus_copper.v; ! cmp -s $B/new/agnus_copper.v $R/minimig/agnus_copper.v || echo "FAIL:  the fault $1 changes nothing"; }; }
+
+cop_off() {
+  yosys -p "read_verilog -sv $B/old/agnus_copper.v; prep -top agnus_copper; opt -full; rename agnus_copper gold; design -stash g
+    read_verilog -sv $B/new/agnus_copper.v; chparam -set EAGA 0 agnus_copper; prep -top agnus_copper; delete -port agnus_copper/i:aga agnus_copper/o:far_*; opt -full; opt_clean -purge; rename agnus_copper gate; design -stash n
+    design -copy-from g -as gold gold; design -copy-from n -as gate gate; equiv_make gold gate eq; hierarchy -top eq; opt -full; equiv_simple -undef; equiv_induct -undef; equiv_status -assert" > $B/off.log 2>&1; }
+fresh; cop_off; say $? "agnus_copper, EAGA = 0: $(grep -o 'Found [0-9]* .equiv cells' $B/off.log | tail -1)"
+
+net() { yosys -q -p "read_verilog -sv -D SOC_SIM -I $R/soc -I $R/minimig $1; hierarchy -top $2 $4; proc; opt_expr; opt_clean -purge; write_json $3" > $3.log 2>&1 || { tail -3 $3.log; return 1; }; }
+netsame() { # folder, top, parameters, words
+  base rtl/$1/$2.v > $B/base_$2.v
+  net $B/base_$2.v $2 $B/base_$2.json "$3" && net $R/$1/$2.v $2 $B/now_$2.json "$3" && python3 -I ../natty/netcmp.py $B/base_$2.json $B/now_$2.json; say $? "$2, EAGA = 0$4"; }
+BOARD="-chparam SD_ENGINE 1 -chparam NET_A2065 1"
+sed -E -e 's/^(module agnus) #\(parameter EAGA = 0\)/\1/; s/^(  output hblank_out),$/\1/; /^  output (\[10:1\] )?far_/d; s/^(agnus_copper) #\(\.EAGA\(EAGA\)\) cp1/\1 cp1/' \
+  -e '/^agnus_copper cp1/,/^\);/{/\.aga\(aga\),/d; /\.far_/d}' $R/minimig/agnus.v > $B/agnus.v; base rtl/minimig/agnus.v | diff - $B/agnus.v; say $? "agnus.v without the Copper's switch and its three new pins"
+netsame soc minimig_virtual_top "-chparam ap080 1 -chparam HONIG 1 -chparam NATTY 1 -chparam RTG_DDR3 1 -chparam havertg 1 -chparam haveddr3 1 -chparam haveaudio 1 $BOARD" ", else as on the board"
+netsame soc minimig_virtual_top
+netsame minimig minimig "$BOARD -chparam NATTY 1 -chparam Z3RAM3_DDR3 1 -chparam Z3RAM3_DDR3_LOG2 27 -chparam Z3RAM3_EXTRA 3 -chparam RTG_DDR3 1" ", else as on the board"
+netsame minimig minimig
+tg() { # name, akiko.vhd, TG68K.vhd, words
+  rm -rf $B/w_$1; mkdir -p $B/w_$1
+  ghdl --synth --std=08 -fsynopsys --workdir=$B/w_$1 --out=verilog -gap040_free_core=1 -gap040_has_mmu=0 -gcpu_clk_ratio=1 -gap080=1 -ghonig=1 -gnatty=1 -geaga=0 -ghavertg=true -ghaveaudio=false -ghavec2p=false \
+    $R/soc/ap040_ram_seq.vhd $R/akiko/cornerturn.vhd $2 $3 -e TG68K 2> $B/$1.ghdl | sed -E 's/\bakiko_[0-9a-f]{40}\b/akiko_x/' > $B/$1.v && net $B/$1.v TG68K $B/$1.json "$4; blackbox akiko*; flatten"; }
+OFF="; proc; delete -port TG68K/i:eaga_pal*; cd TG68K; connect -set eaga_pal_tgl 1'b0; connect -set eaga_pal 32'd0; cd .."
+base rtl/soc/TG68K.vhd > $B/base_TG68K.vhd; base rtl/akiko/akiko.vhd > $B/base_akiko.vhd
+tg tg_a $B/base_akiko.vhd $B/base_TG68K.vhd "" && tg tg_b $R/akiko/akiko.vhd $R/soc/TG68K.vhd "$OFF" && python3 -I ../natty/netcmp.py $B/tg_a.json $B/tg_b.json; say $? "TG68K, eaga = 0, nothing given for the Copper's colours"
+
+# both Coppers with their registers as pins, so that the induction may use that these are equal
+IN="input clk7_en, reset, ecs, aga, ackdma, enadma, sof, blit_busy, input [7:0] vpos, input [8:0] hpos, input [15:0] data_in, input [8:1] reg_address_in"
+REGS="cop1lch cop1lcl cop2lch cop2lcl cdang ir1 ir2 copper_state strobe1 strobe2 strobe skip_flag beam_match beam_match_wait bus_ena bus_blk copjmp1 copjmp2"
+W=$(sed -n 's/^\t*reg\t*\(\[[0-9:]*\]\)\? *\([a-z0-9_]*\);.*/\2 \1/p' $R/minimig/agnus_copper.v)
+wires() { for r in $REGS; do echo "$W" | awk -v r=$r -v p=$1 '$1 == r {print "wire " $2 " " p r ";"; exit}'; done; }
+pins()  { for r in $REGS; do echo ".$r($1$r), "; done; }
+all()   { printf '{'; for r in $REGS; do printf '%s%s, ' $1 $r; done; printf '%sreqdma, %sreg_address_out, %saddress_out}' $1 $1 $1; }
+cat > $B/miter.sv <<V
+module miter (input clk, $IN);
+  wire a_reqdma, b_reqdma, far_we; wire [8:1] a_reg_address_out, b_reg_address_out; wire [22:1] a_address_out, b_address_out; wire [10:1] far_a; wire saga; $(wires a_) $(wires b_)
+  cop_old x (.*, $(pins a_) .reqdma(a_reqdma), .reg_address_out(a_reg_address_out), .address_out(a_address_out));
+  cop_new y (.*, $(pins b_) .reqdma(b_reqdma), .reg_address_out(b_reg_address_out), .address_out(b_address_out));
+  reg on = 0; always @(posedge clk) on <= 1;
+  always @(*) assume (!(reg_address_in == 8'hFE && data_in[13:4] == 10'd1));
+  wire same = $(all a_) == $(all b_) && !saga && b_copper_state != 3'b001;
+  always @(posedge clk) if (!on) assume (same); else assert (same && !far_we);
+endmodule
+module miter_far (input clk, $IN);
+  wire far_we, selreg, third, saga, dma_ack; wire [8:1] reg_address_out; wire [10:1] far_a; wire [15:1] target; wire [15:0] ir2;
+  cop_new y (.*, .reqdma(), .address_out());
+  always @(posedge clk) begin
+    if (selreg && (saga || third) && target[15:9] != 0) assert (reg_address_out == 8'hFF);
+    if (far_we) assert (dma_ack && ackdma && reg_address_out == 8'hFF && far_a[10:9] != 0);
+    if (far_we) assert (target == {5'd0, far_a});
+  end
+endmodule
+V
+prove() { # miter, words for expose
+  yosys -p "read_verilog -sv $B/old/agnus_copper.v; proc; expose $(printf 'w:%s ' $REGS); rename agnus_copper cop_old; design -stash o
+    read_verilog -sv $B/new/agnus_copper.v; chparam -set EAGA 1 agnus_copper; proc; expose $2; rename agnus_copper cop_new; design -stash n; design -copy-from o -as cop_old cop_old; design -copy-from n -as cop_new cop_new
+    read_verilog -sv -formal $B/miter.sv; hierarchy -top $1; proc; flatten; opt; async2sync; dffunmap; opt_clean; sat -prove-asserts -set-assumes -tempinduct -seq 1 -maxsteps 8 -verify" > $B/$1.log 2>&1; }
+M1="$(printf 'w:%s ' $REGS) w:saga" M2="w:selreg w:third w:saga w:dma_ack w:target w:ir2"
+fresh; prove miter "$M1"; say $? "the Copper, EAGA = 1, bit 4 of FMODE never set alone$(grep -o 'Induction step proven' $B/miter.log | head -1 | sed 's/^/: /')"
+prove miter_far "$M2"; say $? "a far address leaves the register bus at rest$(grep -o 'Induction step proven' $B/miter_far.log | head -1 | sed 's/^/: /')"
+
+fresh "s/EAGA != 0 \&\& aga \&\& reg/reg/"; cop_off; hit "agnus_copper, EAGA not looked at" $? $B/off.log "unproven .equiv cells in 'equiv_status"
+for f in "s/long  = saga & ir2\[15\]/long  = ir2[15]/" "s/(saga | third) & |target/|target/" "s/saga <= data_in\[13:4\]==10'h001/saga <= data_in[4]/"; do fresh "$f"; prove miter "$M1"; hit "$f" $? $B/miter.log "proof did fail"; done
+for f in "s/(enable & selreg & ~far)/(enable \& selreg)/" "s/dma_ack & selreg & far & /selreg \& far \& /" "s/far & ~|target\[15:11\]/far/"; do fresh "$f"; prove miter_far "$M2"; hit "$f" $? $B/miter_far.log "proof did fail"; done
+fault() { sed "$3" $R/$1/$2.v > $B/bad.v; cmp -s $B/bad.v $R/$1/$2.v && { echo "MISSED $3: changes nothing"; rc=1; return; }
+  { net $B/bad.v $2 $B/bad.json && python3 -I ../natty/netcmp.py $B/base_$2.json $B/bad.json; } > $B/bad.log; hit "$2: $3" $? $B/bad.log "that differ$"; }
+fault soc minimig_virtual_top "s/\.eaga_pal(eaga_pal),/.eaga_pal(rtg_dat),/"
+fault minimig minimig "s/^agnus #(\.EAGA(EAGA)) AGNUS1/agnus #(.EAGA(1)) AGNUS1/"
+fault minimig minimig "s/^assign eaga_pal     = 32'd0;/assign eaga_pal = custom_data_in;/"
+exit $rc
