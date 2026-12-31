@@ -51,6 +51,7 @@ if [ "$ROM" = honig ] || [ "$ROM" = honig_coh ] || [ "$ROM" = natty ] || [ "$ROM
 	PLUS=("${PLUS[@]}" +own=1 +param=1 $([ $S = natty.c ] || echo +fmode=3) +w_total=1500)      # (the first one counts)
 fi
 if [ "$BUILD" = 1 ]; then
+exec 8> "$B/lock"; flock 8        # two ROMs, one machine: the same folder
 if [ "$AP080" = 1 ]; then
 	C=${CORE080:-$(lib AP68080)} G="-gap080=1 -gap040_has_mmu=0 -gcpu_clk_ratio=1"
 	W=$R/rtl/soc/ap68080_minimig.sv
@@ -126,6 +127,7 @@ verilator --cc --exe --build -j "${JOBS:-3}" --threads "$THREADS" -O3 --x-assign
 	-y "$R/rtl/openaars/pcf2123" +libext+.v+.sv "$R/rtl/openaars/pcf2123/spi_master.v" "$R/rtl/soc/openaars_defines.vh" \
 	"$R/rtl/sdram/dpram_inf_generic.v" "$R/rtl/minimig/minimig_autoconfig_rom.v" $CORE "$(lib AP68040)/rtl/ap040_bus16_adapter.v" \
 	"$B/tg68k.v" "$B/top.v" "$B/agnus_copper.v" "$B/paula_floppy_fifo.v" $MOD ${EXTRA:-} tb_kick.sv kick.cpp > "$B/verilate.log" 2>&1 || { grep -A4 "%Error\|error:" "$B/verilate.log" | head -60; exit 1; }
+exec 8>&-
 fi
 [ "$RUN" = 1 ] || exit 0
 O=$R/build/kick; mkdir -p "$O"
