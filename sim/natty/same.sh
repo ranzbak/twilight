@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# NATTY = 0 changes nothing, and Natty silent changes no sound.  yosys and ghdl, about a minute.
-#   ./same.sh [commit]     against that commit (default: the last one before Natty stood in these files)
+# NATTY = 0 changes nothing, and Natty silent changes no sound.  yosys and ghdl, about two minutes.
+#   ./same.sh [commit]     against that commit (default: core-complete as it was merged into Natty's branch)
 # 1  minimig.v and minimig_virtual_top.v with NATTY = 0: the netlist of each module by itself, its instances left as they are, is the
-#    one of the commit, up to the names of wires and the new ports
+#    one of the commit, up to the names of wires; the new inputs and switches are 0, the new outputs go nowhere (netcmp.py)
 # 2  honig_port (TG68K.vhd) with natty = 0, and natty_mix with zeros beside AudioMix.vhd: proven by induction
 cd "$(dirname "$0")"; mkdir -p build
 S=$HOME/.cache/simslot.sh; [ ! -x $S ] || [ -n "$INSLOT" ] || INSLOT=1 exec $S "$PWD/${0##*/}" "$@"
-BASE=${1:-6d885636}; R=../../rtl; rc=0
+BASE=${1:-38f33598}; R=../../rtl; rc=0
 # BASEDIR=<folder> with rtl/.. of that commit, where there is no git
 base() { if [ -n "$BASEDIR" ]; then cat "$BASEDIR/$1"; else git show "$BASE:$1"; fi; }
 say() { if [ "$1" = 0 ]; then echo "same:  $2"; else echo "FAIL:  $2 differs"; rc=1; fi; }
@@ -15,8 +15,10 @@ netsame() { # file, top, parameters, words
   base rtl/$1/$2.v > build/base_$2.v
   net build/base_$2.v $2 build/base_$2.json "$3" && net $R/$1/$2.v $2 build/now_$2.json "$3" && python3 -I netcmp.py build/base_$2.json build/now_$2.json; say $? "$2, NATTY = 0$4"
 }
-netsame soc minimig_virtual_top "-chparam ap080 1 -chparam HONIG 1 -chparam EAGA 1 -chparam RTG_DDR3 1 -chparam havertg 1 -chparam haveddr3 1 -chparam haveaudio 1" ", with HONIG and EAGA"
+BOARD="-chparam SD_ENGINE 1 -chparam NET_A2065 1"
+netsame soc minimig_virtual_top "-chparam ap080 1 -chparam HONIG 1 -chparam EAGA 1 -chparam RTG_DDR3 1 -chparam havertg 1 -chparam haveddr3 1 -chparam haveaudio 1 $BOARD" ", as on the board with HONIG, EAGA and the network card"
 netsame soc minimig_virtual_top
+netsame minimig minimig "$BOARD -chparam Z3RAM3_DDR3 1 -chparam Z3RAM3_DDR3_LOG2 27 -chparam Z3RAM3_EXTRA 3 -chparam RTG_DDR3 1" ", as on the board"
 netsame minimig minimig
 port() { sed -n '/^-- BEGIN honig_port/,/^-- END honig_port/p' > build/$1.vhd; ghdl --synth --std=08 --out=verilog build/$1.vhd -e honig_port 2> build/$1.ghdl | sed "s/\bhonig_port\b/$1/" > build/$1.v; }
 base rtl/soc/TG68K.vhd | port port_a; port port_b < $R/soc/TG68K.vhd
@@ -44,7 +46,15 @@ prove() { yosys -q -p "read_verilog -sv -formal $2; proc; expose $3; read_verilo
 ST="w:st w:p w:left w:wsh w:rsh w:wr w:done_r w:we_r"
 prove port "build/port_a.v build/port_b.v" "$ST"; say $? "honig_port, natty = 0"
 prove mix "build/AudioMix.v $R/natty/natty_mix.v" w:toggle; say $? "the mixer with Natty silent"
-# ... and a fault in each must show
+# ... and a fault in each must show.  First a pin or a switch of Natty that is not off
+fault() { sed "$2" $R/soc/minimig_virtual_top.v > build/bad.v; cmp -s build/bad.v $R/soc/minimig_virtual_top.v && { echo "MISSED $1: changes nothing"; rc=1; return; }
+  net build/bad.v minimig_virtual_top build/bad.json || { rc=1; return; }
+  if python3 -I netcmp.py build/base_minimig_virtual_top.json build/bad.json > build/bad_$1.log; then echo "MISSED $1"; rc=1; else echo "found: $1:$(head -1 build/bad_$1.log | tr -s ' ')"; fi; }
+fault NATTY1   "s/\.NATTY(NATTY)/.NATTY(1)/"
+fault natty1   "s/\.natty(NATTY)/.natty(1)/"
+fault nt_busy  "s/\.nt_busy(nt_busy)/.nt_busy(1'b1)/"
+fault rst_out  "s/\.rst_out      (chipset_reset/.rst_out      (reset_out/"
+fault clk_114  "s/^    \.clk_114 *(CLK_114 *)/    .clk_114(CLK_l14)/"
 sed 's/paula_data_in     = custom_data_in;/paula_data_in     = paula_q;/' $R/minimig/minimig.v > build/bad.v; net build/bad.v minimig build/bad.json; python3 -I netcmp.py build/base_minimig.json build/bad.json > build/bad.log && { echo "MISSED minimig"; rc=1; }
 sed 's/== old\[15\] ?/== old[14] ?/' $R/natty/natty_mix.v > build/bad.v; prove mix "build/AudioMix.v build/bad.v" w:toggle && { echo "MISSED mixer"; rc=1; }
 sed 's/== 2.b00/== 2'"'"'b01/;s/16.h0264/16'"'"'h0266/' build/port_b.v > build/bad.v; cmp -s build/bad.v build/port_b.v && sed "0,/n[0-9]*_o = ~/s//&~/" build/port_b.v > build/bad.v; prove port "build/port_a.v build/bad.v" "$ST" && { echo "MISSED port"; rc=1; }
