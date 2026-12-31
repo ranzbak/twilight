@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # NATTY = 0 changes nothing, and Natty silent changes no sound.  yosys and ghdl, about two minutes.
-#   ./same.sh [commit [commit]]   against that commit (default: core-complete, the last without vector 20; it must have all other changes to these files,
-#                          so give a newer one after the next merge), and natty_mem.v against the second (the last without the bit for 8 MB of Chip RAM)
+#   ./same.sh [commit [commit]]   against that commit (default: core-complete before S09; until then c2da638f, the last without vector 20. It must have all other
+#                          changes to these files, so give a newer one after the next merge), and natty_mem.v against the second (the last without the bit for 8 MB of Chip RAM)
 # 1  minimig.v and minimig_virtual_top.v with NATTY = 0: the netlist of each module by itself, its instances left as they are, is the
 #    one of the commit, up to the names of wires; the new inputs and switches are 0, the new outputs go nowhere (netcmp.py)
 #    The core's wrapper with irq_v20 = 0: the same (the core with ipl_v20 = 0: tb/run_same.sh there); so TG68K.vhd (GHDL's Verilog) with
@@ -10,7 +10,7 @@
 # 3  NATTY = 1 with 2 MB of Chip RAM: natty_mem with chip8m = 0 is the one of the second commit, every register and output (yosys equiv)
 cd "$(dirname "$0")"; mkdir -p build
 S=$HOME/.cache/simslot.sh; [ ! -x $S ] || [ -n "$INSLOT" ] || INSLOT=1 exec $S "$PWD/${0##*/}" "$@"
-BASE=${1:-c2da638f}; MEMBASE=${2:-a96492a4}; R=../../rtl; rc=0
+BASE=${1:-3e41a5d8}; MEMBASE=${2:-a96492a4}; R=../../rtl; rc=0
 # BASEDIR=<folder> with <commit>/rtl/.. of both, where there is no git
 base() { if [ -n "$BASEDIR" ]; then cat "$BASEDIR/${2:-$BASE}/$1"; else git show "${2:-$BASE}:$1"; fi; }
 say() { if [ "$1" = 0 ]; then echo "same:  $2"; else echo "FAIL:  $2 differs"; rc=1; fi; }
