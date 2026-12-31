@@ -36,7 +36,7 @@ static u32 enc(int fmt, u32 c)                   // as px() wants it
 	default: return c;
 	}
 }
-static void px(const struct pic *p, int x, int y, u32 v)
+static inline void px(const struct pic *p, int x, int y, u32 v)
 {
 	volatile u8 *d = p->at + y * p->bpr + x * fmt_bytes[p->fmt];
 	switch (p->fmt) {

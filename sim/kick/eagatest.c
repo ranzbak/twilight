@@ -31,7 +31,9 @@ static void config(void)
 	same(3, found, 0x480);
 }
 static void blank(int n) { while (n--) { W(0x9c) = 0x20; while (!(W(0x1e) & 0x20)) ; } }      // the vertical blank interrupt's bit, polled
-static void shoot(u32 number, int n) { LOW(0x458) = number; stage(0xc00 + n); blank(n + 2); }
+static void shots(u32 number, int n) { LOW(0x458) = number; LOW(0x464) = n; stage(0xc00 + n); }
+static void shot(void) { while (LOW(0x464)) ; }           // kick.cpp counts it down
+static void shoot(u32 number) { shots(number, 1); shot(); }
 
 static char line3[12], name[12];                // (in Fast RAM: this is a ROM)
 static char *dec(char *d, int n) { int on = 0; for (int k = 1000; k; k /= 10) if (n / k || on) { *d++ = '0' + n / k; n %= k; on = 1; } return d; }
@@ -49,13 +51,12 @@ static void show(int nr, u32 at)
 	draw(&p, nr, at);
 	saga_show(pic_mode(nr), &p);
 	same(pic_mode(nr), BACK_W(0x1f4), 0xdfe1f4); same((u32)p.at, BACK_L(0x1ec), 0xdfe1ec);
-	blank(2); shoot(nr, 1);
 	struct rate r = { 0, 0, 0 };                     // the raster is this size's, and one picture a blank
-	W(0x9c) = 0x20;
 	int b = 0;
-	while (b < 3) { rate_look(&r); if (W(0x1e) & 0x20) { W(0x9c) = 0x20; b++; } }
+	blank(1); shots(nr, 1);
+	while (LOW(0x464) || b < 2) { rate_look(&r); if (W(0x1e) & 0x20) { W(0x9c) = 0x20; b++; } }
 	if (r.top < size[nr / 10].lines - 3 || r.top >= size[nr / 10].lines) bad(size[nr / 10].lines - 1, r.top, 0xdff204);
-	if (r.frames < 2 || r.frames > 4) bad(3, r.frames, 0xdff204);
+	if (r.frames < b - 1 || r.frames > b + 1) bad(b, r.frames, 0xdff204);
 }
 static void p96(u32 at)                          // a screen as minimig.card sets it up (sim/eaga/show_tb.sv): 320 x 40 in 16 bit, 800 bytes a row, no size of Apollo's
 {
@@ -68,9 +69,12 @@ static void counted(u32 at, u32 salt) { for (int i = 0; i < 800 * 40; i += 4) *(
 
 void run(void)
 {
-	static const struct saga none = { 0, 0, 0, 0 };
 	stage(0); config();
-	__asm__ volatile("movec %0,%%dtt0" :: "d"(0x00ffc020));      // copyback, as SetPatch has it
+	__asm__ volatile("movec %0,%%dtt0\n lea 0x48100000,%%sp\n jmp tests" :: "d"(0x00ffc020));      // copyback, as SetPatch has it; the stack from chip to Fast RAM
+}
+__attribute__((used)) void tests(void)
+{
+	static const struct saga none = { 0, 0, 0, 0 };
 	const u32 mem = FAST + 0x400000, card = RTG + 0x300000;
 	struct pic p, q;
 	struct saga was;
@@ -87,20 +91,20 @@ void run(void)
 		stage(2); saga_put(&was); blank(3);              // the chipset's again
 		// over a P96 screen: a program's own size, and back; its picture in the driver's raster, and back
 		counted(card, 0);
-		stage(3); p96(card); blank(3); shoot(3000000, 1);
+		stage(3); p96(card); blank(3); shoot(3000000);
 		saga_get(&was); same(2, was.mode, 0xdfe1f4); same(card, was.at, 0xdfe1ec);
 		stage(4); show(32, mem);
-		stage(5); saga_put(&was); blank(3); shoot(3000001, 1);
+		stage(5); saga_put(&was); blank(3); shoot(3000001);
 		same(2, BACK_W(0x1f4), 0xdfe1f4); same(card, BACK_L(0x1ec), 0xdfe1ec);
 		counted(mem, 0x5a5a5a5a);
-		stage(6); L(0x1ec) = mem; blank(3); shoot(3000002, 1);     // as RiVA and the samples that open a screen
-		stage(7); saga_put(&was); blank(3); shoot(3000003, 1);
+		stage(6); L(0x1ec) = mem; blank(3); shoot(3000002);     // as RiVA and the samples that open a screen
+		stage(7); saga_put(&was); blank(3); shoot(3000003);
 		stage(8); DRV(0x78) = 0; blank(3);
 		// the old pointer over a size of Apollo's
 		stage(9); draw(&p, 112, mem); saga_show(0x0b02, &p);
-		pointer_image(); pointer_at(20, 10); blank(3); shoot(4000000, 1);
-		pointer_at(604, 324); blank(3); shoot(4000001, 1);
-		pointer_hide(); blank(3); shoot(4000002, 1);
+		pointer_image(); pointer_at(20, 10); blank(3); shoot(4000000);
+		pointer_at(604, 324); blank(3); shoot(4000001);
+		pointer_hide(); blank(3); shoot(4000002);
 		stage(10); saga_put(&none); blank(3);
 	}
 	if (PARAM & 2) for (int c = 0; c < 2; c++) {             // in Fast RAM, through the cache; in the card
@@ -113,11 +117,12 @@ void run(void)
 		for (int n = from; n < from + 12; n++) {
 			const struct pic *b = n & 1 ? &q : &p;
 			flip_draw(b, n); blank(1); L(0x1ec) = (u32)b->at;          // draw, wait for the blank, flip: this blank's picture is n
-			if (n == from + 2) { LOW(0x458) = 1112000 + n + 1; stage(0xc00 + 8); }     // caught from the next one on: n + 1, n + 2 ...
+			if (n == from + 2) { shots(1112000 + n + 1, 8); }     // caught from the next one on: n + 1, n + 2 ...
 		}
 		blank(3); saga_put(&none); blank(3);
 	}
 	if (PARAM & 4) for (int s = 1; s <= 10; s++) show(10 * s + 2, mem);
 	if (PARAM & 8) for (int s = 11; s <= SIZES; s++) show(10 * s + 2, mem);
 	stage(0x0f0);
+	for (;;) ;
 }

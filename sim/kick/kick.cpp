@@ -237,7 +237,7 @@ void kick_picture() {                                        // a new one begins
 		const int w = pic_w ? pic_w : pic_n;
 		fprintf(o, "P6\n%d %d\n255\n", w, pic_n / w); fwrite(pic_now.data(), 1, pic_now.size(), o); fclose(o);
 		say("%s: %d x %d, %d pixels left over", f.c_str(), w, pic_n / w, pic_n % w);
-		shots--;
+		sdram[0x466 / 2] = --shots;                          // the program waits for it
 	}
 	pic_skip = false; pic_now.clear(); pic_n = pic_w = 0;
 }
