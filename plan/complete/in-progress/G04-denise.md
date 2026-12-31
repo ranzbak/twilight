@@ -22,7 +22,7 @@ name; the emulator pictures of vAmiga count as a third opinion only.
 Our Denise (Lisa) as it is today, against UAE and photos of real Amigas.  Nothing is repaired.  "ECS setting" is the OSD's choice of the older chipset; "AGA" is our normal one.
 Registers, tests and photos are in "Part 2".  "Tried" means: in a copy, a few changed lines make the picture right, so the cause is sure; that is not yet a finished repair.
 
-### Fifteen places where our Denise is wrong
+### Sixteen places where our Denise is wrong
 
 | # | What a program sees | How sure | A repair touches (rtl/minimig) | Risk of the repair for games and demos | Advice |
 |---|---|---|---|---|---|
@@ -32,7 +32,7 @@ Registers, tests and photos are in "Part 2".  "Tried" means: in a copy, a few ch
 | L4 | ECS setting only: two sprites are joined to one of 15 colours when only the even one has the "attach" bit. A real machine looks only at the odd one | certain: photos of an A500, UAE. Tried | denise_sprites.v, four times `!aga &&` | low: old MiST code called it "an ECS feature", without the name of a program | repair |
 | L5 | A program that has used DIWHIGH (ECS, AGA) and then only writes DIWSTRT or DIWSTOP keeps one old high bit: the window is at the wrong place | certain: photo of an A1200, UAE. Tried | denise.v, two lines; the same for the lines in agnus_bitplanedma.v | low: a real machine clears both, and older programs depend on just that after a Workbench with DIWHIGH | repair |
 | L6 | AGA: while a program reads the palette back (RDRAM, a bit of BPLCON2) the whole picture is garbage | certain: photo of an A1200. Tried (the picture; not the reading back). **Our own doing**, commit a4c6fe5a | denise_colortable.v: read back from a copy; denise_hamgenerator.v has one, and it must not be written in that time | low: only programs that read colours back, today with a flash | repair |
-| L7 | The window opens 2 dots too early when the picture data comes after the left edge: sprites peep out 2 dots at the left, and with a black border there is a thin strip | certain: close-up photo of an A1200, vAmiga. Tried | denise.v, `display_ena`, one clock later | low to middle: it also is the gate for sprites | repair, with L8 |
+| L7 | The window opens 2 dots too early when the picture data comes after the left edge: sprites peep out 2 dots at the left, and with a black border there is a thin strip | certain: close-up photo of an A1200, vAmiga. Tried | denise.v, `display_ena`, one colour clock later | low to middle: it also is the gate for sprites | repair, with L8 |
 | L8 | AGA: BPLAM (a colour number that is mixed in) also colours the border left of the picture and lines without a picture, and is missing in the last dot | certain: photos of an A1200. Tried | denise.v, `clut_data` and `bplxor` | low: MiSTer's fix for Nexus 7 is in the same place; look at Nexus 7 | repair, with L7 |
 | L9 | A collision is also counted in the border | certain: two photos of an A1200. Tried | denise_collision.v | low to middle: collisions decide in games; a real machine does not count them. Look at Rotor and Archon, which the comments there name | repair |
 | L10 | HAM in wrong company. AGA: with 5 planes or with two playfields a real A1200 shows no HAM, ours does. ECS setting: HAM with two playfields works on the mixed picture, ours on the bare planes | certain: photos of an A1200 and an A500. AGA tried | denise.v, `ham_sel`; ECS: denise_hamgenerator.v too | low: such modes make no sense, a program gets there by mistake or while it changes the mode | AGA: repair (one line); ECS: leave |
@@ -40,13 +40,14 @@ Registers, tests and photos are in "Part 2".  "Tried" means: in a copy, a few ch
 | L12 | AGA: the window's edges and sprites can be placed in quarters of a dot; ours only in whole dots | window: certain, close-up photos of an A1200. Sprites: from the manual, no test ran | denise.v (DIWHIGH), denise_sprites_shifter.v (SPRxCTL) | low | sprites: worth it for smooth movement; window: leave |
 | L13 | ECS setting: the half-bright colours are rounded a little differently | UAE only | denise_colortable.v | none | leave |
 | L14 | AGA: a colour that the Copper changes comes a quarter to half a dot too early | certain: photo of an A1200 | denise_colortable.v | middle: every Copper picture, for something nobody sees | leave |
-| L15 | ECS setting only: a program gives a playfield an "impossible" priority (5 to 7). With 5 or more planes a set bit in plane 5 then hides the other planes; with two playfields the one with that priority turns to the background colour. Ours shows the normal colours. WinUAE's source calls it the "SWIV feature", after the game | certain: photos of an A500, UAE. Tried | denise.v, about six lines before `clut_data` | low: only the ECS setting and only these values; look at SWIV | repair |
+| L15 | ECS setting only: a program gives a playfield an "impossible" priority (5 to 7). With 5 or more planes a set bit in plane 5 then hides planes 1 to 4; with two playfields the one with that priority turns to the background colour. Ours shows the normal colours. WinUAE's source calls it the "SWIV feature", after the game | certain: photos of an A500 (13 programs); UAE knows only a part of it. Tried | denise.v, about six lines before `clut_data` | low: only the ECS setting and only these values; look at SWIV | repair |
+| L16 | ECS setting only: a program switches the half-bright mode off (KILLEHB) and shows 6 planes. A real machine then repeats the 32 normal colours; ours takes colours 33 to 64, which an ECS machine does not have: black | certain: photo of an A500 plus. Tried | denise.v, one line (`clut_data`) | very low: hardly any program uses the bit on ECS | repair, with L15 |
 
 ### New ones of Agnus, found on the way (they go with D1 to D8 of G01)
 
 | # | What a program sees | How sure | A repair touches | Risk | Advice |
 |---|---|---|---|---|---|
-| D9 | A picture that starts far to the left takes the time of some sprites. A real machine then fetches nothing at all for a sprite once the bitplanes have begun in that line, and the old line of the sprite is shown again; ours fetches the half that still fits, and the sprite breaks into stripes | certain: photos of an A1200 (three programs), UAE. Tried | agnus.v, `dma_spr` | low: programs avoid it because it looks bad on a real machine too | repair |
+| D9 | A picture that starts far to the left takes the time of some sprites. A real machine then fetches nothing at all for a sprite once the bitplanes have begun in that line, and the old line of the sprite is shown again; ours fetches the half that still fits, and the sprite breaks into stripes | certain: photos of an A1200 (three programs), UAE. Tried: two of three right; in `blocked4` the bitplanes begin between the two words of one sprite, there the real machine fetches neither of the two | agnus.v, `dma_spr` | low: programs avoid it because it looks bad on a real machine too | repair |
 | D10 | The Copper or the CPU changes a sprite's pointer one colour clock before that sprite is fetched: we take the new value, a real machine loses it (D7 for sprites) | certain: photos of an A500; UAE only knows it for the Copper | agnus_spritedma.v, the write of the pointers | low | with D7 |
 | D11 | The Copper changes a sprite's stop line 1 to 3 colour clocks before that sprite is fetched: we still act on it, a real machine has already decided. The next picture of the same sprite is missing there | certain: photos of an A500 and an A1200; **UAE does as we do** | agnus_spritedma.v, `sprvstop` and `sprdmastate` decided earlier | middle: the whole sprite DMA goes through it; no program is known that needs it | leave |
 
@@ -57,6 +58,9 @@ D1 of G01 (too many bitplanes) was seen again in many programs, and it is now **
 - The window's edge changed by the Copper just before it is reached (`diwtim0` to `diwtim4b`): UAE acts one colour clock too early.  The A1200 and A500 photos are as ours.
 - A window edge at the far left, reached only through DIWHIGH (`minmax3`): the A1200 photo has 2 and 8 lines there as ours has, UAE 4 and 10; `minmax2` is the same case.
 - CLXDAT bit 0 (playfield against playfield) is never set by this UAE when only one of the two is there (`sprcoll2` to `8d`); the numbers on the A500 photos are ours.
+- HAM together with 5 planes or two playfields on AGA, and priorities of 5 to 7 on ECS (`invprio0` to `3`, `modes3`, `dualpf2` to `12`, `sprites5` to `7`): UAE is not like the photos.  Ours is not either; the
+  sketches of L10 and L15 are.
+- UAE opens the window 1.5 dots too late after the first BPL1DAT (L7: ours 2 dots too early); the close-up of `brdcop` is in between, exactly where the sketch puts it.
 - UAE ends the picture at the last fetched word, also when the window is open longer (`bplam1`, `bplam4`, right side); the photo goes on, as ours does.
 - Two playfields switched on or off inside a line: UAE is one colour clock late (`dualpf4` lower half).
 - **UAE and we are both wrong**: L10 on AGA in part, L12, D11 (`sprdma18`, `sprdma20`), and a sprite pointer written by the CPU just before the fetch (`sprdropcpu3` to `6`, a part of D10).
@@ -65,6 +69,7 @@ D1 of G01 (too many bitplanes) was seen again in many programs, and it is now **
 
 - `hilo` (the Copper switches between hires and lores inside a line): a few dots around each switch; vAmiga is as ours, there is only a photo of an OCS machine.
 - `minmax`: a strip of 2 to 7 dots at the far right, outside the glass of the photographed screen, where ours shows picture and UAE does not.
+- `multiplex1` on the A1200: 86 dots.  Our loader's own Copper list writes BPLCON0 after the program has; not a fault of the chip, not run again.
 - `sprbpu1`: the rest is L7, but in one line (289) ours is black for 8 dots where UAE shows the picture; the photo was made under another Kickstart and cannot be compared there.
 - `rulevern2` on AGA: 3 dots at the left edge in 24 lines; no photo of it exists.
 - `agascroll0` to `14`: 126 dots in 8 lines (232 to 239) stay different also with the repair of L2; one line's moment of BPLCON1.
@@ -72,13 +77,13 @@ D1 of G01 (too many bitplanes) was seen again in many programs, and it is now **
 
 ### What is needed from Paul
 
-1. A yes or no for the repairs.  My order: **L1, L3, L4, L15, L5, L6** (a few lines each, each proven in a copy), then **L7 with L8, L9, L10 (AGA)**, then **L2** as a task of its own, because every picture goes through it; D9 with the Agnus repairs of G02.
+1. A yes or no for the repairs.  My order: **L1, L3, L4, L15, L16, L5, L6** (a few lines each, each proven in a copy), then **L7 with L8, L9, L10 (AGA)**, then **L2** as a task of its own, because every picture goes through it; D9 with the Agnus repairs of G02.
 2. After that, a look at the board at what the risks name: Hybris, Lemmings, Nexus 7, Rotor, Archon, a game with two playfields and sprites (Shadow of the Beast), and Workbench.
 3. Nothing else.  No photo from him is needed: the undecided ones are a few dots.
 
 ## Part 2: registers, tests, photos
 
-"r_…" in `sim/denise_uae/repairs.txt` is the sketch that makes the picture right in a copy.
+"Sketch" is the line in `sim/denise_uae/repairs.txt` that makes the picture right in a copy.
 
 | # | Registers, condition | Programs (Denise/…) | Photos that decide | Lines in rtl/minimig | Sketch |
 |---|---|---|---|---|---|
@@ -96,8 +101,9 @@ D1 of G01 (too many bitplanes) was seen again in many programs, and it is now **
 | L12 | DIWHIGH bits 4, 3 and 12, 11 (AGA) | diwsub, diwsub2 | `diwsub_A1200_closeup1`, `2` | denise.v window | none |
 | L13 | EHB, not AGA | killehb and others | none | denise_colortable.v | none |
 | L14 | COLORxx by the Copper, AGA | rulevern, colorlag | `rulevern_A1200` | denise_colortable.v | none |
-| L15 | BPLCON2 bits 5 to 0, a priority of 5 to 7, not AGA; 5 or more planes | dualpf4, 6, 7, 8, 11, 12; invprio0, 1, 3 | their `_A500_ECS` | denise.v `clut_data` | prio5 |
-| D9 | DDFSTRT below $38, sprites 4 to 7 | blocked2, 3, 4 | their `_A1200` and `_A500_OCS` | agnus.v `dma_spr` | sprblock |
+| L15 | BPLCON2 bits 5 to 0, a priority of 5 to 7, not AGA; 5 or more planes, or DPF | dualpf4, 6, 7, 8, 10, 11, 12; invprio0, 1, 3; sprites5, 6, 7 | `dualpf11_A500_ECS`, `dualpf12_A500_ECS`, `invprio0_A500_ECS`, `sprites5_A500_OCS5` | denise.v `clut_data` | prio5 |
+| L16 | BPLCON2 bit 9 (KILLEHB), 6 planes, not AGA | killehb, killehb2 | `killehb2_A500_plus`, `killhb_A500plus` | denise.v `clut_data` | killehb |
+| D9 | DDFSTRT below $38; the earlier, the more sprites | blocked2, 3, 4 | their `_A1200` and `_A500_OCS` | agnus.v `dma_spr` | sprblock |
 | D10 | SPRxPTL one colour clock before the slot | sprdrop2, 3; sprdropcpu3 to 6 | `sprdrop2_A500_OCS5`, `sprdrop3_A500_OCS5` | agnus_spritedma.v | none |
 | D11 | SPRxCTL 1 or 3 colour clocks before the slot, or between its two words, in the sprite's stop line | interfere1 to 3b, sprdma18, sprdma20 | `interfere1_A1200`, `sprdma18_A500_ECS`, `sprdma20_A500_OCS5` | agnus_spritedma.v `sprvstop`, `sprdmastate` | none |
 | D1 | as in G01, also not AGA, and super hires with FMODE 1 and 2 and more than 4 planes | block*, invplanes1, invprio*, modes*, shres00, 01, 10, killehb*, ham8hires on the A500+ | their `_A500_ECS` | agnus_bitplanedma.v `bpu` | d1 |
@@ -118,20 +124,25 @@ not know, and so does the `overscan2` of Misc.
 | Sprites (129) | 0 / 53 / 76 | 70 / 0 / 59 |
 | **Sum (299)** | **14 / 113 / 172** | **106 / 2 / 191** |
 
-"Only edges" is one quarter dot (35 ns) at a colour change, not visible.  "Different" starts at one dot, and one cause makes many programs different: L7 and L2 on the A1200, L11 on the A500+ alone
+"Only edges" is one quarter dot (35 ns) at a colour change, not visible.  "Different" starts at one dot (22 of the 172 on the A1200 are also single quarter dots only), and one cause makes many programs different: L7 and L2 on the A1200, L11 on the A500+ alone
 42.  "Same as UAE" is no proof either (L10, D11, L12), so ours was also laid next to the photo for all programs that have one, by eye.
 
-@@FIX@@
+**All sketches together** ran on 360 of the 598 pictures: every one that was different (without the super hires programs of the A500+, L11, for which there is no sketch), and every sixth of the others.
+60 became the same as UAE and 173 came closer.  36 were the same and stayed the same.  9 are further from UAE than before (`dualpf2`, `6`, `10`, `11`, `12`, `invprio3`, `sprites5`, `6`, `7`), and in each of them the photo
+is as the sketch and UAE is wrong.  82 did not change: UAE's own errors (`diwtim*`, `minmax*`), single dots, L11, L12, D10 and D11.  So the list above explains all large differences.
+After that run the sketches of L7 (now one whole colour clock) and L15 (half-bright stays) were corrected and L16 was added; each was run alone on its own programs and is as the photo.
 
 The comparison itself was tested with 16 faults planted in copies of the Denise files (`faults.txt`: sprite priority, HAM, order of the playfields, scroll by one dot, edge of the window, collisions
-and so on): @@FAULTS@@.
+and so on): **all 16 are found**.  Five were first given to a program that cannot
+show them and were moved to one that does.
 
 ### What is not checked
 
 - Interlace: no program of this suite uses it.
 - An OCS Denise: our core has none; the photos of OCS machines were only used where ECS does the same.
 - The fine bits of the sprite's place on AGA (L12), `sprxpos` would have been the test.
-- The photos of `attached3`, `5`, `6`, `sprites*`, `sprdma1`, `sprdat*`, `invcoord` were made under a real Kickstart, which leaves other values in registers the program does not set; @@KS@@
+- The photos of `attached3`, `5`, `6`, `sprites*`, `sprdma1`, `sprdat*`, `invcoord` were made under a real Kickstart, which leaves other values in registers the program does not set; checked with 8 programs:
+  a real Kickstart 3.1 on UAE loses most of those sprites too, so it is not Denise; they are not the same sprites as on the photos, so these photos were not counted.
 - The CPU reading back registers while the picture runs, and anything after Denise (scandoubler, HDMI).
 - The sketches are proofs of a cause: no timing, no area, no board.
 

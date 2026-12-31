@@ -20,7 +20,7 @@ if [ "$what" = build ]; then
 		! cmp -s "$B/$f.v" "$B/was" || { echo "run.sh: FAULT changed nothing"; exit 1; }
 	fi
 	${SIM:-} verilator --cc --exe --build -j 2 --top-module chips --Mdir "$B/obj" -o chips -O3 --x-assign fast --x-initial fast --no-timing \
-		-Wno-fatal -Wno-lint -Wno-style -Wno-MULTIDRIVEN -Wno-STMTDLY -Werror-IMPLICIT -CFLAGS "-I$PWD" -LDFLAGS "${STATIC:+-static}" -MAKEFLAGS "OPT_FAST='-O2 -march=${MARCH:-native}' OPT_SLOW=-O0" \
+		-Wno-fatal -Wno-lint -Wno-style -Wno-MULTIDRIVEN -Wno-STMTDLY -Werror-IMPLICIT -CFLAGS "-I$PWD" ${STATIC:+-LDFLAGS -static} -MAKEFLAGS "OPT_FAST='-O2 -march=${MARCH:-native}' OPT_SLOW=-O0" \
 		../agnus_ab/ab.vlt chips.sv pic.sv "$B"/agnus*.v "$B"/denise*.v ../../rtl/sdram/dpram_inf_generic.v chips.cpp pic.cpp > "$B/log" 2>&1 || { grep -A4 "%Error\|error:" "$B/log" | head -40; exit 1; }
 	cp "$B/obj/chips" "$BIN.new"; mv "$BIN.new" "$BIN"; exit
 fi
