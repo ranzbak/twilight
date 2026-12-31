@@ -1,0 +1,14 @@
+# name | machine | programs it is to put right | file and sed command.  Sketches that prove a cause, in a copy; not finished repairs
+sprprio  | A500+ | sprites1   | denise s/nplayfield_masked = nplayfield/nplayfield_masked = {nplayfield[2] \& (~dpf | bplcon2[6] | ~nplayfield[1]), nplayfield[1] \& (~bplcon2[6] | ~nplayfield[2])}/
+attach   | A500+ | vblen1     | denise_sprites s/\(!aga && attach[0246]\)/1'b0/
+sprload  | A1200 | manual6    | denise_sprites_shifter s/^  if \(clk7_en && load_del\).*/  if (clk7_en \&\& load) begin shadowa <= datla; shadowb <= datlb; end\nalways @(posedge clk)\n  if (clk7_en \&\& load_del)/; s/^    shadow[ab]\[63:0\].*//
+bplam    | A1200 | bplam1     | denise s/clut_data = plfdata \^ bplxor/clut_data = plfdata ^ (display_ena ? bplcon4[15:8] : 8'd0)/
+window   | A1200 | clip1      | denise s/^reg    display_ena;.*/reg display_ena; reg [1:0] bpl1_w; always @(posedge clk) if (clk7_en) bpl1_w <= {bpl1_w[0], reg_address_in[8:1]==9'h110>>1};/; s/else if \(reg_address_in\[8:1\]==BPL1DAT\[8:1\]\)/else if (bpl1_w[1])/
+collide  | A1200 | sprcollbrd1 | denise_collision s/^assign cl\[([0-9]+)\] *= ([^;]*);/assign cl[\1] = denise.window_ena \& (\2);/
+diwhigh  | A1200 | diwswitch1 | denise s/hdiwstrt\[8\] <= 1'b0;.*/hdiwstrt[8] <= 1'b0; else if (reg_address_in[8:1]==DIWSTOP[8:1]) hdiwstrt[8] <= 1'b0;/; s/hdiwstop\[8\] <= 1'b1;.*/hdiwstop[8] <= 1'b1; else if (reg_address_in[8:1]==DIWSTRT[8:1]) hdiwstop[8] <= 1'b1;/
+hamgate  | A1200 | invprio2   | denise s/^wire ham_sel = ham;.*/wire ham_sel = ham \&\& !(aga \&\& (dpf || l_bpu < 6));/
+sprblock | A1200 | blocked2   | agnus s/^assign dma_spr = req_spr & spren;/reg bpl_seen; always @(posedge clk) if (clk7_en) bpl_seen <= hpos[8:1]==8'd2 ? 1'b0 : bpl_seen | dma_bpl;\nassign dma_spr = req_spr \& spren \& ~bpl_seen;/
+d1       | A500+ | invprio1 | agnus_bitplanedma s/^assign bpu = aga (.*);/wire [3:0] bpu_r = aga \1; assign bpu = (bplcon0_delayed[3:0] > (shres ? (bp_fmode0 ? 4'd2 : bp_fmode12 ? 4'd4 : 4'd8) : hires \&\& bp_fmode0 ? 4'd4 : 4'd8)) ? 4'd0 : bpu_r;/
+rdram    | A1200 | rdram | denise_colortable s/rd_adr = rdram \? wr_adr :/rd_adr =/
+prio5    | A500+ | invprio1 | denise s/^assign ehb_en/wire pf2vis = nplayfield[2] \& (bplcon2[6] | ~nplayfield[1]);\nwire inv1 = ~aga \& ~dpf \& ~ham \& (l_bpu > 4) \& (bplcon2[5:3] > 4) \& bpldata[5];\nwire inv2 = ~aga \& dpf \& ((pf2vis ? bplcon2[5:3] : bplcon2[2:0]) > 4);\nassign ehb_en/; s/clut_data = plfdata \^/clut_data = inv1 ? {2'b00, bpldata[6], 5'd16} : inv2 ? 8'd0 : plfdata ^/
+killehb  | A500+ | killehb  | denise s/clut_data = plfdata \^/clut_data = (!aga \&\& killehb ? plfdata \& 8'h1f : plfdata) ^/
