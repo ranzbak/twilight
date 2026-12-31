@@ -29,4 +29,4 @@ Not in the source, to be decided in the design: what the danger bit (COPCON) doe
 
 Size: with the colour ports 200 to 400 LUTs (estimate of 2026-12-24, not measured). Order: before V01 and D01.
 
-**Paul, 2026-12-31, on Honig:** "If a programmer uses copper and Honig at the same time, they should be able to take that risk, so why block it in hardware?" So the Copper reaches Honig as well, as it reaches the blitter: a write at a wrong moment may spoil the picture, never hang the machine. Step 3, being designed.
+**Paul, 2026-12-31, on Honig:** "If a programmer uses copper and Honig at the same time, they should be able to take that risk, so why block it in hardware?" So the Copper reaches Honig as well, as it reaches the blitter: a write at a wrong moment may spoil the picture, never hang the machine. Step 3 in the design.
