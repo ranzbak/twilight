@@ -163,3 +163,7 @@ i8a (20:10, spare, not loaded): WNS +0.072, WHS +0.024, 15,387 slices (97.1 %); 
 **i8b's processor check is complete (2026-12-31 20:59)**: 724 of 732 right, `t_map` and `t_screen` (4 each) wrong as expected with `EXT_IDLE=17`, the 100 random programs right.  i8b is the fallback from here, i5a the one before.
 
 **i9a, being built since 20:56 on Paul's PC**: core-complete 70d3f57c (i8b's source, Natty's wait, B03, the mixers' clipping, one false alarm of the CIAs' clock), core 1c05e8e, i8b's switches, AltSpreadLogic_high.  **i9t** (VM 2, since 20:30): 850e58ee with core 12e3642 and `DDR3_LINE64=1`, for the timing of H02 part B only, not for the board.
+
+**i9a is on the board since 2026-12-31 21:46**, boots at the first load (disk 18 s after the load), network answers: WNS +0.050, WHS +0.036, 50,334 LUTs, 15,603 slices (98.4 %), 1,222 control sets, 128 block RAM; undriven nets as i8b; the whole machine passes in simulation on e33bf6c3 (everything but the mixers' clipping); COR0 02003ee5; md5 70c3a65e17f6ef2aabce4f0b2244fd8a.  Its processor check runs since 21:48.  i9b (second placement) was stopped, not needed.
+
+**i9t** (trial, not loaded): H02 part B meets timing, WNS +0.038, WHS +0.024, 50,259 LUTs, 15,507 slices (97.8 %).
