@@ -223,7 +223,7 @@ static void t_late(int lat) {
 // ---- 3: all channels, anything
 static void random_ch(int i, bool fast) {
   int per = fast ? 59 + rnd(40) : rnd(8) ? 59 + rnd(600) : rnd(3) ? 32 + rnd(3000) : rnd(40);
-  if (lat_max > 60 && per < 59) per = 59;          // (below the documented minimum, and slow memory: may be late)
+  if ((lat_max > 60 || coppers) && per < 59) per = 59;      // (below the documented minimum a sample may be late behind a start: with slow memory, and now and then with fast)
   int len = rnd(6) ? 1 + rnd(200) : rnd(4);
   setup(i, BASE + rnd(0xF0000), len, rnd(65536), rnd(8) | rnd(2) * rnd(65536) << 3, per);
 }
@@ -403,11 +403,127 @@ static void t_starts() {
     checks++; if (!now) FAIL("the new PTR is not read");
   }
 }
+#define RAM(ch, w) ((u32)d->rootp->natty__DOT__ram_h__DOT__mem[(ch) * 32 + (w)] << 16 | d->rootp->natty__DOT__ram_l__DOT__mem[(ch) * 32 + (w)])
+static void go(int bits) { d->c_set = bits & 15; if (bits >> 4) { d->a = 0x296 >> 1; d->d = 0x8000 | bits >> 4; d->lng = 0; d->we = 1; } }
+static void strobe(int a, u32 v) { d->a = a >> 1; d->d = v; d->lng = 1; d->we = 1; }
+static void clk() { mem_step(); edge(); d->we = 0; d->c_set = d->c_clr = 0; }
+static u32 lines;                              // the channels' lines asked for: bit 0 an old block's, 1 the new one's; of the channel at work
+static u32 OLDP(int ch) { return BASE + 0x1000 * ch + 0x100; }
+static u32 NEWP(int ch) { return BASE + 0x80000 + 0x1000 * ch; }
+static void quiet(bool load, int ch) {         // load: all the others play at once, from memory without a pause
+  start("nhold", 0, 0); elastic = true;
+  for (int i = 0; i < 16; i++) setup(i, OLDP(i), 40, 0, 5, i == ch ? 100 : 32);
+  if (load) { d->a = 0; go(0xFFFF & ~(1 << ch)); clk(); }
+}
+// the critic's, legs 21 to 26: how long a write waits; the start takes the old PTR, whatever the distance; the next block straight behind a start; around a one-shot's end; a reset; how short off may be
+static void t_hang() {
+  int worst = 0, wg = 0; long n = 0;
+  for (int load = 0; load < 2; load++) for (int bits : {1, 15}) for (int ch : {0, 1, 12})
+  for (int gap : {32, 48, 64, 96, 128, 160, 192, 224, 256, 272, 288, 320, 384, 512, 640}) for (int off : {gap / 2, 16, gap > 48 ? gap - 32 : gap - 16})      // (off for 16 clocks every 256, always in the channel's own turn, would keep it out: leg 26; a Copper needs 128)
+   for (int ph = 0; ph < 256; ph += load ? 5 : 3) {
+    if (!load || ph == 0) quiet(load, ch); else for (int k = 0; k < 37; k++) clk();
+    int at = 3 * 256 + ph, w = -1;
+    for (int k = 0; k < at + 20000 && w < 0; k++) {
+      if (k % gap == 0) d->c_set = bits; if (k % gap == off) d->c_clr = bits;
+      if (k == at) strobe(0x400 + 16 * ch, NEWP(ch) + ph);
+      clk(); if (k > at && (d->eval(), !d->busy)) w = k - at;
+    }
+    n++; checks++;
+    if (w < 0) FAIL("load %d, voices %x, every %d clocks, off after %d, phase %d: the write to channel %d waits for ever", load, bits, gap, off, ph, ch);
+    else { if (w > worst) { worst = w; wg = gap; } if (RAM(ch, 0) != NEWP(ch) + ph) FAIL("the write is lost: %08x", RAM(ch, 0)); }
+  }
+  printf("A: %ld cases, a write waits %d clocks at most (at spacing %d)\n", n, worst, wg);
+}
+// a start and k clocks later the next PTR (k < 0: the write first).  Which one does the start take?
+static int takes(int bits, int ch, int k, int ph, bool load) {
+  quiet(load, ch); for (int i = 0; i < 600 + ph; i++) clk();
+  int r = 0; bool wrote = false, strt = false; int n0 = k < 0 ? k : 0;
+  for (int n = n0; n < 1200; n++) {
+    if (n == 0) { go(bits); strt = true; }
+    if (n == k) { strobe(0x400 + 16 * ch, NEWP(ch)); if (k == 0) d->c_set = bits & 15; wrote = true; }
+    clk();
+    u32 p = RAM(ch, 4) & ~0xFFu;                       // CUR: what the start took
+    if (strt && !r && d->rootp->natty__DOT__run >> ch & 1 && n > 0 && (cyc & 15) == 12 && (cyc >> 4 & 15) == ch) r = p == (OLDP(ch) & ~0xFFu) ? 1 : p == (NEWP(ch) & ~0xFFu) ? 2 : 3;
+  }
+  if (!wrote || d->busy) return 4;
+  if (RAM(ch, 0) != NEWP(ch)) return 5;
+  return r;
+}
+static void t_order() {
+  for (int load = 0; load < 2; load++) for (int k = -45; k <= 40; k++) {
+    int c[6] = {0};
+    for (int bits : {1, 0xF, 0x10, 0xFFF0}) for (int ch : {0, 3, 4, 15}) if (bits >> ch & 1) for (int ph = 0; ph < 256; ph += load ? 3 : 1) {
+      if (ch > 3 && k <= 1) continue;                  // ($296 is the CPU's own strobe: one thing at a time, busy low before)
+      if (load && (bits & (bits - 1))) continue;
+      c[takes(bits, ch, k, ph, load)]++; checks++;
+    }
+    if (c[0] | c[3] | c[4] | c[5] || (k >= 0 && c[2]) || (k < 0 && c[1])) printf("B: load %d, the write %3d clocks after the start: old %d, new %d, nothing %d, else %d, stuck %d, lost %d\n", load, k, c[1], c[2], c[0], c[3], c[4], c[5]);
+    if (c[0] | c[3] | c[4] | c[5] || (k >= 0 && c[2])) fails++;
+  }
+}
+// the next block written straight behind the start, against the model: PTR, LEN and CTRL, sound and requests
+static void t_next() {
+  for (int bits : {1, 8, 0xF, 0x10, 0x8000, 0xFFF0, 0xFFFF}) for (int ch = 0; ch < 16 && fails < 5; ch++) if (bits >> ch & 1) for (int ph = 0; ph < 256; ph += 7) {
+    start("next", 5, 40); for (int i = 0; i < 16; i++) if (bits >> i & 1) setup(i, OLDP(i), 3, 0x4040, 5, 64);
+    passes(2); for (int n = 0; n < ph; n++) tick();
+    dma_on(bits); reg(ch, 0, NEWP(ch)); reg(ch, 4, 5); reg(ch, 10, 1); passes(120);
+  }
+  // off and on within a pass, by one clock to 40, then the block behind
+  for (int gap = 1; gap < 40; gap += 3) for (int ph = 0; ph < 256; ph += 9) for (int ch : {0, 3, 9}) {
+    start("again", 5, 40); setup(ch, OLDP(ch), 50, 0x4040, 5, 64); dma_on(1 << ch); passes(30); reg(ch, 0, OLDP(ch) + 0x400); for (int n = 0; n < ph; n++) tick();
+    dma_off(1 << ch); for (int n = 1; n < gap; n++) tick(); dma_on(1 << ch); reg(ch, 0, NEWP(ch)); reg(ch, 4, 5); passes(150);
+  }
+}
+// a one-shot that is over, and a start and a write around its end: no write stays, whatever became of the start
+static void t_shot() {
+  int worst = 0;
+  for (int ch : {0, 5}) for (int off = -300; off < 300; off++) for (int lead : {2, 9}) {
+    start("shot", 5, 5); elastic = true; setup(ch, OLDP(ch), 1, 0, 7, 64); go(1 << ch); clk();
+    long e = 0; static long end[2]; int i = ch > 3;
+    if (!end[i]) { for (int n = 0; n < 20000 && !end[i]; n++) { clk(); if (n > 600 && !(d->rootp->natty__DOT__dma >> ch & 1)) end[i] = cyc; } if (!end[i]) { FAIL("no end"); return; } start("shot", 5, 5); elastic = true; setup(ch, OLDP(ch), 1, 0, 7, 64); go(1 << ch); clk(); }
+    while (cyc < end[i] + off) clk();
+    go(1 << ch); for (int n = 0; n < lead; n++) clk();
+    if (d->busy) { FAIL("busy"); continue; }
+    strobe(0x400 + 16 * ch, NEWP(ch)); clk(); d->eval(); while (d->busy && e < 5000) { clk(); d->eval(); e++; }
+    checks++; if (e >= 5000) FAIL("a start %d clocks from the end of channel %d: the write stays", off, ch); else if (e > worst) worst = e;
+    if (RAM(ch, 0) != NEWP(ch)) FAIL("lost");
+  }
+  printf("D: around a one-shot's end a write waits %d clocks at most\n", worst);
+}
+static void t_rst() {
+  for (int at = 1; at < 300; at++) for (int len : {1, 2, 30}) {
+    quiet(false, 2); for (int n = 0; n < (at * 7) % 256; n++) clk();
+    go(4); clk(); strobe(0x420, NEWP(2)); clk(); for (int n = 1; n < at; n++) clk();
+    d->eval(); bool in = !d->busy || d->rootp->natty__DOT__p_go; d->reset_n = 0; for (int n = 0; n < len; n++) { m_wait = -1; edge(); } d->reset_n = 1; m_wait = -1; d->eval(); checks++;
+    if (d->busy) FAIL("busy behind a reset");
+    for (int n = 0; n < 40; n++) clk();
+    if (!in && RAM(2, 0) != OLDP(2)) FAIL("the write waiting at the reset is done after all, %d", at);
+    strobe(0x420, NEWP(2) + 0x40); int e = 0; do { clk(); d->eval(); } while (d->busy && ++e < 1000);
+    if (e > 60 || RAM(2, 0) != NEWP(2) + 0x40) FAIL("the first write behind a reset: %d clocks", e);
+  }
+}
+static void t_width() {
+  int tot = 0;
+  for (int load = 0; load < 2; load++) for (int wid = 1; wid <= 128; wid += wid < 48 ? 1 : 8) for (int per : {256, 512}) {
+    int bad = 0, worst = 0;
+    for (int ch : {1, 3}) for (int on = 0; on < 256; on += 3) {
+      quiet(load, ch); int at = 3 * 256 + 40, w = -1;
+      for (int k = 0; k < at + 6000 && w < 0; k++) {
+        if ((k + on) % per == 0) d->c_set = 1 << ch; if ((k + on + wid) % per == 0) d->c_clr = 1 << ch;
+        if (k == at) strobe(0x400 + 16 * ch, NEWP(ch));
+        clk(); if (k > at && (d->eval(), !d->busy)) w = k - at;
+      }
+      bad += w < 0; if (w > worst) worst = w; checks++;
+    }
+    tot += bad; if (bad || wid == 128) printf("load %d, period %d, off for %3d clocks: waits for ever in %d of 172, else %d at most\n", load, per, wid, bad, worst);
+  }
+}
 int main(int argc, char **argv) {
   Verilated::commandArgs(argc, argv);
   int seed = argc > 1 ? atoi(argv[1]) : 0;
   d = new Vnatty; for (auto &x : mem) x = rnd(256);
   if (seed == 7) t_wide(); else if (seed == 8) t_cop(); else if (seed == 13) t_wait(); else if (seed == 14) t_hold();
+  else if (seed == 21) t_hang(); else if (seed == 22) t_order(); else if (seed == 23) t_next(); else if (seed == 24) t_shot(); else if (seed == 25) t_rst(); else if (seed == 26) t_width();
   else if (seed) t_random("random", seed, seed & 1 ? 20 : 40, seed & 1 ? 60 : 100, 60000);
   else {
     t_ring("ring0", 5, 0); t_ring("ring30", 5, 30); t_ring("ring2000", 5, 2000); t_ring("ring ch0", 0, 30); t_ring("ring ch15", 15, 30);

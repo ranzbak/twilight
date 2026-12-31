@@ -57,10 +57,13 @@ The sound, 8 bit samples times 256: `out = (sum over the channels of sample * vo
 With FMODE bit 4 set the Copper writes all of these registers (official), by moves of 16 or 32 bits (`plan/complete/S09-design.md`; needs `EAGA=1`). It cannot wait, so its words have a way of their own into the unit, at most 36
 clocks long, while its next word is 64 clocks away at the earliest: none is lost, whatever the CPU and DMA do. Rules for a program, all of them ours where Apollo's pages say nothing:
 
-- **PTR and LEN are written with their low word**, both halves at once: high word first, low word next, as a 32-bit move does it. A high word alone does nothing. So the unit never takes half of an address.
+- **PTR and LEN are written with their low word**, both halves at once: high word first, low word next, as a 32-bit move does it. A high word alone does nothing.
+  A **low word alone** is a mistake: it takes as its upper half the last high word that the Copper wrote above `$DFF1FF`, to any unit (a colour, a register of Honig's), so PTR can point anywhere in memory and LEN be up to 4 G.
+  (A word by the CPU changes its own half only.)
 - **After a start, wait 16 colour clocks before PTR or LEN of the next block for the same channel.** The CPU's write is held back until the start has taken the old ones, the Copper's is not. Other channels and registers need no wait,
   and a start may follow the last register of its channel directly. A start is DMACON2, or DMACON for channels 0-3.
-- CPU and Copper may write at the same time. Both writing the same register: the later one stays; in the same clock (`$DFF296`, `29A`, `29C`) the CPU's goes first, and both count.
+- CPU and Copper may write at the same time. Both writing the same register of a channel: the later one stays, except behind a start of that channel, where the CPU's word may still be waiting: it lands last, up to 2.4 us after it was written.
+  In the same clock (`$DFF296`, `29A`, `29C`) the CPU's goes first, and both count.
 - **Samples in Fast RAM.** The CPU's own start waits until its stores are with the DDR3 controller; a Copper's start waits for nothing. With `NATTY_COH=1` that makes no difference: Natty asks the cache and waits for the
   stores under way before every line she reads, whoever started the channel (see below). With `NATTY_COH=0` it is the program's part: `CacheClearU()` after the last store, before the list can reach the start.
 

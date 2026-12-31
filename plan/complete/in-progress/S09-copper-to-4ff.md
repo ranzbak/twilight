@@ -85,3 +85,12 @@ Size (as above): `natty` 445 to 453, tap 30 to 34: **+12 LUTs, +6 flip-flops** (
 | The tap's words beside a model | `sim/eaga/regs.sh table` (4 faults more) |
 | The unit beside its model: words 64 clocks apart at any moment, with the CPU writing and starting channels; both writing INTENA2 and INTREQ2 in the same clock | `sim/natty/run.sh` legs 8 to 12 (8 faults) |
 | The whole machine, down to the mixer | `sim/kick/natty.sh cop`, `COH=1` too (3 faults) |
+
+## After the critic (2026-12-31), steps 2 and 3
+
+- **A list could hold the CPU at Natty's registers**, without step 2 too: repaired by itself (`26eeda49`); a write waits only for a start of its own channel that the engine has not taken. `sim/natty/run.sh` 14, and the critic's 21 to 25.
+  yosys counts `natty` at 501 LUTs with both, 453 with step 2 and the old wait, but 487 with no wait at all: most of the difference is the mapper's.
+- Benches of the critic's: `sim/natty/run.sh` 13 (a word of the Copper's waits 26 clocks at most, 64 are there), `sim/honig/words.sh` (a proof that the register before Honig loses and changes no word), `sim/kick` `cophcrit.c`; fault `hxstay`.
+- The random legs with the Copper (9 to 12) keep to PER 59 and more, the documented minimum: below it a sample behind a start may be a pass late, in the file before step 2's repair too.
+- Honig: no fault in the RTL. Rules added to `doc/honig.md`: gaps between a list's jobs (`WaitBlit()`), slow stores after a word of the Copper's beside a picture in Fast RAM, half an address, the target by the Copper with the start by the CPU.
+  Proposal for the second, not built, in `S09-design.md`, section 4.

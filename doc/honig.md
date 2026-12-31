@@ -82,13 +82,19 @@ Reading: only these three. The others are write-only, as on a V4.
 
 The Copper can write `$DFF250-$DFF28F` (FMODE bit 4, by moves of 16 and of 32 bits; Apollo: the Copper reaches every register up to `$DFF4FF`). As with the blitter, nothing stops it when Honig is busy.
 
-- Safe: only one of CPU and Copper uses Honig at a time, addresses and start both, and a list writes a job only when none waits. The Copper **cannot WAIT for Honig** (only for the blitter):
-  leave time by the beam. A write while a job waits may be lost: it stands until the Copper's next word above `$DFF1BF`, for whatever unit.
-- `CacheClearU()` after the CPU's last write to textures and targets and before the list runs; again before the CPU reads what was drawn. (The CPU's cache hears of no address that the Copper writes.
-  While a job of the Copper's runs it is told only to write everything through; from about 1.5 ms after a list's first job that does the first of the two by itself.)
-- Do not poll `$DFF264` without an end while such a list runs.
-- Not safe: the Copper writes the target's address and the CPU starts the job, with a target in Fast RAM. The cache then drops lines by the address that the CPU wrote last, and a changed line of
-  another program can be among them.
+- Safe: only one of CPU and Copper uses Honig at a time, addresses and start both, and a list writes a job only when none waits. The Copper **cannot WAIT for Honig** (only for the blitter): leave time by the beam.
+- A write while a job waits may be lost: it stands until the Copper's next word above `$DFF1BF`, for whatever unit. **The lost word can be half of an address**: the next job then draws at a wrong place, anywhere in the
+  DDR3, Fast RAM of other programs included.
+- **Leave gaps between the jobs of a list.** Honig's busy is bit 14 of `$DFF002`, the blitter's: `WaitBlit()` and `OwnBlitter()` of every program and of the system wait for it, and so does a poll of `$DFF264`. A list
+  that keeps Honig at work without a pause, picture after picture, keeps them all waiting without an end.
+- `CacheClearU()` after the CPU's last write to textures and targets and before the list runs; again before the CPU reads what was drawn. The CPU's cache hears of no address that the Copper writes, so nothing does this
+  for the program.
+- **A single word for Honig from the Copper, even one that starts no job, makes the CPU's stores slow while a picture in Fast RAM is shown** (measured: three times the clocks for the same stores): the cache writes everything
+  through from then on. That ends when the CPU writes the picture's address (`$DFF1EC`) again. A program that shows a new picture by the CPU each time pays only from the list's word to its next picture; one that shows the same
+  picture, or changes it by the Copper, should write the address again after the list's last job.
+- Not safe: the Copper writes the target's address and the CPU starts the job, with a target in Fast RAM. The cache drops its lines at the addresses that Honig writes, to the place within 4 MB, and before a job of the CPU's it
+  first writes out the changed ones of the blocks that **the CPU** has named. The Copper's target is not among them, so a changed line there, or one of another program at the same place within another 4 MB, is lost. There is no
+  time after which this becomes safe. Write the target's address by the one that writes the start.
 - A 32-bit move is two words: one to `$8264` also clears bit 1 of `$DFF264`.
 
 ## Mip level (bit 4 of `size`)

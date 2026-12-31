@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Natty by itself (rtl/natty/natty.v, doc/natty.md) against a model: unit.cpp.  Verilator, about a minute.
-#   ./run.sh               the rules, and random legs 1 to 6; 7: long blocks and periods; 8: the Copper's words while DMA starts keep the CPU's out; 9 to 12: random, by CPU and Copper;
-#                          13: the Copper's longest wait, distances behind a start, a reset; 14: no list of starts keeps the CPU out
+#   ./run.sh               the rules, and random legs 1 to 6; 7: long blocks and periods; 8: the Copper's words beside another channel's DMA starts; 9 to 12: random, by CPU and Copper;
+#                          13: the Copper's longest wait, distances behind a start, a reset; 14: no list of starts keeps the CPU out;
+#                          21 to 25, the critic's: how long a write of the CPU's waits, which PTR a start takes, the next block straight behind a start, a one-shot's end, a reset;
+#                          26, by number only: voices off for 16 clocks and less, which no Copper list can do, would keep a write out
 #   ./run.sh <seed> ..     legs by number (0: the rules)
 #   MUT=<name> ./run.sh    a planted fault, MUST FAIL
 #   ./run.sh mutants       all of them
@@ -70,5 +72,5 @@ fi
 verilator --cc --exe --build -j 2 -O3 --x-initial unique --public-flat-rw -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-MULTIDRIVEN -CFLAGS "-O2 -Wall" --top-module natty --Mdir $B/v \
   $B/natty.v unit.cpp > $B/build.log 2>&1 || { grep -A3 "%Error\|%Warn\|error:" $B/build.log | head -30; exit 2; }
 rc=0
-for s in ${@:-0 1 2 3 4 5 6 7 8 9 10 11 12 13 14}; do echo "leg $s:"; $B/v/Vnatty $s | tee $B/leg$s.log; grep -q "TB: PASS" $B/leg$s.log || rc=1; done
+for s in ${@:-0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 21 22 23 24 25}; do echo "leg $s:"; $B/v/Vnatty $s | tee $B/leg$s.log; grep -q "TB: PASS" $B/leg$s.log || rc=1; done
 exit $rc
