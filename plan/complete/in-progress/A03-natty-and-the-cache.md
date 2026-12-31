@@ -52,3 +52,5 @@ With T089's core: `fill` 402,087 samples, 0 wrong, 0 unanswered; `wait` 810 cloc
 ## Merged 2026-12-31 (eef92bb4)
 
 Critic, second round: no fault in rtl/; push.sh, 12 legs, about 270,000 stores, 0 errors, 9 of 9 planted faults.  `NATTY_COH=1` in an image after T089, and with `DDR3_POST=1` only with `nt_gone` in the `.wr_took` line (sent to H02's author).  Open remark: `judge` in sim/kick/natty.sh takes the LIMIT from the last ASK line before FILL; the order of the two depends on the build (only planted faults are judged by it).
+
+**T089 after its critic (2026-12-31 19:40): not yet.**  The question waits for all stores in front of it, so beside heavy stores into Chip RAM the answer takes up to 1,594 clocks (16 channels, 60 kHz: up to two thirds of the lines unanswered); and a push for the units can go on for ever when questions come within about 12 clocks.  Both back with the author; `NATTY_COH=1` waits for it.

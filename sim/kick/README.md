@@ -36,7 +36,7 @@ On the simulation VM (`tools/cloud/hzsim.sh run`, which leaves out `lib/AP68040*
 | `EAGA=0\|1` | Apollo's screen is built in, with its registers; with `HONIG=1`. `ECOH=1` has it too |
 | `ECOH=0\|1` | the same cache knows of the screen unit too (`EAGA_COH`); with `COH=1` and a core with the parameter `EXT_SCREEN` |
 | `CMAP=0\|1` | ... and only the blocks that these units use are write-through (`CORE_MAP`); a core with the parameter `EXT_MAP`. `eaga.c` then has step 19 as well: what neither unit uses stays in the cache |
-| `ROM=<path>\|memtest\|chip8m\|honig\|honig_coh\|natty\|nattyco\|nattyfill\|eaga\|eagatest\|earegs\|copper\|cophonig\|copnatty`, `TAG=<name>` | the ROM, or one of the tests below; the name of the log, `build/kick/<TAG>.log` |
+| `ROM=<path>\|memtest\|blitf\|chip8m\|honig\|honig_coh\|natty\|nattyco\|nattyfill\|eaga\|eagatest\|earegs\|copper\|cophonig\|copnatty`, `TAG=<name>` | the ROM, or one of the tests below; the name of the log, `build/kick/<TAG>.log` |
 | `FAULT=<name>` | a fault planted in a copy of the RTL (below) |
 | `BUILD=0`, `RUN=0`, `THREADS=n` | skip the build or the run; Verilator threads (1 is the fastest) |
 | `+stop=<n>` | pass at milestone n (8); 9 goes on to the boot screen, with `+w_ms=6000` |
@@ -46,6 +46,8 @@ On the simulation VM (`tools/cloud/hzsim.sh run`, which leaves out `lib/AP68040*
 | `+w_commit=<ms>`, `+w_ms=<ms>`, `+w_total=<ms>` | watchdogs: no commit (60), no milestone (1500), total (12000), Amiga time |
 | `+fast=0..3`, `+turbo=0..3`, `+ide=0\|1` | the OSD's Fast RAM, turbo and IDE settings (0, 0, 1) |
 | `+slow=0..3` | the OSD's slow RAM setting (0) |
+| `POST=0\|1` | the CPU's stores to the DDR3 are answered at once and combined (`DDR3_POST`, `plan/complete/H02-contract.md`), also from the environment. In every run with `AP080=1 DDR3=1`, `../ap080_port/store_rules.sv` watches that no store is lost or overlooked; `FAULT=postidle` |
+| `LINE64=0\|1` | the CPU reads a line of 64 bytes from the DDR3 with one request (`DDR3_LINE64`), also from the environment; the core must have `LONG_LINE` |
 | `L2=0\|1`, `WC=0\|1` | the SDRAM controller's `WAYS` and `WCOMB` (1, 1; the image has 0, 0) |
 | `CHIP8M=0\|1`, `+chip8m=0..2` | the core can have 8 MB of chip RAM; the OSD's setting: 0 off, 1 on, 2 on from the memory test's OSD reset (12) on |
 | `+chipmem=0..3` | the OSD's chip RAM: 0.5, 1, 1.5 or 2 MB (3) |
@@ -130,6 +132,8 @@ CORE080=<core with EXT_MAP> bash sim/kick/honig.sh map mapteeth
 `eaga.c` turns copyback on (DTT0). `honig.c` does not: its Fast RAM is write-through, as the core comes out of reset.
 
 ## The screen unit's registers
+
+`blitf.s` (memtest.s with one test of its own; `honig.sh blitf`, `KICK="POST=1" honig.sh blitf blitfteeth`): the RTG blitter beside stores of the CPU to the DDR3. It must wait for every store before its start (`tb_kick.sv` looks into `store_rules.sv`) and not for those behind it (1,000 clocks at the most).
 
 `earegs.c`: what the wiring in `minimig_virtual_top.v` can get wrong. Each picture is one long word over and over; `kick.cpp` looks at every line of 16 bytes that the scan-out reads (each must hold that word) and at the pointer's colour and place.
 Pictures in the card and in all four DDR3 boards, `$DFE1F4`, `$DFF204`, the three pointers, reads at `$DFF1xx`, and five kinds of reset with a picture on: the CPU's RESET, Ctrl-Amiga-Amiga, the OSD's two, the board's. The head of the file lists the steps.
