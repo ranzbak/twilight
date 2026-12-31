@@ -45,7 +45,7 @@ No fault in the data path. The rule which pointer is shown and where was wrong o
 
 ## Result
 
-Built on branch `cc-s07`, 2026-12-31. Not on the board, not through Vivado.
+Built on branch `cc-s07`, 2026-12-31. Not on the board. The state before the critic's repairs (6f3ad584) went through Vivado in the coordinator's image: timing met, WNS +0.138 ns, the half transparent colour's path not among the worst, 77 LUTs and half a block RAM more than without S07 and A02. The repairs have not been through it.
 
 **Size** (yosys, EAGA = 1, before and after): **+142 LUTs with Natty, as the image has it (+152 without, yosys maps the port worse then), +66 flip-flops, half a block RAM.**
 
@@ -60,8 +60,8 @@ The last one should come out smaller in Vivado, which puts the adder's two funct
 
 **Shown**
 
-- `run.sh new`: 17 legs, 1,852 pictures, 94.5 million pixels, 339,000 of them the pointer's: all 21 sizes, all six formats at 640x360 with every edge, corner and last place outside, eight kinds of P96 screen and a program's format over one, image and palette written while they are shown, moves and hiding in mid-picture, who is shown, and 6 x 260 pictures of everything in any order.
-- 37 of 37 planted faults found there, all of `regs.sh`'s, 15 of 15 in the whole machine.
+- `run.sh new`: 24 legs, 1,896 pictures, 105.2 million pixels, 466,000 of them the pointer's: all 21 sizes, all six formats at 640x360 with every edge, corner and last place outside, eight kinds of P96 screen and a program's format over one, image and palette written while they are shown, moves and hiding in mid-picture, who is shown, and 6 x 260 pictures of everything in any order.
+- 37 of 37 planted faults found there (two only after `doors` got two more places to look: a program's size with the driver's place the later one, and one straight after a reset), the 16 of `regs.sh`'s that touch the pointer. In the whole machine 15 of 15 before the repairs; after them only `enpend` was run again there.
 - Without EAGA nothing changed (whole designs, 12,586 points compared; Natty and 8 MB of chip RAM on and off). With EAGA and no word for the new pointer nothing changed but words written to `$DFF3AC`, the old pointer's repaired limits and who is shown in Apollo's sizes (above).
 - The whole machine writes it as `ApolloLib` does: `$DFF394` over a P96 screen, `$DFD000` half transparent, P96's own again, Apollo's size 1, hidden.
 
@@ -69,6 +69,7 @@ The last one should come out smaller in Vivado, which puts the adder's two funct
 
 - The CPU's long at `$DFF3AA` comes as two words, so the second one, at `$DFF3AC`, needs the port too. A bench that hands the port a whole long does not see it; `sim/ap080_port` and `sim/kick` do.
 - `sim/eaga/run.sh storm` left its small raster behind, so that `raster` after it failed in one call. Repaired.
+- When a program ends, P96's pointer is back even if the program had hidden its own: `earegs.c` expects it after the RESET instruction (test 61).
 - `earegs.c`: its read loop for `$DFF204` kept in step with the raster's lines, and whether the fault `etear` was found was luck; its last step did not wait for the chipset's blank.
 
-**Not checked:** timing and slices in Vivado; a real program (Apollo's `ApolloLib` samples, S06); interlace.
+**Not checked:** the repaired state in Vivado; the board; a real program (Apollo's `ApolloLib` samples, S06); interlace.

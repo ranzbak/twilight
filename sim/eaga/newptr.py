@@ -239,8 +239,10 @@ def leg(name):
         l.p96_image(); see((60, 9))                    # the driver sets its image: P96's
         l.word(0xDFF3A8, 1); l.long(0xDFF3AA, 0x123456); see((60, 9))      # a colour alone changes nothing
         l.long(0xDFD000, 0x01FF0100); see((60, 9)); l.old_image(); see((20, 6)); l.drv(0x180, 7); see((7, 9))
-        l.long(0xDFD000, 0x01FF0100); l.move(70, 3); see((70, 3)); l.reset(); l.p96(2); see(None); l.drv(0x184, 1); see((7, 9))      # nothing left of it
+        l.long(0xDFD000, 0x01FF0100); l.move(70, 3); see((70, 3)); l.reset(); l.p96(2); see(None)
+        l.program(1, 2); see(None); l.ends(); l.drv(0x184, 1); see((7, 9))      # nothing left of it, nor of the place in a program that writes none
         l.long(0xDFD000, 0x01FF0100); see((7, 9))
+        l.move(30, 5); l.drv(0x180, 8); see((8, 9)); l.program(1, 2); see((30, 5))      # a program's size: Apollo's place at once, though the driver's is the later one
     elif kind in ("demo", "busy", "end"):
         l.p96(2); l.p96_image()
         for o, v in ((0x180, 5), (0x182, 4), (0x184, 1), (0x186, 0)): l.drv(o, v)
