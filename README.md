@@ -76,8 +76,8 @@ GHDL 5 and Verilator 5 are needed for the simulations only. Ubuntu 24.04 brings 
 ### 2. The source **(not run: the address does not exist yet)**
 
 ```bash
-git clone --recurse-submodules https://github.com/ranzbak/Twilight-080.git
-cd Twilight-080
+git clone --recurse-submodules https://github.com/ranzbak/twilight.git
+cd twilight
 ls lib/AP68080/rtl/ap68080.sv       # must be there; if not: git submodule update --init
 ```
 

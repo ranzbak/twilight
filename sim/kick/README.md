@@ -10,8 +10,8 @@ The core is the AP68080 at clk_114: `AP080=1`, which `run.sh` still wants to be 
 ```
 sudo apt update
 sudo apt install -y git ghdl verilator g++ make python3
-git clone --recurse-submodules https://github.com/ranzbak/Twilight-080.git
-cd Twilight-080
+git clone --recurse-submodules https://github.com/ranzbak/twilight.git
+cd twilight
 bash sim/kick/run.sh AP080=1 ROM=/path/to/your/A1200-40.68.rom
 ```
 

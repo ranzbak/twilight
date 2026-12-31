@@ -54,8 +54,8 @@ sudo /opt/Xilinx/Vivado/2023.2/data/xicom/cable_drivers/lin64/install_script/ins
 ## 2. Getting the source
 
 ```bash
-git clone --recurse-submodules https://github.com/ranzbak/Twilight-080.git
-cd Twilight-080
+git clone --recurse-submodules https://github.com/ranzbak/twilight.git
+cd twilight
 ```
 
 In an existing clone, `git submodule update --init` does the same. There is one submodule, `lib/AP68080`: the CPU
@@ -225,10 +225,10 @@ shows the progress; the Tcl Console is busy until the end) and finishes with
 **From the Tcl Console of a running Vivado.** Start Vivado with the same
 environment (`env LD_LIBRARY_PATH=$HOME/lib/tinfo5 LC_ALL=C LANG=C /opt/Xilinx/Vivado/2023.2/bin/vivado`). The script opens `project_1` itself,
 so no project may be open: on the Welcome page, or after **File → Project →
-Close**. Then, in the Tcl Console (`/path/to/Twilight-080` is your clone):
+Close**. Then, in the Tcl Console (`/path/to/twilight` is your clone):
 
 ```tcl
-cd /path/to/Twilight-080
+cd /path/to/twilight
 set N my_build
 set ::env(BOARD) qmtech-v01        ;# the default board: unset -nocomplain ::env(BOARD)
 set argv [list [pwd]/build/$N 0 [pwd] 1 10 1024]
