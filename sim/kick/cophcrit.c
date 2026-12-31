@@ -4,7 +4,7 @@
 //   3n rubbish by the Copper for 64 of its lists, with interrupts from it, 31 with a picture that the CPU flips, 32 the CPU writes rubbish as well: no store of the CPU's to Fast RAM is lost, and the next job is right
 //   4n mixes that doc/honig.md calls unsafe, the even number: nothing went wrong.  40/41 the target by the Copper, 1.5 ms later the start by the CPU, 42/43 the step, 44/45 a job of the CPU's that continues the Copper's,
 //      46/47 a job of the CPU's behind one of the Copper's: are the lines that it drew dropped?
-//      48/49 a texture that the CPU writes, without a flush, between two jobs of a list that are 11 ms apart; 4a the CPU's job straight behind the Copper's: coherent as ever
+//      48/49 a texture that the CPU writes, without a flush, between two jobs of a list that are 11 ms apart, 4c/4d the second of them by its start word alone; 4a the CPU's job straight behind the Copper's: coherent as ever
 //   5n the RESET instruction with such a list at work, 60 to 63 the four resets of kick.cpp
 #define COPHCRIT
 #include "cophonig.c"
@@ -113,7 +113,7 @@ mixes:
 	}
 
 	{                                               // a job in line 20 and one in line 200, 11 ms later: the texture written in between, no flush
-		const u32 old = FAST + OLD;
+		const u32 old = FAST + OLD + 0x3e00;
 		stage(0x03); clear(RTG + A, 0x1000); clear(RTG + B2, 0x1000);
 		for (u32 i = 0; i < 512; i += 4) put(old + i, 0x11111111);
 		flush(); lapse(); lapse();
@@ -123,6 +123,19 @@ mixes:
 		finish(); idle(); listed = 0; job(1, old, 5, RTG + A, 1000); idle(); flush();
 		u32 n = 0; for (u32 i = 0; i < 4000; i += 4) n += rd(RTG + A + i) != rd(RTG + B2 + i);
 		stage(0x48 + (n != 0));
+	}
+
+	{                                               // the same, but the second job is one word, the start: 48/49 has the job's other words before it, and with the first of them the cache begins to write out
+		const u32 old = FAST + OLD + 0x7e00;                    // (the last sets: these lines are written out last)
+		stage(0x03); clear(RTG + A, 0x2000); clear(RTG + B2, 0x2000);
+		for (u32 i = 0; i < 512; i += 4) put(old + i, 0x11111111);
+		flush(); lapse(); lapse();
+		at(LIST); listed = 1; words = 0; wait_line(20); job(1, old, 5, RTG + B2, 1000); wait_line(200); half(0x5e, 1000); done();
+		start_list(); while ((L(4) >> 8 & 0x1ff) < 150) ;
+		for (u32 i = 0; i < 512; i += 4) put(old + i, rnd());
+		finish(); idle(); listed = 0; job(1, old, 5, RTG + A, 1000); idle(); MW(0x5e, 1000); idle(); flush();
+		u32 n = 0; for (u32 i = 4000; i < 8000; i += 4) n += rd(RTG + A + i) != rd(RTG + B2 + i);
+		stage(0x4c + (n != 0)); if (n) stage(0x4e);
 	}
 
 	stage(0x4a);                                    // the CPU's job in the very moment in which the Copper's is over: its lines are dropped as ever, no flush (a job in the card and one in Fast RAM)
