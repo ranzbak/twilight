@@ -14,10 +14,13 @@ first.
 | OSD shows a fatal error with no SD card in, and the reset button doesn't clear it | known firmware bug | insert the card and power-cycle the board |
 | OSD error "ROM missing", "ROM size incorrect" or "ROM requires key file" | Kickstart file absent, wrong size, or encrypted without `ROM.KEY` | fix the file; `ROM.KEY` goes in the ROM's folder ([5](#5-kickstart-errors)) |
 | Grey or white screen and the firmware never starts, just after a JTAG load | seen once on an earlier core | load the same bitstream again |
-| Picasso96 says there's no board | the MMU tables hide the RTG registers | add the `MMU-Configuration` line ([6](#6-rtg-problems)) |
+| Picasso96 says there's no board | the RTG card is not offered: FAST is below Maximum | set FAST to Maximum, or Boards to "DDR3 only" ([6](#6-rtg-problems)) |
+| WHDLoad stops with "Illegal Instruction" | probably its MMU code; not proven | `NoMMU` in `S:WHDLoad.prefs` or in the icon's tool types |
+| Enforcer, MuForce or another MMU tool does not work | the CPU has no MMU | none |
+| Guru `8000000E` at boot, in a new task | `Set68080` ran before `SetPatch` | put it after `SetPatch`; use version 1.3 or newer |
+| Programs crash after a while, the chip is hot | no cooling | put a fan on the FPGA |
 | RTG worked, then fails right after a JTAG load | leftovers in memory from the previous session | judge RTG only after a cold start ([6](#6-rtg-problems)) |
-| A program crashes on FPU instructions (Guru `8000000B`, or a crash in maths-heavy code) | no FPSP loaded | install MMULib's `68040.library` ([workbench-setup.md](workbench-setup.md#2-the-68040-its-fpu-and-mmu-mmulib)) |
-| AIBB's FPU FLOPS test crashes | open bug | none yet |
+| A program crashes on FPU instructions (Guru `8000000B`, or a crash in maths-heavy code) | `68040.library` is not loaded | install it ([workbench-setup.md](workbench-setup.md#2-the-cpu-68040library-and-set68080)) |
 | No Zorro III fast RAM, and no Toccata card in ShowConfig | the configuration's CPU field isn't "020" | see [No Zorro III fast RAM](#no-zorro-iii-fast-ram) |
 | HDF won't mount, "not a DOS disk", or FAT errors on the card | a reset, JTAG load or power-off while writing | repair the card and the HDF ([7](#7-damaged-hard-disk-image-or-sd-card)) |
 | OSD shows `** file not found **` under Master | the HDF was renamed or moved | select it again on the Harddisks page |
@@ -71,7 +74,7 @@ loads the bitstream from the flash again.
 
 ## 5. Kickstart errors
 
-The OSD holds the 68040 in reset until a Kickstart has loaded, so the screen
+The OSD holds the CPU in reset until a Kickstart has loaded, so the screen
 stays quiet and the OSD stays usable. Fix the problem and choose the ROM on
 the Memory page, or pick Misc → Reboot. File rules:
 
@@ -81,16 +84,11 @@ the Memory page, or pick Misc → Reboot. File rules:
 
 ## 6. RTG problems
 
-- **"No board":** with `68040.library` and `mmu.library` loaded, the MMU
-  doesn't map the RTG registers at `$B80000`, so the driver never reaches the
-  hardware. Put `SetCacheMode 0x00b80000 0x00080000 Valid IOSpace
-  CacheInhibit` in `ENVARC:MMU-Configuration`
-  ([workbench-setup.md](workbench-setup.md#3-rtg-screen-picasso96-and-minimigcard)).
+- **"No board":** the card is offered only with FAST = Maximum or Boards = "DDR3 only"; ShowConfig must list it
+  ($139c/$12 at $40000000).
 - **Judge after a cold start.** A JTAG load leaves the RAM contents in place,
   and RTG results taken right after one have been wrong both ways with the same
   bitstream. Power-cycle, boot, then test.
-- **Frame buffer:** the driver needs Zorro II fast RAM for the screen; keep
-  FAST = Maximum and Boards = all.
 - **Unstable picture:** only some modes work through the HDMI scaler; start
   from the table in workbench-setup.md.
 
@@ -98,7 +96,7 @@ the Memory page, or pick Misc → Reboot. File rules:
 
 The autoconfig logic (`rtl/minimig/minimig_autoconfig.v`) offers the Zorro
 III boards and the Toccata card only when the configuration's CPU field says
-68020. This build's OSD shows the CPU as a fixed 68040 line, so the field
+68020. This build's OSD shows the CPU as a fixed line, so the field
 keeps whatever the configuration file had: 68000 in a fresh one. The
 simulation (`sim/autoconfig`) shows the result: FAST = Maximum then gives only
 the 8 MB Zorro II board. This hasn't been confirmed on the board (unverified).
@@ -135,7 +133,7 @@ and the missing 68000 timing break them.
   USB serial chip has two ports; which one is UART1 is unverified.
 - **Did it boot, without a screen:** `tools/vivado/ila_boot_probe.tcl` needs
   an image built with the debug ILA. See
-  [build-program-test.md](build-program-test.md) section 5.3.
-- A known quirk from the runbook: using the reset button while the firmware
+  [build-program-test.md](build-program-test.md).
+- A known quirk: using the reset button while the firmware
   loader shows a white screen can bring the white screen back after the
   reset.

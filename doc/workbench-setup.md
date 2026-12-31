@@ -1,7 +1,7 @@
 # Workbench setup
 
 How to get a Workbench hard disk image that uses this machine properly: the
-68040's FPU and MMU, the RTG screen, the sound card, the clock and the fast
+CPU's library, the RTG screen, the sound card, the clock and the fast
 RAM. Start with [getting-started.md](getting-started.md) if the board doesn't
 boot yet.
 
@@ -30,61 +30,33 @@ Set the OSD as in [getting-started.md](getting-started.md#settings-for-workbench
 (AGA, 2 MB chip RAM, FAST = Maximum, Turbo = KICK, Chip slots = Fast) and save the
 configuration.
 
-## 2. The 68040, its FPU and MMU: MMULib
+## 2. The CPU: 68040.library and Set68080
 
-The core is a 68040 with the MMU and the 68040's FPU hardware. Like a real
-68040 it doesn't implement some FPU instructions (FSIN, FETOX, FLOGN, packed
-decimal and others) in hardware. They trap, and a library has to emulate them:
-the FPSP (floating-point software package). Without it, programs that use
-those instructions crash.
+AmigaOS sees a 68040 without an MMU. Like a real 68040, the core leaves some FPU instructions (exponentials,
+logarithms, inverse sine and so on, packed decimal) to a library.
 
-Install Thomas Richter's **MMULib**: its `68040.library` (with the FPSP) and
-`mmu.library`, both into `LIBS:`, following MMULib's own instructions. MMULib
-is on Aminet (`util/libs/MMULib.lha`) (unverified link).
+1. Install Thomas Richter's **MMULib** (on Aminet; the link was not checked): `68040.library` and `mmu.library`, both
+   into `LIBS:`. `68040.library` wants `mmu.library` to be there even though there is no MMU. Version 46.3 is the one
+   on the board's disk.
+1. Keep `SetPatch` as the first command in `S:Startup-Sequence`: it loads `68040.library`.
+1. Copy [Set68080](../amiga_sw/Set68080) to `C:` and add this line **after** `SetPatch`:
 
-- **Checked:** `68040.library` version 40.2 from MMULib. Its FPSP passes 278
-  checks on this CPU core in simulation, and AIBB's Beachball test (which uses
-  the FPU) completes on the board.
-- **SetPatch** loads `68040.library` at boot when it finds a 68040. Keep
-  SetPatch as the first command in `S:Startup-Sequence`, as the standard
-  script has it. (Standard AmigaOS behaviour, not checked separately here.)
-- After a reboot, SysInfo or ShowConfig should report a 68040 with an FPU.
+   ```text
+   C:Set68080 >NIL:
+   ```
 
-The OSD's Chipset page shows the CPU as `68040/FPU/MMU`: that's what the
-bitstream contains, not a setting.
+   It sets the flag by which programs find a 68080 and its AMMX. Without it they use their 68040 code, or refuse to
+   start. Checked on the board (2026-12-29): xSysInfo then reports a 68080.
 
-### Fast RAM needs CopyBack
+**The fast RAM's cache.** With no MMU there are no page tables. When `68040.library` finds no MMU it sets all memory
+above 16 MB to copyback by itself, and data below 16 MB to not cached. So the `MuSetCacheMode` lines and the
+`ENVARC:MMU-Configuration` file that a 68040 with an MMU needs are not needed here. (Read from the library's code and
+seen in simulation: `lib/AP68080/doc/ISA.md`, section 4.)
 
-Programs run at full speed only when the MMU marks the fast RAM CopyBack. On
-the board (2026-12-20) xSysInfo gave **0.23x** a 68060@50 with the fast RAM
-WriteThrough and **1.03-1.09x** with it CopyBack. With AmigaOS 3.2's own
-`68040.library`, MMULib leaves the Zorro III fast RAM WriteThrough unless a
-line says otherwise. Add these lines after `SetPatch` (and `CPU CHECKINSTALL`)
-in `S:Startup-Sequence`:
+**WHDLoad** needs `NoMMU` in `S:WHDLoad.prefs` or in the icon's tool types. It then switches the caches off, unless you
+turn them on again, for example with the tool type `DCache`.
 
-```text
-C:MuSetCacheMode 0x40000000 0x02000000 COPYBACK
-C:MuSetCacheMode 0x48000000 0x10000000 COPYBACK
-```
-
-The second line covers the fast RAM of the 240 MB build with FAST = Maximum
-and Boards = all: the four DDR3 boards and the SDRAM board,
-`$48000000-$57FFFFFF`. The first line covers the 16 MB SDRAM board at
-`$40000000` of older builds; on the 240 MB build `$40000000` is the RTG card,
-which the core keeps write-through in hardware, so the line does no harm there.
-
-**Check it** with MMULib's `MuScan` in a Shell: every fast RAM range should
-say `CopyBack`, not `WriteThrough`. The addresses change with the OSD's FAST
-and Boards settings: if `MuScan` shows a fast RAM range as `WriteThrough`,
-take its start and size from `ShowConfig` and add a `MuSetCacheMode` line for
-it.
-
-**Don't use `ClearTTx` / `ClearMMU`** in `ENVARC:MMU-Configuration` for this.
-`ClearMMU Memory` does make the fast RAM CopyBack, but it rebuilds the rest of
-the map too, and on the board xSysInfo then dropped to **0.17x** (2026-12-20;
-the cause is not known yet).
-
-Details and sources: [findings/rtg-review/mmu-copyback.md](../findings/rtg-review/mmu-copyback.md).
+**What does not work:** everything that needs an MMU, such as Enforcer, MuForce, MuGuardianAngel and virtual memory.
 
 ## 3. RTG screen: Picasso96 and minimig.card
 
@@ -106,19 +78,6 @@ repository (by Alastair M. Robinson, LGPL 2.1).
    modes marked "active" in Picasso96Mode are the tuned ones.
 1. Reboot, then run Picasso96Mode (Workbench → Prefs) to set up screen modes.
 
-**Add the MMU line.** With `68040.library` and `mmu.library` loaded, the MMU
-tables don't cover the RTG registers at `$B80000`, so the driver can't find
-the board and Picasso96 says there's no board. Tell `mmu.library` about that
-range. In a Shell:
-
-```text
-Echo >ENVARC:MMU-Configuration "SetCacheMode 0x00b80000 0x00080000 Valid IOSpace CacheInhibit"
-Copy ENVARC:MMU-Configuration ENV:
-```
-
-Then reboot. If `ENVARC:MMU-Configuration` already exists, add the line
-with an editor instead (`>` replaces the file).
-
 **Where the screen lives.** The RTG screen memory is 16 MB of the DDR3
 (since December 2026, `RTG_DDR3` in the openaars build). The core offers it
 as an RTG card: ShowConfig lists product `$12` (manufacturer `$139c`) at
@@ -127,7 +86,7 @@ finds the card and takes all 16 MB for the screens (tool type
 `VIDEOMEMORY=<MB>` on the `Minimig` monitor icon caps it). The DDR3 has its
 own controller, so drawing doesn't wait for the chipset, and the display's
 reads don't stop the CPU or the RTG blitter. The core keeps the card's
-memory write-through by itself, so no `SetCacheMode` line is needed for it.
+memory write-through by itself.
 
 The card is offered with FAST at Maximum, or with Boards at "DDR3 only".
 With less, there's no card, and the driver reports no board (the display
@@ -135,9 +94,7 @@ can't read Zorro II RAM in this build). (From the RTL and simulation; not
 yet tried on the board.)
 
 Images built with `RTG_DDR3 = 0` keep the older arrangement: the RTG screen
-in Zorro II fast RAM (mark `$200000`-`$9FFFFF` write-through with
-`SetCacheMode 0x00200000 0x00800000 Valid WriteThrough` in
-`ENVARC:MMU-Configuration`), or on the SDRAM Zorro III board with the OSD's
+in Zorro II fast RAM, or on the SDRAM Zorro III board with the OSD's
 **SDRAM Z3 board** set to **RTG**.
 
 **Screen modes.** The HDMI output limits which modes give a stable picture.
@@ -294,7 +251,7 @@ built with `RTG_DDR3 = 0`: **Fast RAM**, the default, or **RTG**, which
 turns the 16 MB board into RTG video memory. Takes effect at reset.)
 
 The Zorro III boards and the Toccata card are offered only when the saved
-configuration's CPU field says 68020, which the 68040 build's OSD can't set.
+configuration's CPU field says 68020, which this build's OSD can't set.
 See [troubleshooting.md](troubleshooting.md#no-zorro-iii-fast-ram) (found in
 the RTL and simulation, unverified on the board).
 
@@ -304,8 +261,7 @@ Check what AmigaOS found with `ShowConfig` in a Shell, or with SysInfo.
 
 The DDR3 board has its own memory controller, so the CPU doesn't compete
 with the chipset for it the way it does on the SDRAM boards. Programs running
-from it are faster: SysInfo's SPEED test measured 0.83x an A4000/040 with
-all boards and 0.88x with the DDR3 board alone. By default AmigaOS doesn't
+from it are faster (measured with the 68040; not with this CPU). By default AmigaOS doesn't
 prefer it, so [amiga_sw/DDR3First](../amiga_sw/DDR3First) raises its
 priority. It keeps every board configured, which RTG needs.
 
@@ -322,8 +278,7 @@ priority. It keeps every board configured, which RTG needs.
    example with FAST below Maximum, and the Startup-Sequence carries on.
 
 1. Reboot. SysInfo's memory list should show the 128 MB DDR3 board at
-   priority 10, above the other fast RAM, and SPEED should come out near
-   0.88x.
+   priority 10, above the other fast RAM.
 
 Things to know:
 
@@ -333,8 +288,6 @@ Things to know:
 - The board is found by its autoconfig IDs: manufacturer $1399, product $11,
   serial 3.
 
-(Checked on the board, 2026-09-30: with DDR3First, xSysInfo's Dhrystone went from 33,265 to 33,807, 1.03x an A4000/040.)
-
 ## 7. Extras
 
 - **Mouse wheel:** the core counts the PS/2 mouse's wheel in a Minimig
@@ -342,36 +295,15 @@ Things to know:
   ([amiga_sw/WheelDriver.adf](../amiga_sw/WheelDriver.adf)) turns it into
   scroll events.
 - **HRTmon:** put `HRTMON.ROM` on the card, enable HRTmon on the Memory page,
-  press Ctrl + Pause to enter it.
+  press Ctrl + Pause to enter it. Version 2.35 crashes on this CPU once `Set68080` has run; see step 7 of the
+  [README](../README.md).
 
 ## 8. AMMX programs
 
-Only for a bitstream built with `FAST_AMMX=1` ([building.md](building.md)); the
-default build has no AMMX.
-
-AMMX is the vector unit of the Apollo 68080: one instruction works on eight bytes
-or four words at once, which helps with pictures, sound and video. This core has a part of it.
-
-**How the part was chosen.** All of AMMX does not fit on the FPGA. We counted the
-instructions in published 68080 programs and took the ones they use most, as long
-as they cost little space. Instructions that only drive hardware a Minimig does
-not have (the SAGA graphics chip, the Maggie 3D chip), or that hardly any program uses, were
-left out. The full list, the counts and the reason for each omission are in the
-CPU core's [AMMX.md](https://github.com/ranzbak/AP68040/blob/minimig-56mhz/doc/AMMX.md).
-
-**Let programs find it.** AmigaOS reports a 68040. Many 68080 programs look at a
-flag first and use their 68040 code, or refuse to start, when it is not set. The command
-[Set68080](../amiga_sw/Set68080) sets that flag. Copy it to `C:`. This core is a 68040
-with AMMX, not a 68080, so it wants to be asked; type this before you start such a program:
-
-```
-Set68080 AMMX
-```
-
-`Set68080 OFF` takes the flag back. On the 68080 core, plain `C:Set68080 >NIL:` in
-`S:Startup-Sequence`, after `SetPatch`, is enough; on a 68040 core the same line does
-nothing, so one card can serve both. Checked on the board with the 68080 core (2026-12-29:
-xSysInfo then reports a 68080); *the 68040 core is not checked yet.*
+AMMX is the vector unit of the Apollo 68080: one instruction works on eight bytes or four words at once, which helps
+with pictures, sound and video. The core has the 64-bit instructions that published programs use most; the list, with
+what is missing, is `lib/AP68080/doc/ISA.md`. `Set68080` (section 2) lets programs find it; `Set68080 OFF` takes the
+flag back.
 
 **What to expect:**
 
@@ -386,11 +318,8 @@ xSysInfo then reports a 68080); *the 68040 core is not checked yet.*
 
 - [ ] HDF under 4 GB, IDE on, Master = the HDF, configuration saved
 - [ ] Kickstart matches the OS version
-- [ ] MMULib's `68040.library` and `mmu.library` in `LIBS:`, SetPatch first in the Startup-Sequence
+- [ ] `68040.library` and `mmu.library` in `LIBS:`, SetPatch first in the Startup-Sequence, `C:Set68080 >NIL:` after it
 - [ ] Picasso96 installed, `minimig.card` in `LIBS:Picasso96/`, monitor file `Minimig` with `BOARDTYPE=minimig`
-- [ ] `ENVARC:MMU-Configuration` has the `SetCacheMode 0x00b80000 ...` line (and no `ClearTTx` / `ClearMMU`)
-- [ ] `S:Startup-Sequence` has the `MuSetCacheMode ... COPYBACK` lines after `SetPatch`
-- [ ] `MuScan` shows the fast RAM as `CopyBack`
 - [ ] FAST = Maximum, Boards = all (or DDR3 only): ShowConfig lists the RTG card ($139c/$12 at $40000000)
 - [ ] `C:DDR3First` right after SetPatch in the Startup-Sequence
 - [ ] RTG judged after a cold start

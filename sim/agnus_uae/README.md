@@ -15,12 +15,12 @@ sudo apt install -y git verilator ghdl g++ make python3 python3-xlib xserver-xep
 wget http://sun.hasenbraten.de/vasm/release/vasm.tar.gz && tar xf vasm.tar.gz && make -C vasm CPU=m68k SYNTAX=mot
 export VASM=$PWD/vasm/vasmm68k_mot
 # this repository, and the emulator with the patch that writes the DMA record
-git clone --recursive https://github.com/ranzbak/MinimigAGA_TC64.git
+git clone --recursive https://github.com/ranzbak/OpenAARS-080.git
 git clone https://github.com/FrodeSolheim/fs-uae.git
-cd fs-uae && patch -p1 < ../MinimigAGA_TC64/sim/agnus_uae/uae.patch && ./bootstrap && ./configure && make -j4 && export UAE=$PWD/fs-uae && cd ..
+cd fs-uae && patch -p1 < ../OpenAARS-080/sim/agnus_uae/uae.patch && ./bootstrap && ./configure && make -j4 && export UAE=$PWD/fs-uae && cd ..
 # the test programs (4 GB)
 git clone https://github.com/dirkwhoffmann/vAmigaTS.git
-cd MinimigAGA_TC64/sim/agnus_uae
+cd OpenAARS-080/sim/agnus_uae
 ./run.sh build
 T=../../../vAmigaTS/Agnus/Copper/Wait/copwait1/copwait1.adf
 ./run.sh uae A500+ $T                    # "copwait1: ok" and build/A500+/copwait1.uae, in seconds

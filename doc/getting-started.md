@@ -1,7 +1,7 @@
 # Getting started
 
 From a bare OpenAARS board to an Amiga on the screen. The next step, a full
-Workbench with the FPU, MMU and RTG screen, is in
+Workbench with the FPU library and the RTG screen, is in
 [workbench-setup.md](workbench-setup.md). If something goes wrong, see
 [troubleshooting.md](troubleshooting.md).
 
@@ -85,10 +85,6 @@ scandoubler off, which the HDMI output isn't meant for (unverified).)
 If the Kickstart can't be loaded, the OSD shows an error and the CPU is held.
 Choose another ROM in the Memory menu, or fix the card and pick **Reboot**.
 
-Give the first boot time. On the earlier, non-pipelined 68040 core a black
-screen for the first minute was normal; how long this core takes hasn't been
-measured (unverified).
-
 ### Settings for Workbench
 
 The defaults are for old games. For Workbench, open the OSD (F12) and set:
@@ -110,7 +106,7 @@ a change asks to reset.
 **Zorro III fast RAM needs the saved CPU type to be "020".** The autoconfig
 logic offers the Zorro III boards (and the Toccata sound card) only when the
 configuration's CPU field says 68020, and on this build the OSD shows the CPU
-as a fixed "68040/FPU/MMU" line that can't be changed. A configuration saved
+as a fixed "68040/FPU" line that can't be changed (the 68080 counts as a 68040 there). A configuration saved
 by an older 68020 Minimig core has the right value; a fresh one doesn't, and
 then FAST = Maximum gives only the 8 MB Zorro II board. This comes from the
 RTL and its simulation (`sim/autoconfig`); it hasn't been confirmed on the
@@ -151,9 +147,9 @@ The pages, left to right:
 - **Settings**: load a configuration (Default, 1-4; loading restarts the
   Amiga with it) or save one, and the Chipset, Memory, Video and Audio pages.
   - **Chipset**: the first line shows the FPGA temperature and an HDMI status
-    word; then CPU (fixed: `68040/FPU/MMU`), Turbo (none, KICK),
+    word; then CPU (fixed: `68040/FPU`, which here is the AP68080), Turbo (none, KICK),
     Chip slots (Standard, Fast), Video (PAL, NTSC), Chipset (OCS-A500, OCS-A1000, ECS, AGA), CD32Pad.
-  - **Memory**: CHIP (0.5-2.0 MB), SLOW (none-1.5 MB), FAST (none, 2 MB,
+  - **Memory**: CHIP (0.5-2.0 MB, and 8.0 MB in an image with `CHIP8M=1`), SLOW (none-1.5 MB), FAST (none, 2 MB,
     4 MB, Maximum), ROM (choose the Kickstart; it asks "Reload Kickstart?"),
     HRTmon (enabled, disabled), Boards (all, DDR3 only).
   - **Video**: Scanlines (off, dim, black); Scaling (sharp, area: use area

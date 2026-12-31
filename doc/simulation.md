@@ -1,120 +1,55 @@
 # Simulation
 
-The test benches, what each one checks, and how to run it. Three groups:
+The test benches, what each one checks, and how to run it:
 
-1. the CPU core's own benches, in the `lib/AP68040-pipelined` submodule
-   (Icarus Verilog);
-2. `sim/ddr3_cpu`, the SoC-level bench: the CPU inside its Minimig wrapper
-   with the real memory controllers (Vivado xsim);
-3. small benches in `sim/` for single modules (mostly Icarus Verilog).
+1. the CPU core's own benches, in the `lib/AP68080` submodule;
+2. the CPU in this machine: `sim/ap080_port`, `sim/ap080_bridge`;
+3. the whole machine: `sim/kick`;
+4. benches in `sim/` for single modules.
 
-Tool setup (Icarus Verilog, `vasmm68k_mot`, Vivado 2023.2 with the libtinfo
-shim) is in [building.md](building.md#1-tools).
+Tools: Verilator 5, GHDL 5, Icarus Verilog 12 and `vasmm68k_mot`; a few older benches need Vivado's xsim. How to get
+them: steps 1 and 3 of the [README](../README.md).
 
 **Rules that save hours:**
 
-- Icarus (`vvp`) benches are single-threaded and independent, so they can run
-  in parallel.
-- **xsim benches run one at a time.** A pass run next to a mutant run once
-  produced a false failure that was never explained (`sim/ddr3_cpu/run.sh`
-  header).
+- Icarus (`vvp`) and Verilator benches are independent of each other, so they can run in parallel. xsim benches one at a time.
 - Don't edit a script or bench while a run that uses it is going.
-- Several benches overwrite **tracked reference logs** when run without
-  `RUNTAG` (listed below). Use `RUNTAG=<word>` for your own runs, and check
-  `git status` afterwards.
-- Many benches have a **mutant** mode: a deliberately broken copy of the RTL
-  that must fail. A mutant that passes means the bench can't see the bug.
+- Several older benches overwrite **tracked reference logs** when run without `RUNTAG` (listed below). Use
+  `RUNTAG=<word>` for your own runs, and check `git status` afterwards.
+- Many benches have a **mutant** mode: a deliberately broken copy of the RTL that must fail. A mutant that passes
+  means the bench can't see the bug. `Aborted (core dumped)` next to `FAIL (must FAIL)` is such a find.
 
-## 1. The CPU core: `lib/AP68040-pipelined/tb`
+## 1. The CPU core: `lib/AP68080`
 
-```bash
-cd lib/AP68040-pipelined/tb
-./run_pipe_tests.sh
-```
+The core is tested in its own repository; "Build and test" in [its README](https://github.com/ranzbak/AP68080#build-and-test)
+has the commands.
 
-Needs only Icarus Verilog for the core legs; each line says `pass` or
-`FAIL`, and the script exits non-zero on any failure. Build files go to
-`tb/build/` (ignored by git). Every bench runs the core alone, so a failure is
-the CPU's, not the Minimig integration's.
-
-Some legs need files outside the submodule and are skipped (with a message)
-without them:
-
-| Variable | Default | Legs |
-|---|---|---|
-| (`vasmm68k_mot` on `PATH`) | | the program benches (`pipe_asm/`, the FPU, MMU and interrupt programs) |
-| `FPSP_LIB=<path>/68040.library` | a path on Paul's machine | the FPSP legs: MMULib's `68040.library` 40.2 run on the core |
-| `AP040_REF=<repo>/lib/AP68040` | `../../MinimigAGA_TC64/lib/AP68040`, which doesn't exist inside the submodule | the `compat:` legs (the core in its Minimig wrapper, on the reference core's test programs) |
-| `AP040_MAIN=<clone of apolkosnik/AP68040 main>` | `../../AP68040-reference` | `t_movem_restart`, `t_fpu_resume`, `t_fpu_frames` |
-
-So inside this repository, run it as:
+## 2. The CPU in this machine
 
 ```bash
-cd lib/AP68040-pipelined/tb
-AP040_REF=$PWD/../../AP68040 FPSP_LIB=/path/to/68040.library ./run_pipe_tests.sh
+(cd sim/ap080_port && ./run.sh)                      # all legs and mutants, about 20 minutes on two cores
+(cd sim/ap080_port && LEGS=honig MUT=0 ./run.sh)     # five legs, about a minute
+(cd sim/ap080_bridge && ./run.sh)
 ```
 
-On 2026-09-25 (submodule at 9efe490) a plain `./run_pipe_tests.sh` ran
-**198 legs, all passing**, in about 7 minutes (the FPSP legs ran because the
-library was at the default path). With `AP040_REF` and `AP040_MAIN` set as
-well it ran **220 legs, all passing**; the `compat:` legs make that run much
-longer (about 21 minutes on this machine).
+- `sim/ap080_port`: the core behind `rtl/soc/ap68080_minimig.sv` in the real `rtl/soc/TG68K.vhd`, on models of the
+  SDRAM, the DDR3 and the chipset's bus. Ends in `=== AP080 PORT BENCH OK`.
+- `sim/ap080_bridge`: what the core caches here, and the chipset's writes into cached code.
 
-Other scripts in `tb/`: `fpsp_mutants.sh` (18 broken FPSP-path variants, all
-must be caught), `run_tests.sh` (the old sequential core in `rtl_old/`).
+The head of each `run.sh` lists its legs and switches.
 
-## 2. The SoC bench: `sim/ddr3_cpu` (xsim)
+## 3. The whole machine: `sim/kick`
 
-The CPU wrapper `rtl/soc/TG68K.vhd` with the 68040 inside, the real
-`sdram_ctrl` with an SDRAM chip model, a chipset DMA agent, and the DDR3
-Zorro III fast RAM with its controller and a DDR3 model. A 68k test program
-(`asm/ddr3_cpu_test.asm`, assembled with vasm by the script) runs on it.
+The real chipset, CPU and memory controllers boot a Kickstart that you supply, or run test ROMs of our own that need
+none. [sim/kick/README.md](../sim/kick/README.md) has everything. The shortest useful run, without a Commodore ROM:
 
 ```bash
-cd sim/ddr3_cpu
-export LD_LIBRARY_PATH=$HOME/lib/tinfo5 LC_ALL=C LANG=C
-PIPE_DIR=$(cd ../../lib/AP68040-pipelined && pwd) RUNTAG=mine \
-    ./run.sh --ap040 > /tmp/ddr3_cpu.out 2>&1; echo "exit=$?"
-grep "DDR3 CPU TB" xsim_run_pass_ap040_pipe_mine.log
+bash sim/kick/run.sh AP080=1 ROM=memtest +fast=3 +slow=3 +turbo=0 +param=1 +beat=100000 +w_total=300
 ```
 
-- **The core is the pipelined one** (`PIPELINED=1` is implied and
-  `PIPELINED=0`, the removed reference core, is refused); `FASTER=1
-  CPU_RATIO=2` builds the faster core instead (`_fast` run directories).
-  `PIPE_DIR` defaults to a clone next to the repository
-  (`../AP68040-pipelined`), so point it at the submodule.
-- **Verdict:** the last `DDR3 CPU TB:` line must say `2 passed, 0 failed`;
-  the exit code agrees. `PASS (68k program completed all phases)` alone only
-  means the program finished.
-- **Time:** 15-25 minutes a leg.
-- **Log:** `xsim_run_<variant>.log`, with the variant built from the flags:
-  `pass_ap040`, then `_chipbus`, `_pipe`, `_<RUNTAG>`.
+It ends in `KICK PASS`.
 
-Legs (from the header of `run.sh`):
-
-| Command | Checks | Must |
-|---|---|---|
-| `./run.sh --ap040` | the CPU with the DDR3 fast RAM, SDRAM and chipset DMA | pass |
-| `./run.sh --ap040 --chipbus` | chip RAM over the 7 MHz chipset bus (Turbo off) | pass |
-| `./run.sh --mmu` | an MMU table-walk program (tables in chip RAM and DDR3) | pass |
-| `./run.sh --snoop` | chipset DMA writes reach the CPU's data cache | pass |
-| `./run.sh --ackmutant`, `--mmumutant`, `--snoopmutant`, `--gatemutant` | broken copies of the wrapper | print `mutant failed as required` |
-
-Switches, as environment variables: `RUNTAG=<word>` (own directory and log),
-`PATBYTES=64 MISLINES=2 CNTN=8` (smaller program regions, a quick run),
-`TRACE=1` (bus trace), `P7LOOPS=<n>` and `P2CBLOCK=<n>` (program options),
-`VIVADO_PATH` (default `/opt/Xilinx/Vivado/2023.2`).
-
-**Tracked logs:** `git ls-files sim/ddr3_cpu | grep xsim_run_` lists the
-reference logs. A run without `RUNTAG` overwrites the one with its name;
-`git restore` it unless you mean to update it.
-
-Section 6.1 of [build-program-test.md](build-program-test.md) predates the
-current script: its `--nofill`, `--fillmutant` and `--lwmutant` legs and the
-`REALSDRAM` switch are gone (every leg now uses the real SDRAM controller).
-Before trusting a surprising result, read the notes at the top of `run.sh`.
-
-## 3. Module benches in `sim/`
+## 4. Module benches in `sim/`
 
 Run from the repository root unless noted. Checked on 2026-09-25 where a
 result is given.
@@ -128,7 +63,7 @@ result is given.
 | `sim/toccata` | Verilator | `sim/toccata/run.sh` (add `old` for the teeth check) | the Toccata sound card against UAE's behaviour and the AD1848 data sheet: registers, interrupts, sample order and rates, volume, dummy recording | PASS, 30 cases; the card of a4961d8b fails 22 of them (as wanted) |
 | `sim/ddr3` | iverilog | `cd sim/ddr3 && ./run.sh [seed]` | the DDR3 fast RAM's cache backend and clock crossing, against a behavioural memory | `DDR3 FASTRAM TB: 9 passed, 0 failed` |
 | `sim/sdram_coherency` | iverilog | `cd sim/sdram_coherency && ./run.sh fast sg7 +nobg +rounds=50` | CPU and chipset sharing chip RAM through the real `sdram_ctrl` | PASS; known defects are counted apart, see below |
-| `sim/sdram_timing` | iverilog | `cd sim/sdram_timing && ./run.sh fast sg7` | on which clock edge SDRAM read data arrives, per process corner | **doesn't build on this branch** (the bench's port list is older than `sdram_ctrl`) |
+| `sim/sdram_timing` | iverilog | `cd sim/sdram_timing && ./run.sh fast sg7` | on which clock edge SDRAM read data arrives, per process corner | `CPU READ OK`, 0 wrong (2026-12-31) |
 | `sim/ram_seq` | xsim | `sim/ram_seq/run.sh` | `ap040_ram_seq`, the unit splitter between the CPU and the RAM ports; open, gated and mutant legs | not run for this document |
 | `sim/ddr3_full` | xsim | `cd sim/ddr3_full && ./run.sh [seed]` | the Zorro III fast RAM with the DDR3 controller and the Micron DDR3 model | not run; overwrites the tracked `xsim_run.log` |
 | `sim/ddr3_island` | xsim | `cd sim/ddr3_island && ./run.sh [skew_ps ...]` | the DDR3 controller island at several clock skews (runs them in parallel) | not run; overwrites tracked logs |
@@ -150,16 +85,11 @@ EightThirtyTwo's boot ROM with an older copy, were deleted 2026-10-25; tag
 `osd-832-final` has them.) The benches of
 the RISC-V OSD host CPU, its boot ROM and firmware are `sim/rv_l1`,
 `sim/rv_dbg`, `sim/host_bridge` and `sim/l3`; their READMEs say how to run
-them. The directories containing only an `nc` folder
-(`sim/minimig`, `sim/tg68`, `sim/sram` and others) are from the original
-Minimig and its Cadence NC-Verilog flow, and aren't maintained.
+them.
 
-## 4. Research benches
+**With a README of their own:** `sim/agnus_ab`, `sim/agnus_uae`, `sim/denise_uae` and `sim/paula_uae` (the chipset against
+UAE and pictures of real Amigas), `sim/net_chain` and `sim/net_uae` (the network card), `sim/l3`, `sim/host_bridge`,
+`sim/rv_l1`, `sim/rv_dbg` (the OSD's CPU and firmware), `sim/sdram_timing`, `sim/spi_cdc`. Benches with a `run.sh` that are
+in neither list say in its head what they do: `sim/honig`, `sim/eaga`, `sim/natty`, `sim/chip8m`, `sim/rtg_ddr3` and others.
 
-`findings/ap040-pipelined/tests/` holds the benches used while the pipelined
-core was built: the retire-trace differential harness against the reference
-core, the cputest replay, cycle-count checks and the Kickstart differential
-bench (Verilator). Their READMEs describe them. They are a development record
-rather than a regression suite. The Kickstart bench can't be built from the
-repository: its `build.sh` is caught by the plain `build.sh` rule in
-`.gitignore` and was never committed.
+**Does not run here:** `sim/ddr3_cpu`, the bench of the 68040 ([why](../sim/ddr3_cpu/README.md)).

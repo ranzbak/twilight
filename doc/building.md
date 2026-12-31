@@ -1,10 +1,7 @@
 # Building
 
 How to build the bitstream and the OSD firmware, and get them onto the board.
-The in-depth runbook, with the debug (ILA) captures and the hardware test
-list, is [build-program-test.md](build-program-test.md); parts of it describe
-older stages of the project, so where the two differ, this file and the
-scripts are current.
+How to look into the running machine with the logic analyser: [build-program-test.md](build-program-test.md).
 
 Everything here is for Linux (the commands were written on Ubuntu) and the
 QMTech XC7A100T build only.
@@ -57,21 +54,13 @@ sudo /opt/Xilinx/Vivado/2023.2/data/xicom/cable_drivers/lin64/install_script/ins
 ## 2. Getting the source
 
 ```bash
-git clone --recursive -b openaars-040-56mhz https://github.com/ranzbak/MinimigAGA_TC64.git
-cd MinimigAGA_TC64
+git clone --recurse-submodules https://github.com/ranzbak/OpenAARS-080.git
+cd OpenAARS-080
 ```
 
-In an existing clone, `git submodule update --init` does the same.
-
-| Submodule               | What                                                                                                                                   | Needed for                                                                                                                                                  |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `lib/AP68040-faster`    | the faster 68040 CPU core (repository AP68040, branch `minimig-56mhz`), the CPU of the default build                                   | the bitstream; without it the build falls back to the pipelined core                                                                                        |
-| `lib/AP68040-pipelined` | the pipelined 68040 CPU core                                                                                                           | the bitstream with `FASTER=0`                                                                                                                               |
-| `lib/AP68040`           | the non-pipelined reference 68040 (branch `ap68040-reference` of the AP68040-pipelined repository); the core itself is no longer built | `ap040_bus16_adapter.v`, which the faster core's build (`FASTER`) and its `sim/ddr3_cpu` leg take from it, and the pipelined core's own `compat:` test legs |
-
-All submodule URLs are HTTPS (since commit 829167b), so no GitHub SSH key is
-needed. On 2026-09-25 each submodule's pinned commit was fetched from its
-GitHub URL; a complete `--recursive` clone was not run for this document.
+In an existing clone, `git submodule update --init` does the same. There is one submodule, `lib/AP68080`: the CPU
+core. Its address is HTTPS, so no SSH key is needed. (The repository is prepared but not published yet; the clone
+has not been tried.)
 
 ## 3. Building the bitstream
 
@@ -94,7 +83,8 @@ by itself):
 ```
 
 It stops if `project_1/` already exists; move the old one aside
-(`mv project_1 project_1.old`) to recreate it.
+(`mv project_1 project_1.old`) to recreate it. `tools/vivado/image_080.sh` (below) does this by itself when there is no
+`project_1`; `tools/vivado/image_080.sh prep` does only this.
 
 ### Choose the board
 
@@ -111,15 +101,17 @@ from QMTech's hardware manuals):
 
 | `BOARD`              | Core board | IO board    | Configuration flash (Vivado part)                  | Status                      |
 | -------------------- | ---------- | ----------- | -------------------------------------------------- | --------------------------- |
-| unset (or `qmtech`)  | older      | OpenAARS v5 | Micron MT25QL128, 16 MB (`mt25ql128-spi-x1_x2_x4`) | the shipping image          |
+| unset (or `qmtech`)  | older      | OpenAARS v5 | Micron MT25QL128, 16 MB (`mt25ql128-spi-x1_x2_x4`) | the image on the board      |
 | `qmtech-aars-v4`     | older      | OpenAARS v4 | MT25QL128, 16 MB                                   | not yet tried on a board    |
 | `qmtech-v01`         | V01        | OpenAARS v5 | Micron N25Q064A, 8 MB (`n25q64-3.3v-spi-x1_x2_x4`) | not yet tried on a board    |
-| `qmtech-v01-aars-v4` | V01        | OpenAARS v4 | N25Q064A, 8 MB                                     | runs the Amiga (2026-12-13) |
+| `qmtech-v01-aars-v4` | V01        | OpenAARS v4 | N25Q064A, 8 MB                                     | ran with the 68040, 12-13   |
 
 The v4 builds are for the IO board with silkscreen "V4.0" (the 2022 V4.1 moved
 the buttons and the card detect): no RTC, the floppy port is unused, and there
 is one UART, the control console on the CP2102N (no Amiga `SER:`). The SDRAM
 clock runs at -144 degrees on v4 (the v4 board's own value), -121.5 on v5.
+
+The status is that of the 68040 images: with the AP68080 only the first pair has been built and run.
 
 Both flash parts are confirmed on the boards. If your board differs, read the marking on the 8-pin flash
 chip next to the FPGA and pick that part in Vivado.
@@ -144,88 +136,71 @@ grep "^build_ap040.tcl: board" build/$N.log     # no line: the default board
 
 ### From the command line
 
-Run from the repository root, in bash. `BOARD=` empty is the default board:
+`tools/vivado/image_080.sh` makes the whole image: it creates `project_1` when there is none, runs `build_ap040.tcl` with
+`DDR3_L2=0 AREA_BLOCKS=1`, collects the reports and checks that the CPU's units were synthesised as planned.
+`XENV` gives it more switches, `IMG` the name of the output directory under `build/`. With `KEEP_BIT=1` it keeps the
+bitstream; without, it deletes it, so that a trial build cannot end up on the board by accident.
+
+The image on the board since 2026-12-31 (`i4a`), with every part of our own built in:
+
+```bash
+IMG=all KEEP_BIT=1 XENV="SDRAM_L2=0 SDRAM_WCOMB=0 HONIG=1 HONIG_COH=1 EAGA=1 EAGA_COH=1 NATTY=1 CHIP8M=1 \
+    NET_A2065=1 FPU_BANK=2 MAX_BRAM=300 CTRL_SET=8 IMPL_EFFORT=high \
+    PLACE_DIRECTIVE=ExtraNetDelay_high OPT_DIRECTIVE=ExploreArea" tools/vivado/image_080.sh
+```
+
+It took about 35 minutes: 12 for the synthesis, 20 for placement and routing. Result: WNS +0.120 ns, 50,141 LUTs
+(79 %), 15,170 slices (95.7 %), 127.5 of 135 block RAM tiles. An image for another board has `BOARD=...` in `XENV`.
+
+The project that `rebuild.sh` makes has Vivado's default directives for placement and routing; with
+`IMPL_EFFORT=high` the script sets its own. Without `IMPL_EFFORT=high`, expect a result that is worse than that of the
+older, hand-made project.
+
+`build_ap040.tcl` can also be run directly (its name is from the 68040; it builds the AP68080):
 
 ```bash
 N=my_build                       # output directory under build/
-BOARD=                           # or qmtech-aars-v4, qmtech-v01, qmtech-v01-aars-v4
 mkdir -p build
-env LD_LIBRARY_PATH=$HOME/lib/tinfo5 LC_ALL=C LANG=C BOARD=$BOARD \
-    nice -n 19 /opt/Xilinx/Vivado/2023.2/bin/vivado -mode batch -nolog -nojournal \
+BOARD= AREA_BLOCKS=1 DDR3_L2=0 IMPL_EFFORT=high nice -n 19 tools/vivado/viv -mode batch -nolog -nojournal \
     -source tools/vivado/build_ap040.tcl \
-    -tclargs $PWD/build/$N 0 $PWD 1 20 1024 > build/$N.log 2>&1
+    -tclargs $PWD/build/$N 0 $PWD 1 10 1024 > build/$N.log 2>&1
 grep -q "=== ALL DONE ===" build/$N.log && echo BUILD OK || grep "^ERROR" build/$N.log
 ```
 
-This is the command of the current images (`0`: no ILA, the shipping
-configuration). It takes about 35-40 minutes, synthesis included (the
-2026-12-11 builds). The bitstream is `build/$N/minimig_openaars_top.bit`, next
-to the timing and utilisation reports. Check that the log names the CPU you
-meant:
-
-```bash
-grep -E "^build_ap040.tcl: (FASTER core|PIPELINED build|CPU constraints)" build/$N.log
-```
-
-The default build wants `FASTER core from .../lib/AP68040-faster/rtl` and
-`cpu_r2.xdc (CPU_CLK_DIVIDE 20)`. Without the `lib/AP68040-faster` submodule
-the script quietly builds the pipelined core instead (section 2).
-
 **Arguments** of `build_ap040.tcl`, in order:
 
-| #   | Value above     | Meaning                                                                                                                                                                                                                                       |
-| --- | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | `$PWD/build/$N` | where the bitstream and reports go                                                                                                                                                                                                            |
-| 2   | `0`             | `1` adds the debug ILAs                                                                                                                                                                                                                       |
-| 3   | `$PWD`          | the source tree to build                                                                                                                                                                                                                      |
-| 4   | `1`             | posted stores in the data cache (`0` only for experiments)                                                                                                                                                                                    |
-| 5   | `20`            | CPU clock divider: 20 = 113.4375 / 2 = 56.7 MHz, the default for the faster core (constraints `cpu_r2.xdc`); 30 = 113.4375 / 3 = 37.8 MHz is the pipelined core's (`FASTER=0`, `cpu.xdc`). Leave out arguments 5 and 6 for the core's default |
-| 6   | `1024`          | CPU ILA depth (default 4096); use 1024 whenever argument 2 is `1`                                                                                                                                                                             |
+| # | Value above | Meaning |
+|---|---|---|
+| 1 | `$PWD/build/$N` | where the bitstream and reports go |
+| 2 | `0` | `1` adds the debug ILAs |
+| 3 | `$PWD` | the source tree to build |
+| 4 | `1` | a switch of the 68040; leave it |
+| 5 | `10` | CPU clock divider: the AP68080 runs on the system clock, 113.4375 MHz. Nothing else is accepted |
+| 6 | `1024` | CPU ILA depth (default 4096); use 1024 whenever argument 2 is `1` |
 
-**Environment switches:**
+**Environment switches** (in `XENV` for `image_080.sh`). A switch that is not set is off, unless the table says otherwise:
 
-| Variable                                                      | Effect                                                                                                                                                  |
-| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `FASTER=0`                                                    | build the pipelined core (`lib/AP68040-pipelined`, the CPU switches below) instead of the faster core; pass divider `30`                                |
-| `FAST_DUAL=0`, `FAST_DC1ATC=0`, `FAST_BTIC=0`, `FAST_ICHIP=0` | the faster core without dual issue, the data ATC's own port, the BTIC, or code from chip RAM and ROM in the instruction cache (A/B legs; all default 1) |
-| `FAST_AMMX=1` | the faster core with the 68080's AMMX subset (`lib/AP68040-faster/doc/AMMX.md`; default 0: those instructions take the line F trap) |
-| `DDR3_L2=0` | no second-level cache in front of the DDR3 fast RAM (the CPU's own caches fill through the line port): about 850 LUTs and 10 block RAM tiles less |
-| `AREA_BLOCKS=1` | the FPU, AMMX and small I/O blocks of `fpga/openaars/aars_v5.0/xc7a100t/area_blocks.xdc` synthesised for area: about 1,800 LUTs less, 2 block RAM tiles more |
-| `SYNTH_DIRECTIVE=<d>`, `OPT_DIRECTIVE=<d>` | `synth_design`'s and `opt_design`'s directive (default `Default`). `OPT_DIRECTIVE=ExploreArea` saves about 700 LUTs; `AreaOptimized_*` for the whole design misses timing by 1.7 ns |
-| `RV_DEBUG=1`                                                  | the LAB bitstream: the OSD host CPU with its RISC-V debug module                                                                                        |
-| `SDC_ILA=1`                                                   | adds the SD card path ILA; `SDC_ILA_DEPTH` (default 2048) is its depth                                                                                  |
-| `IMPL_EFFORT=high`                                            | stronger placement and routing directives for this run                                                                                                  |
-| `FASTRAM_ILA=0`                                               | with ILAs on, keep only the CPU ILA (both don't fit in block RAM)                                                                                       |
-| `AP040_PIPE_DIR=<dir>`                                        | build the pipelined core from another checkout                                                                                                          |
-| `STOP_AFTER_ROUTE=1`                                          | stop before writing a bitstream (timing experiments)                                                                                                    |
-| `BOARD=qmtech-aars-v4`                                        | the older core board on OpenAARS v4 (silkscreen V4.0): the files in `fpga/openaars/aars_v4.0/xc7a100t/` replace their namesakes                         |
-| `BOARD=qmtech-v01`                                            | QMTech core board of schematic V01 2021-01-09 (N25Q064A flash, 4 LEDs) on OpenAARS v5: the files in `fpga/openaars/aars_v5.0/xc7a100t_v01/`             |
-| `BOARD=qmtech-v01-aars-v4`                                    | the V01 core board on OpenAARS v4: the files in `fpga/openaars/aars_v4.0/xc7a100t_v01/`                                                                 |
+| Variable | Effect |
+|---|---|
+| `HONIG=1`, `HONIG_COH=1` | the 3D span engine ([honig.md](honig.md)); its writes go to the CPU's data cache as well |
+| `EAGA=1`, `EAGA_COH=1` | the SAGA-compatible screen registers; the CPU's cache knows of the screen's reads |
+| `NATTY=1` | the 16-channel sound unit ([natty.md](natty.md)); needs `HONIG` |
+| `CHIP8M=1` | 8 MB of chip RAM as a choice in the OSD |
+| `NET_A2065=1` | the network card |
+| `FPU_BANK=2` | FP8 to FP31 and three operands (`maggie.library` 5.0 needs it); 0 is the default |
+| `SDRAM_L2=0`, `SDRAM_WCOMB=0` | no second-level cache and no write combining in the SDRAM controller: saves room; the CPU's own caches do the work |
+| `DDR3_L2=0` | no second-level cache in front of the DDR3 fast RAM |
+| `AREA_BLOCKS=1` | the units of `fpga/openaars/aars_v5.0/xc7a100t/area_blocks.xdc` synthesised for area |
+| `MAX_BRAM=<n>`, `CTRL_SET=<n>` | limits for the synthesis: block RAMs, and the fan-out below which a control signal becomes logic |
+| `SYNTH_DIRECTIVE`, `OPT_DIRECTIVE`, `PLACE_DIRECTIVE` | Vivado's directives for these steps |
+| `IMPL_EFFORT=high` | stronger placement and routing for this run |
+| `STOP_AFTER_ROUTE=1` | stop before writing a bitstream (timing experiments) |
+| `RV_DEBUG=1` | the LAB bitstream: the OSD's CPU with its RISC-V debug module. Never hand it out |
+| `SDC_ILA=1`, `SDC_ILA_DEPTH=<n>` | the SD card path's ILA and its depth (2048) |
+| `FASTRAM_ILA=0` | with ILAs on, keep only the CPU's (both don't fit in block RAM) |
+| `BOARD=...` | the board, see above |
 
-**CPU switches of the pipelined core** (only with `FASTER=0`; the faster core
-ignores them). Without any of them the build is the configuration the
-pipelined core's board images ran (since 2026-10-05, build/stage_r04mis): MMU and FPU in, and
-`STORE_BUF FWD RAS PRECISE SB_MMU COPYBACK LDX BTFN DFP_MIS WALLOC` all `1`;
-`BTB`, `MISPLIT`, `POST_CHIP`, `POST_CI` and `CWF` `0`. Set one to `0` (e.g. `COPYBACK=0`) for an A/B; the
-build log's `PIPELINED build from` line lists what the run used.
-
-| Variable                            | Default | Effect                                                                                                                                                                                                                  |
-| ----------------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `AP040_PIPE_MMU` / `AP040_PIPE_FPU` | 1       | the MMU / the FPU (`0`: a 68LC040, or no MMU)                                                                                                                                                                           |
-| `STORE_BUF`                         | 1       | posted stores (findings/storebuf)                                                                                                                                                                                       |
-| `FWD`, `RAS`                        | 1       | store-to-load forwarding, return-address stack                                                                                                                                                                          |
-| `PRECISE`, `SB_MMU`                 | 1       | address-precise fast reads; posting with translation on                                                                                                                                                                 |
-| `COPYBACK`                          | 1       | the copyback data cache (CM = 01 pages on the DDR3 board)                                                                                                                                                               |
-| `LDX`, `BTFN`                       | 1       | late-operand load dispatch; forward branches guessed not taken                                                                                                                                                          |
-| `DFP_MIS`                           | 1       | misaligned accesses served from the data cache                                                                                                                                                                          |
-| `WALLOC`                            | 1       | write-allocate: a copyback store miss fills its line (needs `COPYBACK`)                                                                                                                                                 |
-| `BTB`, `MISPLIT`                    | 0       | branch target buffer; misaligned split (both off: not board-proven)                                                                                                                                                     |
-| `POST_CHIP`, `POST_CI`              | 0       | with the MMU on, stores to chip RAM (`POST_CHIP=1`) and to cache-inhibited pages (`POST_CI=1`: CM = 11 -- MuFastChip, a demo's DTT0 = $0000C060; `2`: CM = 10 as well) posted too (findings/postchip; not board-proven) |
-| `CWF`                               | 0       | critical-word-first data-cache line fills with early restart: a read miss fetches the missed longword first, the CPU goes on when it arrives and the line finishes in the background (M68040UM 4.6.1; not board-proven) |
-
-Without `AP040_PIPE_DIR`, the script uses the `lib/AP68040-pipelined`
-submodule. It sets its options on the project for the one run and clears them
-afterwards, and it re-synthesises only when sources or options changed.
+The head of `tools/vivado/build_ap040.tcl` and the comments in it say more.
 
 ### From the Vivado GUI
 
@@ -240,7 +215,7 @@ mkdir -p build
 env LD_LIBRARY_PATH=$HOME/lib/tinfo5 LC_ALL=C LANG=C BOARD=$BOARD \
     /opt/Xilinx/Vivado/2023.2/bin/vivado -mode gui -log build/$N.log -nojournal \
     -source tools/vivado/build_ap040.tcl \
-    -tclargs $PWD/build/$N 0 $PWD 1 20 1024
+    -tclargs $PWD/build/$N 0 $PWD 1 10 1024
 ```
 
 The GUI opens `project_1`, synthesises and implements (the Design Runs tab
@@ -250,13 +225,13 @@ shows the progress; the Tcl Console is busy until the end) and finishes with
 **From the Tcl Console of a running Vivado.** Start Vivado with the same
 environment (`env LD_LIBRARY_PATH=$HOME/lib/tinfo5 LC_ALL=C LANG=C /opt/Xilinx/Vivado/2023.2/bin/vivado`). The script opens `project_1` itself,
 so no project may be open: on the Welcome page, or after **File → Project →
-Close**. Then, in the Tcl Console (`/path/to/MinimigAGA_TC64` is your clone):
+Close**. Then, in the Tcl Console (`/path/to/OpenAARS-080` is your clone):
 
 ```tcl
-cd /path/to/MinimigAGA_TC64
+cd /path/to/OpenAARS-080
 set N my_build
 set ::env(BOARD) qmtech-v01        ;# the default board: unset -nocomplain ::env(BOARD)
-set argv [list [pwd]/build/$N 0 [pwd] 1 20 1024]
+set argv [list [pwd]/build/$N 0 [pwd] 1 10 1024]
 source -notrace tools/vivado/build_ap040.tcl
 ```
 
@@ -303,19 +278,16 @@ foreach f [get_files -quiet -of_objects [get_filesets XC7A100T] */xc7a100t_v01/*
     remove_files -fileset XC7A100T $f
 }
 foreach f [get_files -quiet -of_objects [get_filesets XC7A100T] */aars_v5.0/xc7a100t/*.xdc] {
-    set_property IS_ENABLED [expr {[file tail $f] ne "cpu_r2.xdc"}] $f
+    set_property IS_ENABLED true $f
 }
 close_project
 ```
-
-(`cpu_r2.xdc` off and `cpu.xdc` on is the project's resting state; every
-build sets the one it needs.)
 
 Notes:
 
 - Builds use `project_1/` inside the tree, so two builds in one tree collide,
   and a GUI with `project_1` open must not run next to a command-line build.
-  The runbook (section 2.5) shows how to build a second copy.
+  For a second build, use a second worktree (`git worktree add`) with its own `project_1`.
 - The boot loader's ROM, `fw/ctrl_boot/OSDBoot_rv_ROM.vhd`, goes into the
   bitstream. It is committed together with its sources and
   `make -C fw/ctrl_boot` rebuilds it byte for byte (section 6).
@@ -323,18 +295,11 @@ Notes:
 ### Checking timing
 
 ```bash
-grep -E "^(clk_114 +clk_38|clk_38 +clk_38|clk_38 +clk_114|clk_gen_sdram +clk_114) " \
-  build/$N/clock_interaction.rpt | awk '{printf "%-14s -> %-14s WNS %7s  fail %s / %s\n",$1,$2,$6,$8,$9}'
+grep -A 8 "WNS(ns)" build/$N/timing_summary.rpt | sed -n 1,3p
 ```
 
-- The CPU clock rows (`clk_114 -> clk_38`, `clk_38 -> clk_38`,
-  `clk_38 -> clk_114`) must show `fail 0`. The CPU clock keeps the name
-  `clk_38` at divider 20 too, where it runs at 56.7 MHz (`cpu_r2.xdc`).
-- `clk_gen_sdram -> clk_114` fails on **16 endpoints** (the SDRAM data input
-  registers) by about -0.3 to -0.65 ns in every build since the start of the
-  project, including the ones that work on the board. That's known. More
-  endpoints, or a much worse number, is a new problem.
-- `build/$N/timing_summary.rpt` has the full picture.
+`image_080.sh` prints these lines at its end. **WNS must be 0 or more** (and WHS, the hold slack): an image that misses
+timing may boot and then fail in ways that look like bugs. The paths that fail are in `build/$N/failing.rpt`.
 
 ## 4. Loading the bitstream over JTAG
 

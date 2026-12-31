@@ -12,8 +12,8 @@ First everything of `sim/agnus_uae/README.md` (packages, vasm, this repository, 
 
 ```
 sudo apt install -y python3-numpy python3-pil
-cd fs-uae && patch -p1 < ../MinimigAGA_TC64/sim/paula_uae/uae.patch && cp ../MinimigAGA_TC64/sim/paula_uae/chips.h src/include/ && make -j4 && export UAE=$PWD/fs-uae && cd ..
-cd MinimigAGA_TC64/sim/paula_uae
+cd fs-uae && patch -p1 < ../OpenAARS-080/sim/paula_uae/uae.patch && cp ../OpenAARS-080/sim/paula_uae/chips.h src/include/ && make -j4 && export UAE=$PWD/fs-uae && cd ..
+cd OpenAARS-080/sim/paula_uae
 ./chips.sh                                                            # build/chips.so
 T=../../../vAmigaTS
 ./run.sh $T/Paula/Audio/timing/audtim1/audtim1.adf                    # 15 seconds: build/uae/audtim1.{ppm,log} and build/chips/audtim1.{ppm,log}

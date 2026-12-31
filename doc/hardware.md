@@ -22,34 +22,24 @@ but that haven't been tried on the board are marked (unverified).
 | 5 LEDs                             | IO board          | power, floppy, hard disk, disk activity, SD card access                                                  |
 | 2 UARTs                            | IO board          | UART0: the Amiga's serial port (with RTS/CTS); UART1: the OSD firmware's log, 115200 baud, transmit only |
 
-Clocks: a 50 MHz crystal gives 113.4375 MHz (SDRAM and system), 28.36 MHz
-(the Amiga chipset), 37.8125 MHz (the CPU), 148.5 MHz (HDMI) and 100 MHz
+Clocks: a 50 MHz crystal gives 113.4375 MHz (the CPU, SDRAM and system), 28.36 MHz
+(the Amiga chipset), 148.5 MHz (HDMI) and 100 MHz
 (DDR3).
 
-## CPU: a pipelined MC68040
+## CPU: the AP68080
 
-The CPU is [AP68040-pipelined](https://github.com/ranzbak/AP68040-pipelined)
-(`lib/AP68040-pipelined`), a 68040-compatible core with the real chip's six
-stages (fetch, decode, address calculation, operand fetch, execute,
-write-back). In this build:
+The CPU is the [AP68080](https://github.com/ranzbak/AP68080) (`lib/AP68080`), behind `rtl/soc/ap68080_minimig.sv` in
+`rtl/soc/TG68K.vhd`. Its documents say what it does exactly; in short:
 
-- **Clock:** its own 37.8125 MHz clock domain, a third of the 113.4375 MHz
-  system clock.
-- **MMU:** the 68040 MMU (page tables, translation caches). It's what
-  `mmu.library`, MuForce or Enforcer use.
-- **FPU:** the instructions the 68040 has in hardware. The others (FSIN,
-  FETOX, packed decimal and so on) trap as on a real 68040 and need an FPSP
-  such as MMULib's `68040.library`.
-- **Caches:** 4 KB instruction and 4 KB data, 4-way, 16-byte lines, as on the
-  68040\. Cache hits are answered without going to memory (separate instruction
-  and data read paths). Stores to cacheable memory are posted. Writes by the
-  chipset's DMA are snooped, so the data cache sees them.
+- **Clock:** 113.4375 MHz, the system clock itself. One or two instructions per clock.
+- **Instructions:** the 68040's, the 68080's integer extensions, and 64-bit AMMX.
+- **No MMU.** Programs see a 68040 whose MMU is missing (like a 68EC040 with an FPU).
+- **FPU:** the 68040's hardware instructions and FSIN, FCOS, FSINCOS, FTAN, with 64-bit precision. The others
+  (logarithms, exponentials, packed decimal) trap and need `68040.library`.
+- **Caches:** 32 KB instruction and 64 KB data, 4-way, 64-byte lines. Writes by the chipset are seen by the caches.
 - **Cacheable memory:** the fast RAM boards; of chip RAM only instructions.
 
-The OSD's Chipset page shows `CPU : 68040/FPU/MMU`. That line is read from
-the bitstream (`CORE_CAPS` in `minimig_virtual_top.v`), not set: `/FPU` and
-`/MMU` appear when the image was built with them (the shipping build has
-both). It can't be switched to another CPU.
+The OSD's Chipset page shows `CPU : 68040/FPU`. That line is read from the bitstream, not set.
 
 **Turbo** (Chipset page):
 
@@ -64,7 +54,7 @@ slots = Fast** gives chip RAM the speed of an A1200, 7 MB/s.
 
 | Address                                                | Size         | What                                                |
 | ------------------------------------------------------ | ------------ | --------------------------------------------------- |
-| `$000000-$1FFFFF`                                      | 0.5-2 MB     | chip RAM                                            |
+| `$000000-$1FFFFF`                                      | 0.5-2 MB     | chip RAM (with `CHIP8M=1` and 8.0 MB in the OSD: to `$7FFFFF`, and no Zorro II board) |
 | `$200000-$9FFFFF`                                      | 2, 4 or 8 MB | Zorro II fast RAM                                   |
 | `$A10000`                                              |              | HRTmon, when enabled                                |
 | `$B80000-$B8FFFF`                                      |              | RTG and Akiko registers                             |
@@ -126,7 +116,7 @@ Without it, "Maximum, all" gives only the 8 MB Zorro II board. This is what
   bloom and beam width, picture position (the Amiga picture and the RTG
   screen each keep their own).
 - **RTG:** a Picasso96 display (`minimig.card`, `amiga_sw/rtg`). The frame
-  buffer is in Zorro II fast RAM; 16-bit HiColor and 8-bit 256-colour modes.
+  buffer is the RTG card's memory on the DDR3.
   The Akiko chunky-to-planar converter is not built into this board's image
   (`havec2p` is 0 in `minimig_openaars_top.v`).
 
@@ -180,5 +170,5 @@ A small soft CPU (VexRiscv, RV32IMC, `rtl/host/rv_hostcpu.v`) runs the OSD
 firmware. A boot loader in the bitstream (`fw/ctrl_boot`) loads `RV32OSDB.BIN`
 from the SD card (bitstreams before the SD card peripheral: `RV32OSDA.BIN`). The firmware (`fw/ctrl`) draws the OSD, loads Kickstart and settings,
 serves the floppy and hard disk images, sets up the HDMI chip, plays the drive
-sounds, and prints a log on UART1. It releases the 68040 only after a
+sounds, and prints a log on UART1. It releases the CPU only after a
 Kickstart has loaded.
