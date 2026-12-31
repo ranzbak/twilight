@@ -24,6 +24,8 @@ def decode(m, nr):                       # Apollo's formats, big endian, to RGB
             else:                        # Y0 U Y1 V, BT.601, 16 to 235
                 e = x // 2 * 4; c, u, v = 298 * (p[0] - 16), r[e + 1] - 128, r[e + 3] - 128
                 out += bytes(map(clip, ((c + 409 * v + 128) >> 8, (c - 100 * u - 208 * v + 128) >> 8, (c + 516 * u + 128) >> 8)))
+    if nr // 10 == 16:                   # 640x200: the unit shows each row twice, else it would be half as high as it should
+        out = b''.join(bytes(out[y * w * 3:(y + 1) * w * 3]) * 2 for y in range(h)); h *= 2
     return w, h, bytes(out)
 def want(host, name):
     if name >= 4000000:

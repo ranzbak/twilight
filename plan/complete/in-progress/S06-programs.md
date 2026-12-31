@@ -27,4 +27,13 @@ Proof: `sim/kick` `ROM=eagatest` (the two lower layers, pixels caught at the top
 
 ## Progress
 
+**Whole machine** (`sim/kick/eagatest.sh`, core 4909797, 2026-12-31): PASS, 53 of 53 pictures right in every pixel at the picture output before the scaler.
+- all 21 sizes in 16 bit; all six formats, a positive and a negative modulo; 16 pictures of the flip one after the other, half in Fast RAM through the cache without a flush, half in the card
+- a P96 screen, a size of Apollo's over it, the P96 screen back; a picture from Fast RAM in the driver's raster (RiVA's way), and back; the old pointer at two places and hidden
+- `$DFE1E6/1EC/1F4/1D0` read back; for each size the raster's last line and one picture a blank
+- `look.py` finds an error of one pixel: the first run was caught one pixel late by the bench itself, and it said so
+- Seen: the raster jumps into step with the chipset after its first eight good pictures; the picture in which that happens is cut short, once
+
+Found on the way: 1R5G5B5's green is widened from its own five bits; 640x200 comes out as 400 rows. Both as designed.
+
 ## Result
