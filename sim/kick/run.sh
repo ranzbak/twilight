@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# run.sh [AP080=0|1] [ROM=<path>|memtest|chipspd|chip8m|honig|natty|eaga|eagatest|earegs] [DDR3=0|1] [HONIG=0|1 [EAGA=0|1] [COH=0|1 [ECOH=0|1: with EAGA [CMAP=0|1]]] [NATTY=0|1: with EAGA]] [POST=0|1: DDR3_POST] [L2=0|1: SDRAM_L2] [WC=0|1: SDRAM_WCOMB] [CHIP8M=0|1] [THREADS=n] [BUILD=0|1] [RUN=0|1] [TAG=name] [+plusarg...]
+# run.sh [AP080=0|1] [ROM=<path>|memtest|blitf|chipspd|chip8m|honig|natty|eaga|eagatest|earegs] [DDR3=0|1] [HONIG=0|1 [EAGA=0|1] [COH=0|1 [ECOH=0|1: with EAGA [CMAP=0|1]]] [NATTY=0|1: with EAGA]] [POST=0|1: DDR3_POST] [LINE64=0|1: DDR3_LINE64] [L2=0|1: SDRAM_L2] [WC=0|1: SDRAM_WCOMB] [CHIP8M=0|1] [THREADS=n] [BUILD=0|1] [RUN=0|1] [TAG=name] [+plusarg...]
 # Kickstart from reset to the first disk access; the last lines say KICK PASS or KICK FAIL (README.md).
 # Log: build/kick/<TAG>.log. In the environment: JOBS=n compile jobs (3), CORE080=<folder> another AP68080 (COH=1 needs one with EXT_WRITER, ECOH=1 one with EXT_SCREEN, CMAP=1 one with EXT_MAP),
 # EXTRA=<files> more sources (sim/agnus_uae/tap.sv).
@@ -26,8 +26,9 @@ esac; done
 [ $AP080$DDR3 = 11 ] || POST=0
 B=build/ap080_${AP080}_ddr3_${DDR3}_t${THREADS}$([ $POST = 0 ] || echo _post)$([ $L2 = 1 ] || echo _l2off)$([ $WC = 1 ] || echo _wcoff)$([ $HONIG = 0 ] || echo _mg)$([ $COH = 0 ] || echo _coh)$([ $EAGA = 0 ] || echo _eaga)$([ $ECOH = 0 ] || echo _ecoh)$([ $CMAP = 0 ] || echo _map)$([ $NATTY = 0 ] || echo _nt)$([ $CHIP8M = 0 ] || echo _c8)${FAULT:+_$FAULT}
 mkdir -p "$B"
-if [ "$ROM" = memtest ] || [ "$ROM" = chipspd ] || [ "$ROM" = chip8m ]; then
+if [ "$ROM" = memtest ] || [ "$ROM" = blitf ] || [ "$ROM" = chipspd ] || [ "$ROM" = chip8m ]; then
 	S=$ROM D=
+	[ $S != blitf ] || S=memtest D=-DBLITF=1
 	if [ $S = chip8m ]; then           # the Amiga program behind the ROM's own part; WANTED, WB: chip8m.sh
 		D="-DWANTED=${WANTED:-1} -DWB=${WB:-0}"
 		{ cat chip8m.s; grep -v "^	section" "$R/amiga_sw/Chip8M/Chip8M.asm"; printf '\torg\t$FFFFF0\n\tdcb.b\t16,0\n'; } > "$B/$TAG.s"
@@ -98,6 +99,8 @@ mgstb)   plant TOP -e 's/\.mg_ext_stb(mg_ext_stb)/.mg_ext_stb(1'"'b0"')/' ;;
 mgclose) plant TOP -e '/mg_ext_stb  <= /s/ && DDR3_RTG_REQ_ACCEPT//' ;;
 nt8)     plant TOP -e "/nt_reset_n/s/\.chip8m(chip8m)/.chip8m(1'b0)/" ;;
 ntaddr)  plant TOP -e 's/(rtg_addr_mangled | nt_sd_addr)/(rtg_addr_mangled)/' ;;
+bltlong) plant TOP -e "s/DDR3_POST != 0 ? blt_past\[2\] : ddr3_wr_idle/ddr3_wr_idle/" ;;
+bltnone) plant TOP -e "s/blt_past\[2\] : ddr3_wr_idle/blt_past[1] : ddr3_wr_idle/" ;;
 mgfence) plant TOP -e 's/\.mg_wr_idle(ddr3_wr_idle)/.mg_wr_idle(1'"'b1"')/' ;;
 postidle) MOD=$R/rtl/ddr3/ddr3_fastram.v; plant MOD -e 's/ && bstate != B_WRITE && !wc_v;/ \&\& bstate != B_WRITE;/' ;;
 scrlow)  plant TOP -e "s/\.eaga_scr(eaga_scr)/.eaga_scr(1'b0)/" ;;

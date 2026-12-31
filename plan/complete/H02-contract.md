@@ -134,20 +134,22 @@ Switch `DDR3_POST=1` in `tools/vivado/build_ap040.tcl` (needs `AP080=1`, `DDR3_L
 
 - **Simpler than the sketch.**  The sequencer (`ap040_ram_seq`, `post`) raises its answer when it latches a store, one state earlier than any answer today; the way from there to the core is the one that was there.  The sketch's answer past `cpu_ph` is not needed: 8.1 clocks a store either way.
 - **The front end** (`ddr3_fastram`, `POST`) puts every store into the combine buffer of the card's window (`wc_*`): out before any read, any store to another 16 bytes, or after 15 clocks without one.
-- **`wpend`** is high from the answer until the front end has the store.  It goes into the fence (`ddr3_wr_idle`: blitter, Honig, Natty's registers) and holds `rst_ack`.
+- **`wpend`** is high from the answer until the front end has the store.  It goes into the fence (`ddr3_wr_idle`: Honig, Natty's registers) and holds `rst_ack`.
+- **The RTG blitter has a fence of its own** (`blt_past` in `minimig_virtual_top.v`; repair after the critic's finding: 1,024 stores behind a start held the blit up for 8,214 clocks).  The CPU goes on beside a blit, and then `ddr3_wr_idle` may never come.  So the blitter waits until the sequencer, then the write buffer, then the combine buffer has been empty once each, and meanwhile the combine buffer does not wait for more stores (`wr_push`).
 
 **Paths**, under `openaars_virtual_top/`:
 | From | To |
 |---|---|
 | the core's `mem_req`, `mem_write`, `mem_addr`, and `clkena_r`, `x_fresh`, through the address decode | `tg68k/g_ddr_seq.ram_seq_ddr/done_r_reg`, `wpend_r_reg` (new ends; the same start and decode as `st`, `u_we_r` today) |
-| `ram_seq_ddr/wpend_r_reg` with `g_ddr3_fastram.ddr3_fastram_i/{wc_v,bstate,g_front.wreq}` | through `ddr3_wr_idle`: Honig's port `g_mg.mg_port/*`, the blitter's `g_blit2.myblit2/st` (one input more) |
+| `ram_seq_ddr/wpend_r_reg` with `g_ddr3_fastram.ddr3_fastram_i/{wc_v,bstate,g_front.wreq}` | through `ddr3_wr_idle`: Honig's port `g_mg.mg_port/*`, `minimig_virtual_top/blt_past`; the blitter's `g_blit2.myblit2/st` now starts from that register |
 | `ram_seq_ddr/wpend_r_reg` | `g_rst080.rst080/{nreset,n}` |
 | `ddr3_fastram_i/g_front.{wadr,wreq}`, compare with `wc_la` | `wc_d`, `wc_be`, `wc_la`, `wc_age`, `writebuffer_ack` (there today; the compare with the window's address goes away) |
 
 **Who reads memory behind the CPU**
 | Reader | With A |
 |---|---|
-| Honig, the blitter, Natty's register writes | wait for `ddr3_wr_idle`, which now covers sequencer, write buffer, combine buffer and the write to the controller |
+| Honig, Natty's register writes | wait for `ddr3_wr_idle`, which now covers sequencer, write buffer, combine buffer and the write to the controller.  The CPU itself waits at that write, so no store comes behind it |
+| the RTG blitter | waits for the stores before its start only: `blt_past`, above |
 | Natty's wait for the CPU's stores on `cc-a03` (c4b252bf) | counts what the front end has taken and written: **must see the store in the sequencer**, one line, see below |
 | EAGA's and RTG's screen | no order rule today either: reads every picture again; a last store shows about 15 clocks later, as in the card's window today |
 | the RTG card's window | already combined; unchanged but for the earlier answer |

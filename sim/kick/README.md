@@ -35,7 +35,7 @@ On the simulation VM (`tools/cloud/hzsim.sh run`, which leaves out `lib/AP68040*
 | `EAGA=0\|1` | Apollo's screen is built in, with its registers; with `HONIG=1`. `ECOH=1` has it too |
 | `ECOH=0\|1` | the same cache knows of the screen unit too (`EAGA_COH`); with `COH=1` and a core with the parameter `EXT_SCREEN` |
 | `CMAP=0\|1` | ... and only the blocks that these units use are write-through (`CORE_MAP`); a core with the parameter `EXT_MAP`. `eaga.c` then has step 19 as well: what neither unit uses stays in the cache |
-| `ROM=<path>\|memtest\|chip8m\|honig\|honig_coh\|natty\|eaga\|eagatest\|earegs`, `TAG=<name>` | the ROM, or one of the tests below; the name of the log, `build/kick/<TAG>.log` |
+| `ROM=<path>\|memtest\|blitf\|chip8m\|honig\|honig_coh\|natty\|eaga\|eagatest\|earegs`, `TAG=<name>` | the ROM, or one of the tests below; the name of the log, `build/kick/<TAG>.log` |
 | `FAULT=<name>` | a fault planted in a copy of the RTL (below) |
 | `BUILD=0`, `RUN=0`, `THREADS=n` | skip the build or the run; Verilator threads (1 is the fastest) |
 | `+stop=<n>` | pass at milestone n (8); 9 goes on to the boot screen, with `+w_ms=6000` |
@@ -130,6 +130,8 @@ CORE080=<core with EXT_MAP> bash sim/kick/honig.sh map mapteeth
 `eaga.c` turns copyback on (DTT0). `honig.c` does not: its Fast RAM is write-through, as the core comes out of reset.
 
 ## The screen unit's registers
+
+`blitf.s` (memtest.s with one test of its own; `honig.sh blitf`, `KICK="POST=1" honig.sh blitf blitfteeth`): the RTG blitter beside stores of the CPU to the DDR3. It must wait for every store before its start (`tb_kick.sv` looks into `store_rules.sv`) and not for those behind it (1,000 clocks at the most).
 
 `earegs.c`: what the wiring in `minimig_virtual_top.v` can get wrong. Each picture is one long word over and over; `kick.cpp` looks at every line of 16 bytes that the scan-out reads (each must hold that word) and at the pointer's colour and place.
 Pictures in the card and in all four DDR3 boards, `$DFE1F4`, `$DFF204`, the three pointers, reads at `$DFF1xx`, and five kinds of reset with a picture on: the CPU's RESET, Ctrl-Amiga-Amiga, the OSD's two, the board's. The head of the file lists the steps.
