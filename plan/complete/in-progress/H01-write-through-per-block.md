@@ -88,3 +88,32 @@ that did not come from the CPU (Copper, driver). `eaga_all` rises at the latest 
 slower, and a buffer that is refilled behind the play position is right at the next round. A mark would have needed that push as well. Switch `EXT_SOUND` (0). Natty then reads its line from DDR3 when `snd_ok` is there.
 
 **Block size**: 64 KB, from the demos' own buffer sizes (T086, "Notes"); no trace taken. With 1 MB, Garden's lists and Beta's work data would share blocks with textures.
+
+## Result
+
+Built in AP68080 (`EXT_MAP`, `EXT_SOUND`; branch cc-h01) and wired here (`CORE_MAP=1`, needs `HONIG_COH=1`; `NATTY_COH` for the sound unit). Both off: S04, clock for clock. Details, tables and planted faults: `plan/planned/T086-write-through-by-block.md` in the core.
+
+**Gain**, simulated. The whole machine (`sim/kick`, `ROM=eaga`, steps 50 to 58), clk_114 clocks for 8 KB stored and 8 KB read, changed and stored, twice, in fast RAM that no unit uses:
+
+| | S04 | H01 |
+|---|---|---|
+| a picture in fast RAM is on | 98,592 | 45,504 |
+| behind a job into fast RAM | 99,072 | 45,920 |
+| behind a job into the card | 98,592 | 45,952 |
+| `honig_coh` as a whole (CPU and engine on the same data, nothing to gain) | 29,494,292 | 29,497,236 |
+
+The core alone, near the board's memory times: a loop over 4 KB of work data beside a job 205,476 -> 41,593 clocks (41,815 with nothing in use); ten pictures with three targets in turn 3.19 -> 0.65 million.
+
+**Pushes**: three targets in turn: 3 a picture instead of 1 when the marks go between two pictures, none while they stay; each writes only the dirty lines of the marked blocks. RiVA's address and mode with every picture: none.
+
+**Decided by the writer**
+
+- Everything stays write-through after a new mode until the CPU flips (above).
+- A name written by bytes: everything until the power goes. No program does it, and the core cannot know the other byte after a reset.
+- 64 KB without a trace of real programs: the sizes the demos gave are enough to rule out 1 MB.
+- The engine's names in the card are not marked, and lines of the card are told from others by `ext_card`: every demo we have.
+- Natty asks for each 64 bytes, nothing is marked. **What Natty must do**: hold `snd_req` with the line until `snd_ok`, and only then send the read to DDR3; the read must go behind the posted writes of `ddr3_fastram` (behind its `wr_idle`, as the engine's jobs).
+
+**What S05 must give**: `eaga_n`, `eaga_all` (`eaga.md` section 4). `eaga_all` must not rise for a mode that is the one it has, or RiVA pays a push with every picture.
+
+**Not checked**: the board; a build (`syn/gate_t086.sh` in the core is for the main session); the real EAGA and Natty, both are models in the benches; a demo's own frame.
