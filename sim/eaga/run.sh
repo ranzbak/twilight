@@ -25,7 +25,7 @@
 #                          STROBE=0 for a commit from before cc-clut (12765fce): the strobe VGA_PIXEL left out in 256 colours,
 #                          since it comes a clock later on purpose.  Its own mutants need BASE as well
 #   MUT=<name> ./run.sh <same|pixel|strobe|driver|decode>   a planted fault, MUST FAIL; the names are below
-#   ./run.sh mutants [name ..]  these or all of them, each in the test named with it
+#   JOBS_M=<n> ./run.sh mutants [name ..]  these or all of them, each in the test named with it
 # The size: ./size.sh
 set -e
 cd "$(dirname "$0")"
@@ -115,6 +115,32 @@ declare -A M=(   # test file sed-expression
   [nocrtc]="ends eaga_prog s/{mm, ena_mm}/{mm, 1'b0}/"                          # its address under a screen on the chipset's raster
   [lower]="ends eaga_prog s/ \&\& !(on \&\& same)//"                               # the split line lost after its end
   [opened]="storm path s/wire        eaga_first = .*/wire        eaga_first = 1'b0;/"
+  # S07, the new pointer (t_new); more of them: regs.sh, ../rtg_sprite/run.sh
+  [n_x16]="new:doors rtg_sprite s/lrst \& asl, 3'd0/1'b0, 3'd0/"
+  [n_y8]="new:doors rtg_sprite s/{8'd0, as, 3'd1}/12'd1/"
+  [n_rep]="new:sizes_16_16 path s/\.rep(eaga_app \&\& eaga_twice \&\& eaga_line\[0\])/.rep(1'b0)/"      # half as high in 640x200
+  [n_repodd]="new:sizes_16_16 path s/eaga_twice \&\& eaga_line\[0\]/eaga_twice \&\& !eaga_line[0]/"
+  [n_half]="new:doors path s/spr_half ? rtg_pic/1'b0 ? rtg_pic/"
+  [n_mean]="new:doors path s/{mean_r\[8:1\]/{mean_r[7:0]/"
+  [n_solid]="new:doors rtg_sprite s/v \& !l\[25\]/v \& l[25]/"
+  [n_zero]="new:doors rtg_sprite s/seen  <= |pix\[7:0\]/seen  <= 1'b1/"                           # colour 0 seen
+  [n_app]="new:doors rtg_sprite s/np ? pa || app : ap/np ? pa : ap/"                              # the driver's place in Apollo's size
+  [n_pa]="new:doors rtg_sprite s/np ? pa || app : ap/np || ap/"                                   # never the driver's place
+  [n_hid]="new:doors rtg_sprite s/hid = off \&\& (pa || (np \&\& app))/hid = off \&\& pa/"
+  [n_zoom]="new:doors rtg_sprite s/zoom \&\& !ap \&\& !np/zoom \&\& !ap/"
+  [n_clut]="new:formats_1_1 rtg_sprite s/clut ? vis1 : v0/v0/"
+  [n_clutx]="new:formats_1_1 rtg_sprite s/clut ? rx\[4:0\] : rx_d\[4:0\]/rx_d[4:0]/"
+  [n_row]="new:doors rtg_sprite s/{1'b0, ryn\[4:0\], n\[5:3\]}/{1'b0, ryn[4:0] + 5'd1, n[5:3]}/"
+  [n_at]="new:doors rtg_sprite s/at    <= n\[5:1\]/at    <= n[5:1] + 5'd1/"
+  [n_high]="new:doors rtg_sprite s/npl \& ryn\[11:5\] == 7'd0/npl \& ryn[11:6] == 6'd0/"
+  [n_or]="new:doors rtg_sprite s/npl ? l\[23:0\] : 24'd0/l[23:0]/"                                 # its colours in the old pointer's
+  [n_both]="new:doors rtg_sprite s/enal \& !npl \&/enal \&/"
+  [n_now]="new:live rtg_sprite s/if (vblank \&\& lrst) begin/if (lrst) begin/"                   # a move torn
+  [n_fill]="new:doors rtg_sprite s/if (lrst \&\& !n\[0\]) line/if (!n[0]) line/"                    # the row buffer filled while it is shown
+  [n_neg]="new:sizes_1_1 eaga_prog s/ \&\& w_d\[15:11\] != 5'h1F//"                              # gone where the hot spot is at a negative place
+  [n_win]="new:live honig_port s/np_win <= NOT addr(13)/np_win <= '0'/"
+  [n_end]="new:doors honig_port s/16#3A8# TO 16#3AC#/16#3A8# TO 16#3AA#/"                          # the colour's second word to the chipset
+  [n_p10]="new:live honig_port s/natty = 0 AND eaga = 0/natty = 0/"                               # the image's upper half lost without Natty
   # in the cut of minimig_virtual_top.v (t_strobe)
   [early]="strobe path s/(rtg_pal ? rtg_clut_stb : rtg_pixel_d)/(rtg_pixel_d | (rtg_clut_pixel \& rtg_half))/"                                                             # the 256 colours' strobe as in 16 bit
   [sprite]="strobe path s/\.pix_adv(rtg_pixel_d | (rtg_clut_pixel & rtg_half))/.pix_adv(VGA_PIXEL)/"                                                            # the sprite counts with the late strobe
@@ -123,6 +149,7 @@ declare -A M=(   # test file sed-expression
 if [ "$1" = mutants ]; then
   rc=0
   shift; [ $# -gt 0 ] || set -- "${!M[@]}"
+  [ $# -le 1 ] || [ "${JOBS_M:-1}" = 1 ] || { printf '%s\n' "$@" | xargs -n 1 -P $JOBS_M "$0" mutants; exit; }
   for m in "$@"; do read -r t _ <<< "${M[$m]}"
     if MUT=$m LEGS=${t#*:} "$0" ${t%:*} > build/mut_$m.log 2>&1; then echo "MISSED  $m ($t)"; rc=1
     elif grep -q "TB: FAIL" build/mut_$m.log; then echo "found   $m ($t): $(grep -m1 '^FAIL' build/mut_$m.log)"

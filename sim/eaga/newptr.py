@@ -130,7 +130,7 @@ class Leg:
         w, h = self.sizes[self.size] if self.size else self.dsize
         twice = 2 if self.size == 16 else 1
         lost = 1 if not self.size and self.dcpp == 1 and self.dfmt != 1 else 0      # (the driver's raster never shows the first column at a pixel a clock and 16 bit)
-        self.do("C", "p%d" % len(self.expect), w - lost, h * twice, self.cpp[self.size] if self.size else self.dcpp)
+        self.do("C", "p%d" % len(self.expect), w - lost, h * twice, self.cpp[self.size] if self.size else 0 if lost else self.dcpp)
         self.expect.append((self.base, self.fmt, w, h, twice, self.step if not self.size else w * BYTES[self.fmt], [self.pointer()] if also is None else also, lost))
     def end(self): self.do("E")
     # ---- programs
@@ -182,7 +182,7 @@ def leg(name):
     elif kind == "formats":
         for fmt in range(arg[0], arg[1] + 1):
             l.image(0xDFF394 if fmt % 2 else 0xDFD000)
-            l.program(11, fmt, FAST + (0 if fmt == 6 else fmt)); l.do("T")
+            l.program(11, fmt, FAST + (0 if fmt >= 5 else fmt)); l.do("T")
             l.shots([(100, 50), (0, 0), (-31, 100), (-32, 100), (609, 101), (639, 101), (640, 101), (200, -31), (200, -32), (201, 329), (201, 359), (201, 360), (-31, -31), (639, 359), (-20, 340), (620, -3), None, (3, 4)])
     elif kind == "p96":
         l.image()

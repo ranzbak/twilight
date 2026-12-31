@@ -5,8 +5,10 @@
 # one side has is named (NEW: a pin that S04 or S05 added; GONE is a failure).
 #   BASE=<commit> ./whole.sh [TG68K] [minimig] [minimig_virtual_top]
 # The parameters are the image's (tools/vivado/build_ap040.tcl); NATTY=0 without the audio unit, CHIP8M=1 with 8 MB of chip RAM, on both sides.
+#   EAGA=1 BASE=<commit> ./whole.sh         ... with EAGA on both sides, for a change that must not show until its new inputs (tied to 0) do something;
+#                              S07: SED for what differs on purpose (\$DFF3AC, eaga.md)
 #   BASE=<commit> ./whole.sh faults     one at an input of a module below: each MUST FAIL
-set -e; export LC_ALL=C NATTY=${NATTY:-1} CHIP8M=${CHIP8M:-0}
+set -e; export LC_ALL=C NATTY=${NATTY:-1} CHIP8M=${CHIP8M:-0} EAGA=${EAGA:-0}
 cd "$(dirname "$0")"; mkdir -p build/whole
 SLOT=${SLOT-$HOME/.cache/simslot.sh}; [ -x "$SLOT" ] || SLOT=
 ROOT=$(cd ../.. && pwd)
@@ -14,9 +16,11 @@ if [ "$1" = faults ]; then rc=0
   for f in "TG68K TG68K.vhd s/mem_burst *=> [a-z0-9_]*/mem_burst => '0'/" "TG68K TG68K.vhd s/ext_addr *=> [a-z0-9_]*/ext_addr => (others => '0')/" "TG68K TG68K.vhd s/(q_req AND x_akiko)/(x_req AND x_akiko)/" \
     "minimig minimig.v s/\.reg_address_in(reg_address)/.reg_address_in(8'd0)/" "minimig minimig.v s/\.clk7_en(clk7_en)/.clk7_en(1'b0)/" \
     "minimig_virtual_top minimig_virtual_top.v s/\.we(rtg_crtc_we & havertg)/.we(1'b0)/" "minimig_virtual_top minimig_virtual_top.v s/\.clut(rtg_pal)/.clut(1'b0)/" \
-    "minimig_virtual_top minimig_virtual_top.v s/\.mg_ext_busy(mg_ext_busy | eaga_hold)/.mg_ext_busy(1'b0)/" "minimig_virtual_top minimig_virtual_top.v s/\.line_end(rtg_line_end)/.line_end(1'b0)/"; do
+    "minimig_virtual_top minimig_virtual_top.v s/\.mg_ext_busy(mg_ext_busy | eaga_hold)/.mg_ext_busy(1'b0)/" "minimig_virtual_top minimig_virtual_top.v s/\.line_end(rtg_line_end)/.line_end(1'b0)/" \
+    "1TG68K TG68K.vhd s/16#3A8# TO/16#3A9# TO/" "1TG68K TG68K.vhd s/natty = 0 AND eaga = 0/natty = 1/" "1minimig_virtual_top minimig_virtual_top.v s/{mean_r\[8:1\]/{mean_r[7:0]/" \
+    "1minimig_virtual_top minimig_virtual_top.v s/spr_half ? rtg_pic : rtg_top/spr_half ? rtg_top : rtg_pic/" "1minimig_virtual_top minimig_virtual_top.v s/: rtg_top;/: spr_rgb;/"; do
     read -r m file e <<< "$f"
-    if FILE=$file SED=$e "$0" $m > build/whole/fault.log 2>&1; then echo "MISSED $f"; rc=1
+    if EAGA=$([ ${m:0:1} = 1 ]; echo $((1 - $?))) FILE=$file SED=$e "$0" ${m#1} > build/whole/fault.log 2>&1; then echo "MISSED $f"; rc=1
     elif grep -q "TB: FAIL" build/whole/fault.log; then echo "found  $f: $(grep -h "^GONE\|^first\|^ERROR" build/whole/fault.log | cut -c1-160 | tr "\n" " ")"; else echo "BROKEN $f"; tail -3 build/whole/fault.log; rc=1; fi
   done; exit $rc
 fi
@@ -24,13 +28,13 @@ side() {   # gold|gate, the directory with its rtl, module: build/whole/<module>
   local s=$1 T=$2 m=$3 o=build/whole/$3_$1 p=() libs f
   case $m in
   TG68K)
-    ghdl --synth --std=08 -fsynopsys --out=verilog -gap080=1 -gap040_free_core=1 -gap040_has_mmu=0 -gcpu_clk_ratio=1 -ghavertg=true -ghonig=1 -gnatty=$NATTY -ghaveaudio=true -ghavec2p=false -ghaveddr3=true -gz3ram3_size_log2=27 \
+    ghdl --synth --std=08 -fsynopsys --out=verilog -gap080=1 -gap040_free_core=1 -gap040_has_mmu=0 -gcpu_clk_ratio=1 -ghavertg=true -ghonig=1 -geaga=$EAGA -gnatty=$NATTY -ghaveaudio=true -ghavec2p=false -ghaveddr3=true -gz3ram3_size_log2=27 \
       -gddr3_extra_boards=3 -grtg_ddr3=1 -gz3ram_stripe=0 $T/rtl/soc/ap040_ram_seq.vhd $T/rtl/akiko/cornerturn.vhd $T/rtl/akiko/akiko.vhd $T/rtl/soc/TG68K.vhd -e TG68K > $o.v 2> $o.ghdl.log || { tail $o.ghdl.log; exit 2; }
     python3 whole.py $T/rtl/soc/TG68K.vhd ap68080_minimig ap040_bus16_adapter > $o.lib.v; libs=$o.lib.v ;;
   minimig) cp $T/rtl/minimig/minimig.v $o.v; python3 whole.py $T/rtl/audio/AudioMix.vhd AudioMix > $o.lib.v; { for f in toccata/toccata pcf2123/rtc_spi_clock; do sed -n '/^module /,/^ *);/p' $T/rtl/openaars/$f.sv; echo endmodule; done; } >> $o.lib.v; libs="$o.lib.v $T/rtl/net/a2065.v $(ls $T/rtl/{minimig,natty,eaga}/*.v | grep -v /minimig.v)"; p=(-set NATTY $NATTY -set NET_A2065 1 -set RTG_DDR3 1 -set Z3RAM3 1 -set Z3RAM3_DDR3 1 -set Z3RAM3_DDR3_LOG2 27 -set Z3RAM3_EXTRA 3 -set SD_ENGINE 1 -set CHIP8M $CHIP8M) ;;
   minimig_virtual_top) cp $T/rtl/soc/minimig_virtual_top.v $o.v
     { python3 whole.py $T/rtl/soc/TG68K.vhd TG68K; python3 whole.py $T/rtl/host/cfide.vhd cfide; python3 whole.py $T/rtl/audio/AudioMix.vhd AudioMix; python3 whole.py $T/rtl/rtg/VideoStream.vhd VideoStream; python3 whole.py $T/rtl/host/host_bridge.vhd host_bridge; sed -n '/^module ap68080_reset/,/^endmodule/p' $T/rtl/soc/ap68080_minimig.sv; } > $o.lib.v
-    libs="$o.lib.v $T/rtl/clock/amiga_clk.v $T/rtl/sdram/sdram_ctrl.v $T/rtl/soc/fpga_temp.v $T/rtl/host/sdcard_spi.v $(ls $T/rtl/minimig/minimig.v $T/rtl/{rtg,eaga,ddr3,honig,natty}/*.v)"; p=(-set NATTY $NATTY -set havertg 1 -set HONIG 1 -set RTG_DDR3 1 -set haveddr3 1 -set ap080 1
+    libs="$o.lib.v $T/rtl/clock/amiga_clk.v $T/rtl/sdram/sdram_ctrl.v $T/rtl/soc/fpga_temp.v $T/rtl/host/sdcard_spi.v $(ls $T/rtl/minimig/minimig.v $T/rtl/{rtg,eaga,ddr3,honig,natty}/*.v)"; p=(-set NATTY $NATTY -set EAGA $EAGA -set havertg 1 -set HONIG 1 -set RTG_DDR3 1 -set haveddr3 1 -set ap080 1
       -set NET_A2065 1 -set SDRAM_L2 0 -set SDRAM_WCOMB 0 -set DDR3_L2 0 -set SD_ENGINE 1 -set z3ram3_size_log2 27 -set ddr3_extra_boards 3 -set haveaudio 1 -set havec2p 0 -set CHIP8M $CHIP8M) ;;
   esac
   libs=$(echo $libs)
@@ -48,7 +52,7 @@ for m in ${*:-TG68K minimig minimig_virtual_top}; do
   side gold "$b" $m; side gate $N $m
   o=build/whole/$m
   gone=$(comm -23 ${o}_gold.names ${o}_gate.names | tr '\n' ' '); new=$(comm -13 ${o}_gold.names ${o}_gate.names)
-  cut=$(sed -E 's/^(.*) \(in\)$/delete -port gate\/i:\1;/; t; s/^(.+)$/delete -port gate\/o:\1;/' <<< "$new" | tr '\n' ' ')      # nothing may hang on a new input
+  cut=$(sed -E 's/^(.*) \(in\)$/delete -port gate\/i:\1; '"$([ $EAGA = 0 ] || echo 'cd gate; connect -set \1 0; cd ..;')"'/; t; s/^(.+)$/delete -port gate\/o:\1;/' <<< "$new" | tr '\n' ' ')      # nothing may hang on a new input
   yosys -q -l $o.log -p "read_rtlil ${o}_gold.il; read_rtlil ${o}_gate.il; $cut equiv_make gold gate eq; hierarchy -top eq; opt -full; equiv_simple -undef; equiv_induct -undef; equiv_status -assert" > $o.out 2>&1 && r=PASS || r=FAIL
   [ -z "$gone" ] || r=FAIL
   echo "WHOLE TB: $r $m: $(grep -vc '(in)' ${o}_gold.names) outputs and inputs of the modules below, by name; $(grep -h 'Of those cells\|Found .* cells' $o.log | tail -1 | sed 's/^ *//')"
