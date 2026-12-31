@@ -207,15 +207,16 @@ import "DPI-C" function void kick_pix(input int rgb, input bit row);      // row
 import "DPI-C" function void kick_picture();
 import "DPI-C" function void kick_screen(input int cur, input bit on);
 bit         sh_on = 1'b0;
-logic       sh_q = 1'b0, sh_gap = 1'b0, sh_any = 1'b0, sh_f = 1'b1, sh_ena = 1'b0;
+logic       sh_q = 1'b0, sh_gap = 1'b0, sh_any = 1'b0, sh_ena = 1'b0, sh_b = 1'b0;
 logic [4:0] sh_cur = '0;
+logic [7:0] sh_f = '1;
 initial sh_on = $test$plusargs("shots");
 always_ff @(posedge clk_114) if (sh_on) begin
 	sh_q <= vt.rtg_ena && vt.VGA_PIXEL && (vt.eaga_cur != 0 || !vt.rtg_blank_d2);     // (the driver's rtg_ext gives one strobe behind a row)
-	if (vt.rtg_blank_d2) sh_gap <= 1'b1;
+	sh_b <= vt.rtg_blank; if (sh_b && !vt.rtg_blank) sh_gap <= 1'b1;        // (not _d2: the first strobe comes before that falls)
 	if (sh_q) begin kick_pix({8'd0, vt.red_reg[7:0], vt.green_reg[7:0], vt.blue_reg[7:0]}, sh_gap && sh_any); sh_gap <= 1'b0; sh_any <= 1'b1; end
-	sh_f <= vt.rtg_frame_n;
-	if (sh_f && !vt.rtg_frame_n) begin kick_picture(); sh_any <= 1'b0; end
+	sh_f <= {sh_f[6:0], vt.rtg_frame_n};                 // (late: a picture's last pixel is still on its way as this falls)
+	if (sh_f[7] && !sh_f[6]) begin kick_picture(); sh_any <= 1'b0; end
 	sh_cur <= vt.eaga_cur; sh_ena <= vt.rtg_ena;
 	if (sh_cur != vt.eaga_cur || sh_ena != vt.rtg_ena) kick_screen({27'd0, vt.eaga_cur}, vt.rtg_ena);
 end

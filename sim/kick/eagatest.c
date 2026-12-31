@@ -79,6 +79,7 @@ __attribute__((used)) void tests(void)
 	struct pic p, q;
 	struct saga was;
 
+	blank(10);                                       // the raster jumps into step after the chipset's first eight pictures: not in a test
 	if (PARAM & 1) {
 		static const u8 nr[] = { 112, 111, 113, 114, 115, 116, 117, 118 };
 		u32 reg = 0, want = 0, got = 0;

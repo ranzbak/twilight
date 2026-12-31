@@ -17,8 +17,8 @@ def decode(m, nr):                       # Apollo's formats, big endian, to RGB
             if fmt == 1:
                 v = (p[0] & 63) * 255 // 63; out += bytes(((v, 0, 0), (0, v, 0), (0, 0, v), (v, v, v))[p[0] >> 6])
             elif fmt in (2, 3):
-                v = p[0] << 8 | p[1]; g = v >> 5 & 63 if fmt == 2 else (v >> 5 & 31) << 1 | v >> 9 & 1; q = v >> 11 if fmt == 2 else v >> 10 & 31
-                out += bytes((q << 3 | q >> 2, g << 2 | g >> 4, (v & 31) << 3 | (v & 31) >> 2))
+                v = p[0] << 8 | p[1]; g = v >> 5 & 63; q = v >> 11 if fmt == 2 else v >> 10 & 31
+                out += bytes((q << 3 | q >> 2, g << 2 | g >> 4 if fmt == 2 else (g & 31) << 3 | (g & 31) >> 2, (v & 31) << 3 | (v & 31) >> 2))
             elif fmt == 4: out += p
             elif fmt == 5: out += p[1:]
             else:                        # Y0 U Y1 V, BT.601, 16 to 235

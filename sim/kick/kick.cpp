@@ -270,13 +270,14 @@ static void own_verdict(int d) {
 	static const char *mode[] = {"caches off", "write-through", "copyback", "data not cached"};
 	if (d == 0x0F0 && num("fmode", 0) && own_fmode != (int)num("fmode", 0)) { fail("FMODE holds %04x", own_fmode); return; }
 	if (d == 0x0F0) {
+		const bool resets = (num("param", 7) & 4) && arg("shots", "").empty();       // (eagatest.c's param is another)
 		char t[600]; int l = 0; const u32 n = peek(0x428), want = num("boards", 0);
 		for (u32 i = 0; i < n && i < 12; i++) l += snprintf(t + l, sizeof t - l, " %08x+%x", peek(0x480 + 16 * i), peek(0x484 + 16 * i));
 		say("%d memories:%s", n, t);
 		if (want && n != want) { fail("%d memories, not %d", n, want); return; }
-		if ((num("param", 7) & 4) && own_seen != 8) { fail("%d resets, not 8", own_seen); return; }
-		if (AP080 && (num("param", 7) & 4) && !own_halted) { fail("the CPU did not halt before reset 17"); return; }
-	if (AP080 && (num("param", 7) & 4) && own_flushes != 6) { fail("%d resets waited for the dirty lines, not 6", own_flushes); return; }
+		if (resets && own_seen != 8) { fail("%d resets, not 8", own_seen); return; }
+		if (AP080 && resets && !own_halted) { fail("the CPU did not halt before reset 17"); return; }
+	if (AP080 && resets && own_flushes != 6) { fail("%d resets waited for the dirty lines, not 6", own_flushes); return; }
 		if (num("pictures", 0) != (u64)scr_done) { fail("%d pictures looked at", scr_done); return; }
 		done = passed = true;
 	}
