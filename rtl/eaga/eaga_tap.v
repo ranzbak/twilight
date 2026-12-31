@@ -13,6 +13,7 @@
 // and d, hn_hit: it is Honig's.  It stands until the next one, for whichever unit.
 // Natty: the same toggle; nt_hit[1]: $DFF400-$4FF, then nt_a and a are the address
 // there and pal[31:16] is a long's high word; nt_hit[0]: $DFF290-$29F.
+// The pointers: the same toggle; pt_hit: $DFF380-$3BF.
 `default_nettype none
 module eaga_tap (
   input  wire        clk,          // CLK_28
@@ -33,6 +34,7 @@ module eaga_tap (
   output reg         hn_hit = 1'b0,
   output reg  [1:0]  nt_hit = 2'b00,
   output reg  [7:6]  nt_a,
+  output reg         pt_hit = 1'b0,
   output wire        pl_we,
   output wire [31:0] pl            // the same
 );
@@ -53,6 +55,7 @@ module eaga_tap (
       hn_hit <= hn_we;
       nt_hit <= {2{far_we}} & {far_a[10:8] == 3'b100, far_a[10:4] == 7'h29};
       nt_a   <= far_a[7:6];
+      pt_hit <= far_we && far_a[10:6] == 5'h0E;
     end
     if (pal_we) pal_tgl <= !pal_tgl;
     if (far_we && !far_a[1]) hi <= reg_data;

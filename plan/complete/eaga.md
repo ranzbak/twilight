@@ -90,6 +90,12 @@ What Apollo says (`ApolloKnowledgeBase/core/saga-registers/pointer.md`, `ApolloL
 | Hot spot | Not in hardware: `ApolloLib` has the fields and does not use them; a program subtracts it from the place |
 
 - Image and colours count at once, from the next line on; the place at the next picture. Writing 512 longs takes longer than a blank, so a new image can be seen half done for one picture, as on Apollo's card.
+- **The Copper** (S09, FMODE bit 4) writes `$DFF390`, `$DFF394`, `$DFF3A8`, `$DFF3AA` and the old pointer's colours `$DFF3A2-3A6`, by 16 and 32 bits, and the place `$DFF1D0/1D2`. Apollo's pages say that it reaches them and nothing more, so the simplest was built:
+  - One place in the image and one colour's number for the CPU and the Copper together, as each is one register. A program that lets both write an image or colours in the same moment gets them mixed; nothing hangs. A list writes `$DFF390` or `$DFF3A8` first and does not rely on what was there.
+  - Each word counts by itself (`$DFF394` a pixel, `$DFF396` a pixel and the place goes on), as from the CPU.
+  - It chooses the pointer shown as the CPU does: the last image written, or the old one's colours. So a list that colours the old pointer in every picture brings it back in every picture.
+  - Image and colours count as from the CPU, from the next line on (the old one's colours at once), so on a picture in step with the chipset's a list can change them on the way down.
+  - `$DFF800` (the old image) and `$DFD000` are above `$DFF4FF`: the CPU's only.
 - A word written to `$DFF3AC` is the port's too: `$DFF3AA` is not a multiple of four, and a long there leaves the CPU as two words (`sim/ap080_port`, legs `eaga`, `eaga16`). Before S07 the second one reached the chipset, as a mirror of `$DFF1AC`, a colour of AGA's. Reads there and longs at `$DFF3AC` go to the chipset as before.
   The bus with EAGA on differs from S05 in these writes of a word or a byte and in nothing else; what S05 changed is in section 1.
 - Over a black picture (a format or address not supported) and over the chipset's own screen there is no pointer, as with the old one.
@@ -193,7 +199,7 @@ to `$DFF1F4` and a read of `$DFF006` behind it 20,768 instead of 20,576, 2 clock
 
 - Bitplanes, sprites or Copper colours **over** a chunky picture: not shown. Whether Apollo mixes them is in no document I found. If it does: a task of its own.
 - A program that counts on 60 blanks a second runs 17 % slower.
-- Apollo's Copper above `$1FF` and its 32-bit move (FMODE bit 4, S09): of those addresses `$DFF380`, `$DFF388`, Honig's `$DFF250-28F` and Natty's `$DFF296-29C` and `$DFF400-4FF` take the word, any other is passed over without harm. `$DFF000-1FE` works, by 16 and 32 bits.
+- Apollo's Copper above `$1FF` and its 32-bit move (FMODE bit 4, S09): of those addresses `$DFF380`, `$DFF388`, the pointers' `$DFF390-396` and `$DFF3A2-3AC`, Honig's `$DFF250-28F` and Natty's `$DFF296-29C` and `$DFF400-4FF` take the word, any other is passed over without harm. `$DFF000-1FE` works, by 16 and 32 bits.
 - `$DFF380/384`, PIP, zoom, scanlines, other reads at `$DFE0xx`/`$DFE1xx`: X01.
 - Unknown: when exactly Apollo takes `$DFF1EC`; its YUV matrix; `$0E`. A V4 owner's probe can answer these (I02 of Honig).
 - Not checked: Vivado (the slices are 93 % full); 13 rasters; any raster in step with the chipset, 313 lines above all (first test of S03).
