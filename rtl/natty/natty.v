@@ -140,7 +140,7 @@ module natty (
   wire        here  = lo[4] ? full[1] : full[0];
   wire        askc  = lo[4] ? ask[1] : ask[0];
   // hurry: two passes (512 clocks) before a sample is due whose line is missing, up to eight with many such channels, as they are
-  // read one after another.  Not for a channel's first sample ever: that one can wait
+  // read one after another.  Not for a channel's first sample ever: that one can wait, as long as natty_mem lets it
   reg  [4:0]  lack, lacks;         // such channels in this pass, in the last
   reg         soon;
   wire        gap   = going && !here && have;

@@ -14,6 +14,9 @@ declare -A M=(   # on natty_mem.v
   [sent]="s/wr_sent\[at\[0\]\]/1'b1/"
   [swap]="s/wr_took\[at\[0\]\]/wr_took[!at[0]]/;s/wr_sent\[at\[0\]\]/wr_sent[!at[0]]/"
   [back]="s/if (snd_ok) snd_req <= 1'b0;/if (snd_ok || !go) snd_req <= 1'b0;/"      # the question is taken back
+  [push]="s/wr_push <= out\[0\] \&\& !free/wr_push <= 1'b0/"                          # a line that the CPU stores into without a pause stays there
+  [endless]="s/ || (\&held)//"                                             # a channel that starts waits as long as the core likes
+  [short]="s/reg  \[11:0\] held  = 12'd0/reg  [8:0] held  = 9'd0/"                # ... and hardly at all
   [sticky]="s/if (!go || f_last) begin mineq <= 1'b0; out <= 2'd0; free <= 1'b0; end/if (!go || f_last) mineq <= 1'b0;/"
 )
 if [ "$1" = mutants ]; then rc=0; for m in "${!M[@]}"; do
@@ -25,5 +28,5 @@ verilator --binary --timing -j ${JOBS:-2} -O3 -Wno-fatal -Wno-lint -Wno-style -W
 rc=0
 leg() { echo "$1: $*"; $B/v/tb "${@:2}" | grep -v "^-" | tee $B/leg.log; grep -q "TB: PASS" $B/leg.log || rc=1; }
 if [ $# -gt 0 ]; then leg 1 "$@"; else
-  leg 1; leg 2 +long=60 +stores=300 +seed=2; leg 3 +nchip=8 +chip=1500 +long=60 +seed=3; leg 4 +per=59 +ans=300 +seed=4; fi
+  leg 1; leg 2 +long=60 +stores=300 +seed=2; leg 3 +nchip=8 +chip=1500 +long=60 +seed=3; leg 4 +per=59 +ans=300 +seed=4; leg 5 +ans=500000 +seed=5; leg 6 +hot=1 +stores=0 +all=1 +long=60 +nch=6 +us=8000 +seed=6; fi
 exit $rc

@@ -2,6 +2,7 @@
 // meanwhile changes with the step, and the bench prints how long Natty's questions to the core took (ASK).
 //   10 nothing  11 copies  12 stores  13 64 KB changed and CPUSHA  14 changed lines pushed one by one  15 chip RAM read, with six bitplanes  16 ... and a blitter that comes
 //   first  17 stores into the card  18 the instruction cache emptied  19 pictures flipped, 64 KB changed  1a jobs of the 3D engine into Fast RAM  1b STOP  1c 1 MB pushed by CPUSHP
+//   1d one channel from the SDRAM, and one longword there stored again and again, write-through: its line stays open in the SDRAM controller until somebody asks for it
 #define EAGA_RUN eaga_run
 #include "eaga.c"
 #define CHAN(c) ((volatile u32 *)(0xdff400 + 16 * (c)))
@@ -51,5 +52,9 @@ void run(void)
 	blit_pointers(); W(0x58) = 256 << 6 | 32; __asm__ volatile("stop #0x2000" ::: "cc", "memory");
 	__asm__ volatile("move.w #0x2700,%%sr" ::: "cc"); W(0x9a) = 0x40;
 	stage(0x1c); off(); dirty(WORK, 0x10000); __asm__ volatile("cpushp %%dc,(%0)" :: "a"(WORK) : "memory"); pause(20);
+	stage(0x1d);
+	W(0x96) = 0x000f; W(0x296) = 0x0fff; __asm__ volatile("movec %0,%%dtt0" :: "d"(0x00ffc000));
+	CHAN(4)[0] = 0x280000; CHAN(4)[1] = 0x1000 / 8; CHAN(4)[2] = 0x01000005; *(volatile u16 *)(CHAN(4) + 3) = 80; W(0x296) = 0x8001;
+	{ u32 n = 40000; __asm__ volatile("1: move.l %0,(%1)\n move.l %0,(%1)\n move.l %0,(%1)\n move.l %0,(%1)\n subq.l #1,%0\n bne.s 1b" : "+d"(n) : "a"(0x2c0000) : "cc", "memory"); }
 	stage(0x70);
 }

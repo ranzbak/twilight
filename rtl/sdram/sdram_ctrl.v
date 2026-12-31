@@ -127,7 +127,8 @@ module sdram_ctrl #(
     output wire           bl_wr_idle,     // every blitter line written, caches updated
     // Natty's fence, as ddr3_fastram's: a clock with wr_took, then one with wr_sent: the CPU's earlier writes to banks 1-3 come before a new read
     output wire           wr_took,        // no line open in cpu_cache_new, or it leaves now
-    output wire           wr_sent         // the drain buffer is empty
+    output wire           wr_sent,        // the drain buffer is empty
+    input  wire           wr_push         // the open line shall leave now, whatever still comes for it
 );
 
 
@@ -400,6 +401,7 @@ cpu_cache_new #(.WCOMB(WCOMB), .WAYS(WAYS)) cpu_cache (
     .wc_dqm           (wc_dqm),
     .wc_ack           (wc_ack),
     .wc_open          (wc_open),
+    .wc_push          (wr_push),
     // snoop: the chipset's writes (ph3/ph4), and R8's blitter lines (four
     // longword beats act ph6/8/10/12, SNOOP ph7..ph13, from the drain buffer;
     // snp_sel a register, on from ph5: the tag RAM read for an act in cycle T

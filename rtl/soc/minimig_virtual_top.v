@@ -330,7 +330,7 @@ wire [7:0]     z3ram2_base;    // RTG_DDR3: the SDRAM Zorro III board's base
 wire [23:0]    z3ram3x_base;   // ddr3_extra_boards: their bases ...
 wire [2:0]     z3ram3x_cfg;    // ... and configured bits
 wire           ddr3_wr_idle;   // ddr3_fastram: no CPU write pending (the blitter's fence)
-wire           ddr3_wr_took, ddr3_wr_sent, sdr_wr_took, sdr_wr_sent;   // Natty's (natty_mem.v)
+wire           ddr3_wr_took, ddr3_wr_sent, sdr_wr_took, sdr_wr_sent, wr_push;   // Natty's (natty_mem.v)
 wire [ 47-1:0] cpu_boards;     // the fast RAM boards as the CPU sees them (below; up here for g_honig)
 // The first ZIII board (SDRAM) is offered as RTG video memory (OSD System,
 // "SDRAM Z3 board"); minimig_autoconfig.v, TG68K.vhd.
@@ -1675,6 +1675,7 @@ sdram_ctrl #(.WCOMB(WCOMB), .BLIT(BLIT != 0 && WCOMB != 0 && havertg && !RTG_DDR
     .bl_wr_idle   (sd_bl_wr_idle    ),
     .wr_took      (sdr_wr_took      ),
     .wr_sent      (sdr_wr_sent      ),
+    .wr_push      (wr_push          ),
 
     // Amiga chip ram
     //  .cpu_dma      (tg68_cdma        ),
@@ -1729,6 +1730,7 @@ ddr3_fastram #(.SYNC(DDR3_CLK114), .L2(DDR3_L2), .RTG_WIN(RTG_DDR3 ? 4'hF : 4'h0
     .wr_idle        (ddr3_wr_idle     ),
     .wr_took        (ddr3_wr_took     ),
     .wr_sent        (ddr3_wr_sent     ),
+    .wr_push        (wr_push          ),
     .rtg_wr         (DDR3_RTG_REQ_VALID && DDR3_RTG_REQ_ACCEPT && DDR3_RTG_REQ_WR != 16'd0),
 
     // Amiga CPU
@@ -2420,6 +2422,7 @@ assign nt_x_req    = 1'b0;
 assign nt_x_addr   = 24'd0;
 assign snd_req     = 1'b0;
 assign snd_ln      = 26'd0;
+assign wr_push     = 1'b0;
 end else if (HONIG == 0) begin : g_natty_error
     NATTY_needs_HONIG stop_here ();
 end else begin : g_natty
@@ -2458,7 +2461,7 @@ natty_mem #(.DDR3(EAGA), .SIZE_LOG2(z3ram3_size_log2), .EXTRA(ddr3_extra_boards)
     .sd_req(nt_sd_req), .sd_addr(nt_sd_addr), .sd_fill(rtg_fill), .sd_d(rtg_fromram), .sd_base(sd_base), .sd_ena(sd_ena),
     .x_req(nt_x_req), .x_addr(nt_x_addr), .x_accept(nt_x_accept), .x_valid(nt_x_valid), .x_data(DDR3_RTG_RESP_RDATA),
     .z3_base(z3_base), .z3_ena(z3_ena), .card_ena(card_ena),
-    .hurry(hurry), .snd_req(snd_req), .snd_ln(snd_ln), .snd_ok(snd_ok), .wr_took({ddr3_wr_took, sdr_wr_took}), .wr_sent({ddr3_wr_sent, sdr_wr_sent}));
+    .hurry(hurry), .snd_req(snd_req), .snd_ln(snd_ln), .snd_ok(snd_ok), .wr_took({ddr3_wr_took, sdr_wr_took}), .wr_sent({ddr3_wr_sent, sdr_wr_sent}), .wr_push(wr_push));
 natty_mix mynatty_mix (
     .clk(CLK_28), .l1(aud_amiga_left), .l2(aud_left), .r1(aud_amiga_right), .r2(aud_right), .l3(nt_left), .r3(nt_right),
     .audio_l(AUDIO_L), .audio_r(AUDIO_R));

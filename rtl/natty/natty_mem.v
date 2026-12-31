@@ -72,7 +72,8 @@ module natty_mem #(
   input  wire         snd_ok,
   // and it is in memory after a clock with wr_took and then one with wr_sent: 0 sdram_ctrl's, 1 ddr3_fastram's
   input  wire [1:0]   wr_took,
-  input  wire [1:0]   wr_sent
+  input  wire [1:0]   wr_sent,
+  output reg          wr_push               // a store that waits there for more of its line shall go now: else one that is repeated without a pause never goes
 );
   // ---- where it is; known one clock after the request
   localparam [1:0] NONE = 2'd0, CHIP = 2'd1, SDR = 2'd2, DDR = 2'd3;
@@ -105,19 +106,22 @@ module natty_mem #(
   end
 
   // ---- the question (COH = 1).  A reading of Fast RAM waits for its answer, and for the stores that were on their way then.  The core
-  // may be busy for long: when a sample is due soon (hurry) Natty reads without an answer, perhaps old data.  The question stays until
-  // it is answered, only then comes the next
+  // may be busy for long: when a sample is due soon (hurry), or after 4095 clocks (a channel's first line, for which there is no hurry),
+  // Natty reads without an answer, perhaps old data.  The question stays until it is answered, only then comes the next
   reg         mineq = 1'b0;                 // this reading has asked
   reg  [1:0]  out   = 2'd0;                 // 0: the cache has answered, 1: wr_took has been
   reg         free  = 1'b0;                 // it may read
+  reg  [11:0] held  = 12'd0;                // clocks that this reading has waited
   wire        may   = COH == 0 || free;
-  initial     snd_req = 1'b0;
+  initial     begin snd_req = 1'b0; wr_push = 1'b0; end
   always @(posedge clk) if (COH != 0) begin
     if (snd_ok) snd_req <= 1'b0;
     else if (go && at[1] && !mineq && !free && !snd_req) begin snd_req <= 1'b1; snd_ln <= rd_addr[31:6]; mineq <= 1'b1; end
     if (snd_ok && snd_req && mineq) out[0] <= 1'b1;
     if (out[0] && wr_took[at[0]]) out[1] <= 1'b1;
-    if (hurry || (out[1] && wr_sent[at[0]])) free <= go && at[1];
+    wr_push <= out[0] && !free;
+    held <= go && at[1] && !free ? held + 12'd1 : 12'd0;
+    if (hurry || (&held) || (out[1] && wr_sent[at[0]])) free <= go && at[1];
     if (!go || f_last) begin mineq <= 1'b0; out <= 2'd0; free <= 1'b0; end
   end
 

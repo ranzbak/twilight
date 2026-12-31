@@ -3,7 +3,7 @@ it, over and over; then both must have the same colours.  Those of Natty's pins 
 out of the second, but only after this: switches and inputs are 0, and an output's net goes nowhere else (NEW_*)."""
 import hashlib, json, re, sys
 from collections import Counter
-NEW_IN = re.compile(r"(natty_new|natty_req|natty_end|nt_busy|nt_q|nt_irq|irq_v20|ipl_v20|NATTY|natty)$")      # pins and switches of minimig and TG68K
+NEW_IN = re.compile(r"(natty_new|natty_req|natty_end|nt_busy|nt_q|nt_irq|irq_v20|ipl_v20|wr_push|NATTY|natty)$")      # pins and switches of minimig and TG68K, and the fence's of sdram_ctrl and ddr3_fastram
 NEW_OUT = re.compile(r"(natty_set|natty_clr|natty_inten|nt_we|nt_a|rst_out|aux_accept|aux_valid|wr_took|wr_sent)$")   # .., eaga_pixel's, and the fence of sdram_ctrl and ddr3_fastram; rst_out, aux_* stood open before
 top = lambda path: next(m for m in json.load(open(path))["modules"].values() if not int(m["attributes"].get("blackbox", "0"), 2))
 first = top(sys.argv[1])

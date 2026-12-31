@@ -105,14 +105,22 @@ On our core such data can stay in the cache. The switch **`NATTY_COH`** (`build_
 With `NATTY_COH`, before every reading of 16 bytes of Fast RAM or of the graphics card:
 
 1. `natty_mem` holds `snd_req` with the address of the 64 bytes until the core answers (`snd_ok`). The core has then written the line back if it was changed; it stays in the cache.
-2. It waits until the stores that were on their way at that moment are in memory: a clock with `wr_took`, then one with `wr_sent`, from `ddr3_fastram` or `sdram_ctrl`. Not for an idle port: while the CPU stores
-   without a pause that never comes (measured: 196,603 clocks). 2 clocks for the DDR3, up to 50 for the SDRAM.
+2. It waits until the stores that were on their way at that moment are with the memory controller: a clock with `wr_took`, then one with `wr_sent`, from `ddr3_fastram` or `sdram_ctrl`. Not for an idle port: while the CPU
+   stores without a pause that never comes (measured: 196,603 clocks). Meanwhile `wr_push` closes the 16 bytes in which each of them collects stores (`sdram_ctrl` for all its Fast RAM, `ddr3_fastram` for the graphics
+   card's memory): the CPU can store into the same 16 bytes for ever, and they would never leave. Measured: 2 clocks for the DDR3, up to 73 for the SDRAM; `fence.sh`: up to 79 for the card's memory.
 3. It reads.
 
 **When the core does not answer in time.** Natty reads a line ahead, so a question normally has 66 us (7,500 clocks) at 60 kHz in 16 bit stereo, and about 1,400 clocks for the first line of a block, whose address counts only from
-the last sample of the block before. When a sample is due in less than two passes (512 clocks; more with many such channels) and its line is not there, `natty.v` raises `hurry`, and the line is read without an answer.
-The sound never stops for the cache, but such a line may hold what was in memory **before** the CPU's last change: up to 16 bytes, 4 frames in 16 bit stereo, a click, and one more for each line that follows until the core answers.
-What was flushed, or has left the cache by itself, is right even then. The benches count these lines (`LIMIT`).
+the last sample of the block before. Two limits let the line be read without an answer:
+
+- A sample is due in less than two passes (512 clocks; more with many such channels) and its line is not there: `natty.v` raises `hurry`.
+- One reading has waited 4,095 clocks (36 us), in `natty_mem`. This is for a channel that starts: nothing of it is due yet, so there is no `hurry`. It is late by that much at most, plus as much for each that is read before it.
+
+So a sound that plays does not stop for the cache, but a line read this way may hold what was in memory **before** the CPU's last change: up to 16 bytes, 4 frames in 16 bit stereo, a click, and one more for each line that follows
+until the core answers. What was flushed, or has left the cache by itself, is right even then. The benches count these lines (`LIMIT`).
+
+`hurry` is one wire for all channels, and the lines are read one after another. So a channel that is short of a line from **Chip RAM**, which asks the cache nothing, also makes the lines of the others go without an answer.
+And at PER 32 with 16 channels in 16 bit stereo there is no time to ask for all: 1,656 of 4,249 lines were read without an answer while the CPU copied. Such a program must flush, as without the switch.
 
 Measured in the whole machine, 16 channels at 60 kHz in the DDR3 (`sim/kick/natty.sh wait`, core 59c18d3), clocks from question to answer:
 
@@ -148,7 +156,7 @@ They are Paula's voices with a second set of registers. Paula's and Agnus's sour
 - **Classic registers last**: Natty does nothing; Paula plays with the Agnus's DMA, as before. This is the state after reset.
 - **`$DFF4nx` last, when DMACON starts the channel**: Natty plays it. A filter in front of Paula's register inputs hides that DMACON set bit from Paula, which would else play from `AUDxLC` and
   raise its own requests. The Agnus sees the write, so DMACONR reads right.
-- **Interrupt**: the one Paula has for that voice, INTREQ bits 7-10, level 4 (driver, official). Natty sets it with a write to INTREQ on Paula's inputs in a cycle that holds no register of hers. Paula answers such a write with `$FFFF`; `minimig.v` keeps that off the bus, where a read or a blitter word may be on its way.
+- **Interrupt**: the one Paula has for that voice, INTREQ bits 7-10, level 4 (driver, official). Natty sets it with a write to INTREQ on Paula's inputs in a cycle that holds no register of hers. Paula answers such a write with `$FFFF`; `minimig.v` keeps that off the bus, where the CPU may be reading chip RAM, a CIA or the IDE port.
 - **Once**: at the end DMACONR shows the bit as 0 through a mask on the read; the Agnus's own bit stays until the next DMACON write. Without a request from Paula it moves nothing.
 - Not done: a voice that plays through the classic registers and is taken over without a stop. Then both play until the bit goes off. The official page says not to use both sets at once.
 
@@ -233,6 +241,9 @@ In `sim/natty`; Verilator 5, Icarus Verilog, yosys and GHDL. Each takes about a 
 | `./run.sh`, `./run.sh mutants` | the unit alone, sample for sample against a model in C++ written from this page: a ring of buffers renewed at every request with memory that answers after 0, 30 and 2,000 clocks; late memory; once, length 1, restarts, short stops; 16 channels at 60 kHz; the registers; then random formats, periods, volumes, starts and stops on all 16; a block of 65,537 pairs, periods up to 65,535 |
 | `./paula.sh`, `./paula.sh mutants` | channels 0-3 beside the real Paula and Agnus, wired as in `minimig.v`: the order in which `arne.audio` writes, one interrupt a buffer, Paula silent; once; all four with the CPU on the bus without a pause; the table above; a voice that Paula was playing goes over to Natty, the registers written before or after the stop; DMAEN, INTENA, chip ID, reset |
 | `./port.sh`, `./port.sh mutants` | the memory: the real SDRAM controller and the vendor's SDRAM with chipset, CPU and OSD CPU busy, CD audio on the same port, the DDR3 through the real `eaga_fetch` beside a picture. Every word is right, no sample and no word of the CD is late; also with 8 MB of Chip RAM, the chipset in both banks and in half of its slots (see "Memory"). The two slots of the SDRAM controller never have the same bank |
+| `./twin.sh`, `./twin.sh mutants` | the chipset's whole bus with Natty beside the same chipset without her, clock for clock |
+| `./coh.sh`, `./coh.sh mutants` | `NATTY_COH` beside a model of the cache: no line read after an answer is old; a core that does not answer holds a reading for 4,095 clocks at most; a line that the CPU stores into without a pause |
+| `./fence.sh`, `./fence.sh mutants` | the stores under way, with the real `ddr3_fastram`: all of them are with the controller before Natty reads, the card's memory included |
 | `./same.sh` | `NATTY=0` leaves the netlists of `minimig.v` and `minimig_virtual_top.v` as they were, with the board's parameters too; every new input and switch is 0, every new output goes nowhere; `honig_port` and the mixer proven equal, the core's wrapper without the interrupt and `TG68K.vhd` as before |
 | `./size.sh` | the size with yosys |
 | `sim/kick/natty.sh`, `chip8m`, `teeth` | the whole machine: the CPU writes a sample into every memory it has and Natty plays it, down to the mixer; the same with 8 MB of Chip RAM; the interrupts of channels 4-15 by vector 20, beside Paula's and level 6, under masks and enables, in STOP, one entry a request |

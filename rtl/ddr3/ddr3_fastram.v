@@ -135,9 +135,10 @@ module ddr3_fastram #(
   output wire           ddr_ready,       // init + reset done
   output wire           wr_idle,         // no CPU write waiting to reach the controller
   // Natty's fence, which a stream of writes cannot hold up: after a clock with wr_took and then one with wr_sent every
-  // write acknowledged before is in the controller.  (Not one in the RTG window's combine buffer: it goes by itself)
+  // write acknowledged before is in the controller, if wr_push is up meanwhile (it empties the RTG window's combine buffer)
   output wire           wr_took,         // none waits here
   output wire           wr_sent,         // none is on its way to the controller
+  input  wire           wr_push,
   input  wire           rtg_wr,          // RTG_WIN: another port wrote the window (pulse)
 
   // ---- CPU port, identical to sdram_ctrl's --------------------------------
@@ -407,7 +408,7 @@ wire [3-1:0] deliver_idx = burst_first + burst_cnt;   // wraps in the line
 // every CPU store would be a DDR3 burst of its own, and a store stream would
 // take the bus from the scan-out.  Stores to one line gather here (posted,
 // acked at once) and go out as one masked write when a store to another line
-// or outside the window comes, on any read (program order), or after 15 idle
+// or outside the window comes, on any read (program order), when wr_push asks, or after 15 idle
 // clocks.  wr_idle covers the buffer, so the blitter's fence waits for it.
 reg           wc_v = 1'b0;
 reg  [27:4]   wc_la;
@@ -433,7 +434,7 @@ always @ (posedge sysclk)
 // B_WRITE lasts until the controller's ack, the clock after its accept).
 assign wr_idle = !writebuffer_req && bstate != B_WRITE && !wc_v;
 assign wr_took = !writebuffer_req || writebuffer_ack;
-assign wr_sent = bstate != B_WRITE;
+assign wr_sent = bstate != B_WRITE && !wc_v;
 
 // RTG window reads: the last line read is held by the controller (p0_rdata,
 // SYNC), so further units of it are delivered from there until a write to
@@ -473,7 +474,7 @@ always @ (posedge sysclk) begin
           wc_be           <= #1 (wc_v ? wc_be : 16'h0000) | wr_be;
           wc_d            <= #1 wc_merged;
           writebuffer_ack <= #1 1'b1;
-        end else if (cdc_ready && wc_v && (wb_new || cache_req || line_req || wc_age == 4'hF)) begin
+        end else if (cdc_ready && wc_v && (wb_new || cache_req || line_req || wr_push || wc_age == 4'hF)) begin
           // out with the combined line first: any other write, any read, or idle
           cdc_rd          <= #1 1'b0;
           cdc_be          <= #1 wc_be;
