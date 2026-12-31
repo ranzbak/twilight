@@ -106,7 +106,7 @@ if [ "${LEGS:-all}" = all ] || [ "$LEGS" = post ]; then
 		local n=$1 b=$2 must=$3 s got=PASS; shift 3
 		for s in $(seq $SEEDS); do "build/obj_$b/tb" +prog=build/${P:-rnd}$s.hex +turbo=1 +verilator+seed+$s "$@" > build/$n$s.log 2>&1 || true
 			grep -q "^AP080 PORT: PASS" build/$n$s.log || { got=FAIL; break; }; done
-		echo "$n: $got (must $must) $(grep -h "RULE\|^test\|ERROR" build/$n$s.log | head -n 1)$([ $got = FAIL ] || grep -h "store rules\|held up" build/$n$s.log | paste -sd " ")"
+		echo "$n: $got (must $must) $(grep -h "RULE\|^test\|ERROR" build/$n$s.log | head -n 1)$([ $got = FAIL ] || grep -h "store rules\|held up\|with their line" build/$n$s.log | paste -sd " ")"
 		[ $got = $must ] || rc=1
 	}
 	BOARDS="-gz3ram3_size_log2=27 -gddr3_extra_boards=3"     # 128, 64, 32 and 16 MB
@@ -223,6 +223,24 @@ if [ "${LEGS:-all}" = all ] || [ "$LEGS" = post ]; then
 			P=lrst SEEDS=2 rnd lstale lstale FAIL +resets=60 +eng +stall +hard
 			leg lage    lage   FAIL +prog=build/t_rate.hex +turbo=1 +scan +eng +engfull +timeout=6000000
 			leg lturn   lturn  FAIL +prog=build/t_rate.hex +turbo=1 +scan +eng +engfull +maxwait=${MAXWAIT:-95}
+		fi
+		if [[ $COMB == *7 ]]; then      # LINEW
+			plant wfence "$F" "/^assign wr_idle/s/ \&\& !lw_on;/;/"
+			plant wmix   "$F" "s/(lw_n == 2'd0 \&\& bstate == B_IDLE .*!writebuffer_req)/lw_n == 2'd0/"
+			plant wthree "$F" "s/(lw_n == 2'd1 ||/(lw_n == 2'd1 || lw_n == 2'd2 ||/"
+			plant wgap   "$F" "s/lw_gap  <= #1 3'd4;/lw_gap  <= #1 3'd1;/"
+			plant whalf  "$F" "s/(lw_on ? lw_full :/(lw_on ? 1'b1 :/"
+			plant wbeside "$F" "/^wire          wb_new/s/ \&\& !lw_on;/;/; s/end else if (cdc_ready \&\& !lw_on) begin/end else if (cdc_ready) begin/"
+			plant wrst   "$T" "s/ AND NOT rd_wpend AND NOT ddr_lw_on;/ AND NOT rd_wpend;/"
+			plant wfield "$Q" "s/(req = '1' AND done_r = '0') OR lw = '1' THEN/req = '1' AND done_r = '0' THEN/"
+			g="$BOARDS -ghonig=1 -gddr_post=1 -gddr_line64=1 -gddr_linew=1"; export POST=1 LINE64=1 LINEW=1
+			synth build/wrst_TG68K.vhd build/tg68k_wrst.v "$g"; build wrst build/tg68k_wrst.v "$W"
+			SEQ=build/wfield_ap040_ram_seq.vhd synth "$T" build/tg68k_wfield.v "$g"; build wfield build/tg68k_wfield.v "$W"
+			for m in wfence wmix wthree wgap whalf wbeside; do FAST=build/${m}_ddr3_fastram.v build $m build/tg68k_p7.v "$W"; done
+			unset POST LINE64 LINEW
+			for m in wfence wmix wgap whalf wbeside wfield; do rnd $m $m FAIL +scan +eng; done
+			P=far rnd wthree wthree FAIL +scan +eng +stall
+			P=far rnd wrst wrst FAIL +resets=200 +eng +stall
 		fi
 	fi
 fi
