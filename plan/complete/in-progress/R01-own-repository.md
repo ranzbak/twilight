@@ -25,3 +25,11 @@ After H01 is merged and its image has run on the board; before S08, X01, V01 and
 
 ## Proof
 A fresh clone with `--recurse-submodules` on another folder builds the same firmware, passes the benches, and gives an image whose figures match, from the README's commands only.
+
+## State, 2026-12-31 16:10: the repository exists
+`github.com/ranzbak/twilight`, private.  `main` = cc-r01 cd0b4d17 (cleaned-up tree + pre-h01, so the sources of board image i4c), tag `board-i4c`, whole history, AP68080 6519121 as the only submodule.
+- Proof of the clean-up: the image from the cleaned-up tree (at i4a's state) equals i4a's bit file byte for byte.
+- Check before the push: 410 commits that were not on GitHub yet, no key, ROM or demo data.
+- A fresh clone (7 s) is complete; it builds i4c's image on the rented machine now.
+Next: cc-r01 into core-complete when the running branches are merged or can follow; then the work goes to `twilight` too (`main` = newest state that ran on the board).
+Paul: public or not (licence of the core first: GPL-2.0-only does not go with the system's GPL 3).
