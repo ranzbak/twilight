@@ -14,3 +14,5 @@ default), a small Amiga tool that adds the memory.
 - **Main test on the board:** Workbench on a native 256-colour screen, windows opened until well over 2 MB of chip RAM is used (`Avail CHIP`), overlapped, dragged, sized, closed; a second screen in front and dragged down;
   drawers full of custom colour icons and a backdrop picture (Paul: icon sets take chip RAM too);
   the same with Kickstart 3.2.2, which Paul uses.  Everything drawn right, and the memory comes back after closing.
+
+2026-12-31, Paul has seen G01's list: "I'm okay with that 8mb first, after that repairs".  Task 6 (Agnus) may be built; the repairs are G03.
