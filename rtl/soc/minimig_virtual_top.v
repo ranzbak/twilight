@@ -86,6 +86,7 @@ module minimig_virtual_top #(
     parameter DDR3_L2 = 1,    // second-level cache on the DDR3 (ddr3_fastram L2)
     parameter DDR3_POST = 0,  // 1: the CPU's stores to the DDR3 are answered at once and combined (TG68K ddr_post, ddr3_fastram POST; needs ap080, DDR3_L2 = 0)
     parameter DDR3_LINE64 = 0, // 1: the CPU's 64-byte line is read with one request (TG68K ddr_line64, ddr3_fastram LINE64; needs ap080, DDR3_L2 = 0 and, for the core, CORE_LONG_LINE)
+    parameter DDR3_LINEW = 0, // 1: the dirty blocks of a line go to the DDR3 in one job (TG68K ddr_linew, ddr3_fastram LINEW; needs ap080, DDR3_L2 = 0 and, for the core, CORE_LINE_WB = 1)
     parameter SDRAM_L2 = 1,   // the same on the SDRAM (cpu_cache_new WAYS); 0 keeps its line buffer and write combining
     parameter SDRAM_WCOMB = 1, // write combining there (WCOMB below); 0 needs RTG_DDR3 for the RTG blitter
     // 1: the Honig 3D span unit (rtl/honig, plan/honig/README.md), registers at $DFF250-$DFF28F, on the island's rtg_*
@@ -399,6 +400,7 @@ wire           tg68_ddr_hit;
 wire           tg68_ddr_line_req;   // the line port (TG68K ddr_burst)
 wire           tg68_ddr_line_ack;
 wire           tg68_ddr_line_beat;  // DDR3_LINE64: in place of line_ack
+wire           tg68_ddr_lw_req, tg68_ddr_lw_v, tg68_ddr_lw_room, tg68_ddr_lw_on;   // DDR3_LINEW: ddr3_fastram's lw_*
 wire [  4-1:0] tg68_ddr_line_blk;   // DDR3_LINE64: /= 0 all 64 bytes
 wire [128-1:0] tg68_ddr_line_rdat;
 wire           tg68_ddrready;
@@ -1433,6 +1435,8 @@ assign tg68_ddr_ir   = 1'b0;
 assign tg68_ddr_line_req = 1'b0;
 assign tg68_ddr_line_blk = 4'd0;
 assign tg68_ddr_wr_pend  = 1'b0;
+assign tg68_ddr_lw_req   = 1'b0;
+assign tg68_ddr_lw_v     = 1'b0;
 assign tg68_ddr_wadr = 27'd0;
 assign tg68_ddr_bs   = 4'd0;
 assign tg68_ddr_wdat = 32'd0;
@@ -1464,6 +1468,7 @@ TG68K #(
     .ddr3_extra_boards(haveddr3 ? ddr3_extra_boards : 0),
     .ddr_post     (DDR3_POST        ),
     .ddr_line64   (DDR3_LINE64      ),
+    .ddr_linew    (DDR3_LINEW       ),
     .ap040_has_mmu(ap040_has_mmu),
     .ap040_has_fpu(ap040_has_fpu),
     .ap040_enable_cache(ap040_enable_cache),
@@ -1546,6 +1551,10 @@ TG68K #(
     .ddr_line_req (tg68_ddr_line_req),
     .ddr_wr_pend  (tg68_ddr_wr_pend ),
     .ddr_line_blk (tg68_ddr_line_blk),
+    .ddr_lw_req   (tg68_ddr_lw_req  ),
+    .ddr_lw_v     (tg68_ddr_lw_v    ),
+    .ddr_lw_room  (tg68_ddr_lw_room ),
+    .ddr_lw_on    (tg68_ddr_lw_on   ),
     .ddr_line_ack (DDR3_LINE64 != 0 ? tg68_ddr_line_beat : tg68_ddr_line_ack),
     .ddr_line_rdat(tg68_ddr_line_rdat),
     .ddr_ready    (tg68_ddrready    ),
@@ -1770,7 +1779,7 @@ sdram_ctrl #(.WCOMB(WCOMB), .BLIT(BLIT != 0 && WCOMB != 0 && havertg && !RTG_DDR
 generate
 if (haveddr3) begin : g_ddr3_fastram
 
-ddr3_fastram #(.SYNC(DDR3_CLK114), .L2(DDR3_L2), .POST(DDR3_POST), .LINE64(DDR3_LINE64), .RTG_WIN(RTG_DDR3 ? 4'hF : 4'h0)) ddr3_fastram_i (
+ddr3_fastram #(.SYNC(DDR3_CLK114), .L2(DDR3_L2), .POST(DDR3_POST), .LINE64(DDR3_LINE64), .LINEW(DDR3_LINEW), .RTG_WIN(RTG_DDR3 ? 4'hF : 4'h0)) ddr3_fastram_i (
     .sysclk         (CLK_114          ),
     .reset_in       (sdctl_rst        ),
     .cache_rst      (tg68_rst_114     ),
@@ -1799,6 +1808,10 @@ ddr3_fastram #(.SYNC(DDR3_CLK114), .L2(DDR3_L2), .POST(DDR3_POST), .LINE64(DDR3_
     .line_all       (tg68_ddr_line_blk[0]),
     .line_go        (DDR3_REQ_GO      ),
     .line_beat      (tg68_ddr_line_beat),
+    .lw_req         (tg68_ddr_lw_req  ),
+    .lw_v           (tg68_ddr_lw_v    ),
+    .lw_room        (tg68_ddr_lw_room ),
+    .lw_on          (tg68_ddr_lw_on   ),
 
     // DDR3 island, clk100 domain (113.4375 MHz locked to CLK_114 with DDR3_CLK114)
     .clk_mem        (DDR3_CLK_MEM     ),

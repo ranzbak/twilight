@@ -130,7 +130,10 @@ module ddr3_fastram #(
   parameter POST = 0,
   // 1: a line read is up to four requests, one behind the other, and answered
   // block by block (H02 part B; needs SYNC = 1, L2 = 0).  See the line port.
-  parameter LINE64 = 0
+  parameter LINE64 = 0,
+  // 1: the dirty blocks of a line that the CPU's cache throws out come in one
+  // job, into the combine buffer (H02 part C; needs SYNC = 1, L2 = 0).  See lw_*.
+  parameter LINEW = 0
 ) (
   // ---- system, clk_sys (113.4375 MHz) -------------------------------------
   input  wire           sysclk,
@@ -145,6 +148,15 @@ module ddr3_fastram #(
   output wire           wr_took,         // none waits here
   output wire           wr_sent,         // none is on its way to the controller
   input  wire           wr_push,
+  // LINEW = 1 (needs L2 = 0, SYNC = 1): the CPU's cache throws a line's dirty blocks of 16 bytes out.
+  //   lw_req    level, never with cpu_req or line_req, no store of the CPU on its way here; falls before the fifth clock after the last lw_room
+  //   lw_room   pulse: a block may come; two at the most are on their way, or here and not with the controller
+  //   lw_v      a long word is on cpu_wadr, cpu_wdat (cpu_bs all ones): four for each lw_room, upwards, one a clock, seven clocks behind it at least
+  //   lw_on     a block has room and is not with the controller: every fence above covers that, and a reset of the CPU has to wait for it
+  input  wire           lw_req,
+  input  wire           lw_v,
+  output reg            lw_room = 1'b0,
+  output wire           lw_on,
   input  wire           rtg_wr,          // RTG_WIN: another port wrote the window (pulse)
 
   // ---- CPU port, identical to sdram_ctrl's --------------------------------
@@ -285,6 +297,18 @@ reg  [27:4]   rl_la;
 
 
 
+// LINEW: a line's blocks go through the front end's store registers, one long
+// word a clock, into the combine buffer, and from there to the controller like
+// any combined store.  There are two places, the buffer and the request
+// registers, so two blocks may be on their way: `lw_n` counts them, from
+// lw_room to the controller's answer.
+wire          lw_word;        // a long word of a line is in the front end's store registers
+reg  [ 2-1:0] lw_n = 2'd0;
+reg  [ 3-1:0] lw_gap = 3'd0;  // clocks until the next lw_room: the blocks are four clocks long, and the buffer needs one to go out
+reg           lw_full = 1'b0; // the combine buffer has a whole block
+reg           lw_out = 1'b0;  // the write in flight is one
+assign lw_on = LINEW != 0 && lw_n != 2'd0;
+
 //// misc signals ////
 
 // Registered CPU address.  The unit port holds its request until the
@@ -352,6 +376,7 @@ generate if (L2 != 0) begin : g_l2
     .snoop_bs         (4'b0000)
   );
   assign fr_hit = 1'b0;
+  assign lw_word = 1'b0;
 end else begin : g_front
   // The requester's rules (ap040_ram_seq): the fields stand a clock before
   // cpu_req and until the acknowledge, a level that falls with cpu_req.
@@ -360,6 +385,7 @@ end else begin : g_front
   reg           same;             // the current line is the held one
   reg           live = 1'b0;      // the read in flight has not seen a CPU reset
   reg           wreq = 1'b0;
+  reg           lw_w = 1'b0;
   reg  [28-1:1] wadr;
   reg  [32-1:0] wdat;
   reg  [ 4-1:0] wdqm;
@@ -373,8 +399,9 @@ end else begin : g_front
     same <= #1 rl_la == cpu_wadr[27:4] && bstate == B_IDLE;
     rdat <= #1 {port_rdata[{cpu_wadr[3:1], 4'b0000} +: 16], port_rdata[{blk_b, 4'b0000} +: 16]};
     if (writebuffer_ack) wreq <= #1 1'b0;
-    if (cpu_req && cpu_we && !ack && !wbusy) begin
-      wreq <= #1 1'b1;
+    lw_w <= #1 LINEW != 0 && lw_v && lw_on;      // (a CPU reset: what comes late is nobody's)
+    if (cpu_req && cpu_we && !ack && !wbusy) wreq <= #1 1'b1;
+    if ((cpu_req && cpu_we && !ack && !wbusy) || (LINEW != 0 && lw_v)) begin
       wadr <= #1 cpu_wadr;
       wdat <= #1 {cpu_wdat[15:0], cpu_wdat[31:16]};
       wdqm <= #1 ~{cpu_bs[1:0], cpu_bs[3:2]};
@@ -391,6 +418,7 @@ end else begin : g_front
   assign writebufferAddr = wadr;
   assign writebufferWR   = wdat;
   assign writebuffer_dqm = wdqm;
+  assign lw_word         = lw_w;
 end endgenerate
 
 
@@ -453,7 +481,7 @@ reg  [16-1:0] wc_be;
 reg  [128-1:0] wc_d;
 reg  [ 4-1:0] wc_age;
 // sdr_write_req is still up in the clock after an ack (the same store)
-wire          wb_new  = writebuffer_req && !writebuffer_ack;
+wire          wb_new  = writebuffer_req && !writebuffer_ack && !lw_on;
 wire          wc_take = (POST != 0 || (RTG_WIN != 4'h0 && writebufferAddr[27:24] == RTG_WIN)) && wb_new &&
                         (!wc_v || wc_la == writebufferAddr[27:4]);
 reg  [128-1:0] wc_merged;
@@ -462,15 +490,15 @@ always @ (*)
   for (wc_i = 0; wc_i < 16; wc_i = wc_i + 1)
     wc_merged[8*wc_i +: 8] = wr_be[wc_i] ? wr_data[8*wc_i +: 8] : wc_d[8*wc_i +: 8];
 always @ (posedge sysclk)
-  if (!wc_v || wc_take) wc_age <= #1 4'd0;
+  if (!wc_v || wc_take || lw_word) wc_age <= #1 4'd0;
   else if (wc_age != 4'hF) wc_age <= #1 wc_age + 4'd1;
 
 // Every CPU write acknowledged so far is in the
 // controller, none in the combine buffer (cpu_cache_new raises sdr_write_req before it acknowledges, and
 // B_WRITE lasts until the controller's ack, the clock after its accept).
-assign wr_idle = !writebuffer_req && bstate != B_WRITE && !wc_v;
+assign wr_idle = !writebuffer_req && bstate != B_WRITE && !wc_v && !lw_on;
 assign wr_took = !writebuffer_req || writebuffer_ack;
-assign wr_sent = bstate != B_WRITE && !wc_v;
+assign wr_sent = bstate != B_WRITE && !wc_v && !lw_on;
 
 // RTG window reads: the last line read is held by the controller (p0_rdata,
 // SYNC), so further units of it are delivered from there until a write to
@@ -500,6 +528,8 @@ always @ (posedge sysclk) begin
     writebuffer_ack<= #1 1'b0;
     burst_cnt      <= #1 3'd0;
     line_ack       <= #1 1'b0;
+    if (LINEW != 0) begin lw_n <= #1 2'd0; lw_room <= #1 1'b0; lw_gap <= #1 3'd0; lw_full <= #1 1'b0; end
+    lw_out         <= #1 1'b0;
   end else begin
     cdc_req         <= #1 1'b0;
     writebuffer_ack <= #1 1'b0;
@@ -515,7 +545,7 @@ always @ (posedge sysclk) begin
           wc_be           <= #1 (wc_v ? wc_be : 16'h0000) | wr_be;
           wc_d            <= #1 wc_merged;
           writebuffer_ack <= #1 1'b1;
-        end else if (cdc_ready && wc_v && (wb_new || cache_req || line_req || wr_push || wc_age == 4'hF)) begin
+        end else if (cdc_ready && wc_v && (lw_on ? lw_full : wb_new || cache_req || line_req || (LINEW != 0 && lw_req) || wr_push || wc_age == 4'hF)) begin
           // out with the combined line first: any other write, any read, or idle
           cdc_rd          <= #1 1'b0;
           cdc_be          <= #1 wc_be;
@@ -524,7 +554,8 @@ always @ (posedge sysclk) begin
           cdc_req         <= #1 1'b1;
           wc_v            <= #1 1'b0;
           bstate          <= #1 B_WRITE;
-        end else if (cdc_ready) begin
+          if (LINEW != 0) begin lw_full <= #1 1'b0; lw_out <= #1 lw_on; end
+        end else if (cdc_ready && !lw_on) begin
           if (wb_new) begin
             cdc_rd          <= #1 1'b0;
             cdc_be          <= #1 wr_be;
@@ -564,7 +595,7 @@ always @ (posedge sysclk) begin
       end
 
       B_WRITE : begin
-        if (port_done) bstate <= #1 B_IDLE;
+        if (port_done) begin bstate <= #1 B_IDLE; lw_out <= #1 1'b0; end
       end
 
       B_READ : begin
@@ -600,7 +631,28 @@ always @ (posedge sysclk) begin
       more_age <= #1 !ln_next ? 6'd0 : more_age[5] ? more_age : more_age + 6'd1;
       if (!cache_rst) ln_rd <= #1 1'b0;       // the CPU that asked is gone
     end
-    if (writebuffer_req || rtg_wr || !cache_rst) begin   // over B_READ's set; the CPU's reset: a line's late block is nobody's
+    if (LINEW != 0) begin
+      lw_room <= #1 1'b0;
+      if (lw_gap != 3'd0) lw_gap <= #1 lw_gap - 3'd1;
+      if (lw_req && lw_gap == 3'd0 && (lw_n == 2'd1 || (lw_n == 2'd0 && bstate == B_IDLE && cdc_ready && !wc_v && !writebuffer_req))) begin
+        lw_room <= #1 1'b1;
+        lw_gap  <= #1 3'd4;
+      end
+      lw_n <= #1 lw_n + {1'b0, lw_room} - {1'b0, bstate == B_WRITE && port_done && lw_out};
+      if (lw_word) begin
+        wc_v    <= #1 1'b1;
+        wc_la   <= #1 writebufferAddr[27:4];
+        wc_be   <= #1 (wc_v ? wc_be : 16'h0000) | wr_be;
+        wc_d    <= #1 wc_merged;
+        lw_full <= #1 writebufferAddr[3:2] == 2'd3;
+      end
+      // the CPU that promised the rest is gone; a whole block goes out like any store
+      if (!cache_rst) begin
+        lw_n <= #1 2'd0; lw_room <= #1 1'b0; lw_gap <= #1 3'd0; lw_full <= #1 1'b0; lw_out <= #1 1'b0;
+        if (lw_on && !lw_full) wc_v <= #1 1'b0;
+      end
+    end
+    if (writebuffer_req || rtg_wr || !cache_rst || lw_on) begin   // over B_READ's set; the CPU's reset: a line's late block is nobody's
       rl_v  <= #1 1'b0;
       rl_ok <= #1 1'b0;
     end
@@ -610,6 +662,7 @@ end
 
 assign line_rdat = port_rdata;
 
+initial if (LINEW != 0 && (SYNC == 0 || L2 != 0)) begin $display("ERROR: ddr3_fastram: LINEW needs SYNC = 1 and L2 = 0"); $finish; end
 initial if (LINE64 != 0 && (SYNC == 0 || L2 != 0)) begin $display("ERROR: ddr3_fastram: LINE64 needs SYNC = 1 and L2 = 0"); $finish; end
 
 

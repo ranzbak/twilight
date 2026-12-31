@@ -71,6 +71,11 @@ module ap68080_minimig (
 	output wire  [31:0] mem_addr,
 	output wire  [31:0] mem_wdata,
 	output wire   [2:0] mem_fc,
+	// the dirty blocks of a line at once (the core's LINE_WB; CORE_LINE_WB defined, as 1 or 0, for a core that has it)
+	output wire         mem_lreq,
+	output wire         mem_wv,
+	input  wire         mem_lroom,
+	input  wire         mem_lno,
 	input  wire         mem_ack,
 	input  wire         mem_burst,
 	input  wire  [31:0] mem_rdata,
@@ -105,6 +110,10 @@ assign snd_ok = 1'b0;
 `ifndef CORE_LONG_LINE
 assign mem_blk = 4'd0;
 `endif
+`ifndef CORE_LINE_WB
+assign mem_lreq = 1'b0;
+assign mem_wv   = 1'b0;
+`endif
 (* dont_touch = "yes" *) ap68080 #(
 `ifdef HONIG_COH
 	.EXT_WRITER   (1),
@@ -120,6 +129,9 @@ assign mem_blk = 4'd0;
 `endif
 `ifdef CORE_LONG_LINE
 	.LONG_LINE    (`CORE_LONG_LINE),
+`endif
+`ifdef CORE_LINE_WB
+	.LINE_WB      (`CORE_LINE_WB),
 `endif
 `ifdef AP080_FPU_BANK
 	.FPU_BANK     (`AP080_FPU_BANK),     // FPU registers 8 to 31 and three operands, for maggie.library (a core with T082)
@@ -146,6 +158,12 @@ assign mem_blk = 4'd0;
 `endif
 `ifdef CORE_LONG_LINE
 	.mem_blk      (mem_blk),
+`endif
+`ifdef CORE_LINE_WB
+	.mem_lreq     (mem_lreq),
+	.mem_wv       (mem_wv),
+	.mem_lroom    (mem_lroom),
+	.mem_lno      (mem_lno),
 `endif
 `ifdef AP080_CHIP8M
 	.chip8m       (chip8m),
