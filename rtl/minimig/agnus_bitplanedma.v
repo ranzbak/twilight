@@ -87,10 +87,8 @@ wire         mod;                 // end of data fetch, add modulo
 
 reg          hardena;             // hardware display data fetch enable ($18-$D8)
 reg          softena;             // software display data fetch enable
-// ECS/AGA only: remembers that soft_start and soft_stop coincided, so the
-// fetch window opened by a degenerate DDFSTRT == DDFSTOP is closed again after
-// exactly one fetch cycle.  See the softena block below.
-reg          softena_off;
+reg          softrun;             // ECS/AGA: the fetch that softena asks for has not been stopped
+wire         ddf_open;            // inside the hardware limits, or they are off
 reg          ddfena;              // combined display data fetch
 reg          ddfena_0;
 
@@ -358,29 +356,27 @@ end
 
 // softena : software display data fetch window
 //
-// DDFSTRT == DDFSTOP is a degenerate window and the two chipsets disagree
-// about it.  On OCS the fetch runs on to the hard stop; on ECS and AGA it must
-// stop after ONE complete fetch cycle.  Only the OCS behaviour was implemented
-// here, so an ECS/AGA program using the degenerate window over-fetched -- the
-// sprite/copper "chunky" section of Sanity's Roots 2.0 renders wrong because
-// of it.
-//
-// soft_start and soft_stop are both true in that slot.  The set branch below
-// wins the cycle, which is the one fetch cycle ECS owes; softena_off remembers
-// that it happened and clears softena on the NEXT hpos[0].  Gated on `ecs`, so
-// OCS timing is untouched by construction.
-//
-// From MiSTer commit 7cd8a422, "Fix for demo Sanity: Roots 2.0
-// sprite-copper-chunky section (#184)", 2025-02-03, credited to Allistair
-// Robinson.  findings/aga-chipset/mister-fixes.md section 1.8.
+// ECS and AGA have two states (photos of vAmigaTS single1, single2, single4, hwstop1, reenable1).  softena is a latch: DDFSTRT sets it, DDFSTOP clears it,
+// and it stays over the end of the line.  softrun is the fetch itself: it begins at $18 when the latch is set, or with DDFSTRT, and ends with DDFSTOP.
+// While a stopped fetch still runs, DDFSTRT sets the latch only.  So DDFSTRT = DDFSTOP = S fetches from S to $D8 in the first line and from $18 to S in
+// every line after it; Sanity's "Roots 2.0" has S = $28 and hides all of that behind the left border (MiSTer #184 let it fetch two units at S).
+// shortcut: with FMODE 1 to 3 a start inside a stopped fetch is taken as before, until there is a photo of it.
+assign ddf_open = hardena || harddis;
+
 always @ (posedge clk) begin
   if (clk7_en) begin
     if (hpos[0]) begin
-      softena_off <= #1 soft_stop && soft_start && ecs;
       if (soft_start && (ecs || vdiwena && dmaena) && !ddfstrt_sel) // OCS: display can start only when vdiwena condition is true
         softena <= #1 1'b1;
-      else if (soft_stop || (!ecs && hard_stop) || softena_off)
+      else if (soft_stop || !ecs && hard_stop)
         softena <= #1 1'b0;
+
+      if (ddf_open && softrun)
+        softrun <= #1 !soft_stop;
+      else if (soft_start && !ddfstrt_sel)
+        softrun <= #1 !(ddf_open && ddfrun && bp_fmode0);
+      else if (!ddf_open)
+        softrun <= #1 softena && !soft_stop;
     end
   end
 end
@@ -401,7 +397,7 @@ end
 always @ (posedge clk) begin
   if (clk7_en) begin
     if (hpos[0]) begin
-      ddfena_0 <= #1 (hardena || harddis) && softena;
+      ddfena_0 <= #1 ddf_open && (ecs ? softrun : softena);
       ddfena <= #1 ddfena_0;
     end
   end
