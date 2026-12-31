@@ -41,7 +41,7 @@ for leg in sys.argv[2:]:
         L = [hd[f] for f in range(last - 3, last + 1)]
         want = {'free': (750,), '312': (750,), '313': (752,), 'lace': (750, 752)}[kind]
         if kind == 'lace':
-            ok = abs(sum(L) / 4 - 751.2) <= 1 and max(L) - min(L) <= 5 and L[0] == L[2] or L[1] == L[3]
+            ok = abs(sum(L) / 4 - 751.2) <= 1 and max(L) - min(L) <= 5 and (L[0] == L[2] or L[1] == L[3])
         else:
             ok = max(L) - min(L) <= 1 and all(abs(x - want[0]) <= 1 for x in L)
         if not ok: bad.append('HD frames of %s lines' % L)
@@ -65,6 +65,8 @@ for leg in sys.argv[2:]:
         if not ok: bad.append('ring: ' + r)
         P = {pic[k] for k in range(max(pic) - 2, max(pic) + 1)}
         if len(P) != 1: bad.append('the picture changes at the end')
+        if leg == 'jit' and any(abs(hd[k] - 750) > 1 for k in sorted(hd)[-12:]): bad.append('in and out of step')
+        if leg in ('palntsc', 'stop') and not (fol and fol[-1][0] == '1'): bad.append('not back in step')
     if leg in ('m_free', 'm_tap', 'm_stb'):
         print('  %s  %s: the mutant %s' % (('pass', leg, 'fails: ' + '; '.join(bad)) if bad else ('FAIL', leg, 'passes')))
         fail |= not bad
