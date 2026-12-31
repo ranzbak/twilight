@@ -511,7 +511,7 @@ task t_random(int n);
 			19: begin line <= 12'($urandom); repeat (4) @(posedge clk); cpu(32'hDFF204 + rnd(3), 1 << rnd(2), 0); end
 			20: dma(8'(rnd(8'hDF)), 16'($urandom));
 			21: begin wl(32'hDFF388, $urandom); if (rnd(1) != 0) drvl('h400 + 4 * rnd(255), $urandom); end
-			24: case (rnd(3)) 0: ww(32'hDFF390, 16'($urandom)); 1: repeat (rnd(5)) wl(32'hDFF394, $urandom); 2: wl(32'hDFD000 + 4 * rnd(511), $urandom); default: begin ww(32'hDFF3A8, 16'($urandom)); wl(32'hDFF3AA, $urandom); end endcase
+			24: case (rnd(3)) 0: ww(32'hDFF390, 16'($urandom)); 1: repeat (rnd(5)) wl(32'hDFF394, $urandom); 2: wl(32'hDFD000 + 4 * rnd(511), $urandom); default: begin if (rnd(1) != 0) ww(32'hDFF3A8, 16'($urandom)); wl(32'hDFF3AA, $urandom); end endcase
 			22: if (rnd(1) != 0) wl(32'hDFF800 + rnd(60), $urandom); else drvw('h180 + 2 * rnd(9), 16'($urandom));
 			23: if (rnd(4) == 0) mm(1'(rnd(1))); else if (rnd(4) == 0) chip_reset();
 			default: if (rnd(20) == 0) begin rst <= 0; m_reset(); repeat (3) @(posedge clk); rst <= 1; end
