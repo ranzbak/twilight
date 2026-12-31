@@ -49,6 +49,7 @@
 #            of the buffer written, those of the line before too (SEEDS=<n>: random programs a leg, 3):
 #                                                              MUST FAIL
 #
+# B2B=1 in the environment: all of it with the core's STORE_B2B.
 # Needs GHDL 5, Verilator 5, vasmm68k_mot (VASM=...), lib/AP68080 and
 # lib/AP68040's 16-bit adapter (LIB040=<dir>, default lib/AP68040/rtl, else the
 # copy tools/vivado/image_080.sh prep makes).  About two minutes.
@@ -76,6 +77,7 @@ CORE=$(cd "$C" && for f in $(bash tools/rtl_files.sh); do echo "$C/$f"; done)
 COH="$(grep -q EXT_WRITER "$C/rtl/ap68080.sv" && echo +define+HONIG_COH || true) $(grep -q EXT_SCREEN "$C/rtl/ap68080.sv" && echo +define+EAGA_COH || true) $(grep -qw chip8m "$C/rtl/ap68080.sv" && echo +define+AP080_CHIP8M || true) $(grep -q ipl_v20 "$C/rtl/ap68080.sv" && echo +define+AP080_V20 || true) $(grep -q EXT_MAP "$C/rtl/ap68080.sv" && echo +define+CORE_MAP +define+NATTY_COH || true)"      # a core with the ports for a unit behind its cache gets them connected
 build() { # name, tg68k.v, wrapper; POST, LINE64, FAST and SCHED (another ddr3_fastram.v, ddr3_sched.v) in the environment
 	local L64=; ! grep -qw LONG_LINE "$C/rtl/ap68080.sv" || L64=+define+CORE_LONG_LINE=${LINE64:-0}
+	[ "${B2B:-0}" = 0 ] || { grep -qw STORE_B2B "$C/rtl/ap68080.sv" || { echo "run.sh: B2B=1 needs a core with STORE_B2B"; exit 1; }; L64="$L64 +define+CORE_STORE_B2B=1"; }
 	verilator --binary --timing -j "${JOBS:-2}" -O3 -Wno-fatal -Werror-PINMISSING -Werror-IMPLICIT \
 		-Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-UNUSEDSIGNAL -Wno-PINCONNECTEMPTY -Wno-DECLFILENAME \
 		--top-module tb_ap080_port -GPOST="${POST:-0}" -GLINE64="${LINE64:-0}" $L64 --Mdir "build/obj_$1" -o tb -I"$C/rtl" -I"$C/rtl/fpu" -I"$C/rtl/gen" -CFLAGS -O1 $COH \
