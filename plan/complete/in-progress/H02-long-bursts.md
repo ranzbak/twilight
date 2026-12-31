@@ -194,3 +194,5 @@ Coordinator, 2026-12-31: "with Honig in use the write side gives nothing" holds 
 **Paul's yes to step 2, the contract between core and controller, 2026-12-31 ("go 1,2,3").** RTL only after image i5a shows the space, and after Paul has seen the design's size.
 
 **Paul, 2026-12-31: "start building long bursts".** Order A, B, C (`../H02-contract.md`), an image with A alone first; the gather register after those have run on the board.
+
+**Paul, 2026-12-31 15:45:** "let's wait for H02", "put that image on the board when it finishes".  So the next image on the board is the first one with H02 (it has H01 too); i5a is kept as the step before it and is not loaded.  Conditions as always: timing met, the processor check through, the boot watched over serial; if it does not boot, i4c again.  Then Ocean Machine (hanging notes in heavy effects), Masagin (27.6 fps) and Garden (49.3).
