@@ -4,7 +4,7 @@ Natty is this core's own unit for 16 channels of 8 and 16 bit sound, written fro
 registers at the same addresses, so that their `arne.audio` driver and programs for it run unmodified. It is a reimplementation from public documents and from programs that run on
 a V4, not their hardware, and this is not a project of the Apollo team. It has no registers or bits of its own. What we had to guess is marked **guess**.
 
-State: built and tested in simulation; not in an image, not on a board. Switch `NATTY`, default 0; it needs `HONIG`, whose register port for the CPU it shares. Sources: `rtl/natty`, bench: `sim/natty`.
+State (2026-12-31): built and tested in simulation; in images i2a and i3a, i3a is on the board; nobody has listened to it yet. Switch `NATTY`, default 0; it needs `HONIG`, whose register port for the CPU it shares. Sources: `rtl/natty`, bench: `sim/natty`.
 
 Where a rule comes from:
 
