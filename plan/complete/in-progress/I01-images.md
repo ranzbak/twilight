@@ -92,6 +92,17 @@ Boots as i3a did: SD card, Kickstart, hard disk, the HDMI chip answers.  T088 (c
 
 Paul's runs on i4a: Ink 20 fps as before, no crash, no glitch, sound right.  Masagin 27.6 fps (27.1 on the earlier image it was measured on), no glitch, sound right.
 
+**EagaTest on the board, i4a, 2026-12-31 11:10** (Paul's photo): `All right`.  Registers right; all 30 pictures right at 49.92 Hz, 100 of 100 pictures, lines as wanted, from 304x224 to 1920x1080 and in all formats; back to the RTG screen (mode $0002, $40000000) right.
+By eye all correct but one thing: under the two flips in the driver's raster (RIVA FAST RAM, RIVA CARD) the picture comes a second time, greenish and distorted.  Suspected: no 640x360 mode on this Amiga, so a raster of 480 lines shows what lies behind the picture; being checked (cc-s06b).
+| Flip, 250 pictures, 0 late | The bar | Whole picture written before | While it is on |
+|-|-|-|-|
+| FAST RAM, $0B02 | 0.7 ms | 21.3 ms | 12.1 ms |
+| CARD MEMORY, $0B02 | 0.7 ms | 12.2 ms | 12.1 ms |
+| RIVA FAST RAM, $0006 | 1.3 ms | 22.6 ms | 12.2 ms |
+| RIVA CARD, $0006 | 1.1 ms | 12.2 ms | 12.2 ms |
+
+The SD card has the new firmware and HRTmon 2.39 since 10:55, EagaTest and Natty's AHI driver since 10:58; what was there before is kept as RV32OSDB.D22 and HRTMON.235.
+
 **i5t, a trial with H01** (2026-12-31, i4a's state with cc-h01 in the worktree -i3, a8523a0d, core 59c18d3, CORE_MAP=1; ExtraNetDelay_high; not for the board): 50,332 LUTs (i4a + 191), 15,378 slices (97.0 %), 1,213 control sets,
 128 block RAMs (+ 0.5), WNS +0.047 ns, WHS +0.055 ns.  The worst path is Natty's read address into the SDRAM's address register; none of the 14 worst is in H01.  No undriven net and no critical warning that i4a does not have.
 
