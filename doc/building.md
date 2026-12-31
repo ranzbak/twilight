@@ -192,6 +192,7 @@ the script quietly builds the pipelined core instead (section 2).
 | `DDR3_L2=0` | no second-level cache in front of the DDR3 fast RAM (the CPU's own caches fill through the line port): about 850 LUTs and 10 block RAM tiles less |
 | `DDR3_POST=1` | with `AP080=1` and `DDR3_L2=0`: the CPU's stores to the DDR3 (fast RAM and the RTG card) are answered at once and written in blocks of 16 bytes; about 15 LUTs more |
 | `DDR3_LINE64=1` | with `AP080=1`, `DDR3_L2=0` and a core that has `LONG_LINE`: the CPU reads a cache line of 64 bytes from the DDR3 with one request, not four |
+| `STORE_B2B=1` | with `AP080=1` and a core that has `STORE_B2B`: its bus unit takes the next store while it ends one; a store to the DDR3 takes 6 clocks instead of 8 (with `DDR3_POST=1`) |
 | `AREA_BLOCKS=1` | the FPU, AMMX and small I/O blocks of `fpga/openaars/aars_v5.0/xc7a100t/area_blocks.xdc` synthesised for area: about 1,800 LUTs less, 2 block RAM tiles more |
 | `SYNTH_DIRECTIVE=<d>`, `OPT_DIRECTIVE=<d>` | `synth_design`'s and `opt_design`'s directive (default `Default`). `OPT_DIRECTIVE=ExploreArea` saves about 700 LUTs; `AreaOptimized_*` for the whole design misses timing by 1.7 ns |
 | `RV_DEBUG=1`                                                  | the LAB bitstream: the OSD host CPU with its RISC-V debug module                                                                                        |

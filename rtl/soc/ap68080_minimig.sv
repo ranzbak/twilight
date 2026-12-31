@@ -133,6 +133,9 @@ assign mem_wv   = 1'b0;
 `ifdef CORE_LINE_WB
 	.LINE_WB      (`CORE_LINE_WB),
 `endif
+`ifdef CORE_STORE_B2B
+	.STORE_B2B    (`CORE_STORE_B2B),
+`endif
 `ifdef AP080_FPU_BANK
 	.FPU_BANK     (`AP080_FPU_BANK),     // FPU registers 8 to 31 and three operands, for maggie.library (a core with T082)
 `endif
