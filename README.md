@@ -1,4 +1,4 @@
-# OpenAARS-080: an AGA Amiga with a 68080-compatible CPU
+# Twilight: an AGA Amiga with a 68080-compatible CPU
 
 An Amiga in an FPGA: the Minimig AGA chipset with the [AP68080](https://github.com/ranzbak/AP68080), a CPU core
 that runs 68040 programs, the 68080's extra instructions and AMMX. It is made for the
@@ -35,6 +35,9 @@ from programs that run on one; the names are ours, because the hardware is not t
 | `NATTY=1` | Natty | Arne, 16 channels of 16-bit sound | [doc/natty.md](doc/natty.md) |
 | `HONIG=1` | Honig | Maggie, the 3D span engine | [doc/honig.md](doc/honig.md) |
 | `NET_A2065=1` | | a Commodore A2065 network card, over a serial line to a PC | [plan/complete/net-contract.md](plan/complete/net-contract.md) |
+
+**Why Twilight?** Apollo is the god of the sun, and vampires come out when it sets. In between is twilight. It is a
+friendly nod to the machine that this one learns from.
 
 **Why Honig?** Maggie sounds just like Maggi, the brand of soups. In a Dutch supermarket Maggi shares the shelf with
 Honig, another brand of soups. And Honig happens to be the surname of this core's author.
@@ -73,8 +76,8 @@ GHDL 5 and Verilator 5 are needed for the simulations only. Ubuntu 24.04 brings 
 ### 2. The source **(not run: the address does not exist yet)**
 
 ```bash
-git clone --recurse-submodules https://github.com/ranzbak/OpenAARS-080.git
-cd OpenAARS-080
+git clone --recurse-submodules https://github.com/ranzbak/Twilight-080.git
+cd Twilight-080
 ls lib/AP68080/rtl/ap68080.sv       # must be there; if not: git submodule update --init
 ```
 

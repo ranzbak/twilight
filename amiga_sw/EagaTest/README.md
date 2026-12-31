@@ -54,8 +54,8 @@ Linux with gcc, make, Python 3 with Pillow, and the compiler of the VSCode exten
 
     sudo apt install gcc make python3-pil
     code --install-extension BartmanAbyss.amiga-debug
-    git clone https://github.com/ranzbak/OpenAARS-080.git
-    cd OpenAARS-080/amiga_sw/EagaTest
+    git clone https://github.com/ranzbak/Twilight-080.git
+    cd Twilight-080/amiga_sw/EagaTest
     make
 
 The result is the file `EagaTest`. Without VSCode: `make TOOLS=<directory>`, the extension's `bin/linux`.

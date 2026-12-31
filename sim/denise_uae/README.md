@@ -17,13 +17,13 @@ sudo apt install -y git verilator g++ make python3 python3-xlib python3-numpy py
 wget http://sun.hasenbraten.de/vasm/release/vasm.tar.gz && tar xf vasm.tar.gz && make -C vasm CPU=m68k SYNTAX=mot
 export VASM=$PWD/vasm/vasmm68k_mot
 # this repository, and the emulator with both patches: the DMA record, then the state and the picture
-git clone --recursive https://github.com/ranzbak/OpenAARS-080.git
+git clone --recursive https://github.com/ranzbak/Twilight-080.git
 git clone https://github.com/FrodeSolheim/fs-uae.git
-cd fs-uae && patch -p1 < ../OpenAARS-080/sim/agnus_uae/uae.patch && patch -p1 < ../OpenAARS-080/sim/denise_uae/uae_pic.patch
+cd fs-uae && patch -p1 < ../Twilight-080/sim/agnus_uae/uae.patch && patch -p1 < ../Twilight-080/sim/denise_uae/uae_pic.patch
 ./bootstrap && ./configure && make -j4 && export UAE=$PWD/fs-uae && cd ..
 # the test programs (4 GB)
 git clone https://github.com/dirkwhoffmann/vAmigaTS.git
-cd OpenAARS-080/sim/denise_uae
+cd Twilight-080/sim/denise_uae
 ./run.sh build                            # half a minute
 T=../../../vAmigaTS/Denise/Modes/ham/ham8/ham8.adf
 ./run.sh uae A1200 $T

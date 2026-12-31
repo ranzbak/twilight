@@ -9,8 +9,8 @@ It says that nothing changed, not that Agnus is right: for that, see `sim/agnus_
 ```
 sudo apt update
 sudo apt install -y git verilator g++ make python3
-git clone https://github.com/ranzbak/OpenAARS-080.git
-cd OpenAARS-080
+git clone https://github.com/ranzbak/Twilight-080.git
+cd Twilight-080
 sim/agnus_ab/run.sh                      # the usual run
 sim/agnus_ab/run.sh long                 # ten seeds with 600 random tests each; SEEDS=<n>, SEED0=<first>
 sim/agnus_ab/run.sh chip8m=1             # the same with the option for 8 MB of chip RAM on
