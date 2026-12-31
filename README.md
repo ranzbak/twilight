@@ -77,7 +77,7 @@ sudo apt install -y git build-essential gcc-multilib curl wget python3 xxd mtool
 
 GHDL 5 and Verilator 5 are needed for the simulations only. Ubuntu 24.04 brings GHDL 4.1 and Verilator 5.020: not tried.
 
-### 2. The source **(not run: the address does not exist yet)**
+### 2. The source **(run)**
 
 ```bash
 git clone --recurse-submodules https://github.com/ranzbak/twilight.git
