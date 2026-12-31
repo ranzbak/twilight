@@ -536,8 +536,62 @@ localparam RTG_CRTC = 1;
 wire        rtg_crtc_we;    // akiko.vhd: $B80160-$B8017F written
 wire [15:0] rtg_crtc_q;     // ... and read
 wire        crtc_on, crtc_disp, crtc_hs, crtc_vs, crtc_hblank, crtc_vblank, crtc_fstart, crtc_irq;
+// EAGA (S03, rtl/eaga/eaga_raster.v): one raster for the driver and for Apollo's screen sizes.  What a program for Apollo's
+// screen wrote comes from its registers (S05); until then no size is set.
+wire [4:0]  eaga_size;      // 1 to 21: its picture is to be shown, 0: not
+wire [31:0] eaga_base;      // its address, taken where eaga_take falls
+wire [15:0] eaga_modulo;    // bytes to skip after a row, signed
+wire [2:0]  eaga_fmt;       // Apollo's format, 1 to 6
+assign eaga_size   = 5'd0;
+assign eaga_base   = 32'd0;
+assign eaga_modulo = 16'd0;
+assign eaga_fmt    = 3'd0;
+// ... and what S05 needs of the raster
+wire [4:0]  eaga_cur;       // the size shown, 0: the driver's picture or the chipset's
+wire        eaga_take;      // 1 from a picture's start until a line before its first (the driver's raster: for its line 0): address,
+                            // modulo and format may change.  All three and the size must stand still in its last two clocks and one more
+wire [11:0] eaga_line;      // the raster's line, 0 = the blank's first ($DFF204)
+wire [3:0]  eaga_pw;
+wire [11:0] eaga_width;
+wire        eaga_twice;
+wire        eaga_app = EAGA != 0 && eaga_cur != 5'd0;   // Apollo's raster is on
+// modulo and format stand still while a picture is shown, as its address does in the pixel path (rtg_blank_d2: a
+// palette picture's last pixel is still on its way as eaga_take rises).  A size written in the blank comes a picture later than
+// the rest, that picture is black (format 0)
+reg  [15:0] eaga_mod_q;
+reg  [2:0]  eaga_fmt_q;
+always @(posedge CLK_114) if (EAGA != 0 && eaga_take && rtg_blank_d2) {eaga_mod_q, eaga_fmt_q} <= {eaga_modulo, eaga_size == eaga_cur ? eaga_fmt : 3'd0};
+wire        rtg_pal  = eaga_app ? eaga_fmt_q == 3'd1 : rtg_clut;   // the colour goes through the palette
 generate
-if (RTG_CRTC) begin : g_crtc
+if (EAGA != 0) begin : g_raster
+    wire raster_n;
+    eaga_raster myraster
+    (
+        .clk(CLK_114),
+        .reset_n(tg68_rst_114),
+        .we(rtg_crtc_we & havertg),
+        .a(tg68_host_addr[4:1]),
+        .d(tg68_host_d),
+        .q(rtg_crtc_q),
+        .size(eaga_size),
+        .vbl(vblank_out),
+        .cur(eaga_cur),
+        .pw(eaga_pw),
+        .width(eaga_width),
+        .twice(eaga_twice),
+        .line(eaga_line),
+        .on(crtc_on),
+        .disp(crtc_disp),
+        .hs(crtc_hs),
+        .vs(crtc_vs),
+        .hblank(crtc_hblank),
+        .vblank(crtc_vblank),
+        .frame_n(raster_n),
+        .irq(crtc_irq)
+    );
+    assign eaga_take   = !raster_n;
+    assign crtc_fstart = 1'b0;
+end else if (RTG_CRTC) begin : g_crtc
     rtg_crtc mycrtc
     (
         .clk(CLK_114),
@@ -560,6 +614,14 @@ end else begin : g_nocrtc
     assign {crtc_on, crtc_hs, crtc_vs, crtc_hblank, crtc_vblank, crtc_fstart, crtc_irq} = 7'd0;
     assign crtc_disp = 1'b1;
 end
+if (EAGA == 0) begin : g_noraster
+    assign eaga_cur   = 5'd0;
+    assign eaga_take  = 1'b0;
+    assign eaga_line  = 12'd0;
+    assign eaga_pw    = 4'd0;
+    assign eaga_width = 12'd0;
+    assign eaga_twice = 1'b0;
+end
 endgenerate
 // the RTG picture's vertical blank, from whichever raster drives it
 wire rtg_vbl = crtc_on ? crtc_vblank : rtg_vblank;
@@ -572,11 +634,16 @@ always @(posedge CLK_114) begin
     if (crtc_fstart)                    crtc_l0 <= 1'b1;
     else if (crtc_hblank && !crtc_hb_d) crtc_l0 <= 1'b0;   // line 1 starts
 end
-wire rtg_frame_n = (crtc_on ? !(crtc_fstart || crtc_l0) : !vblank_out) & rtg_ena;
+// EAGA: an Apollo picture's address is taken late, a line before the picture
+wire rtg_frame_n = (crtc_on ? !(crtc_fstart || crtc_l0 || eaga_take) : !vblank_out) & rtg_ena;
+
+// clocks a pixel - 1, and the driver's palette modes with two pixels a fetch
+wire [3:0] rtg_pw   = eaga_app ? eaga_pw : rtg_pixelwidth;
+wire       rtg_half = rtg_clut && !eaga_app;
 
 // RTG data fetch strobe
-assign rtg_pixel=(rtg_ena && (!rtg_blank || (!rtg_blank_d && rtg_ext)) &&
-        rtg_pixelctr==rtg_pixelwidth) ? 1'b1 : 1'b0;
+assign rtg_pixel=(rtg_ena && (!rtg_blank || (!rtg_blank_d && rtg_ext && !eaga_app)) &&
+        rtg_pixelctr==rtg_pw) ? 1'b1 : 1'b0;
 
 // R10 / R12 (findings/rtg-review/r10-r12-stride-format.md): 1 = the scan-out
 // is rtg_linegen + rtg_fetch_sdram + rtg_fifo (stride, word-exact start,
@@ -588,7 +655,7 @@ localparam RTG_32BIT  = 1;
 wire rtg_fmt32;
 wire [2:0]  rtg_spr_we; // akiko.vhd: sprite registers / image write / RTG registers (rtg_linegen)
 wire rtg_32  = RTG_32BIT && RTG_STRIDE && rtg_fmt32;
-wire rtg_pre = rtg_ena && !rtg_blank && rtg_pixelctr + 4'd1 == rtg_pixelwidth;
+wire rtg_pre = rtg_ena && !rtg_blank && rtg_pixelctr + 4'd1 == rtg_pw;
 wire [23:0] rtg_rgb32;
 // the end of a displayed line, one clock after the extend clock's strobe
 wire rtg_line_end = rtg_blank_d && !rtg_blank_d2 && !rtg_vbl;
@@ -604,8 +671,8 @@ assign vga_strobe = vga_strobe_ctr==3'b000 ? 1'b1 : 1'b0;
 // The pixel strobe for the scaler (and the dither module).  The 256-colour modes' colour comes one clock
 // later (akiko.vhd's palette register), their strobe with it.
 reg rtg_clut_stb;
-always @(posedge CLK_114) rtg_clut_stb <= rtg_pixel_d | rtg_clut_pixel;
-assign VGA_PIXEL=rtg_ena ? (rtg_clut ? rtg_clut_stb : rtg_pixel_d) : vga_strobe;
+always @(posedge CLK_114) rtg_clut_stb <= rtg_pixel_d | (rtg_clut_pixel && !eaga_app);
+assign VGA_PIXEL=rtg_ena ? (rtg_pal ? rtg_clut_stb : rtg_pixel_d) : vga_strobe;
 
 assign rtg_blank = crtc_on ? crtc_vblank | crtc_hblank : rtg_vblank | hblank_out;
 
@@ -619,7 +686,7 @@ always @(posedge CLK_114) begin
     rtg_clut_in_sel_d<=rtg_clut_in_sel;
 
     // Alternate colour index at twice the fetch clock.
-    if(rtg_pixelctr=={1'b0,rtg_pixelwidth[3:1]})
+    if(rtg_pixelctr=={1'b0,rtg_pw[3:1]})
         rtg_clut_in_sel<=1'b1;
 
     // Increment the fetch clock, reset during blank.
@@ -712,7 +779,7 @@ eaga_regs myregs
     .fmt32(rtg_fmt32)
 );
 // every pixel is a step here; the old path's 8-bit pixels were halves of a word, the first one half way
-wire e_adv = rtg_pixel | (rtg_clut & rtg_ena & !rtg_blank & rtg_pixelctr == {1'b0,rtg_pixelwidth[3:1]});
+wire e_adv = rtg_pixel | (rtg_half & rtg_ena & !rtg_blank & rtg_pixelctr == {1'b0,rtg_pw[3:1]});
 eaga_pixel #(.SIZE_LOG2(z3ram3_size_log2), .EXTRA(ddr3_extra_boards)) mypixel
 (
     .clk(CLK_114),
@@ -721,14 +788,15 @@ eaga_pixel #(.SIZE_LOG2(z3ram3_size_log2), .EXTRA(ddr3_extra_boards)) mypixel
     .z3_base(32'd0),
     .z3_ena(4'd0),
     .card_ena(1'b1),
-    .base({8'h40, e_start, 1'b0}),
-    .fmt(rtg_clut ? 3'd1 : rtg_fmt32 ? 3'd5 : rtg_16bit ? 3'd2 : 3'd3),
-    .dense(rtg_pixelwidth == 4'd0),
-    .width(e_words),
-    .unit(2'd1),
-    .step_own(1'b1),
-    .step({e_stride, 1'b0}),
-    .split(e_split),
+    .base(eaga_app ? eaga_base : {8'h40, e_start, 1'b0}),
+    .fmt(eaga_app ? eaga_fmt_q : rtg_clut ? 3'd1 : rtg_fmt32 ? 3'd5 : rtg_16bit ? 3'd2 : 3'd3),
+    .dense(rtg_pw == 4'd0),
+    .width(eaga_app ? eaga_width : e_words),
+    .unit(!eaga_app ? 2'd1 : eaga_fmt_q == 3'd1 ? 2'd0 : eaga_fmt_q == 3'd4 ? 2'd2 : eaga_fmt_q == 3'd5 ? 2'd3 : 2'd1),
+    .step_own(!eaga_app),
+    .twice(eaga_twice && eaga_app),
+    .step(eaga_app ? eaga_mod_q : {e_stride, 1'b0}),
+    .split(eaga_app ? 12'hfff : e_split),
     .sbase({e_sbase, 1'b0}),
     .vreq(DDR3_VID_REQ_VALID),
     .vaddr(DDR3_VID_REQ_ADDR),
@@ -867,10 +935,10 @@ rtg_sprite myspr
     .img_we(rtg_spr_we[1]),
     .a(tg68_host_addr[7:1]),
     .d(tg68_host_d),
-    .pix_adv(rtg_pixel_d | (rtg_clut_pixel & rtg_clut)),
+    .pix_adv(rtg_pixel_d | (rtg_clut_pixel & rtg_half)),
     .blank(rtg_blank),
     .vblank(rtg_vbl),
-    .clut(rtg_clut),
+    .clut(rtg_pal),
     .on(spr_on),
     .rgb(spr_rgb)
 );
@@ -1049,11 +1117,12 @@ endgenerate
 
 // RTG on: its picture, black in its blanking and while SetDisplay has it
 // off (under DUAL Agnus blanks the chipset there, so it was black already)
-wire rtg_show = !rtg_blank_d2 && crtc_disp && !eaga_black;
+// (EAGA: an Apollo picture's colour is there a clock earlier, unless it goes through the palette)
+wire rtg_show = !(eaga_app && !rtg_pal ? rtg_blank_d : rtg_blank_d2) && crtc_disp && !eaga_black;
 always @ (posedge CLK_114) begin
-    red_reg   <= #1 rtg_ena ? !rtg_show ? 8'd0 : spr_on ? spr_rgb[23:16] : rtg_clut ? rtg_clut_r : rtg_r : red;
-    green_reg <= #1 rtg_ena ? !rtg_show ? 8'd0 : spr_on ? spr_rgb[15:8]  : rtg_clut ? rtg_clut_g : rtg_g : green;
-    blue_reg  <= #1 rtg_ena ? !rtg_show ? 8'd0 : spr_on ? spr_rgb[7:0]   : rtg_clut ? rtg_clut_b : rtg_b : blue;
+    red_reg   <= #1 rtg_ena ? !rtg_show ? 8'd0 : spr_on ? spr_rgb[23:16] : rtg_pal ? rtg_clut_r : rtg_r : red;
+    green_reg <= #1 rtg_ena ? !rtg_show ? 8'd0 : spr_on ? spr_rgb[15:8]  : rtg_pal ? rtg_clut_g : rtg_g : green;
+    blue_reg  <= #1 rtg_ena ? !rtg_show ? 8'd0 : spr_on ? spr_rgb[7:0]   : rtg_pal ? rtg_clut_b : rtg_b : blue;
 end
 
 
