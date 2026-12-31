@@ -1,0 +1,17 @@
+# name | machine | program that must show it | file and sed command (run.sh FAULT)
+prio     | A500+ | sprites3  | denise_spritepriority s/sprcode = 3'd3/sprcode = 3'd4/
+group    | A500+ | sprites1  | denise_spritepriority s/> ?bplcon2\[5:3\]/>=bplcon2[5:3]/
+ham8     | A1200 | ham8      | denise_hamgenerator s/case \(select_r\[1:0\]\)/case ({select_r[0],select_r[1]})/
+ham6     | A500+ | modes2    | denise_hamgenerator s/case \(select_r\[5:4\]\)/case ({select_r[4],select_r[5]})/
+dualpf   | A500+ | dualpf9   | denise_playfields s/pf2pri = bplcon2\[6\]/pf2pri = ~bplcon2[6]/
+pf2of    | A1200 | dualpf9   | denise_playfields s/3'd3 : pf2of_val = 8'd8/3'd3 : pf2of_val = 8'd16/
+scroll   | A500+ | simple2   | denise_bitplanes s/pf1h_del <= pf1h \+ extra_delay_r/pf1h_del <= pf1h + extra_delay_r + 8'd4/
+diw      | A500+ | diwtim2   | denise s/\(hpos\[8:0\]==hdiwstrt\[8:0\]\)/(hpos[8:0]==hdiwstrt[8:0]+9'd1)/
+hstart   | A500+ | sprites1  | denise_sprites_shifter s/hpos\[7:0\] == hstart\[7:0\]/hpos[7:0] == hstart[7:0]+8'd1/
+attach   | A1200 | attached5 | denise_sprites s/if \(attach1 \|\|/if (attach0 ||/
+sprwide  | A1200 | simple1   | denise_sprites_shifter s/spr_fmode_dat = \{data_in, chip48\[47:0\]\}/spr_fmode_dat = {chip48[47:0], data_in}/
+collide  | A500+ | sprcoll1  | denise_collision s/cl\[9\]  = sprmatch\[0\] \& sprmatch\[1\]/cl[9]  = sprmatch[0] | sprmatch[1]/
+bplam    | A1200 | bplam1    | denise s/plfdata \^ bplxor/plfdata/
+ehb      | A500+ | killehb   | denise s/!killehb \&\& //
+brdblnk  | A1200 | brdrblnk1 | denise s/brdrblnk = bplcon3\[5\]/brdrblnk = bplcon3[4]/
+shres    | A500+ | shpattern1 | denise_bitplane_shifter s/aga \? 3'b110 : 3'b011/aga ? 3'b110 : 3'b010/

@@ -1,0 +1,92 @@
+diff -ru a/src/custom.cpp b/src/custom.cpp
+--- a/src/custom.cpp	2026-12-31 01:33:57.103100363 +0100
++++ b/src/custom.cpp	2026-12-31 01:33:57.104963835 +0100
+@@ -8995,10 +8995,52 @@
+ 		return dummy_get(addr, 4, false, 0);
+ 	return ((uae_u32)custom_wget (addr) << 16) | custom_wget (addr + 2);
+ }
++// G04: the state of the chipset at the start of a frame, for sim/denise_uae: chip RAM to <G04_OUT>.ram, the last value written to each register, in the order of
++// the writes, and the colours to <G04_OUT>.reg; and the picture of each frame to <G04_OUT>.pix
++static uae_u32 g04_val[256], g04_seq[256], g04_n;
++#include "zfile.h"
++void g04_dump (int frame, int from, int to)
++{
++	const char *out = getenv ("G04_OUT");
++	char n[4000];
++	if (!out)
++		return;
++	if (frame == from - 1) {
++		snprintf (n, sizeof n, "%s.ram", out);
++		FILE *f = fopen (n, "wb");
++		fwrite (chipmem_bank.baseaddr, 1, chipmem_bank.allocated > 0x200000 ? 0x200000 : chipmem_bank.allocated, f);
++		fclose (f);
++		snprintf (n, sizeof n, "%s.reg", out);
++		f = fopen (n, "w");
++		fprintf (f, "L %x\n", lof_store);
++		for (int i = 0; i < 256; i++) fprintf (f, "C %02x %06x\n", i, aga_mode ? current_colors.color_regs_aga[i] & 0xffffff : i < 32 ? current_colors.color_regs_ecs[i] & 0xfff : 0);
++		for (;;) {
++			int b = -1;
++			for (int i = 0; i < 256; i++) if (g04_seq[i] && (b < 0 || g04_seq[i] < g04_seq[b])) b = i;
++			if (b < 0) break;
++			fprintf (f, "R %03x %04x\n", 2 * b, g04_val[b]); g04_seq[b] = 0;
++		}
++		for (int i = 0; i < 8; i++) fprintf (f, "R %03x %04x\nR %03x %04x\n", 0xe0 + 4 * i, bplpt[i] >> 16, 0xe2 + 4 * i, bplpt[i] & 0xffff);
++		for (int i = 0; i < 8; i++) fprintf (f, "R %03x %04x\nR %03x %04x\n", 0x120 + 4 * i, spr[i].pt >> 16, 0x122 + 4 * i, spr[i].pt & 0xffff);
++		fprintf (f, "R 096 %04x\n", 0x8000 | dmacon);
++		fclose (f);
++	}
++	if (frame >= from) {
++		static FILE *f;
++		struct vidbuffer *v = &gfxvidinfo.drawbuffer;
++		if (!f) { snprintf (n, sizeof n, "%s.pix", out); f = fopen (n, "wb"); }
++		int h[8] = {frame, v->outwidth, v->outheight, visible_left_border, minfirstline, lof_store, bplcon0, interlace_seen};
++		fwrite (h, 4, 8, f);
++		for (int y = 0; y < v->outheight; y++) fwrite (v->bufmem + y * v->rowbytes, 4, v->outwidth, f);
++		if (frame >= to) fclose (f);
++	}
++}
++
+ static int REGPARAM2 custom_wput_1 (int hpos, uaecptr addr, uae_u32 value, int noget)
+ {
+ 	addr &= 0x1FE;
+ 	value &= 0xffff;
++	if (!noget) { g04_val[addr >> 1] = value; g04_seq[addr >> 1] = ++g04_n; }
+ #ifdef ACTION_REPLAY
+ #ifdef ACTION_REPLAY_COMMON
+ 	ar_custom[addr+0]=(uae_u8)(value>>8);
+diff -ru a/src/debug.cpp b/src/debug.cpp
+--- a/src/debug.cpp	2026-12-31 01:33:57.125335284 +0100
++++ b/src/debug.cpp	2026-12-31 01:33:57.127280797 +0100
+@@ -1092,6 +1092,8 @@
+ 		return;
+ 	const int from = atoi (getenv ("G01_FROM")), to = atoi (getenv ("G01_TO"));
+ 	frame++;
++	extern void g04_dump (int, int, int);
++	g04_dump (frame, from, to);
+ 	if (!f && !(f = fopen (n, "w")))
+ 		return;
+ 	static const char *kind[] = {"?", "ref", "cpu", "cpu", "cop", "aud", "blt", "blt", "blt", "bpl", "spr", "dsk"};
+diff -ru a/src/include/drawing.h b/src/include/drawing.h
+--- a/src/include/drawing.h	2026-12-31 01:33:57.143357949 +0100
++++ b/src/include/drawing.h	2026-12-31 01:33:57.146063521 +0100
+@@ -27,7 +27,7 @@
+ #define MAX_PLANES 6
+ #endif
+ 
+-#define AMIGA_WIDTH_MAX (752 / 2)
++#define AMIGA_WIDTH_MAX (832 / 2)   // G04: the whole line that UAE draws
+ #define AMIGA_HEIGHT_MAX (576 / 2)
+ 
+ //#define NEWHSYNC
+diff -ru a/src/od-fs/video.cpp b/src/od-fs/video.cpp
+--- a/src/od-fs/video.cpp	2026-12-31 01:33:57.159249353 +0100
++++ b/src/od-fs/video.cpp	2026-12-31 01:33:57.161047631 +0100
+@@ -27,7 +27,7 @@
+ 
+ #define MAXBLOCKLINES_MAX INT_MAX;
+ 
+-#define AMIGA_WIDTH (AMIGA_WIDTH_MAX * 2)
++#define AMIGA_WIDTH (AMIGA_WIDTH_MAX * 4)   // G04: super hires
+ //#define AMIGA_HEIGHT (AMIGA_HEIGHT_MAX * 2)
+ //#define AMIGA_HEIGHT 574
+ #define AMIGA_HEIGHT 572
