@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# hzsim.sh - run simulation legs on a short-lived Hetzner Cloud VM (Paul, 2026-12-19: EUR 50 credit for tests; 2026-12-28: EUR 25 more).
+# hzsim.sh - run simulation legs on a short-lived Hetzner Cloud VM (Paul, 2026-12-19: EUR 50 credit for tests; 2026-12-28: EUR 25 more; 2026-12-31: EUR 20 more, two VMs).
+# A second VM: HZSIM_DIR=~/.cache/minimig-hz2 before any of the commands below; the ledger and the budget are shared.
 #
-#   hzsim.sh up [--type ccx43] [--hours 3]   create the VM (one at a time), install iverilog/verilator/ghdl, wait until ready
+#   hzsim.sh up [--type ccx43] [--hours 3]   create the VM (one per HZSIM_DIR), install iverilog/verilator/ghdl, wait until ready
 #   hzsim.sh run <worktree> <subdir> -- <cmd>
 #                                         rsync <worktree> (no .git, no */build/) to the VM, run <cmd> in <subdir> under one
 #                                         of SLOTS sim slots, print its output, fetch <subdir>/build back into <subdir>/build
@@ -23,8 +24,9 @@
 set -euo pipefail
 TOKEN_FILE=${HZ_TOKEN_FILE:-$HOME/.config/topor/hcloud-token}
 D=${HZSIM_DIR:-$HOME/.cache/minimig-hz}; mkdir -p "$D"; chmod 700 "$D"
-STATE=$D/state.env LEDGER=$D/ledger.tsv KEY=$D/id_ed25519 KH=$D/known_hosts
-BUDGET_EUR=${HZSIM_BUDGET_EUR:-75}
+SHARED=$HOME/.cache/minimig-hz        # one ledger and one lock per worktree for all VMs
+STATE=$D/state.env LEDGER=$SHARED/ledger.tsv KEY=$D/id_ed25519 KH=$D/known_hosts
+BUDGET_EUR=${HZSIM_BUDGET_EUR:-95}
 IMAGE=ubuntu-26.04 LOCATION=fsn1 MAX_HOURS=8
 SLOTS=${HZSIM_SLOTS:-15}            # sims at once on the VM (ccx43 = 16 dedicated vCPUs)
 SELF=$(readlink -f "$0")
@@ -40,6 +42,7 @@ ssh_vm() { ssh -i "$KEY" -o UserKnownHostsFile="$KH" -o StrictHostKeyChecking=ac
 SNAPL=minimig-sim-snap
 touch_snap() { api PUT "/images/$1" "$(jq -nc --arg l "$SNAPL" --arg t "$(date +%s)" '{labels:{owner:$l, last_used:$t}}')" >/dev/null || true; }
 spent() { [ -f "$LEDGER" ] && awk -F'\t' '$6!=""{s+=$6} END{printf "%.2f", s+0}' "$LEDGER" || echo 0; }
+committed() { [ -f "$LEDGER" ] && awk -F'\t' -v m=$MAX_HOURS '{s+=($6!="")?$6:$3*m} END{printf "%.2f", s+0}' "$LEDGER" || echo 0; } # open rows at their most
 
 cmd_up() {
   local type=ccx43 hours=3
@@ -48,8 +51,8 @@ cmd_up() {
   (( hours >= 1 && hours <= MAX_HOURS )) || die "--hours 1..$MAX_HOURS"
   local price; price=$(api GET "/server_types?name=$type" | jq -r --arg l $LOCATION \
     '.server_types[0].prices[]|select(.location==$l)|.price_hourly.gross')
-  local planned; planned=$(awk -v p="$price" -v h="$hours" -v s="$(spent)" 'BEGIN{printf "%.2f", s+p*h}')
-  awk -v x="$planned" -v b="$BUDGET_EUR" 'BEGIN{exit !(x<=b)}' || die "budget: spent $(spent) + $hours h x $price > EUR $BUDGET_EUR"
+  local planned; planned=$(awk -v p="$price" -v h="$hours" -v s="$(committed)" 'BEGIN{printf "%.2f", s+p*h}')
+  awk -v x="$planned" -v b="$BUDGET_EUR" 'BEGIN{exit !(x<=b)}' || die "budget: spent and committed $(committed) + $hours h x $price > EUR $BUDGET_EUR"
   local name=minimig-sim-$(date +%s) exp=$(( $(date +%s) + hours*3600 ))
   local labels; labels=$(jq -nc --arg e "$exp" --arg n "$name" '{topor:"ephemeral", owner:"minimig-sim", expires:$e, server:$n}')
   [ -f "$KEY" ] || ssh-keygen -q -t ed25519 -N '' -C minimig-sim -f "$KEY"
@@ -90,7 +93,7 @@ cmd_run() { # worktree subdir -- cmd
   [ -d "$wt/$sub" ] || die "no $wt/$sub"
   local r=/root/wt/$(basename "$wt")
   # one run per worktree: the rsync --delete below would wipe a running leg's build dir (12-20: xsim hung 70 min)
-  local lk; exec {lk}>"$D/run-$(basename "$wt").lock"
+  local lk; exec {lk}>"$SHARED/run-$(basename "$wt").lock"
   flock -n $lk || { echo "hzsim run: waiting for the other run on $(basename "$wt")" >&2; flock $lk; }
   rsync -a --delete -e "ssh -i $KEY -o UserKnownHostsFile=$KH -o BatchMode=yes" \
     --exclude=.git --exclude='/build/' --exclude='*/build/' --exclude='/lib/AP68040*/' "$wt/" "root@$(st IP):$r/" >/dev/null
@@ -181,4 +184,4 @@ cmd_down() {
   rm -f "$STATE"; echo "deleted $n (verified), $h h, EUR $cost; spent EUR $(spent) of $BUDGET_EUR"
 }
 
-case ${1:-} in up|run|status|down|extend|watch|vivado|snapshot|reap) c=$1; shift; "cmd_$c" "$@";; *) sed -n 2,16p "$SELF"; exit 1;; esac
+case ${1:-} in up|run|status|down|extend|watch|vivado|snapshot|reap) c=$1; shift; "cmd_$c" "$@";; *) sed -n 2,17p "$SELF"; exit 1;; esac
