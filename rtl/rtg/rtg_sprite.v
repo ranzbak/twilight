@@ -116,7 +116,7 @@ always @(posedge clk)
         x_seen <= x_tgl;
         x_due  <= x_tgl != x_seen ? x_hit : x_due && !x_go;
     end
-wire        x_col = x_go && x_a[5:3] == 3'b100;
+wire        x_col = x_go && x_a[5:3] == 3'b100 && x_a[2:1] != 2'd0;      // ($DFF3A0 is no register)
 wire        o_we  = col_we_r || x_col;            // the old pointer's colours
 wire [2:1]  o_a   = x_col ? x_a[2:1] : a_r[2:1];
 wire [15:0] o_d   = x_col ? x_d : d_r;
