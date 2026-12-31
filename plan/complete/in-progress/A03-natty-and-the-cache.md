@@ -44,3 +44,7 @@ Checked and right: 861f765b's repair (two whole chipsets compared clock by clock
 The longest answers fell from 197,054 clocks (CPUSHA) to 214, 531,821 (blit with BLTPRI) to 810, the engine's jobs 9,222 to 608, STOP 1,402 to 11.  +61 LUTs with `EXT_SOUND=1` (yosys), the same core without.
 `natty.sh fill`: LIMIT 1 and 4 wrong samples of 402,087 with natty.v as it is, 0 and 0 with one changed line there (`close`, line 147: a channel that asks in its own turn does not raise `hurry` in that turn); the author of A03 has it and decides, with `wait`, the planted faults and the unit benches.
 Limits for `natty.sh wait`: 1,000 for step 16, 750 for the rest.
+
+## Second round, 2026-12-31 16:40
+The critic's findings are repaired on cc-a03: Natty asks for the 16 bytes that are kept open for the CPU's stores (`wr_push`; 28 clocks at most instead of 11,950), one reading waits 4,095 clocks at most, `hurry` no longer comes in a channel's own turn, `natty.sh` can say OK and tells faults from a healthy run.
+With T089's core: `fill` 402,087 samples, 0 wrong, 0 unanswered; `wait` 810 clocks at most.  `NATTY_COH=1` only after T089 is merged.  The critic looks at the repairs.
