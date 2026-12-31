@@ -145,12 +145,29 @@ The official page says only "IRQ $50". What we found:
 | flype's table of 2020 | level 4, the autovector `$70`, shared with Paula. Older than all of these |
 | The other V4 programs | poll INTREQ2 or DMACON2; ApolloKnowledgeBase asks its developer the same question |
 
-So: **vector 20** (V4), at **level 4** (guess, as Paula's sound; nobody says a level). The line is on while `INTREQ2 & INTENA2` is not 0 and Paula's master enable (INTENA bit 14) is on (guess: then `Disable()`
-of the system holds it off, which is the safe side). If Paula asks at level 4 or above, Paula's comes first.
+So: **vector 20** (V4), at **level 4** (guess, as Paula's sound; nobody says a level).
 
-Our core knows only autovectors. It needs one more input beside `ipl_n`, "this level 4 is vector 20", and a choice where the vector is made (`ap68080_commit.sv` line 387): about 5 LUTs, a task for the core.
-**The plain level 4 autovector must not be the stand-in**: the system's level 4 code looks only at Paula's INTREQ, finds nothing, returns, and is called again for ever. Until the core has the input
-(task A02), the unit's output `irq` stays unconnected; the registers work, and all programs that poll run.
+**The level**: Natty's output `irq` is a register, high while `INTREQ2 & INTENA2` is not 0 and Paula's master enable (INTENA bit 14) is on (guess: then `Disable()` of the system holds it off, which is the safe side).
+Nothing in Paula's INTREQ or INTENA shows it. **The vector**: `ap68080_minimig.sv` puts it on the core's pins as level 4 with `ipl_v20`, and the core takes vector 20 in place of autovector 28.
+
+| Case | What happens |
+|---|---|
+| Paula asks for level 4, 5 or 6 (or 7) at the same time | hers first, by its autovector; Natty's when hers is answered |
+| SR mask 4 or above | it waits |
+| The request goes away before it is taken (INTREQ2, INTENA2 or INTENA written) | no interrupt, and never another vector |
+| A handler that writes INTREQ2 and returns at once | one interrupt a request |
+
+**Who can see it**: only a machine in which a program has set a bit in INTENA2 since the last reset. A reset clears INTENA2, and neither Paula nor Agnus nor a program that leaves Natty alone can set it. With `NATTY=0` the pin is a constant 0.
+
+**INTENA2 set, but nothing in vector 20**: Kickstart 3.1 (40.68) has its general exception entry there (`$F80AF2`), as for any vector that nobody uses. It takes the interrupt for an exception of the running program:
+if that was in supervisor mode, an Alert with number `$14` (20) at once; if it was in user mode, the task's `tc_TrapCode` with trap number 20, by default a "Software Failure" of that task. INTREQ2 is not cleared.
+So a program sets the vector first and INTENA2 last, and clears INTENA2 before it gives the vector back. Exec has no interrupt server for it.
+
+**A program or driver must clear INTENA2 at its end** (`$DFF29A = $0FFF`), then INTREQ2 (`$DFF29C = $0FFF`). Nothing else does it: not the end of the program, not the system, only a reset.
+If it leaves a bit on, a request that waits or comes later (a channel that still plays) goes to whatever runs next in the same boot, also to software that knows nothing of Natty, as soon as that has INTENA's master enable on and the mask below 4.
+
+The core needs the input `ipl_v20` (lib/AP68080 from task A02 on). `build_ap040.tcl` and the benches connect it if the core has it (`AP080_V20`). With an older core channels 4-15 can only be polled.
+**The plain level 4 autovector must not be the stand-in**: the system's level 4 code looks only at Paula's INTREQ, finds nothing, returns, and is called again for ever.
 
 ## Mixing
 
@@ -174,6 +191,7 @@ yosys (`./size.sh`), the way `sim/eaga/size.sh` counts; Vivado will say somethin
 | `natty_paula` | 52 | 54 | |
 | **together** | **688** | **544** | |
 
+The interrupt by vector 20 adds 3 LUTs and 5 flip-flops: 2 and 4 in the core, 1 and 1 in its wrapper.
 Not in this sum: Natty's registers on `honig_port`'s side, and the SDRAM controller's `rtg` port with its address multiplexer, which is optimised away without Natty.
 
 ## Tests
@@ -185,9 +203,9 @@ In `sim/natty`; Verilator 5, Icarus Verilog, yosys and GHDL. Each takes about a 
 | `./run.sh`, `./run.sh mutants` | the unit alone, sample for sample against a model in C++ written from this page: a ring of buffers renewed at every request with memory that answers after 0, 30 and 2,000 clocks; late memory; once, length 1, restarts, short stops; 16 channels at 60 kHz; the registers; then random formats, periods, volumes, starts and stops on all 16; a block of 65,537 pairs, periods up to 65,535 |
 | `./paula.sh`, `./paula.sh mutants` | channels 0-3 beside the real Paula and Agnus, wired as in `minimig.v`: the order in which `arne.audio` writes, one interrupt a buffer, Paula silent; once; all four with the CPU on the bus without a pause; the table above; a voice that Paula was playing goes over to Natty, the registers written before or after the stop; DMAEN, INTENA, chip ID, reset |
 | `./port.sh`, `./port.sh mutants` | the memory: the real SDRAM controller and the vendor's SDRAM with chipset, CPU and OSD CPU busy, CD audio on the same port, the DDR3 through the real `eaga_fetch` beside a picture. Every word is right, no sample and no word of the CD is late; also with 8 MB of Chip RAM, the chipset in both banks and in half of its slots (see "Memory"). The two slots of the SDRAM controller never have the same bank |
-| `./same.sh` | `NATTY=0` leaves the netlists of `minimig.v` and `minimig_virtual_top.v` as they were, with the board's parameters too; every new input and switch is 0, every new output goes nowhere; `honig_port` and the mixer proven equal |
+| `./same.sh` | `NATTY=0` leaves the netlists of `minimig.v` and `minimig_virtual_top.v` as they were, with the board's parameters too; every new input and switch is 0, every new output goes nowhere; `honig_port` and the mixer proven equal, the core's wrapper without the interrupt and `TG68K.vhd` as before |
 | `./size.sh` | the size with yosys |
-| `sim/kick/natty.sh`, `teeth`, `chip8m`, `teeth8` | the whole machine: the CPU writes a sample into every memory it has and Natty plays it, down to the mixer; the same with 8 MB of Chip RAM |
+| `sim/kick/natty.sh`, `chip8m`, `teeth` | the whole machine: the CPU writes a sample into every memory it has and Natty plays it, down to the mixer; the same with 8 MB of Chip RAM; the interrupts of channels 4-15 by vector 20, beside Paula's and level 6, under masks and enables, in STOP, one entry a request |
 | `sim/honig/port/run.sh` | the CPU's side: `honig_port` with and without Natty's registers |
 
 ## Missing beside a V4
@@ -202,7 +220,7 @@ Not tested: `arne.audio` itself with a small caller; data still in the cache, wi
 | Question | Answer (2026-12-30) |
 |---|---|
 | Fast RAM and the cache | not a reader of its own in the cache, but H01's marks; until then "flush first" |
-| Interrupt of channels 4-15 | vector 20 at level 4, a marked guess; the input in the core is task A02 |
+| Interrupt of channels 4-15 | vector 20 (V4) at level 4 (a marked guess) |
 | Chip ID 1 in POTGOR | yes, with `NATTY=1`, outside Paula. Risk: an old program that compares the whole word sees another value, as it would on a V4 |
 | DDR3 samples need `EAGA=1` | accepted |
 | `$80` = a Paula voice at 64 | accepted as a guess; one constant (the shift by 8). An owner of a V4 could tell by ear |

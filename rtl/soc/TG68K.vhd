@@ -716,6 +716,7 @@ entity TG68K is
 		nt_a            : out    std_logic_vector(10 downto 6);
 		nt_busy         : in     std_logic                     := '0';
 		nt_q            : in     std_logic_vector(15 downto 0) := (others => '0');
+		nt_irq          : in     std_logic                     := '0'; -- its interrupt, level 4 by vector 20 (ap080 only)
 		mg_wr_idle      : in     std_logic                     := '1'; -- ddr3_fastram's wr_idle
 		-- ... and its writes to memory, for the core's data cache (ap68080_minimig.sv, HONIG_COH)
 		mg_ext_stb      : in     std_logic                     := '0';
@@ -1308,6 +1309,7 @@ ARCHITECTURE logic OF TG68K IS
 			mem_burst    : in  std_logic;
 			mem_rdata    : in  std_logic_vector(31 downto 0);
 			ipl_n        : in  std_logic_vector(2 downto 0);
+			irq_v20      : in  std_logic;
 			nresetout    : out std_logic;
 			vbr_out      : out std_logic_vector(31 downto 0);
 			cache_maint  : out std_logic;
@@ -2395,6 +2397,7 @@ BEGIN
 					mem_burst    => x_burst_r,
 					mem_rdata    => pc_rdata,
 					ipl_n        => cpuIPL,
+					irq_v20      => nt_irq,
 					nresetout    => nResetOut_w,
 					vbr_out      => VBR_out_w,
 					cache_maint  => ap040_maint,
