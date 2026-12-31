@@ -14,18 +14,16 @@
 #            check"); the ring
 #            (lag 2..D-1, D 64 / 32 / 16; every word the wanted line's).
 #            1280x720 modes also 1:1 (rtg_check.py on frames 10, 11).
-#            The CLUT modes' colour comes one clk_114 late (akiko.vhd's
-#            palette register): at one clk_114 a pixel (m6, m19) the picture
-#            is one pixel right (+wrdx=1), at 1.5 (m7, m14, m20) every even
-#            pixel is there twice and no odd one (+wrdup=1): the card's fault,
-#            checked as it is until it is repaired there.
-#   dx2 dup0 MUTANTS: m19 with a wrong offset (2), m7 without the doubling
-#            expected: must FAIL the wr check
+#   dx2 dup0 MUTANTS: m19 with a wrong offset (2) expected, m7 with every even
+#            pixel expected twice: must FAIL the wr check
+#   stb1 stb15 MUTANTS: m19 (1 clk_114 a pixel) and m7 (1.5) with the CLUT
+#            modes' strobe a clock early (+oldstb, as until 2026-12-30: one
+#            pixel right; half the pixels lost): must FAIL the wr check
 #            A mode whose frame is not 750 +- 1 HD lines (the 15 untuned
 #            ones, sim/rtg_crtc/frames.py --table) reports its failures
 #            as xfail: wrong on HDMI before R9 too, until it is retuned.
 #   pN       the modes narrower than 640 or lower than 480 (the lores and
-#            small modes, findings/rtg-review/lores-modes.md): mode N's raster with
+#            small modes, findings/rtg-review/lores-modes.md) and every CLUT mode but m13 (1:1 above): mode N's raster with
 #            the native scaler's cols pattern as the picture (nat_model.py
 #            pattern rtgWxH): HD frame 10 = nat_model.py's (square pixels
 #            filling the height, centred) within +-1 code, nat_check.py
@@ -61,8 +59,8 @@ while IFS='|' read -r n w h a i; do
 	ARGS[m$n]="+crtc $a +crtcon=1 +first=10 +frames=2"
 	INFO[m$n]="$w $h $i"
 	[ "$w$h" = 1280720 ] && ARGS[m$n]="${ARGS[m$n]} +out=$B/m$n"
-	read d _ <<< "$i"
-	[ "$w" -lt 640 -o "$h" -lt 480 ] && { ARGS[p$n]="+crtc $a +crtcon=1 +first=10 +frames=1 +rtgimg=build/nat_rtg${w}x$h.hex +out=$B/p$n"; INFO[p$n]="$w $h $d"; }
+	read d _ xf t <<< "$i"
+	[ "$w$h" != 1280720 ] && [ "$w" -lt 640 -o "$h" -lt 480 -o "${a/cw=8/}" != "$a" ] && { ARGS[p$n]="+crtc $a +crtcon=1 +first=10 +frames=1 +rtgimg=build/nat_rtg${w}x$h.hex +out=$B/p$n"; INFO[p$n]="$w $h $d $xf $t"; }
 done < <(python3 - ../../amiga_sw/rtg/Picasso96Settings.txt <<'PY'
 import re, sys
 n = 0
@@ -76,12 +74,13 @@ for l in open(sys.argv[1]):
     w = m['width']
     d = 64 if w <= 512 else 32 if w <= 1024 else 16
     print(n, w, m['height'],
-          '+p96w=%d +p96h=%d +p96ht=%d +p96hss=%d +p96hsz=%d +p96vt=%d +p96vss=%d +p96vsz=%d +p96cw=%x +wrdx=%d +wrdup=%d' % (
+          '+p96w=%d +p96h=%d +p96ht=%d +p96hss=%d +p96hsz=%d +p96vt=%d +p96vss=%d +p96vsz=%d +p96cw=%x' % (
               w, m['height'], m['htotal'], m['hsyncstart'], m['hsyncsize'], m['vtotal'],
-              m['vsyncstart'], m['vsyncsize'], cw, clut and pw == 1, clut and pw == 2),
+              m['vsyncstart'], m['vsyncsize'], cw),
           # off: the frame is not 750 +- 1 HD lines (sim/rtg_crtc/frames.py --table),
           # the mode is not shown right until it is retuned: its failures are xfail
-          '%d 0 %d' % (d, abs((m['htotal'] * (pw + 1) * (1 if clut else 2) // 2 * (m['vtotal'] - 1)) * 750 / 2266516 - 750) > 1),
+          '%d 0 %d %d' % (d, abs((m['htotal'] * (pw + 1) * (1 if clut else 2) // 2 * (m['vtotal'] - 1)) * 750 / 2266516 - 750) > 1,
+          m['htotal'] * (pw + 1) * (1 if clut else 2) // 2),   # clk_114 a line
           sep='|')
     n += 1
 PY
@@ -96,9 +95,11 @@ ARGS[sw]="+crtc +crtcon=4 +crtcsw=12 +first=28 +frames=2 +out=$B/sw"
 ARGS[off]="+crtc +crtcon=4 +crtcoff=12 +first=22 +frames=4"
 ARGS[pal]="+crtc +crtcon=1000 +first=22 +frames=4"
 ARGS[nomux]="+crtc +crtcnomux +crtcon=1 +first=10 +frames=2 +out=$B/nomux"
-ARGS[dx2]="${ARGS[m19]/+wrdx=1/+wrdx=2}"
-ARGS[dup0]="${ARGS[m7]/+wrdup=1/+wrdup=0}"
-ALL="$MODES sw off pal nomux dx2 dup0 lo312 lo31"
+ARGS[dx2]="${ARGS[m19]} +wrdx=2"
+ARGS[dup0]="${ARGS[m7]} +wrdup=1"
+ARGS[stb1]="${ARGS[m19]} +oldstb"
+ARGS[stb15]="${ARGS[m7]} +oldstb"
+ALL="$MODES sw off pal nomux dx2 dup0 stb1 stb15 lo312 lo31"
 legs=("$@"); [ ${#legs[@]} -eq 0 ] && legs=($ALL)
 [[ " ${legs[*]} " == *" off "* && " ${legs[*]} " != *" pal "* ]] && legs+=(pal)
 for l in "${legs[@]}"; do [ -n "${ARGS[$l]}" ] && echo "$l ${ARGS[$l]}"; done | \
@@ -124,7 +125,7 @@ for l in "${legs[@]}"; do
 	log=$B/$l.log; xf=0
 	case $l in
 	m*)
-		read w h d dx xf <<< "${INFO[$l]}"
+		read w h d dx xf _ <<< "${INFO[$l]}"
 		m=$(genlock $log) && pass "$l ${w}x$h: $m" || bad "$l ${w}x$h: $m"
 		m=$(grep '^vsync check' $log); [[ $m =~ \ 0\ faults$ ]] && pass "$l: $m" || bad "$l: $m"
 		m=$(grep '^wr frame:' $log | tail -n +3 | sort | uniq -c | tr -s ' ' | tr '\n' ';')
@@ -136,9 +137,9 @@ for l in "${legs[@]}"; do
 		fi
 		;;
 	p[0-9]*)
-		read w h d <<< "${INFO[$l]}"
-		m=$(python3 nat_model.py compare rtg${w}x$h sharp cols $B/${l}_10.hex) && pass "$l ${w}x$h: $m" || bad "$l ${w}x$h: $m"
-		m=$(python3 nat_check.py rtg${w}x$h sharp $B/${l}_10.hex) && pass "$l: nat_check $(echo "$m" | tail -1 | sed 's/^ *//')" \
+		read w h d xf t <<< "${INFO[$l]}"
+		m=$(python3 nat_model.py compare rtg${w}x${h}_t$t sharp cols $B/${l}_10.hex) && pass "$l ${w}x$h: $m" || bad "$l ${w}x$h: $m"
+		m=$(python3 nat_check.py rtg${w}x${h}_t$t sharp $B/${l}_10.hex) && pass "$l: nat_check $(echo "$m" | tail -1 | sed 's/^ *//')" \
 			|| bad "$l: nat_check $m"
 		m=$(python3 scl_check.py ring $log 8 2 $((d - 1))) && pass "$l: ring $m" || bad "$l: ring $m"
 		m=$(grep '^vsync check' $log); [[ $m =~ \ 0\ faults$ ]] && pass "$l: $m" || bad "$l: $m"
@@ -179,7 +180,7 @@ PY
 	pal)
 		m=$(grep '^vsync check' $log); [[ $m =~ \ 0\ faults$ ]] && pass "$l: $m" || bad "$l: $m"
 		;;
-	dx2|dup0)
+	dx2|dup0|stb*)
 		m=$(grep '^wr check:' $log); [[ $m =~ ^wr\ check:\ [1-9][0-9]*\ writes,\ [1-9][0-9]*\ bad$ ]] && pass "$l: the mutant fails ($m)" || bad "$l: the mutant passed ($m)"
 		;;
 	nomux)

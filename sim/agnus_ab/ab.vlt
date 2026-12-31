@@ -1,0 +1,6 @@
+`verilator_config
+// hpos[0] is cck, written in a block of its own (sim/kick/kick.vlt)
+split_var -module "agnus_beamcounter" -var "hpos"
+split_var -module "ref_agnus_beamcounter" -var "hpos"
+split_var -module "agnus" -var "hpos"
+split_var -module "ref_agnus" -var "hpos"

@@ -43,6 +43,7 @@ On the simulation VM (`tools/cloud/hzsim.sh run`, which leaves out `lib/AP68040*
 | `+fast=0..3`, `+turbo=0..3`, `+ide=0\|1` | the OSD's Fast RAM, turbo and IDE settings (0, 0, 1) |
 | `+slow=0..3` | the OSD's slow RAM setting (0) |
 | `+bus=1` | a sum over the chipset's bus, its picture and the SDRAM's pins every 2^20 clocks: two builds that print the same lines are the same clock for clock |
+| `+chip=<n>` | the OSD's chipset byte ($18): $10 AGA, $08 ECS, $04 A1000, $02 NTSC |
 | `+fault=rom\|vec\|vbl\|dtack +fault_at=<n>` | planted fault, from the n-th milestone on |
 
 A trace line is `pc opcode sr registers-written @cycle`. The SR is the one before the instruction, or before the pair when two complete together, so it depends on

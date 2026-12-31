@@ -888,9 +888,12 @@ set_property STEPS.SYNTH_DESIGN.ARGS.DIRECTIVE $syn_dir $synthrun
 # design has 245), and what is over goes into LUTs: crt_post's decode tables, 64 LUTs each.
 set max_bram [expr {[info exists ::env(MAX_BRAM)] ? $::env(MAX_BRAM) : -1}]
 set_property STEPS.SYNTH_DESIGN.ARGS.MAX_BRAM $max_bram $synthrun
+# CTRL_SET: flip-flops a control set needs to keep its own reset/enable; fewer go into the logic (saves slices, costs LUTs)
+set ctrl_set [expr {[info exists ::env(CTRL_SET)] ? $::env(CTRL_SET) : "auto"}]
+set_property STEPS.SYNTH_DESIGN.ARGS.CONTROL_SET_OPT_THRESHOLD $ctrl_set $synthrun
 set_property STEPS.OPT_DESIGN.ARGS.DIRECTIVE $opt_dir $impl
-puts "build_ap040.tcl: synth_design $syn_dir, MAX_BRAM=$max_bram, opt_design $opt_dir, DDR3_L2=$ddr3_l2, SDRAM_L2=$sdram_l2, SDRAM_WCOMB=$sdram_wc, HONIG=$honig, EAGA=$eaga, HONIG_COH=$honig_coh, EAGA_COH=$eaga_coh, FPU_BANK=$fpu_bank, NET_A2065=$net_a2065"
-set gen_now  "[get_property generic [get_filesets sources_1]] SYNTH_DIRECTIVE=$syn_dir MAX_BRAM=$max_bram AREA_BLOCKS=$area_blocks $core_defs"
+puts "build_ap040.tcl: synth_design $syn_dir, MAX_BRAM=$max_bram, CTRL_SET=$ctrl_set, opt_design $opt_dir, DDR3_L2=$ddr3_l2, SDRAM_L2=$sdram_l2, SDRAM_WCOMB=$sdram_wc, HONIG=$honig, EAGA=$eaga, HONIG_COH=$honig_coh, EAGA_COH=$eaga_coh, FPU_BANK=$fpu_bank, NET_A2065=$net_a2065"
+set gen_now  "[get_property generic [get_filesets sources_1]] SYNTH_DIRECTIVE=$syn_dir MAX_BRAM=$max_bram CTRL_SET=$ctrl_set AREA_BLOCKS=$area_blocks $core_defs"
 set gen_file $R/project_1/.last_generics
 set gen_was  ""
 if {[file exists $gen_file]} {
