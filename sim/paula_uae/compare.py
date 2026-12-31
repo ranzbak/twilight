@@ -40,7 +40,8 @@ if __name__ == '__main__':
             if not f.endswith('.adf'): continue
             n = f[:-4]; pics = [here + f'{s}/{n}.ppm' for s in a.sets]
             if not all(map(os.path.exists, pics)): continue
-            r = ref(f'{d}/{n}.tiff') if os.path.exists(f'{d}/{n}.tiff') else None
+            t = [f'{d}/{n}{x}.tiff' for x in ('', '_ecs') if os.path.exists(f'{d}/{n}{x}.tiff')]
+            r = ref(t[0]) if t else None
             if r is not None and r.shape != (H, W, 3): r = None     # a few are cut another way
             if a.fit and r is not None: print(n, fit(np.asarray(Image.open(pics[0]).convert('RGB')).astype(int)[::2] >> 4, r))
             u = [ours(x) for x in pics]
