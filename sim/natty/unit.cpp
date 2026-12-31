@@ -238,6 +238,12 @@ static void t_full(int lo, int hi) {
   for (int i = 0; i < 16; i++) setup(i, BASE + 0x10000 + 64 * i, 96, 0xFFFF, 5, 59);
   dma_on(0xFFFF); passes(6000);
 }
+// a length and a period that need all their bits: 65,537 pairs, and 32,769 clocks and more
+static void t_wide() {
+  start("long"); setup(4, BASE + 0x1000, 0x10001, 0x8040, 0, 32); dma_on(1 << 4); passes(532000);
+  if (events != 2) FAIL("%d requests, not 2", events);
+  for (int per : {65535, 40000, 32769, 32767}) { start("slow"); setup(6, BASE + 0x2000, 2, 0x8040, 1, per); dma_on(1 << 6); passes(50000); }
+}
 // ---- 5: DMACON2, INTENA2, INTREQ2 and the interrupt
 static int rd(int a) { d->a = a >> 1; d->eval(); return d->q; }
 static void t_regs() {
@@ -263,7 +269,8 @@ int main(int argc, char **argv) {
   Verilated::commandArgs(argc, argv);
   int seed = argc > 1 ? atoi(argv[1]) : 0;
   d = new Vnatty; for (auto &x : mem) x = rnd(256);
-  if (seed) t_random("random", seed, seed & 1 ? 20 : 40, seed & 1 ? 60 : 100, 60000);
+  if (seed == 7) t_wide();
+  else if (seed) t_random("random", seed, seed & 1 ? 20 : 40, seed & 1 ? 60 : 100, 60000);
   else {
     t_ring("ring0", 5, 0); t_ring("ring30", 5, 30); t_ring("ring2000", 5, 2000); t_ring("ring ch0", 0, 30); t_ring("ring ch15", 15, 30);
     t_late(20000); t_ends(); t_full(20, 60); t_regs();

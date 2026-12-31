@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Natty by itself (rtl/natty/natty.v, doc/natty.md) against a model: unit.cpp.  Verilator, about a minute.
-#   ./run.sh               the rules, and random legs 1 to 6
-#   ./run.sh <seed> ..     random legs by number (0: the rules)
+#   ./run.sh               the rules, and random legs 1 to 6; 7: long blocks and periods
+#   ./run.sh <seed> ..     legs by number (0: the rules)
 #   MUT=<name> ./run.sh    a planted fault, MUST FAIL
 #   ./run.sh mutants       all of them
 # The size: ./size.sh
@@ -23,6 +23,8 @@ declare -A M=(   # sed-expressions on natty.v
   [vol]="s/ml <= xl \* \$signed({1'b0, vol\[15:8\]})/ml <= xl * \$signed(vol[15:8])/"
   [sides]="s/xl <= qb\[31:16\]; xr <= qb\[15:0\]/xl <= qb[15:0]; xr <= qb[31:16]/"
   [wide]="s/left <= al\[27:8\]/left <= {{4{al[23]}}, al[23:8]}/"
+  [len16]="s/last <= qb\[31:1\] == 31'd0/last <= qb[15:1] == 15'd0/"         # leg 7 finds these two
+  [per15]="s/due <= !age\[16\]/due <= !age[15]/"
   [len0]="s/last <= qb\[31:1\] == 31'd0/last <= qb == 32'd1/"
   [pair]="s/if (odd \&\& last)/if (last)/"
   [align]="s/{qb\[1\] \&\& !stereo \&\& !c16, 1'b0}/qb[1:0]/"
@@ -38,7 +40,7 @@ declare -A M=(   # sed-expressions on natty.v
   [drift]="s/next <= next + (step/next <= (step ? {now, 3'd0} : next) + (step/"
 )
 if [ "$1" = mutants ]; then
-  one() { if MUT=$1 "$PWD/${0##*/}" 0 1 > build/mut_$1.log 2>&1; then echo "MISSED  $1"; exit 1
+  one() { if MUT=$1 "$PWD/${0##*/}" 0 1 7 > build/mut_$1.log 2>&1; then echo "MISSED  $1"; exit 1
     elif grep -q "TB: FAIL" build/mut_$1.log; then echo "found   $1: $(grep -m1 '^FAIL' build/mut_$1.log)"
     else echo "BROKEN  $1"; tail -3 build/mut_$1.log; exit 1; fi; }
   rc=0; n=0
@@ -56,5 +58,5 @@ fi
 verilator --cc --exe --build -j 2 -O3 --x-initial unique -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-MULTIDRIVEN -CFLAGS "-O2 -Wall" --top-module natty --Mdir $B/v \
   $B/natty.v unit.cpp > $B/build.log 2>&1 || { grep -A3 "%Error\|%Warn\|error:" $B/build.log | head -30; exit 2; }
 rc=0
-for s in ${@:-0 1 2 3 4 5 6}; do echo "leg $s:"; $B/v/Vnatty $s | tee $B/leg$s.log; grep -q "TB: PASS" $B/leg$s.log || rc=1; done
+for s in ${@:-0 1 2 3 4 5 6 7}; do echo "leg $s:"; $B/v/Vnatty $s | tee $B/leg$s.log; grep -q "TB: PASS" $B/leg$s.log || rc=1; done
 exit $rc
