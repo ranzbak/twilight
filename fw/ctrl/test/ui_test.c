@@ -2025,13 +2025,20 @@ int main(int argc, char **argv)
 		go("Chip RAM");
 		key(KEY_DOWN);                  /* a key: the help for the key hints */
 		key(KEY_UP);
-		check_str("a core with it: the help names the program", cells(UI_HELP_ROW, UI_HELP_COL, 40), "8.0 MB: AGA only, in place of the Zorro ");
+		check_str("a core with it: the help names the program", cells(UI_HELP_ROW, UI_HELP_COL, 40), "8.0 MB: AGA only, no Zorro II Fast RAM; ");
 		key(KEY_RIGHT);
 		calls_clear();
 		key(KEY_RIGHT);
 		check_str("Right: 8.0 MB", cells(5, 55, 6), "8.0 MB");
 		check_has("8.0 MB: 2 MB and the second byte's bit 1", calls, "ConfigMemory(23,8M);", 1);
 		check("8.0 MB: autofire and pad kept", config.autofire, 0x05 | CONFIG_CHIP8M);
+		key(KEY_ENTER);
+		check_str("8.0 MB: Fast RAM shows maximum", cells(7, 54, 7), "maximum");
+		key(KEY_DOWN);
+		key(KEY_DOWN);
+		check("... and nothing to choose: the cursor goes past it", sel_row(), 8);
+		go("Chip RAM");
+		key(KEY_RIGHT);
 		key(KEY_ENTER);
 		key(KEY_F1);
 		check("8.0 MB: leaving asks for the reset", ui_focus, UI_F_DIALOG);
@@ -2045,10 +2052,12 @@ int main(int argc, char **argv)
 		key(KEY_RIGHT);
 		calls_clear();
 		key(KEY_RIGHT);
-		check_has("8.0 MB Right: 0.5 MB, off", calls, "ConfigMemory(20);", 1);
+		check_has("8.0 MB Right (twice from 2.0): 0.5 MB, off, the old Fast RAM", calls, "ConfigMemory(20);", 1);
+		check_str("... and shown", cells(7, 55, 6), "4.0 MB");
 		key(KEY_LEFT);
 		check_has("0.5 MB Left: 8.0 MB", calls, "ConfigMemory(23,8M);", 1);
 		key(KEY_LEFT);
+		check_str("8.0 MB Left: the old Fast RAM", cells(7, 55, 6), "4.0 MB");
 		check("8.0 MB Left: 2.0 MB", config.memory == 0x23 && config.autofire == 0x05, 1);
 		key(KEY_ENTER);
 		ver_status = 0;

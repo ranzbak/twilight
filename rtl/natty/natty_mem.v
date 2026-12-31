@@ -16,11 +16,11 @@
 //
 // The choice of the way stands in one place, "where it is" below.  The rtg port
 // (slot 2 of the controller) must never open a bank that the chipset uses:
-// today bank 0, so Chip RAM always goes through the sound port (slot 1).  With
-// 8 MB of Chip RAM $200000-$7FFFFF has to go there too.
+// bank 0, so Chip RAM always goes through the sound port (slot 1).  With 8 MB of
+// Chip RAM (chip8m) it uses bank 1 as well: then all of the first 16 MB goes there.
 //
 // SDRAM addresses as TG68K.vhd makes them (ramaddr).  The sound port reaches
-// the first 8 MB, which hold Chip RAM, slow RAM and Kickstart.  DDR3 addresses
+// the first 8 MB, which hold Chip RAM, slow RAM and Kickstart, and with chip8m 8 more.  DDR3 addresses
 // as eaga_pixel and honig_mem make them.
 `default_nettype none
 module natty_mem #(
@@ -30,6 +30,7 @@ module natty_mem #(
 ) (
   input  wire         clk,
   input  wire         reset_n,
+  input  wire         chip8m,               // $200000-$7FFFFF is Chip RAM; changes only under reset
   // natty
   input  wire         rd_req,
   input  wire [31:4]  rd_addr,
@@ -43,7 +44,7 @@ module natty_mem #(
   output wire         cd_fill,
   // sdram_ctrl aud*
   output wire         aud_req,
-  output wire [22:0]  aud_addr,
+  output wire [23:0]  aud_addr,
   input  wire         aud_fill,
   input  wire [15:0]  aud_d,
   // sdram_ctrl rtg*, and the SDRAM Zorro III board
@@ -89,7 +90,7 @@ module natty_mem #(
   reg  [3:0]  top;
   always @(posedge clk) begin
     go  <= rd_req && !f_last;
-    at  <= hit != 4'd0 || card ? DDR : low && !bank ? CHIP : low || sz3 ? SDR : NONE;
+    at  <= hit != 4'd0 || card ? DDR : low && (!bank || chip8m) ? CHIP : low || sz3 ? SDR : NONE;
     top <= hit[0] ? hi[0] : hit[1] ? hi[1] : hit[2] ? hi[2] : hit[3] ? hi[3] : 4'hF;
   end
 
@@ -101,7 +102,7 @@ module natty_mem #(
   wire        ask  = mine ? chip : cd_req;
   wire        want = mine ? cd_req : chip;
   assign aud_req  = ask;
-  assign aud_addr = mine ? {rd_addr[22:4], 4'd0} : cd_addr;
+  assign aud_addr = mine ? {bank && chip8m, rd_addr[22:4], 4'd0} : {1'b0, cd_addr};
   assign cd_fill  = aud_fill && !mine;
   always @(posedge clk) begin
     if (aud_fill) n <= n + 3'd1;

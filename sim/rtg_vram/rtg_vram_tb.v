@@ -216,7 +216,7 @@ sdram_ctrl #(.WCOMB(`WCOMB), .BLIT(`BLIT)) sdc (
   .chipAddr(23'd0), .chipL(1'b1), .chipU(1'b1), .chipL2(1'b1), .chipU2(1'b1),
   .chipRW(1'b1), .chip_dma(1'b1), .chipWR(16'd0), .chipWR2(16'd0), .chipRD(), .chip48(),
   .rtgAddr(rtg_map(vs_a)), .rtgce(vs_req && !noscan), .rtgfill(rtgfill), .rtgRd(rtgRd),
-  .audAddr(23'd0), .audce(1'b0), .audfill(), .audRd(),
+  .audAddr(24'd0), .audce(1'b0), .audfill(), .audRd(),
   .cpu_req(cpu_req), .cpu_we(cpu_we), .cpu_ir(1'b0), .cpu_wadr(cpu_wadr),
   .cpu_bs(cpu_bs), .cpu_wdat(cpu_wdat), .cpu_rdat(cpu_rdat),
   .enaWRreg(), .ena7RDreg(), .ena7WRreg(), .cpu_ack(cpu_ack), .cpu_hit(),

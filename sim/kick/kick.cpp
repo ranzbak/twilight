@@ -216,8 +216,8 @@ void kick_prb(int p) {
 	prb_q = p;
 }
 static int nide = 0;
-static int nhi = 0;
-void kick_hi(int a, int wr) { if (nhi++ < 8 && !own) say("the CPU %s chip RAM above 2 MB, %06x", wr ? "writes" : "reads", a); }
+static int nhi = 0, nhi32 = 0;
+void kick_hi(int a, int wr) { if (wr == 2) nhi32++; else if (nhi++ < 8 && !own) say("the CPU %s chip RAM above 2 MB, %06x", wr ? "writes" : "reads", a); }
 void kick_ide(int a) { if (nide++ == 0) reach(M_DISK, "read of Gayle's IDE task file, %06x", a); }
 // memtest.s: COLOR00 is its display, and asks for resets
 static int own_reset = 0, own_seen = 0, own_flushes = 0; static u64 own_at = 0;
@@ -250,10 +250,12 @@ static int own_fmode = 0;
 static void own_verdict(int d) {
 	static const char *mode[] = {"caches off", "write-through", "copyback", "data not cached"};
 	if (d == 0x0F0 && num("fmode", 0) && own_fmode != (int)num("fmode", 0)) { fail("FMODE holds %04x", own_fmode); return; }
+	if (d == 0x0F0 && nhi32 < num("minhi", 0)) { fail("%d long words written above 2 MB in one cycle, not %d", nhi32, (int)num("minhi", 0)); return; }
 	if (d == 0x0F0) {
 		char t[600]; int l = 0; const u32 n = peek(0x428), want = num("boards", 0);
 		for (u32 i = 0; i < n && i < 12; i++) l += snprintf(t + l, sizeof t - l, " %08x+%x", peek(0x480 + 16 * i), peek(0x484 + 16 * i));
 		say("%d memories:%s", n, t);
+		if (nhi32) say("%d long words written above 2 MB in one cycle", nhi32);
 		if (want && n != want) { fail("%d memories, not %d", n, want); return; }
 		if ((num("param", 7) & 4) && own_seen != 8) { fail("%d resets, not 8", own_seen); return; }
 		if (AP080 && (num("param", 7) & 4) && !own_halted) { fail("the CPU did not halt before reset 17"); return; }
@@ -286,7 +288,7 @@ void kick_frame(int bpl, int cop, int dmacon) {
 // the configuration bytes the firmware sends (fw/ctrl/osd.h), then the release of the CPU
 int kick_cfg(int i) {
 	static const int fast = num("fast", 0), turbo = num("turbo", 0), ide = num("ide", 1);
-	static const int slow = num("slow", 0), mem = 0x2403 | slow << 2 | fast << 4, mem8 = 0x1000002 | mem << 8;    // mem8: with 8 MB of chip RAM
+	static const int slow = num("slow", 0), mem = 0x2400 | num("chipmem", 3) | slow << 2 | fast << 4, mem8 = 0x1000002 | mem << 8;    // mem8: with 8 MB of chip RAM
 	const int f[] = {0x0400 | (int)num("chip", 0x18), 0x1403 | turbo << 2, num("chip8m", 0) == 1 ? mem8 : mem, 0x4400, 0x5400 | ide, 0x0800};
 	if (own && i >= 6) {
 		if (spi.size() == 2 && num("chip8m", 0) == 2) { static bool sent; if (!sent) { sent = true; say("with 8 MB of chip RAM from this reset on"); return mem8; } }

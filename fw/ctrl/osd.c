@@ -130,9 +130,13 @@ void ConfigAudio(unsigned char volume)
 
 // memory: config.memory; autofire: config.autofire, whose CONFIG_Z3RTG and
 // CONFIG_CHIP8M are the second data byte's bits 0 and 1 (userio_osd.v z3ram_rtg,
-// chip8m; an older core ignores what it does not have)
+// chip8m; an older core ignores what it does not have).  With 8 MB of chip RAM
+// the core gets Fast RAM maximum, whatever is set: with less it would have no
+// board at all, no RTG either.  config.memory keeps the user's value.
 void ConfigMemory(unsigned char memory, unsigned char autofire)
 {
+    if (CONFIG_CHIP8M_ON && (osd2_status() & OSD2_ST_CHIP8M))
+        memory |= 0x30;
     EnableOsd();
     SPI(OSD_CMD_MEM);
     SPI(memory);

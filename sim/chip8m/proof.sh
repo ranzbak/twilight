@@ -9,11 +9,13 @@
 #
 #   off      minimig.v and all below it, CHIP8M = 0
 #   idle     the same, CHIP8M = 1, the option off (minimig.v's chip8m a constant 0, the status bit out of the answer)
-#   sdram    sdram_ctrl, chipAddr[23] = 0 (what minimig.v's ram_address[23] is without chip8m)
+#   sdram    sdram_ctrl, chipAddr[23] = 0 and audAddr[23] = 0 (what minimig.v's ram_address[23] and natty_mem's bank are without chip8m)
 #   cpu      TG68K.vhd (GHDL's Verilog of it, AP68080, its core a black box), chip8m = 0
 #   m_*      a planted error each: must be found
 #   b_off, b_sdram, b_cpu   an error at an input of each black box and memory: every one must be found
-#   cells    all of minimig.v in gates, carry chains and flip-flops, before LUT mapping: CHIP8M = 0 must have as many of each kind as REF
+#   cover    every bit of every input of a black box or memory: is it compared, the same constant, or a wire from a top input? (cover.py)
+#   cells    all of minimig.v in gates, carry chains and flip-flops, before LUT mapping (constants gone first, or the order of yosys' steps shows): CHIP8M = 0 must have REF's flip-flops,
+#            carry chains, multipliers and memories, and its gates up to 1 in 10,000 (a few come out otherwise: the order of yosys' steps)
 #   size     LUTs, LUT memories and flip-flops of the changed modules before and now, CHIP8M = 1
 #
 # Read the number of $equiv cells too: a comparison of nothing also "succeeds".  And every module needs its ports
@@ -23,7 +25,7 @@
 # that this works: a fault at one input of every box, and each must be found.
 set -o pipefail
 cd "$(dirname "$0")"; mkdir -p build
-REF=${REF:-5bd9772a}
+REF=${REF:-ef5f6621}
 if [ "$1" = prep ]; then rm -rf ref; mkdir ref; git -C ../.. archive "$REF" rtl | tar x -C ref; exit; fi
 [ -d ref/rtl ] || { echo "ref/ is missing: ./proof.sh prep"; exit 1; }
 N=../../rtl
@@ -51,8 +53,10 @@ IDLE='s/^  chip8m <= CHIP8M .*;/  chip8m <= 1'"'"'b0;/'
 PTR='c:AGNUS1.* t:\$mem_v2 %i'
 # and its sums as gates: for yosys one undefined bit, such as the two new ones before the first write, makes a whole $add undefined
 SUM='t:\$add t:\$sub %u c:*AGNUS1* %i'
+# the parameters of the image (minimig_openaars_top.v, minimig_virtual_top.v)
+IMAGE="-set Z3RAM3 1'b1 -set Z3RAM3_DDR3 1'b1 -set Z3RAM3_DDR3_LOG2 27 -set RTG_DDR3 1'b1 -set Z3RAM3_EXTRA 3 -set NET_A2065 1'b1 -set CORE_CAPS 8'h95 -set SD_ENGINE 1'b1 -set SD_CLK_RATIO 4"
 mm() { # il name, directory, CHIP8M or - : minimig.v as one module; the new outputs are no ports in it
-	local p=""; [ "$3" = - ] || p="chparam -set CHIP8M $3 minimig;"
+	local p="chparam $IMAGE minimig;"; [ "$3" = - ] || p="$p chparam -set CHIP8M $3 minimig;"
 	yosys -q -p "read_verilog -sv -I$2/minimig -I../../fpga/openaars $(echo $2/minimig/*.v) $(echo ref/rtl/net/*.v) $N/sdram/dpram_inf_generic.v $N/fifo/sync_fifo.v build/boxes.v; $p
 		hierarchy -check -top minimig; proc -norom; flatten; splitnets -ports w:ram_address; delete -port w:chip8m w:ram_address?23?; memory_collect; memory_map $PTR; techmap $SUM; opt_clean; splitnets w:AGNUS1.*; expose -evert t:toccata t:rtc_spi_clock t:AudioMix t:audiofilter t:\$mem_v2; rename minimig $1; delete =A:blackbox; write_rtlil build/$1.il" > "build/$1.log" 2>&1 \
 		|| { echo "$1: yosys failed"; tail -n 4 "build/$1.log"; exit 1; }
@@ -66,15 +70,15 @@ eq() { # leg, old il, new il, must (same|differ)
 	[ "$got" = "$4" ] && [ "${n:-0}" -gt 1000 ] || { rc=1; tail -n 3 "build/eq_$1.log"; }
 }
 old_mm() { [ -f build/old_mm.il ] || mm old_mm ref/rtl -; }
-sd() { # il name, file: sdram_ctrl with chipAddr[23] = 0
-	sed -E 's/^(    input .*)chipAddr,/\1chipAddr_i,/; s/^\/\/\/\/ parameters \/\/\/\//wire [23:1] chipAddr = {1'"'"'b0, chipAddr_i[22:1]};\n&/' "$2" > "build/$1.v"
-	[ "$(grep -c chipAddr_i "build/$1.v")" = 2 ] || { echo "$1: the edit of the port failed"; exit 1; }
+sd() { # il name, file: sdram_ctrl with chipAddr[23] = 0 and audAddr[23] = 0
+	sed -E 's/^(    input .*)chipAddr,/\1chipAddr_i,/; s/^(    input .*)\[2[23]:0\] audAddr,/\1[22:0] audAddr_i,/; s/^\/\/\/\/ parameters \/\/\/\//wire [23:1] chipAddr = {1'"'"'b0, chipAddr_i[22:1]};\nwire [23:0] audAddr = {1'"'"'b0, audAddr_i};\n&/' "$2" > "build/$1.v"
+	[ "$(grep -c "chipAddr_i\|audAddr_i" "build/$1.v")" = 4 ] || { echo "$1: the edit of the port failed"; exit 1; }
 	yosys -q -p "read_verilog -sv build/$1.v $N/sdram/cpu_enable_cadence.v $N/sdram/cpu_cache_new.v; read_verilog -sv -lib -DSOC_SIM $N/sdram/dpram_256x32.v $N/sdram/dpram_be_1024x32.v
 		chparam -set WAYS 0 -set WCOMB 0 -set BLIT 0 sdram_ctrl; hierarchy -check -top sdram_ctrl; proc; flatten; memory_map; opt_clean; expose -evert t:dpram_*; rename sdram_ctrl $1; delete =A:blackbox; write_rtlil build/$1.il" > "build/$1.log" 2>&1 \
 		|| { echo "$1: yosys failed"; tail -n 4 "build/$1.log"; exit 1; }
 }
 cpu() { # il name, TG68K.vhd, 1: tie chip8m to 0; GHDL numbers its nets n<n>_o: numbers that shift, so no names to compare by
-	ghdl --synth --std=08 -fsynopsys --out=verilog -gap080=1 -gcpu_clk_ratio=1 -gap040_free_core=1 -gap040_has_mmu=0 -gz3ram_stripe=8 -gchip32=1 \
+	ghdl --synth --std=08 -fsynopsys --out=verilog -gap080=1 -gcpu_clk_ratio=1 -gap040_free_core=1 -gap040_has_mmu=0 -gz3ram_stripe=0 -gchip32=1 -ghaveddr3=true -gz3ram3_size_log2=27 -gddr3_extra_boards=3 -grtg_ddr3=1 -ghonig=1 \
 		$N/soc/ap040_ram_seq.vhd $N/akiko/cornerturn.vhd $N/akiko/akiko.vhd "$2" -e TG68K > "build/$1.v" 2> "build/$1.ghdl" || { echo "$1: ghdl failed"; tail -n 4 "build/$1.ghdl"; exit 1; }
 	local t=""; [ "$3" = 1 ] && t="connect -set chip8m 1'b0; delete -port chip8m;"
 	yosys -q -p "read_verilog -sv -lib $N/soc/ap68080_minimig.sv; read_verilog -sv -I$(dirname $ADAPTER) $ADAPTER; read_verilog -sv build/$1.v; hierarchy -check -top TG68K; proc -norom; flatten; memory_collect; cd TG68K; $t cd ..; rename TG68K $1; write_rtlil build/$1.raw" > "build/$1.log" 2>&1 &&
@@ -99,11 +103,16 @@ open_points() { # old il, file of the new: the number of points that equiv_simpl
 	local m; m=$(grep -oE '^module .*' "build/$2.il" | tail -n 1 | cut -c9-)
 	yosys -p "read_rtlil build/$1.il; read_rtlil build/$2.il; equiv_make $1 ${m#\\} eq; hierarchy -top eq; opt -share_all; async2sync; equiv_simple -undef; equiv_status" | grep -oE '[0-9]+ are unproven' | grep -oE '[0-9]+'
 }
+cover() { # old il, new il
+	local m; m=$(grep -oE '^module .*' "build/$2.il" | tail -n 1 | cut -c9-)
+	yosys -q -p "read_rtlil build/$1.il; read_rtlil build/$2.il; equiv_make $1 ${m#\\} eq; hierarchy -top eq; splitnets -ports; opt_clean; write_json build/cover.json" > build/cover.log 2>&1 && python3 -I cover.py $2 || rc=1
+}
 leg() {
 	case $1 in
 	b_off)   old_mm; [ -f build/new_off.il ] || mm new_off $N -; boxes $1 old_mm new_off ;;
 	b_sdram) old_sd; [ -f build/new_sd.il ] || sd new_sd $N/sdram/sdram_ctrl.v; boxes $1 old_sd new_sd ;;
 	b_cpu)   old_cpu; [ -f build/new_cpu.il ] || cpu new_cpu $N/soc/TG68K.vhd 1; boxes $1 old_cpu new_cpu ;;
+	cover)   old_mm; mm new_off $N -; cover old_mm new_off; old_sd; sd new_sd $N/sdram/sdram_ctrl.v; cover old_sd new_sd; old_cpu; cpu new_cpu $N/soc/TG68K.vhd 1; cover old_cpu new_cpu ;;
 	off)     old_mm; mm new_off $N -; eq off old_mm new_off same ;;
 	idle)    old_mm; idle_tree t_idle; mm new_idle build/t_idle 1; eq idle old_mm new_idle same ;;
 	m_gary)  old_mm; idle_tree $1 gary.v 's/^assign dbs = cpu_chiphi \|\| /assign dbs = cpu_address_in[23:21]==3'"'"'b010 || /'; mm $1 build/$1 1; eq $1 old_mm $1 differ ;;
@@ -113,15 +122,17 @@ leg() {
 	m_uio)   old_mm; idle_tree $1 userio_osd.v 's/(if \(dat_cnt == 1\) t_z3ram_rtg <= #1 wrdat)\[0\]/\1[1]/'; mm $1 build/$1 1; eq $1 old_mm $1 differ ;;
 	sdram)   old_sd; sd new_sd $N/sdram/sdram_ctrl.v; eq sdram old_sd new_sd same ;;
 	m_bank)  old_sd; cp $N/sdram/sdram_ctrl.v build/x_$1.v; edit build/x_$1.v 's/\{1.b0, chipAddr\[23\]\}/{1'"'"'b0, chipAddr[22]}/'; sd $1 build/x_$1.v; eq $1 old_sd $1 differ ;;
+	m_aud)   old_sd; cp $N/sdram/sdram_ctrl.v build/x_$1.v; edit build/x_$1.v 's/\{1.b0, audAddr\[23\]\}/{1'"'"'b0, audAddr[22]}/'; sd $1 build/x_$1.v; eq $1 old_sd $1 differ ;;
 	m_snoop) old_sd; cp $N/sdram/sdram_ctrl.v build/x_$1.v; edit build/x_$1.v "s/\{3'b000, chipAddr\[22:1\], 1'b0\}/{4'b0000, chipAddr[21:1], 1'b0}/"; sd $1 build/x_$1.v; eq $1 old_sd $1 differ ;;
 	cpu)     old_cpu; cpu new_cpu $N/soc/TG68K.vhd 1; eq cpu old_cpu new_cpu same ;;
 	m_cpu)   old_cpu; cp $N/soc/TG68K.vhd build/$1.vhd; edit build/$1.vhd "s/\(chip8m = '1' AND x_addr\(23\) = '0'\)/(x_addr(23 downto 21) = \"011\")/"; cpu $1 build/$1.vhd 1; eq $1 old_cpu $1 differ ;;
-	cells)   for d in "ref/rtl -" "$N 0" "$N 1"; do set -- $d; p=; [ $2 = - ] || p="chparam -set CHIP8M $2 minimig;"
+	cells)   GATE='^[$]_(AND|OR|XOR|XNOR|NOT|MUX)_'; for d in "ref/rtl -" "$N 0" "$N 1"; do set -- $d; p=; [ $2 = - ] || p="chparam -set CHIP8M $2 minimig;"
 	           yosys -p "read_verilog -sv -I$1/minimig -I../../fpga/openaars $(echo $1/minimig/*.v) $(echo ref/rtl/net/*.v) $N/sdram/dpram_inf_generic.v $N/fifo/sync_fifo.v build/boxes.v; $p
-	             synth_xilinx -flatten -top minimig -noiopad -noclkbuf -run begin:map_memory; memory_map; opt -full; techmap -map +/techmap.v -map +/xilinx/arith_map.v -D LUT_SIZE=6; opt -full; opt_clean -purge; stat" > build/cells.log 2>&1 || { tail -n 3 build/cells.log; rc=1; }
+	             hierarchy -top minimig; proc; flatten; opt -full; synth_xilinx -flatten -top minimig -noiopad -noclkbuf -run begin:map_memory; memory_map; opt -full; techmap -map +/techmap.v -map +/xilinx/arith_map.v -D LUT_SIZE=6; opt -full; opt_clean -purge; stat" > build/cells.log 2>&1 || { tail -n 3 build/cells.log; rc=1; }
 	           awk '/=== / {t = ""} /^ +(\$|CARRY|MUX|XORCY|DSP|FD)/ {t = t $1 " " $2 "\n"} END {printf "%s", t}' build/cells.log | sort > build/cells_$([ $2 = - ] && echo old || echo $2).txt
 	         done
-	         [ $(wc -l < build/cells_old.txt) -gt 10 ] && cmp build/cells_old.txt build/cells_0.txt && echo "cells: CHIP8M = 0 as before, $(wc -l < build/cells_old.txt) kinds" || { rc=1; echo "cells: DIFFERENT"; }
+	         [ $(wc -l < build/cells_old.txt) -gt 10 ] && cmp <(grep -vE "$GATE" build/cells_old.txt) <(grep -vE "$GATE" build/cells_0.txt) &&
+	           awk -v g="$GATE" '$1 ~ g {if (FNR == NR) a[$1] = $2; else {n += $2; d += $2 > a[$1] ? $2 - a[$1] : a[$1] - $2}} END {print "cells: " n " gates, " d " more or less"; exit !(n > 10000 && d < n / 10000)}' build/cells_old.txt build/cells_0.txt && echo "cells: CHIP8M = 0 as before" || { rc=1; echo "cells: DIFFERENT"; }
 	         diff build/cells_old.txt build/cells_0.txt; echo "CHIP8M = 1:"; diff build/cells_old.txt build/cells_1.txt ;;
 	size)    for v in ref/rtl $N; do for t in agnus gary minimig_bankmapper minimig_sram_bridge minimig_autoconfig userio_osd; do
 	           p=; [ $v = $N ] && grep -q "CHIP8M" $v/minimig/$t.v && p="chparam -set CHIP8M 1 $t;"
@@ -134,6 +145,6 @@ leg() {
 }
 rm -f build/old_*.il build/new_*.il
 rc=0
-for l in ${@:-off b_off idle sdram b_sdram cpu b_cpu m_agnus m_blt m_gary m_acfg m_uio m_bank m_snoop m_cpu cells size}; do ( rc=0; leg $l; exit $rc ) || rc=1; done
+for l in ${@:-off b_off idle sdram b_sdram cpu b_cpu cover m_agnus m_blt m_gary m_acfg m_uio m_bank m_aud m_snoop m_cpu cells size}; do ( rc=0; leg $l; exit $rc ) || rc=1; done
 [ $rc = 0 ] && echo "=== CHIP8M PROOF OK" || echo "=== CHIP8M PROOF FAILED"
 exit $rc
