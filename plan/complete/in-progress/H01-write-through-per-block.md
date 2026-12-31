@@ -45,3 +45,45 @@ Music plays all the time, so this must not slow down any other store. See `doc/n
 
 **To decide here (from RiVA, 2026-12-30):** a flip to a picture in the graphics card's memory needs no push at all, since that memory is cached write-through and never has a changed line (`ap68080.sv:117`).  S04 pushes anyway, because it looks at the address
 only for "not 0".  With the map of blocks the named block is looked up in any case; leave the card out if S04 has not done so.
+
+## Design (writer, 2026-12-31)
+
+Switch `EXT_MAP` in AP68080 (0; needs `EXT_WRITER`), `EXT_MAP=1` in the superproject's build with `HONIG_COH`. Off = S04. Everything in `ap68080_dcache.sv`.
+
+**What a store asks.** "Is my block marked?" A map of 16,384 bits, one for each 64 KB of the address bits 29-16 (1 GB), in half a block RAM. It is read beside the tags (DC1 to DC2), so the answer comes with the tag compare
+and no path in front of it is longer; a marked block makes this one store write-through. The second port of the RAM marks: write 1, get the old bit. LUT RAM would cost 40 to 130 LUTs.
+
+**When marks are made.** The names go through freely; only the store that *starts* a job (`$DFF25E`) is a gate, for nothing happens before it. The core keeps the upper halves of `tex`, `dst`, `zdst` (and `$DFF1EC`), the class of `size` and
+whether `dstep` is 0 to 4. A small walker marks the blocks of a name as soon as it is written, 1 clock a block, and notes if one was new. A start waits (is issued again) until no name is on its way, no walk runs and nothing new is left to push.
+So: `size` before or after `tex` is the same; a texture whose blocks are all marked costs a walk of 2 to 12 clocks beside the program and no push; a kept register is walked again when the marks have gone.
+
+| Name | Blocks from its own on |
+|---|---|
+| `tex` | size 5 to 8: 2; 9: 4; 10: 12 (699,040 bytes with all levels, wherever it begins in a block). 0 to 2 are taken as 8 to 10, as `honig_tex` does; 3, 4, 11 to 15: everything |
+| `dst`, `zdst` | 2: enough for 16,384 pixels x 4 bytes behind any address. `dstep` over 4 or negative: everything |
+| a picture | as many as EAGA says, + 1 |
+
+- `continue` jobs go on from where the last one stopped, and the address registers are not looked at. The core adds up the lengths since the last job without bit 15 (in units of 32 pixels). From 8,192 pixels on, or after the marks have gone, a continued job makes
+  everything write-through. (A row of 1,920 pixels in runs of 16 is 120 units of the 256.)
+- A depth pointer that is never used is marked all the same: speed, not correctness. Not marked: addresses in the card and below `$10000000` (a `zdst` of 0).
+- A byte written into a name: everything, from then on (no program does it).
+
+**The push** begins at the start store, once for all names since the last job, and writes only the dirty lines of marked blocks: their tags pass DC1 to DC3 for the push, so the map is read for them without anything new. Lines elsewhere stay dirty. An interrupt cuts it, as before.
+**Marks go** when write-through ended until now (2**17 clocks after the last job): the walker clears the map, 145 us in the background; a job stops it. While EAGA holds a picture nothing is cleared.
+
+**A dirty line that matches an engine's write modulo 4 MB.** To let it stay the dirty bits would need a second reader, and a copyback store under way to that line would still be lost. Instead no such line can be dirty:
+- the wrapper says whether the engine's write went to the card (`ext_card`, DDR3 address `$Fxxxxxx`). The copy of the tags keeps "in the card" too, in the same 9 bits (a card's line with 7 bits of the tag). Lines of the card are never dirty. That is every demo we have;
+- targets in fast RAM mark, in a second map of 64 bits, their blocks modulo 4 MB: a store there is write-through at any address with the same bits 21-16. Costs speed for 1/64 of fast RAM a block, only for programs that draw into fast RAM.
+
+**Everything write-through, as S04** ("all"), stays the way out for what does not fit: it ends 1.2 ms after the last job, or for a picture as soon as its blocks are marked (no push needed then: nothing is dirty).
+
+**EAGA.** S05 gives, beside `eaga_scr` and `eaga_hold`: `eaga_n`, the picture's length in blocks of 64 KB rounded up (`ceil(length / 65536)`, 7 bits), and `eaga_all`: it holds a picture for which `eaga_n` does not count: length being added up, over 127 blocks, a negative step, a name
+that did not come from the CPU (Copper, driver). `eaga_all` rises at the latest 16 clocks after the write of mode or modulo is acknowledged, and not for a write of the address.
+- A store of the address asks once (as S04), is walked with `eaga_n` and goes when its blocks are marked and pushed: all marked = no push. In the card: free, with a mode as well (the core has the address): RiVA's flips cost nothing.
+- Mode or modulo: the length is not known before the store has gone. So "all" with a push as S04, then issue waits until the store has arrived, and when `eaga_all` falls the blocks are marked and "all" ends: some 10 us instead of for ever.
+- `eaga_all` without a store of the CPU (a Copper write): the core pushes by itself and stays at "all" until it falls. S04 needed one CPU write for that.
+
+**Natty** needs no marks: it asks for the 64-byte block before each read (`snd_req`, `snd_ln`, answer `snd_ok`), and the core writes that one line back if it is dirty; it is the path an instruction fill uses today (2 clocks if the set has no dirty line, about 15 and the writes if it has). Nothing else gets
+slower, and a buffer that is refilled behind the play position is right at the next round. A mark would have needed that push as well. Switch `EXT_SOUND` (0). Natty then reads its line from DDR3 when `snd_ok` is there.
+
+**Block size**: 64 KB, from the demos' own buffer sizes (T086, "Notes"); no trace taken. With 1 MB, Garden's lists and Beta's work data would share blocks with textures.
