@@ -275,10 +275,11 @@ assign shres = ecs & bplcon0_delayed[5];
 assign hires = bplcon0_delayed[4];
 assign bpu = aga ? bplcon0_delayed[3:0] : {1'b0, &bplcon0_delayed[2:0] ? 3'd4 : bplcon0_delayed[2:0]};
 
-// More planes than the mode has slots for: a real Agnus or Alice fetches none at all (photos of vAmigaTS agaddf3, agaddf11: OCS, ECS, A1200).
+// More planes than the mode has slots for: a real Agnus or Alice fetches none at all (photos of vAmigaTS agaddf3, agaddf11: ECS and A1200;
+// OCS, and 9 to 15 planes on AGA, which no mode has, as in WinUAE 5.1).
 // It is the number as written that counts: 7 planes are 4 without AGA, but in hires still too many.
 assign bpu_over = (shres && bp_fmode0)                             ? (bplcon0_delayed[3:0] > 4'd2) :
-                  ((hires && bp_fmode0) || (shres && bp_fmode12)) && (bplcon0_delayed[3:0] > 4'd4);
+                  ((hires && bp_fmode0) || (shres && bp_fmode12)) ? (bplcon0_delayed[3:0] > 4'd4) : (bplcon0_delayed[3:0] > 4'd8);
 
 // fmode
 always @ (posedge clk) begin

@@ -633,7 +633,8 @@ static void d_bitplanes() {
 	}
 	poke(FMODE, 0); to_line(0x3F);                       // a start in or just after the last unit of a stopped fetch
 	for (int res = 0; res < 3; res++) for (int d = 17; d < 24; d++) { poke(BPLCON0, 0x1000 | (res == 1) << 15 | (res == 2) << 6); poke(DDFSTRT, ddf[d][0]); poke(DDFSTOP, ddf[d][1]); lines(3); }
-	poke(DDFSTRT, 0x38); poke(DDFSTOP, 0xD0);
+	poke(DDFSTRT, 0x38); poke(DDFSTOP, 0xD0); to_line(0x3F);     // 9 to 15 planes
+	for (int fm = 0; fm < 4; fm++) for (int res = 0; res < 3; res++) for (int x = 1; x < 8; x++) { poke(FMODE, fm); poke(BPLCON0, x << 12 | 0x10 | (res == 1) << 15 | (res == 2) << 6); lines(2); }
 	poke(FMODE, 0); poke(BPLCON0, 0x10); poke(BPL1MOD, 0xFF00); poke(BPL2MOD, 0xFF00); to_line(0x3F); lines(1);           // back over a 2 MB border by the modulo
 	for (int p = 0; p < 8; p++) pokel(BPL1PTH + 4 * p, (1 + p % 3) << 21 | 0x10);
 	lines(3);

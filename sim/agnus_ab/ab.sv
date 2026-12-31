@@ -54,9 +54,9 @@ ref_agnus r(`AGNUS_IN, .data_out(r_do), .address_out(r_ad), .reg_address_out(r_r
 // ---- G03: repairs, each one as a rule of its own beside the reference --------------------------------------------------------------------------
 // run.sh puts the rule in the reference at one place, so the reference with the rules has to be the new copy, on every clock.  Written another way than in rtl/minimig.
 
-// D1: more bitplanes than the mode has slots for are not fetched at all.  15: no limit; what 9 to 15 planes do where 8 are possible is not known, and stays
+// D1: more bitplanes than the mode has slots for are not fetched at all, and 8 is the most there is
 wire [1:0] d1_fm = r.bpd1.fmode[1:0];
-wire [3:0] d1_max = r.bpd1.shres ? (d1_fm == 2'd0 ? 4'd2 : d1_fm == 2'd3 ? 4'd15 : 4'd4) : r.bpd1.hires && d1_fm == 2'd0 ? 4'd4 : 4'd15;
+wire [3:0] d1_max = r.bpd1.shres ? (d1_fm == 2'd0 ? 4'd2 : d1_fm == 2'd3 ? 4'd8 : 4'd4) : r.bpd1.hires && d1_fm == 2'd0 ? 4'd4 : 4'd8;
 wire       d1_none = r.bpd1.bplcon0_delayed[3:0] > d1_max;
 assign g03_hit[1:0] = {2{r.bpd1.ddfrun && r.bpd1.dmaena_delayed[1] && r.hpos[0] && r.bpd1.plane < {1'b0, r.bpd1.bpu} && d1_none}} & {r.bpd1.shres, !r.bpd1.shres};
 

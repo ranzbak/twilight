@@ -1,11 +1,13 @@
 # Faults in the repairs of G03, as in mutants.txt: <file> <sed command>
 # D1
 agnus_bitplanedma s/ (bplcon0_delayed\[3:0\] > 4'd2) :/ (bplcon0_delayed[3:0] > 4'd3) :/
-agnus_bitplanedma s/&& (bplcon0_delayed\[3:0\] > 4'd4);/\&\& (bplcon0_delayed[3:0] > 4'd5);/
-agnus_bitplanedma s/&& (bplcon0_delayed\[3:0\] > 4'd4);/\&\& (bpu > 4'd4);/
-agnus_bitplanedma s/((hires && bp_fmode0) || (shres && bp_fmode12)) && (bplcon0/(hires \&\& bp_fmode0) \&\& (bplcon0/
-agnus_bitplanedma s/((hires && bp_fmode0) || (shres && bp_fmode12)) && (bplcon0/(hires || (shres \&\& bp_fmode12)) \&\& (bplcon0/
+agnus_bitplanedma s/(bplcon0_delayed\[3:0\] > 4'd4) :/(bplcon0_delayed[3:0] > 4'd5) :/
+agnus_bitplanedma s/(bplcon0_delayed\[3:0\] > 4'd4) :/(bpu > 4'd4) :/
+agnus_bitplanedma s/((hires && bp_fmode0) || (shres && bp_fmode12)) ? (bplcon0/(hires \&\& bp_fmode0) ? (bplcon0/
+agnus_bitplanedma s/((hires && bp_fmode0) || (shres && bp_fmode12)) ? (bplcon0/(hires || (shres \&\& bp_fmode12)) ? (bplcon0/
 agnus_bitplanedma s/hpos\[0\] && !bpu_over && (/hpos[0] \&\& (/
+agnus_bitplanedma s/: (bplcon0_delayed\[3:0\] > 4'd8);/: 1'b0;/
+agnus_bitplanedma s/: (bplcon0_delayed\[3:0\] > 4'd8);/: (bplcon0_delayed[3:0] > 4'd9);/
 # D4
 agnus_blitter s/if (blt_state\[4\]) \/\/ BLT_L1/if (line) \/\/ BLT_L1/
 agnus_blitter s/else if (bltbdat_wrtn)/else if (enable)/

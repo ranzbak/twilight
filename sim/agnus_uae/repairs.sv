@@ -82,7 +82,7 @@ initial begin
 	// D1: how many planes a mode has slots for; one more, and nothing at all is fetched (agaddf1 to 16)
 	for (chip = 0; chip < 3; chip = chip + 1) for (fm = 0; fm < (chip == 2 ? 4 : 1); fm = fm + 1) begin
 		ecs = chip > 0; aga = chip == 2; poke(9'h1FC, fm); clean;
-		for (res = 0; res < (chip ? 3 : 2); res = res + 1) for (bpu = 0; bpu < (chip == 2 ? 9 : 8); bpu = bpu + 1) begin
+		for (res = 0; res < (chip ? 3 : 2); res = res + 1) for (bpu = 0; bpu < (chip == 2 ? 16 : 8); bpu = bpu + 1) begin
 			visible; max = res == 0 ? 8 : res == 1 ? (fm ? 8 : 4) : fm == 0 ? 2 : fm == 3 ? 8 : 4;
 			poke(9'h100, bpu[2:0] << 12 | bpu[3] << 4 | (res == 1) << 15 | (res == 2) << 6);
 			lines(2); k = 0; for (i = 0; i < 227; i = i + 1) k = k + slots[i];
