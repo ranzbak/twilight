@@ -120,3 +120,5 @@ The SD card has the new firmware and HRTmon 2.39 since 10:55, EagaTest and Natty
 | `arne.audio` of SAGADriver 3.4 with AHI, a file in 16 bit stereo | clean sound, right pitch, no stop after minutes |
 | A MOD and an AHI player one after the other, and both together on other voices | each voice starts, none is lost |
 | A program on channels 4 to 15 (polling), two sounds at once | both heard |
+
+**i4c, for the board: i4a with the repair of Natty's INTREQ fault** (2026-12-31, core-complete 861f765b, core 6519121, ExtraNetDelay_high, i4a's switches): WNS +0.152, WHS +0.036, 50,103 LUTs, 14,945 slices (94.3 %), 1,239 control sets, 127.5 block RAM; md5 d056e047b9ec4d0a674307274402ab8b. Loaded 14:53 at Paul's word, before its processor check was through (52 of 728 runs right); boots: SD card, Kickstart, disk.

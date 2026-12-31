@@ -192,3 +192,5 @@ Tight places: `mem_wdata` gets one more source in the bus unit; `line_ack` to th
 Coordinator, 2026-12-31: "with Honig in use the write side gives nothing" holds for the core of today, where every store is written through then.  H01 limits that to the blocks that Honig uses; the write side has to be judged again with it.
 
 **Paul's yes to step 2, the contract between core and controller, 2026-12-31 ("go 1,2,3").** RTL only after image i5a shows the space, and after Paul has seen the design's size.
+
+**Paul, 2026-12-31: "start building long bursts".** Order A, B, C (`../H02-contract.md`), an image with A alone first; the gather register after those have run on the board.

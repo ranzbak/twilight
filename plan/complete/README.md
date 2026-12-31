@@ -36,7 +36,7 @@ Start: image m6a, 48,479 LUTs, 121 of 135 block RAMs, 93.3 % of the slices, WNS 
 | G06 | Repairs in Denise after the list of G04; running (groups 1 and 2) | G04 | small | 0 |
 | G07 | Repairs in Paula and the CIAs after the list of G05; running | G05 | small | 0 |
 | H01 | CPU writes at full speed beside the 3D engine (core task T086); second image | C01, B01, N01-N03 merged | 100-250 | 0-1 |
-| H02 | A whole cache line in one request (core task T045): memory in 52 -> about 145 MB/s (calculated); measure first | S04, H01 | ? | 0 |
+| H02 | A whole cache line in one request (core task T045): memory in 52 -> about 145 MB/s (calculated); A (stores gathered), B (line read), C (dirty blocks) are built in this order, each its own switch | S04, H01 | 15 + 91 + 113 | 0 |
 | X01 | Other EAGA screen features, one at a time | S01, G01 for the Copper part | 1,150-2,300 | ? |
 | R01 | A repository of its own for the 68080 system, dependencies as submodules, newest working state on `main`; `OpenAARS-080`, private at first; preparation runs, created after H01 is on the board | H01 on the board | 0 | 0 |
 | V01 | 128-bit AMMX beside the 64-bit AMMX (core task T087); after all other features; full width if it fits and meets timing, otherwise two passes of the 64-bit unit | all others | 3,000 or 800-1,200 | ? |
