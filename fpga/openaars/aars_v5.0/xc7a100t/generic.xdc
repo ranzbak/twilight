@@ -14,6 +14,8 @@
 # Indicate the SPI path count to the Flash chip
 # This uses 4 SPI lanes during programming
 set_property BITSTREAM.CONFIG.SPI_BUSWIDTH 4 [current_design]
+# The registers start only when the main MMCM has locked (STARTUP_WAIT in amiga_clk_xilinx.v does nothing without this)
+set_property BITSTREAM.STARTUP.LCK_CYCLE 3 [current_design]
 
 # Configuration bank voltage select
 set_property CFGBVS VCCO [current_design]
