@@ -36,4 +36,13 @@ Proof: `sim/kick` `ROM=eagatest` (the two lower layers, pixels caught at the top
 
 Found on the way: 1R5G5B5's green is widened from its own five bits; 640x200 comes out as 400 rows. Both as designed.
 
+**Emulator** (Kickstart 3.1, Picasso96, no screen unit; pictures of the screen looked at): the message without a unit and rc 10, `HELP`, a wrong number, all four parts with `ANYWAY`, the way over an RTG screen and back,
+Esc, `Break` (Ctrl-C) twice. `Avail FLUSH` is the same before and after each second run: no memory lost.
+Fault found there and mended: without a unit `$DFF800-83F` is the chipset's `$DFF000-03F` again, and the pointer's image started the disk DMA (memory list destroyed). With EAGA those addresses do not reach the chipset (`TG68K.vhd`).
+**So a program that writes the old pointer (`vampiregfx.card`) must not run on our images without EAGA.**
+
 ## Result
+
+- `amiga_sw/EagaTest` with README, `sim/kick/eagatest.sh`, and Paul's page `plan/complete/eaga-board-test.md`.
+- How a program knows an Apollo card: `$DFF3FC`, high byte = board; ours says 5 with `HONIG=1`, with or without EAGA. Proof of the screen unit is only the read-back at `$DFE1E6`. 
+- Not proven: anything on the board or on a real Vampire; `EagaTest`'s table and flips against a real unit under AmigaOS (the ROM runs the same `pic.c` and `saga.c`, not `amiga.c`); RiVA, Apollo's samples and `vampiregfx.card` on EAGA.

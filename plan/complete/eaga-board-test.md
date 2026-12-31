@@ -28,14 +28,14 @@ Left button = next picture, right button or Esc = stop. The text at the end has 
 
 | | You see | Right when | Wrong: write down |
 |-|-|-|-|
-| B1 | about 30 pictures, 2 seconds each (alone: `EagaTest AUTO`) | a white frame of one pixel on all four sides; fine lines evenly spaced; red, green, blue and grey run smoothly; the size in the picture is the one you count on, and it stands still. Small sizes are enlarged, so their lines are softer; sizes above 1280x720 may lose fine lines, the HDMI picture is smaller. Number 116 (YUV): thin coloured lines have wrong colours, that is right | the number, and: which edge is missing, wrong colour, shift, stripes, shaking, or "the chipset's picture" (a screen that says so) |
-| B2 | a bar that moves over a picture, four times (`EagaTest FLIP`) | the bar is whole and moves smoothly. The third and fourth are RiVA's way: there one jerk in ten seconds is no fault | the name in the picture, and: torn bar, two bars, jerks |
+| B1 | about 30 pictures, 2 seconds each (alone: `EagaTest AUTO`) | a white frame of one pixel on all four sides; fine lines evenly spaced; red, green, blue and grey run smoothly; the picture stands still. Small sizes are enlarged, so their lines are softer; sizes above 1280x720 may lose fine lines, the HDMI picture is smaller. Number 116 (YUV): thin coloured lines have wrong colours, that is right | the number, and: which edge is missing, wrong colour, shift, stripes, shaking, or "the chipset's picture" (a screen that says so) |
+| B2 | a bar that moves over a picture, four times (`EagaTest FLIP`) | the bar is whole and moves smoothly. The third and fourth are RiVA's way: there one jerk in ten seconds is no fault | the name in the picture, and: torn bar, two bars, jerks, or only a grey screen |
 | B3 | an old pointer that jumps through five boxes, then moves (`EagaTest POINTER`) | it stands exactly inside each box, no trail, and is gone at the end | which box, how many pixels beside it |
 | B4 | `STEP 1` to `9`: a test picture over an AGA screen, then over RTG screens (`EagaTest OVER`) | after each test picture the screen beneath is back, complete | the step |
 | B5 | the text when it is over | `All right` | the lines with `WRONG`; keep the file |
 | B6 | start it again and press Esc in the middle; then again, and Ctrl-C | Workbench is back within a second | what stays on the screen |
 
-- "No SAGA screen": this image has no EAGA, or its registers do not answer. Stop part B; write down the line.
+- "No SAGA screen": this image has no EAGA, or its registers do not answer. Stop part B; write down the line. Do not use `ANYWAY` on the board, it is for the emulator.
 - "WRONG MEMORY": run `DDR3First`, then `EagaTest` again.
 - Wrong colours in 256-colour Workbench after B: known, the test cannot give the palette back. Change the mode once.
 - A number was wrong: look again with `EagaTest 112` (that number); it stays until you click.
