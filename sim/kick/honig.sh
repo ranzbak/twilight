@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# honig.sh [plain|coh|teeth|cohteeth|eaga|eagateeth|earegs|earegsteeth|copper|copperteeth|map|mapteeth]...: the span unit in the whole machine (honig.c, README.md).  JOBS_T legs at a time (default 4); ONLY=<pattern>: the legs whose name has it.
+# honig.sh [plain|coh|teeth|cohteeth|eaga|eagateeth|earegs|earegsteeth|copper|copperteeth|cophonig|cophonigteeth|map|mapteeth]...: the span unit in the whole machine (honig.c, README.md).  JOBS_T legs at a time (default 4); ONLY=<pattern>: the legs whose name has it.
 # coh legs need a core with EXT_WRITER: CORE080=<folder> in the environment, or lib/AP68080.
 # eaga legs: the CPU's cache and a picture for the screen unit (eaga.c); earegs legs: that unit's registers, pointer and resets (earegs.c); a core with EXT_SCREEN.  map legs: honig.c and eaga.c, a core with EXT_MAP.  Logs: build/kick/mg_*.log.
 set -uo pipefail
@@ -52,6 +52,12 @@ copperteeth)
 	# (cbit4: the colours land in COLOR00, and the bench takes some for a command, a reset)
 	c cpl "test 50"; c cbit4 "test 51|no instruction"; c crest "not alone|test 51"; c cmirror "test 53"; c cnext "test 53"; c cread "test 53"
 	leg x_cecs "test 60" HONIG=1 COH=1 ECOH=1 NATTY=1 ROM=copper FAULT=cecs +chip=8 +fmode=0 & free ;;
+cophonig)
+	leg cophonig  PASS HONIG=1 COH=1 ECOH=1 NATTY=1 ROM=cophonig & free
+	leg cophonigm PASS HONIG=1 COH=1 ECOH=1 CMAP=1 NATTY=1 ROM=cophonig & free ;;
+cophonigteeth)
+	h() { leg x_$1 "test $2" HONIG=1 COH=1 ECOH=1 CMAP=1 NATTY=1 ROM=cophonig FAULT=$1 & free; }
+	h hxhit 10; h hxa 10; h hxstb 2; h hxall 31; h hxname 30; h hxend 2 ;;      # (a word in the same clock as the CPU's: sim/honig w1, by chance never here)
 *) echo "honig.sh: $a?"; exit 2 ;;
 esac; done
 wait

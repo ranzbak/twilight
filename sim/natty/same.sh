@@ -15,9 +15,10 @@ BASE=${1:-cd7c7674}; MEMBASE=${2:-a96492a4}; R=../../rtl; rc=0
 base() { if [ -n "$BASEDIR" ]; then cat "$BASEDIR/${2:-$BASE}/$1"; else git show "${2:-$BASE}:$1"; fi; }
 say() { if [ "$1" = 0 ]; then echo "same:  $2"; else echo "FAIL:  $2 differs"; rc=1; fi; }
 net() { yosys -q -p "read_verilog -sv -D SOC_SIM -I $R/soc -I $R/minimig $1; hierarchy -top $2 $4; proc; opt_expr; opt_clean -purge; write_json $3" > $3.log 2>&1 || { tail -3 $3.log; return 1; }; }
+now() { if [ $1 = soc ]; then sed -f ../eaga/hn_off.sed $R/$1/$2.v; else cat $R/$1/$2.v; fi > build/$2.v; }      # (S09 step 3: ../eaga/cop_same.sh)
 netsame() { # file, top, parameters, words
-  base rtl/$1/$2.v > build/base_$2.v
-  net build/base_$2.v $2 build/base_$2.json "$3" && net $R/$1/$2.v $2 build/now_$2.json "$3" && python3 -I netcmp.py build/base_$2.json build/now_$2.json; say $? "$2, NATTY = 0$4"
+  base rtl/$1/$2.v > build/base_$2.v; now $1 $2
+  net build/base_$2.v $2 build/base_$2.json "$3" && net build/$2.v $2 build/now_$2.json "$3" && python3 -I netcmp.py build/base_$2.json build/now_$2.json; say $? "$2, NATTY = 0$4"
 }
 BOARD="-chparam SD_ENGINE 1 -chparam NET_A2065 1"
 netsame soc minimig_virtual_top "-chparam ap080 1 -chparam HONIG 1 -chparam EAGA 1 -chparam RTG_DDR3 1 -chparam havertg 1 -chparam haveddr3 1 -chparam haveaudio 1 $BOARD" ", as on the board with HONIG, EAGA and the network card"
@@ -73,7 +74,7 @@ module gate (%s); nm_new #(.DDR3(1), .SIZE_LOG2(27), .EXTRA(3)) u (.chip8m(%s), 
 mem8 $R/natty/natty_mem.v "1'b0"; say $? "natty_mem, chip8m = 0: $(grep -o 'Found [0-9]* .equiv cells' build/mem8.log | tail -1)"
 # ... and a fault in each must show: compared and different, not a file that does not compile.  First a pin or a switch of Natty that is not off
 hit() { if [ $2 != 0 ] && grep -q "that differ$\|proof did fail\|unproven .equiv cells in 'equiv_status" $3; then echo "found: $1"; else echo "MISSED $1"; rc=1; fi; } # name, result, log
-fault() { sed "$2" $R/soc/minimig_virtual_top.v > build/bad.v; cmp -s build/bad.v $R/soc/minimig_virtual_top.v && { echo "MISSED $1: changes nothing"; rc=1; return; }
+fault() { now soc minimig_virtual_top; sed "$2" build/minimig_virtual_top.v > build/bad.v; cmp -s build/bad.v build/minimig_virtual_top.v && { echo "MISSED $1: changes nothing"; rc=1; return; }
   { net build/bad.v minimig_virtual_top build/bad.json && python3 -I netcmp.py build/base_minimig_virtual_top.json build/bad.json; } > build/bad.log; r=$?; hit "$1:$(head -1 build/bad.log | tr -s ' ')" $r build/bad.log; }
 fault NATTY1   "s/\.NATTY(NATTY)/.NATTY(1)/"
 fault natty1   "s/\.natty(NATTY)/.natty(1)/"

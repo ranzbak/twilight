@@ -22,6 +22,12 @@ module honig #(
     output             reg_busy,
     output     [15:0]  reg_q,
     output             busy,
+    // Copper (honig_regs.v)
+    input              x_tgl,
+    input              x_hit,
+    input      [5:1]   x_a,
+    input      [15:0]  x_d,
+    output             x_we,
     // honig_mem's surroundings
     input      [31:0]  z3_base,
     input      [3:0]   z3_ena,
@@ -73,7 +79,7 @@ wire         idle = draw_idle && z_idle && d_idle;
 
 honig_regs u_regs (
     .clk(clk), .reset_n(reset_n), .reg_we(reg_we), .reg_long(reg_long), .reg_a(reg_a), .reg_d(reg_d), .reg_busy(reg_busy), .reg_q(reg_q),
-    .busy(busy), .bad_addr(bad_addr), .bad_clr(bad_clr), .job(job), .job_tex(job_tex), .job_new(job_new), .job_cont(job_cont),
+    .x_tgl(x_tgl), .x_hit(x_hit), .x_a(x_a), .x_d(x_d), .x_we(x_we), .busy(busy), .bad_addr(bad_addr), .bad_clr(bad_clr), .job(job), .job_tex(job_tex), .job_new(job_new), .job_cont(job_cont),
     .job_len(job_len), .job_taken(job_taken), .rd_a(rd_a), .rd_q(rd_q), .span_busy(span_busy));
 
 honig_span #(.MIP(MIP), .ACC_DSP(ACC_DSP)) u_span (

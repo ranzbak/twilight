@@ -78,6 +78,19 @@ Reading: only these three. The others are write-only, as on a V4.
 - Addresses: bit 0 of `dst` and `zdst` is taken as 0, for 32-bit pixels also bit 1: guess.
 - An address outside DDR3 reads as 0 and is not written: ours.
 
+## The Copper
+
+The Copper can write `$DFF250-$DFF28F` (FMODE bit 4, by moves of 16 and of 32 bits; Apollo: the Copper reaches every register up to `$DFF4FF`). As with the blitter, nothing stops it when Honig is busy.
+
+- Safe: only one of CPU and Copper uses Honig at a time, addresses and start both, and a list writes a job only when none waits. The Copper **cannot WAIT for Honig** (only for the blitter):
+  leave time by the beam. A write while a job waits may be lost: it stands until the Copper's next word above `$DFF1BF`, for whatever unit.
+- `CacheClearU()` after the CPU's last write to textures and targets and before the list runs; again before the CPU reads what was drawn. (The CPU's cache hears of no address that the Copper writes.
+  While a job of the Copper's runs it is told only to write everything through; from about 1.5 ms after a list's first job that does the first of the two by itself.)
+- Do not poll `$DFF264` without an end while such a list runs.
+- Not safe: the Copper writes the target's address and the CPU starts the job, with a target in Fast RAM. The cache then drops lines by the address that the CPU wrote last, and a changed line of
+  another program can be among them.
+- A 32-bit move is two words: one to `$8264` also clears bit 1 of `$DFF264`.
+
 ## Mip level (bit 4 of `size`)
 
 `s = max(|dU|, |dV|)`, `level size = 24 - floor(log2 s)`, limited to 5 .. `size`; with s = 0 it is `size`. From: library, for the 16-pixel runs of

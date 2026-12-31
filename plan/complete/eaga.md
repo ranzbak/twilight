@@ -193,7 +193,7 @@ to `$DFF1F4` and a read of `$DFF006` behind it 20,768 instead of 20,576, 2 clock
 
 - Bitplanes, sprites or Copper colours **over** a chunky picture: not shown. Whether Apollo mixes them is in no document I found. If it does: a task of its own.
 - A program that counts on 60 blanks a second runs 17 % slower.
-- Apollo's Copper above `$1FF` and its 32-bit move (FMODE bit 4, S09): of those addresses `$DFF380` and `$DFF388` take the word, any other is passed over without harm. `$DFF000-1FE` works, by 16 and 32 bits.
+- Apollo's Copper above `$1FF` and its 32-bit move (FMODE bit 4, S09): of those addresses `$DFF380`, `$DFF388` and Honig's `$DFF250-28F` take the word, any other is passed over without harm. `$DFF000-1FE` works, by 16 and 32 bits.
 - `$DFF380/384`, PIP, zoom, scanlines, other reads at `$DFE0xx`/`$DFE1xx`: X01.
 - Unknown: when exactly Apollo takes `$DFF1EC`; its YUV matrix; `$0E`. A V4 owner's probe can answer these (I02 of Honig).
 - Not checked: Vivado (the slices are 93 % full); 13 rasters; any raster in step with the chipset, 313 lines above all (first test of S03).

@@ -7,7 +7,7 @@
 #   ./regs.sh random [seed]   against the model
 #   ./regs.sh both            CPU and Copper at once, a flip as the raster takes the address, $DFF204
 #   ./regs.sh pal             the Copper's $DFF388 (S09), alone and beside a CPU that writes colours without a pause
-#   ./regs.sh table [seed]    $DFF380 (S09), by the Copper and by the CPU, into Denise's two tables: table_tb.sv
+#   ./regs.sh table [seed]    $DFF380 (S09), by the Copper and by the CPU, into Denise's two tables, and the Copper's words for Honig: table_tb.sv
 #   ./regs.sh reach [seed]    eaga_n and eaga_all, for the marks of the CPU's cache (H01): reach_tb.sv
 #   BASE=<commit or directory> ./regs.sh same    without EAGA honig_port, akiko and rtg_sprite are those of that commit, proven
 #   BASE5=<commit or directory> ./regs.sh never    with it and no word for the new pointer rtg_sprite is that of S05, proven
@@ -91,7 +91,7 @@ declare -A M=(   # test file sed-expression
   # the Copper's colours (S09)
   [phi]="pal eaga_tap.v s/far_we \&\& !far_a\[1\]/far_we/"                                  # the high half gone with the low word
   [phinear]="pal eaga_tap.v s/if \(far_we \&\& !far_a\[1\]\)/if (near_we || far_we \&\& !far_a[1])/"
-  [pdata]="pal eaga_tap.v s/if \(near_we \|\| pal_we\) d/if (near_we) d/"
+  [pdata]="pal eaga_tap.v s/if \(near_we \|\| far_we\) begin/if (near_we) begin/"
   [padr]="pal eaga_tap.v s/far_a == 10'h38A >> 1/far_a[9:1] == 9'h1C5 \&\& far_a[1]/"
   [paliasl]="pal eaga_tap.v s/far_a == 10'h38A >> 1/far_a[8:1] == 8'hC5/"
   [pword]="pal eaga_tap.v s/far_a == 10'h38A >> 1/far_a[10:2] == 9'h0E2/"                      # each of the two words writes
@@ -118,6 +118,12 @@ declare -A M=(   # test file sed-expression
   [tbgr]="table denise.v s/pl\[11:8\], pl\[3:0\]\}/pl[3:0], pl[11:8]}/"
   [tearly]="table denise_colortable.v s/wr_en \&\& clk7_en/wr_en/"
   [tearlyh]="table denise_hamgenerator.v s/wr_en \&\& clk7_en/wr_en/"
+  # the Copper's words for Honig (S09)
+  [hlow]="table eaga_tap.v s/far_a >= 10'h250/far_a >  10'h250/"
+  [hhigh]="table eaga_tap.v s/far_a <= 10'h28E/far_a <= 10'h290/"
+  [halias]="table eaga_tap.v s/^(  wire        hn_we   = far_we)/  wire        hn_we   = (far_we || near_we)/"      # the register bus rests, or has another address
+  [hnear]="table eaga_tap.v s/hn_tgl <= !hn_tgl/hn_tgl <= hn_tgl ^ far_we/"                    # the word below \$1FF comes unseen
+  [ha]="table eaga_tap.v s/a      <= far_we \? far_a\[5:1\] : /a      <= /"
   # palette and pointer
   [palno]="rows akiko.vhd s/pal_no when eg_on = '1' else/addr(9 downto 2) when eg_on = '1' else/"
   [host]="rows akiko.vhd s/(host_sel <= .*) or eg_on\);/\1);/"
@@ -210,7 +216,7 @@ t_quiet() {
   for m in akiko eaga_tap denise; do      # (pal_seen starts as pal_tgl does, both 0)
     case $m in
     akiko)    Q="delete -port akiko/i:pal_tgl akiko/i:pal; cd akiko; connect -set pal_tgl 1'b0; connect -set pal_seen 1'b0; cd .." ;;
-    eaga_tap) Q="delete -port eaga_tap/i:far_we eaga_tap/i:far_a eaga_tap/i:cpu_* eaga_tap/o:pal* eaga_tap/o:pl*; cd eaga_tap; connect -set far_we 1'b0; connect -set cpu_we 1'b0; cd .." ;;
+    eaga_tap) Q="delete -port eaga_tap/i:far_we eaga_tap/i:far_a eaga_tap/i:cpu_* eaga_tap/o:pal* eaga_tap/o:pl* eaga_tap/o:hn_*; cd eaga_tap; connect -set far_we 1'b0; connect -set cpu_we 1'b0; cd .." ;;
     denise)   Q="delete -port denise/i:pl_we denise/i:pl; cd denise; connect -set pl_we 1'b0; cd ..; rename -hide denise/w:*.wr_en denise/w:ham0.clk7_en" ;;      # (they had the write's conditions in them)
     esac
     $SLOT yosys -q -l $B/quiet_$m.log -p "$L; read_verilog -sv $B/base/q_$m.v; prep -flatten -top $m; rename -hide $m/w:n*_* $m/w:*.n*_*; memory_map; opt -full; rename $m gold; design -stash g

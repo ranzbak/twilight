@@ -1049,6 +1049,10 @@ wire         chipset_reset;
 // a write of it that the DDR3 controller has taken, a clock late; ext_busy stays until the last one is out
 reg          mg_ext_stb = 1'b0, mg_ext_busy = 1'b0, mg_ext_card = 1'b0;    // (.._card: into the card's memory)
 reg  [21:6]  mg_ext_addr = 16'd0;
+// the Copper's words for the unit, and: it has written since the unit was idle.  The core cannot know which memory they name, so until the unit is
+// idle it drops no line for it (a changed one of another address could be among them) and writes everything through, as for a picture of the Copper's
+wire         eaga_hn_tgl, eaga_hn_hit;
+reg          mg_cop = 1'b0;
 // EAGA's screen, for the same cache (EAGA_COH, plan/complete/in-progress/S04-cache.md): a mode or a P96 screen is on; its registers
 // name a picture outside of the card.  Both as written, by the CPU or by the Copper, not as shown
 wire         eaga_scr, eaga_hold;
@@ -1115,13 +1119,15 @@ if (BLIT != 0 && BLIT2 != 0 && RTG_DDR3 && havertg) begin : g_blit2
     reg  [31:0]  mg_base = 32'd0;
     reg  [3:0]   mg_ena  = 4'd0;
     reg          mg_rtg  = 1'b0;
+    wire         mg_x_we;
     always @(posedge CLK_114) begin
         mg_base <= {cpu_boards[0 +: 24], cpu_boards[32 +: 8]};
         mg_ena  <= {cpu_boards[40 +: 3], cpu_boards[46]};
         mg_rtg  <= cpu_boards[44];
     end
     always @(posedge CLK_114) begin     // (the RTG blitter's writes too while a job runs: harmless)
-        mg_ext_stb  <= mg_busy && DDR3_RTG_REQ_VALID && DDR3_RTG_REQ_ACCEPT && DDR3_RTG_REQ_WR != 16'd0;
+        mg_cop      <= mg_x_we || (mg_cop && mg_busy);
+        mg_ext_stb  <= mg_busy && !mg_cop && DDR3_RTG_REQ_VALID && DDR3_RTG_REQ_ACCEPT && DDR3_RTG_REQ_WR != 16'd0;
         mg_ext_busy <= mg_busy;
         mg_ext_addr <= DDR3_RTG_REQ_ADDR[21:6];
         mg_ext_card <= DDR3_RTG_REQ_ADDR[27:24] == 4'hF;                    // (rtg_blit2's BASE)
@@ -1129,6 +1135,7 @@ if (BLIT != 0 && BLIT2 != 0 && RTG_DDR3 && havertg) begin : g_blit2
     honig #(.SIZE_LOG2(z3ram3_size_log2), .EXTRA(ddr3_extra_boards)) myhonig (
         .clk(CLK_114), .reset_n(tg68_rst_114),
         .reg_we(mg_we), .reg_long(mg_long), .reg_a(mg_a), .reg_d(mg_d), .reg_busy(mg_reg_busy), .reg_q(mg_q), .busy(mg_busy),
+        .x_tgl(eaga_hn_tgl), .x_hit(eaga_hn_hit), .x_a(eaga_t_a), .x_d(eaga_t_d), .x_we(mg_x_we),
         .z3_base(mg_base), .z3_ena(mg_ena), .rtg_ena(mg_rtg), .hold(rtg_vid_low),
         .b_req_valid(b2_req_valid), .b_req_wr(b2_req_wr), .b_req_addr(b2_req_addr), .b_req_wdata(b2_req_wdata),
         .b_req_accept(b2_req_accept), .b_resp_valid(b2_resp_valid), .b_resp_rdata(b2_resp_rdata),
@@ -1577,8 +1584,8 @@ TG68K #(
     .mg_ext_addr(mg_ext_addr),
     .eaga_scr(eaga_scr),
     .mg_ext_card(mg_ext_card),
-    .eaga_n({eaga_n[6:1], eaga_all ? eaga_hold : eaga_n[0]}),    // (if it does not count: is it a picture that keeps mg_ext_busy high, or a job?)
-    .eaga_all(eaga_all),
+    .eaga_n({eaga_n[6:1], mg_cop | (eaga_all ? eaga_hold : eaga_n[0])}),    // (if it does not count: is it a picture that keeps mg_ext_busy high, or a job?)
+    .eaga_all(eaga_all | mg_cop),
     .eaga_pal_tgl(eaga_pal_tgl),
     .eaga_pal(eaga_pal),
     .snd_req(snd_req),
@@ -2250,6 +2257,8 @@ minimig #(
     .eaga_d       (eaga_t_d         ),
     .eaga_pal_tgl (eaga_pal_tgl     ),
     .eaga_pal     (eaga_pal         ),
+    .eaga_hn_tgl  (eaga_hn_tgl      ),
+    .eaga_hn_hit  (eaga_hn_hit      ),
     .rtg_crtc_on  (crtc_on          ), // RTG on by its own raster: the OSD's status bit too
     .ext_int2     (crtc_irq         ), // the RTG raster's vertical blank (R9)
     .ext_int6     (aud_int          ),

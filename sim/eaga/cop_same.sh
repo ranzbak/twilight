@@ -7,6 +7,8 @@
 # 2  EAGA = 1 and no write that sets bit 4 of FMODE with bits 13 to 5 clear: the Copper is the commit's, every register and output in every clock (by induction)
 # 3  EAGA = 1: each word of a MOVE goes to the address that it was fetched with, or to the next one, on the register bus or by far_we and far_a, never by both, and far_we comes with a cycle
 #    of the Copper's own only (by induction)
+# 4  No word for Honig: with far_we at 0 eaga_tap never says hn_hit, and with x_hit at 0 honig_regs takes nothing (both by induction) and is the commit's, every register and output (yosys equiv).
+#    So mg_cop stays 0 in minimig_virtual_top.v, which 1 compares without it (hn_off.sed)
 # Then a fault in each must show.
 cd "$(dirname "$0")"; B=build/cop; mkdir -p $B
 S=$HOME/.cache/simslot.sh; [ ! -x "$S" ] || [ -n "$INSLOT" ] || INSLOT=1 exec "$S" "$PWD/${0##*/}" "$@"
@@ -24,9 +26,10 @@ cop_off() {
 fresh; cop_off; say $? "agnus_copper, EAGA = 0: $(grep -o 'Found [0-9]* .equiv cells' $B/off.log | tail -1)"
 
 net() { yosys -q -p "read_verilog -sv -D SOC_SIM -I $R/soc -I $R/minimig $1; hierarchy -top $2 $4; proc; opt_expr; opt_clean -purge; write_json $3" > $3.log 2>&1 || { tail -3 $3.log; return 1; }; }
+now() { if [ $1 = soc ]; then sed -f hn_off.sed $R/$1/$2.v; else cat $R/$1/$2.v; fi > $B/$2.v; }
 netsame() { # folder, top, parameters, words
-  base rtl/$1/$2.v > $B/base_$2.v
-  net $B/base_$2.v $2 $B/base_$2.json "$3" && net $R/$1/$2.v $2 $B/now_$2.json "$3" && python3 -I ../natty/netcmp.py $B/base_$2.json $B/now_$2.json; say $? "$2, EAGA = 0$4"; }
+  base rtl/$1/$2.v > $B/base_$2.v; now $1 $2
+  net $B/base_$2.v $2 $B/base_$2.json "$3" && net $B/$2.v $2 $B/now_$2.json "$3" && python3 -I ../natty/netcmp.py $B/base_$2.json $B/now_$2.json; say $? "$2, EAGA = 0$4"; }
 BOARD="-chparam SD_ENGINE 1 -chparam NET_A2065 1"
 sed -E -e 's/^(module agnus) #\(parameter EAGA = 0\)/\1/; s/^(  output hblank_out),$/\1/; /^  output (\[10:1\] )?far_/d; s/^(agnus_copper) #\(\.EAGA\(EAGA\)\) cp1/\1 cp1/' \
   -e '/^agnus_copper cp1/,/^\);/{/\.aga\(aga\),/d; /\.far_/d}' $R/minimig/agnus.v > $B/agnus.v; base rtl/minimig/agnus.v | diff - $B/agnus.v; say $? "agnus.v without the Copper's switch and its three new pins"
@@ -89,11 +92,25 @@ M1="$(printf 'w:%s ' $REGS) w:saga" M2="w:selreg w:third w:saga w:dma_ack w:enab
 fresh; prove miter "$M1"; say $? "the Copper, EAGA = 1, bit 4 of FMODE never set alone$(grep -o 'Induction step proven' $B/miter.log | head -1 | sed 's/^/: /')"
 prove miter_far "$M2"; say $? "each word of a MOVE goes where the list says, by one of the two ways$(grep -o 'Induction step proven' $B/miter_far.log | head -1 | sed 's/^/: /')"
 
+base rtl/honig/honig_regs.v > $B/old/honig_regs.v
+honig_off() { # honig_regs.v, eaga_tap.v
+  yosys -p "read_verilog -sv $1; prep -top honig_regs; delete t:\$mem*; opt_clean; sat -tempinduct -seq 1 -maxsteps 8 -set x_hit 0 -prove x_due 0 -verify" > $B/due.log 2>&1 &&
+  yosys -p "read_verilog -sv $2; prep -top eaga_tap; opt_clean; sat -tempinduct -maxsteps 8 -set far_we 0 -prove hn_hit 0 -verify" > $B/hit.log 2>&1 &&
+  yosys -p "read_verilog -sv $B/old/honig_regs.v; prep -top honig_regs; memory_map; opt -full; rename honig_regs gold; design -stash g
+    read_verilog -sv $1; prep -top honig_regs; delete -port honig_regs/i:x_* honig_regs/o:x_we; cd honig_regs; connect -set x_hit 1'b0; connect -set x_due 1'b0; cd ..; memory_map; opt -full; opt_clean -purge; rename honig_regs gate; design -stash n
+    design -copy-from g -as gold gold; design -copy-from n -as gate gate; equiv_make gold gate eq; hierarchy -top eq; opt -full; equiv_simple -undef; equiv_induct -undef; equiv_status -assert" > $B/hregs.log 2>&1; }
+honig_off $R/honig/honig_regs.v $R/eaga/eaga_tap.v; say $? "honig_regs without a word of the Copper's: $(grep -o 'Found [0-9]* .equiv cells' $B/hregs.log | tail -1)"
+
 fresh "s/EAGA != 0 \&\& aga \&\& reg/reg/"; cop_off; hit "agnus_copper, EAGA not looked at" $? $B/off.log "unproven .equiv cells in 'equiv_status"
 for f in "s/long  = saga & ir2\[15\]/long  = ir2[15]/" "s/(saga | third) & high/high/" "s/saga <= data_in\[13:4\]==10'h001/saga <= data_in[4]/"; do fresh "$f"; prove miter "$M1"; hit "$f" $? $B/miter.log "proof did fail"; done
 for f in "s/(enable & selreg & ~far)/(enable \& selreg)/" "s/dma_ack & selreg & far & /selreg \& far \& /" "s/far & ~|target\[15:11\]/far/" "s/high | &ir2\[8:1\]/high/" "s/(third & fetched)/(third)/"; do fresh "$f"; prove miter_far "$M2"; hit "$f" $? $B/miter_far.log "proof did fail"; done
-fault() { sed "$3" $R/$1/$2.v > $B/bad.v; cmp -s $B/bad.v $R/$1/$2.v && { echo "MISSED $3: changes nothing"; rc=1; return; }
+fault() { now $1 $2; sed "$3" $B/$2.v > $B/bad.v; cmp -s $B/bad.v $B/$2.v && { echo "MISSED $3: changes nothing"; rc=1; return; }
   { net $B/bad.v $2 $B/bad.json && python3 -I ../natty/netcmp.py $B/base_$2.json $B/bad.json; } > $B/bad.log; hit "$2: $3" $? $B/bad.log "that differ$"; }
+hoff() { sed "$2" $R/honig/honig_regs.v > $B/h.v; sed "$3" $R/eaga/eaga_tap.v > $B/t.v; cmp -s $B/h.v $R/honig/honig_regs.v && cmp -s $B/t.v $R/eaga/eaga_tap.v && { echo "MISSED $1: changes nothing"; rc=1; return; }
+  rm -f $B/{due,hit,hregs}.log; honig_off $B/h.v $B/t.v; local r=$?; cat $B/{due,hit,hregs}.log 2>/dev/null > $B/hoff.log; hit "$1" $r $B/hoff.log "proof did fail\|unproven .equiv cells in 'equiv_status"; }
+hoff "honig_regs, x_hit not looked at" "s/x_new ? x_hit/x_new ? 1'b1/"
+hoff "honig_regs, the CPU's word" "s/in_long = reg_long \&\& !x_we/in_long = reg_long \&\& !x_new/"
+hoff "eaga_tap, the register bus" "" "s/hn_we   = far_we \&\&/hn_we   =/"
 fault soc minimig_virtual_top "s/\.eaga_pal(eaga_pal),/.eaga_pal(rtg_dat),/"
 fault minimig minimig "s/^agnus #(\.EAGA(EAGA)) AGNUS1/agnus #(.EAGA(1)) AGNUS1/"
 fault minimig minimig "s/^assign eaga_pal     = 32'd0;/assign eaga_pal = custom_data_in;/"

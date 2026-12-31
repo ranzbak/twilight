@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# run.sh [AP080=0|1] [ROM=<path>|memtest|chipspd|chip8m|honig|natty|nattyco|nattyfill|eaga|eagatest|earegs|copper] [DDR3=0|1] [HONIG=0|1 [EAGA=0|1] [COH=0|1 [ECOH=0|1: with EAGA [CMAP=0|1]]] [NATTY=0|1: with EAGA [NCOH=0|1]]] [L2=0|1: SDRAM_L2] [WC=0|1: SDRAM_WCOMB] [CHIP8M=0|1] [THREADS=n] [BUILD=0|1] [RUN=0|1] [TAG=name] [+plusarg...]
+# run.sh [AP080=0|1] [ROM=<path>|memtest|chipspd|chip8m|honig|natty|nattyco|nattyfill|eaga|eagatest|earegs|copper|cophonig] [DDR3=0|1] [HONIG=0|1 [EAGA=0|1] [COH=0|1 [ECOH=0|1: with EAGA [CMAP=0|1]]] [NATTY=0|1: with EAGA [NCOH=0|1]]] [L2=0|1: SDRAM_L2] [WC=0|1: SDRAM_WCOMB] [CHIP8M=0|1] [THREADS=n] [BUILD=0|1] [RUN=0|1] [TAG=name] [+plusarg...]
 # Kickstart from reset to the first disk access; the last lines say KICK PASS or KICK FAIL (README.md).
 # Log: build/kick/<TAG>.log. In the environment: JOBS=n compile jobs (3), CORE080=<folder> another AP68080 (COH=1 needs one with EXT_WRITER, ECOH=1 one with EXT_SCREEN, CMAP=1 one with EXT_MAP, NCOH=1 one with EXT_SOUND),
 # EXTRA=<files> more sources (sim/agnus_uae/tap.sv).
@@ -36,7 +36,7 @@ if [ "$ROM" = memtest ] || [ "$ROM" = chipspd ] || [ "$ROM" = chip8m ]; then
 	[ "$RUN" = 0 ] || "${VASM:-/opt/vbcc/bin/vasmm68k_mot}" -quiet -Fbin -m68040 -no-opt -DM080="$AP080" $D -L "$B/$(basename "$S").lst" -o "$ROM" $S.s
 	PLUS=(+own=1 "${PLUS[@]}")
 fi
-if [ "$ROM" = honig ] || [ "$ROM" = honig_coh ] || [ "$ROM" = natty ] || [ "$ROM" = nattyco ] || [ "$ROM" = nattyfill ] || [ "$ROM" = eaga ] || [ "$ROM" = earegs ] || [ "$ROM" = eagatest ] || [ "$ROM" = copper ]; then            # honig_coh, eaga, earegs, copper: without a cache push around the jobs
+if [ "$ROM" = honig ] || [ "$ROM" = honig_coh ] || [ "$ROM" = natty ] || [ "$ROM" = nattyco ] || [ "$ROM" = nattyfill ] || [ "$ROM" = eaga ] || [ "$ROM" = earegs ] || [ "$ROM" = eagatest ] || [ "$ROM" = copper ] || [ "$ROM" = cophonig ]; then            # honig_coh, eaga, earegs, copper, cophonig: without a cache push around the jobs
 	[ $ROM != nattyco ] || PLUS=(+pictures=4 "${PLUS[@]}")
 	[ $ROM != nattyfill ] || PLUS=(+fill "${PLUS[@]}")
 	[ $ROM != eaga ] || PLUS=(+pictures=$([ $CMAP = 0 ] && echo 66 || echo 83) "${PLUS[@]}")
@@ -137,6 +137,13 @@ cmirror) MOD=$R/rtl/minimig/minimig.v; plant MOD -e "s/{cpu_address_out\[15:2\],
 cnext)   MOD=$R/rtl/minimig/minimig.v; plant MOD -e "s/{cpu_address_out\[15:2\], 2'b00} == 16'hF380/{cpu_address_out[15:3], 3'd0} == 16'hF380/" ;;
 cread)   MOD=$R/rtl/minimig/minimig.v; plant MOD -e '/^wire         pl_cpu/s/ && (cpu_hwr || cpu_lwr)//' ;;
 cecs)    MOD=$R/rtl/minimig/minimig.v; plant MOD -e '/ pl_adr <= /s/chipset_config\[4\] && //' ;;
+# Honig's words (cophonig.c)
+hxhit)   plant TOP -e "s/\.x_hit(eaga_hn_hit)/.x_hit(1'b0)/" ;;
+hxa)     MOD=$R/rtl/eaga/eaga_tap.v; plant MOD -e "s/<= far_we ? far_a\[5:1\] : reg/<= reg/" ;;
+hxstb)   plant TOP -e "s/mg_busy \&\& !mg_cop \&\& DDR3/mg_busy \&\& DDR3/" ;;
+hxall)   plant TOP -e "s/(eaga_all | mg_cop)/(eaga_all)/" ;;
+hxname)  plant TOP -e "s/mg_cop | (eaga_all ?/(eaga_all ?/" ;;
+hxend)   plant TOP -e "s/mg_x_we || (mg_cop \&\& mg_busy)/mg_x_we/" ;;
 ""|norstreq|nosnoop|snoop8|noack|scroff|scrany|mapoff|mark|ntv20|ntfirst|nthide6) ;;
 *) echo "run.sh: unknown FAULT=$FAULT"; exit 2 ;;
 esac

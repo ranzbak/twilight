@@ -28,7 +28,7 @@ logic dbr = 0; logic [8:1] ra = 8'hFF; logic [15:0] rd = 0;
 logic far_we = 0; logic [10:1] far_a = 10'h1C5;      // Agnus's words above $DFF1FF; at rest the address of a colour's low word
 wire t_tgl, pal_tgl; wire [5:1] t_a; wire [15:0] t_d; wire [31:0] pal_d;
 eaga_tap tap (.clk(clk28), .clk7_en(en7), .dbr, .reg_address(ra), .reg_data(rd), .far_we, .far_a, .tgl(t_tgl), .a(t_a), .d(t_d), .pal_tgl, .pal(pal_d),
-	.cpu_we(1'b0), .cpu_lo(1'b0), .pl_we(), .pl());                   // Denise's table: table_tb.sv
+	.hn_tgl(), .hn_hit(), .cpu_we(1'b0), .cpu_lo(1'b0), .pl_we(), .pl());                   // Denise's table and Honig's words: table_tb.sv
 
 logic [10:0] ak_a = 0; logic [15:0] ak_d = 0; logic ak_req = 0, ak_wr = 0, ak_eg = 0; wire ak_ack, host_req; wire [15:0] ak_q;
 wire [2:0] spr_we; wire [1:0] eg_spr; wire clut, f16; logic [7:0] idx = 0; wire [7:0] pr, pg, pb; wire crtc_we;
