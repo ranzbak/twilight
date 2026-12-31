@@ -20,6 +20,7 @@ module eaga_rows (
   input  wire [1:0]  unit,
   input  wire        step_own,
   input  wire [15:0] step_in,
+  input  wire        twice,      // each row two times (Apollo's 640x200)
   output reg  [27:0] ln_addr,
   output reg  [12:0] ln_bytes,
   output reg         ln_valid,
@@ -27,6 +28,7 @@ module eaga_rows (
 );
   reg         more = 1'b0;       // the row's bytes are still to be added
   reg  [11:0] left;              // rows before the split
+  reg         again = 1'b0;      // twice: the row in ln_addr has been taken once
   reg         zero;              // ln_addr is 0: an address is added, not a step
   reg         at_split;          // left is 0 (a clock late: a row is always held longer)
   wire [27:0] add = !zero    ? (more ? {15'd0, ln_bytes} : {{12{step_in[15] && !step_own}}, step_in}) :
@@ -41,7 +43,10 @@ module eaga_rows (
   wire        to_split = !ln_valid && !zero && at_split;
   wire        half     = !ln_valid && !zero && !more && !step_own;
   wire        clear    = !reset_n || to_split;
+  wire        done     = ln_valid && ln_next && !(twice && !again);
   always @(posedge clk) begin
+    if (!reset_n)                 again <= 1'b0;
+    else if (ln_valid && ln_next) again <= twice && !again;
     at_split <= left == 12'd0;
     if (clear)          ln_addr <= 28'd0;
     else if (!ln_valid) ln_addr <= ln_addr + add;
@@ -50,7 +55,7 @@ module eaga_rows (
     more     <= half && !clear;
     if (!reset_n)                             left <= split;
     else if (!ln_valid && !to_split && !half) left <= left - 12'd1;
-    ln_valid <= reset_n && show && !to_split && !half && !(ln_valid && ln_next);
+    ln_valid <= reset_n && show && !to_split && !half && !done;
   end
 endmodule
 `default_nettype wire

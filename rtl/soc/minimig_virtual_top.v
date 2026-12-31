@@ -94,6 +94,10 @@ module minimig_virtual_top #(
     parameter NET_A2065 = 0,
     // 1: the scan-out is EAGA's one pixel path (rtl/eaga, plan/complete/eaga.md), needs RTG_DDR3.  0: rtl/rtg's, as before.
     parameter EAGA = 0,
+    // 1: the OSD can switch on 8 MB of chip RAM (plan/complete/chip8m.md); 0: 2 MB, as before
+    parameter CHIP8M = 0,
+    // 1: the audio unit Natty (rtl/natty, doc/natty.md), compatible with Apollo's Arne.  Needs HONIG (the CPU's register port).
+    parameter NATTY = 0,
     parameter cpu_clk_divide = 30,
     parameter integer sdram_clk_lead_x10 = 1215, // amiga_clk_xilinx.v
     // 1: an aligned longword to chip RAM is one chipset cycle, as on the AGA
@@ -330,6 +334,7 @@ wire [ 47-1:0] cpu_boards;     // the fast RAM boards as the CPU sees them (belo
 // The first ZIII board (SDRAM) is offered as RTG video memory (OSD System,
 // "SDRAM Z3 board"); minimig_autoconfig.v, TG68K.vhd.
 wire           z3ram_rtg;
+wire           chip8m;         // $200000-$7FFFFF is chip RAM (minimig.v)
 // Chipset DMA write snoop out of sdram_ctrl, into a CPU that has its own data
 // cache.  Unused by the TG68K.
 wire           snoop_stb;
@@ -416,7 +421,7 @@ wire [ 16-1:0] ram_data; // sram data bus
 wire [ 16-1:0] ram_data2; // sram data bus 2nd word
 wire [ 16-1:0] ramdata_in; // sram data bus in
 wire [ 48-1:0] chip48; // big chip read
-wire [ 23-1:1] ram_address; // sram address bus
+wire [ 24-1:1] ram_address; // sram address bus
 wire           _ram_bhe; // sram upper byte select
 wire           _ram_ble; // sram lower byte select
 wire           _ram_bhe2; // sram upper byte select 2nd word
@@ -531,8 +536,62 @@ localparam RTG_CRTC = 1;
 wire        rtg_crtc_we;    // akiko.vhd: $B80160-$B8017F written
 wire [15:0] rtg_crtc_q;     // ... and read
 wire        crtc_on, crtc_disp, crtc_hs, crtc_vs, crtc_hblank, crtc_vblank, crtc_fstart, crtc_irq;
+// EAGA (S03, rtl/eaga/eaga_raster.v): one raster for the driver and for Apollo's screen sizes.  What a program for Apollo's
+// screen wrote comes from its registers (S05); until then no size is set.
+wire [4:0]  eaga_size;      // 1 to 21: its picture is to be shown, 0: not
+wire [31:0] eaga_base;      // its address, taken where eaga_take falls
+wire [15:0] eaga_modulo;    // bytes to skip after a row, signed
+wire [2:0]  eaga_fmt;       // Apollo's format, 1 to 6
+assign eaga_size   = 5'd0;
+assign eaga_base   = 32'd0;
+assign eaga_modulo = 16'd0;
+assign eaga_fmt    = 3'd0;
+// ... and what S05 needs of the raster
+wire [4:0]  eaga_cur;       // the size shown, 0: the driver's picture or the chipset's
+wire        eaga_take;      // 1 from a picture's start until a line before its first (the driver's raster: for its line 0): address,
+                            // modulo and format may change.  All three and the size must stand still in its last two clocks and one more
+wire [11:0] eaga_line;      // the raster's line, 0 = the blank's first ($DFF204)
+wire [3:0]  eaga_pw;
+wire [11:0] eaga_width;
+wire        eaga_twice;
+wire        eaga_app = EAGA != 0 && eaga_cur != 5'd0;   // Apollo's raster is on
+// modulo and format stand still while a picture is shown, as its address does in the pixel path (rtg_blank_d2: a
+// palette picture's last pixel is still on its way as eaga_take rises).  A size written in the blank comes a picture later than
+// the rest, that picture is black (format 0)
+reg  [15:0] eaga_mod_q;
+reg  [2:0]  eaga_fmt_q;
+always @(posedge CLK_114) if (EAGA != 0 && eaga_take && rtg_blank_d2) {eaga_mod_q, eaga_fmt_q} <= {eaga_modulo, eaga_size == eaga_cur ? eaga_fmt : 3'd0};
+wire        rtg_pal  = eaga_app ? eaga_fmt_q == 3'd1 : rtg_clut;   // the colour goes through the palette
 generate
-if (RTG_CRTC) begin : g_crtc
+if (EAGA != 0) begin : g_raster
+    wire raster_n;
+    eaga_raster myraster
+    (
+        .clk(CLK_114),
+        .reset_n(tg68_rst_114),
+        .we(rtg_crtc_we & havertg),
+        .a(tg68_host_addr[4:1]),
+        .d(tg68_host_d),
+        .q(rtg_crtc_q),
+        .size(eaga_size),
+        .vbl(vblank_out),
+        .cur(eaga_cur),
+        .pw(eaga_pw),
+        .width(eaga_width),
+        .twice(eaga_twice),
+        .line(eaga_line),
+        .on(crtc_on),
+        .disp(crtc_disp),
+        .hs(crtc_hs),
+        .vs(crtc_vs),
+        .hblank(crtc_hblank),
+        .vblank(crtc_vblank),
+        .frame_n(raster_n),
+        .irq(crtc_irq)
+    );
+    assign eaga_take   = !raster_n;
+    assign crtc_fstart = 1'b0;
+end else if (RTG_CRTC) begin : g_crtc
     rtg_crtc mycrtc
     (
         .clk(CLK_114),
@@ -555,6 +614,14 @@ end else begin : g_nocrtc
     assign {crtc_on, crtc_hs, crtc_vs, crtc_hblank, crtc_vblank, crtc_fstart, crtc_irq} = 7'd0;
     assign crtc_disp = 1'b1;
 end
+if (EAGA == 0) begin : g_noraster
+    assign eaga_cur   = 5'd0;
+    assign eaga_take  = 1'b0;
+    assign eaga_line  = 12'd0;
+    assign eaga_pw    = 4'd0;
+    assign eaga_width = 12'd0;
+    assign eaga_twice = 1'b0;
+end
 endgenerate
 // the RTG picture's vertical blank, from whichever raster drives it
 wire rtg_vbl = crtc_on ? crtc_vblank : rtg_vblank;
@@ -567,11 +634,16 @@ always @(posedge CLK_114) begin
     if (crtc_fstart)                    crtc_l0 <= 1'b1;
     else if (crtc_hblank && !crtc_hb_d) crtc_l0 <= 1'b0;   // line 1 starts
 end
-wire rtg_frame_n = (crtc_on ? !(crtc_fstart || crtc_l0) : !vblank_out) & rtg_ena;
+// EAGA: an Apollo picture's address is taken late, a line before the picture
+wire rtg_frame_n = (crtc_on ? !(crtc_fstart || crtc_l0 || eaga_take) : !vblank_out) & rtg_ena;
+
+// clocks a pixel - 1, and the driver's palette modes with two pixels a fetch
+wire [3:0] rtg_pw   = eaga_app ? eaga_pw : rtg_pixelwidth;
+wire       rtg_half = rtg_clut && !eaga_app;
 
 // RTG data fetch strobe
-assign rtg_pixel=(rtg_ena && (!rtg_blank || (!rtg_blank_d && rtg_ext)) &&
-        rtg_pixelctr==rtg_pixelwidth) ? 1'b1 : 1'b0;
+assign rtg_pixel=(rtg_ena && (!rtg_blank || (!rtg_blank_d && rtg_ext && !eaga_app)) &&
+        rtg_pixelctr==rtg_pw) ? 1'b1 : 1'b0;
 
 // R10 / R12 (findings/rtg-review/r10-r12-stride-format.md): 1 = the scan-out
 // is rtg_linegen + rtg_fetch_sdram + rtg_fifo (stride, word-exact start,
@@ -583,7 +655,7 @@ localparam RTG_32BIT  = 1;
 wire rtg_fmt32;
 wire [2:0]  rtg_spr_we; // akiko.vhd: sprite registers / image write / RTG registers (rtg_linegen)
 wire rtg_32  = RTG_32BIT && RTG_STRIDE && rtg_fmt32;
-wire rtg_pre = rtg_ena && !rtg_blank && rtg_pixelctr + 4'd1 == rtg_pixelwidth;
+wire rtg_pre = rtg_ena && !rtg_blank && rtg_pixelctr + 4'd1 == rtg_pw;
 wire [23:0] rtg_rgb32;
 // the end of a displayed line, one clock after the extend clock's strobe
 wire rtg_line_end = rtg_blank_d && !rtg_blank_d2 && !rtg_vbl;
@@ -599,8 +671,8 @@ assign vga_strobe = vga_strobe_ctr==3'b000 ? 1'b1 : 1'b0;
 // The pixel strobe for the scaler (and the dither module).  The 256-colour modes' colour comes one clock
 // later (akiko.vhd's palette register), their strobe with it.
 reg rtg_clut_stb;
-always @(posedge CLK_114) rtg_clut_stb <= rtg_pixel_d | rtg_clut_pixel;
-assign VGA_PIXEL=rtg_ena ? (rtg_clut ? rtg_clut_stb : rtg_pixel_d) : vga_strobe;
+always @(posedge CLK_114) rtg_clut_stb <= rtg_pixel_d | (rtg_clut_pixel && !eaga_app);
+assign VGA_PIXEL=rtg_ena ? (rtg_pal ? rtg_clut_stb : rtg_pixel_d) : vga_strobe;
 
 assign rtg_blank = crtc_on ? crtc_vblank | crtc_hblank : rtg_vblank | hblank_out;
 
@@ -614,7 +686,7 @@ always @(posedge CLK_114) begin
     rtg_clut_in_sel_d<=rtg_clut_in_sel;
 
     // Alternate colour index at twice the fetch clock.
-    if(rtg_pixelctr=={1'b0,rtg_pixelwidth[3:1]})
+    if(rtg_pixelctr=={1'b0,rtg_pw[3:1]})
         rtg_clut_in_sel<=1'b1;
 
     // Increment the fetch clock, reset during blank.
@@ -678,6 +750,12 @@ assign rtg_addr_mangled[23]=rtg_stripe ? rtg_addr[RTG_STRIPE] : rtg_bank;
 assign rtg_addr_mangled[22:0]=rtg_stripe ? (rtg_addr[22:0] & ~(23'd1 << RTG_STRIPE)) | ({22'd0, rtg_bank} << RTG_STRIPE)
                                          : rtg_addr[22:0];
 
+// NATTY's readers of fast RAM: the SDRAM's RTG port, and with EAGA its second reader of the DDR3
+wire        nt_sd_req;
+wire [25:0] nt_sd_addr;
+wire        nt_x_req, nt_x_accept, nt_x_valid;
+wire [27:4] nt_x_addr;
+
 // RTG_DDR3: the scan-out FIFO is low, the blitter holds off (rtg_fetch_ddr3)
 wire        rtg_vid_low;
 generate if (EAGA != 0 && !(RTG_DDR3 && havertg)) begin : g_eaga_error
@@ -701,7 +779,7 @@ eaga_regs myregs
     .fmt32(rtg_fmt32)
 );
 // every pixel is a step here; the old path's 8-bit pixels were halves of a word, the first one half way
-wire e_adv = rtg_pixel | (rtg_clut & rtg_ena & !rtg_blank & rtg_pixelctr == {1'b0,rtg_pixelwidth[3:1]});
+wire e_adv = rtg_pixel | (rtg_half & rtg_ena & !rtg_blank & rtg_pixelctr == {1'b0,rtg_pw[3:1]});
 eaga_pixel #(.SIZE_LOG2(z3ram3_size_log2), .EXTRA(ddr3_extra_boards)) mypixel
 (
     .clk(CLK_114),
@@ -710,14 +788,15 @@ eaga_pixel #(.SIZE_LOG2(z3ram3_size_log2), .EXTRA(ddr3_extra_boards)) mypixel
     .z3_base(32'd0),
     .z3_ena(4'd0),
     .card_ena(1'b1),
-    .base({8'h40, e_start, 1'b0}),
-    .fmt(rtg_clut ? 3'd1 : rtg_fmt32 ? 3'd5 : rtg_16bit ? 3'd2 : 3'd3),
-    .dense(rtg_pixelwidth == 4'd0),
-    .width(e_words),
-    .unit(2'd1),
-    .step_own(1'b1),
-    .step({e_stride, 1'b0}),
-    .split(e_split),
+    .base(eaga_app ? eaga_base : {8'h40, e_start, 1'b0}),
+    .fmt(eaga_app ? eaga_fmt_q : rtg_clut ? 3'd1 : rtg_fmt32 ? 3'd5 : rtg_16bit ? 3'd2 : 3'd3),
+    .dense(rtg_pw == 4'd0),
+    .width(eaga_app ? eaga_width : e_words),
+    .unit(!eaga_app ? 2'd1 : eaga_fmt_q == 3'd1 ? 2'd0 : eaga_fmt_q == 3'd4 ? 2'd2 : eaga_fmt_q == 3'd5 ? 2'd3 : 2'd1),
+    .step_own(!eaga_app),
+    .twice(eaga_twice && eaga_app),
+    .step(eaga_app ? eaga_mod_q : {e_stride, 1'b0}),
+    .split(eaga_app ? 12'hfff : e_split),
     .sbase({e_sbase, 1'b0}),
     .vreq(DDR3_VID_REQ_VALID),
     .vaddr(DDR3_VID_REQ_ADDR),
@@ -725,10 +804,10 @@ eaga_pixel #(.SIZE_LOG2(z3ram3_size_log2), .EXTRA(ddr3_extra_boards)) mypixel
     .vvalid(DDR3_VID_RESP_VALID),
     .vdata(DDR3_RTG_RESP_RDATA),
     .low(rtg_vid_low),
-    .aux_req(1'b0),     // Natty's (A01)
-    .aux_addr(24'd0),
-    .aux_accept(),
-    .aux_valid(),
+    .aux_req(nt_x_req),
+    .aux_addr(nt_x_addr),
+    .aux_accept(nt_x_accept),
+    .aux_valid(nt_x_valid),
     .adv(e_adv),
     .line_end(rtg_line_end),
     .rgb(eaga_rgb),
@@ -837,6 +916,8 @@ VideoStream myvs
 );
 end
 if (EAGA == 0) begin : g_noeaga
+assign nt_x_accept = 1'b0;
+assign nt_x_valid  = 1'b0;
 assign eaga_rgb   = 24'd0;
 assign eaga_black = 1'b0;
 end
@@ -854,10 +935,10 @@ rtg_sprite myspr
     .img_we(rtg_spr_we[1]),
     .a(tg68_host_addr[7:1]),
     .d(tg68_host_d),
-    .pix_adv(rtg_pixel_d | (rtg_clut_pixel & rtg_clut)),
+    .pix_adv(rtg_pixel_d | (rtg_clut_pixel & rtg_half)),
     .blank(rtg_blank),
     .vblank(rtg_vbl),
-    .clut(rtg_clut),
+    .clut(rtg_pal),
     .on(spr_on),
     .rgb(spr_rgb)
 );
@@ -896,6 +977,13 @@ wire         mg_we, mg_long, mg_reg_busy, mg_busy;
 wire [5:1]   mg_a;
 wire [31:0]  mg_d;
 wire [15:0]  mg_q;
+// NATTY: its part of that port, its channels 0-3 beside Paula, its sound, its place on the SDRAM's sound port
+wire         nt_we, nt_busy, nt_inten, nt_irq;
+wire [10:6]  nt_a;
+wire [15:0]  nt_q;
+wire [3:0]   nt_new, nt_set, nt_clr, nt_req, nt_end;
+wire signed [19:0] nt_left, nt_right;
+wire         chipset_reset;
 // a write of it that the DDR3 controller has taken, a clock late; ext_busy stays until the last one is out
 reg          mg_ext_stb = 1'b0, mg_ext_busy = 1'b0, mg_ext_card = 1'b0;    // (.._card: into the card's memory)
 reg  [21:6]  mg_ext_addr = 16'd0;
@@ -1036,11 +1124,12 @@ endgenerate
 
 // RTG on: its picture, black in its blanking and while SetDisplay has it
 // off (under DUAL Agnus blanks the chipset there, so it was black already)
-wire rtg_show = !rtg_blank_d2 && crtc_disp && !eaga_black;
+// (EAGA: an Apollo picture's colour is there a clock earlier, unless it goes through the palette)
+wire rtg_show = !(eaga_app && !rtg_pal ? rtg_blank_d : rtg_blank_d2) && crtc_disp && !eaga_black;
 always @ (posedge CLK_114) begin
-    red_reg   <= #1 rtg_ena ? !rtg_show ? 8'd0 : spr_on ? spr_rgb[23:16] : rtg_clut ? rtg_clut_r : rtg_r : red;
-    green_reg <= #1 rtg_ena ? !rtg_show ? 8'd0 : spr_on ? spr_rgb[15:8]  : rtg_clut ? rtg_clut_g : rtg_g : green;
-    blue_reg  <= #1 rtg_ena ? !rtg_show ? 8'd0 : spr_on ? spr_rgb[7:0]   : rtg_clut ? rtg_clut_b : rtg_b : blue;
+    red_reg   <= #1 rtg_ena ? !rtg_show ? 8'd0 : spr_on ? spr_rgb[23:16] : rtg_pal ? rtg_clut_r : rtg_r : red;
+    green_reg <= #1 rtg_ena ? !rtg_show ? 8'd0 : spr_on ? spr_rgb[15:8]  : rtg_pal ? rtg_clut_g : rtg_g : green;
+    blue_reg  <= #1 rtg_ena ? !rtg_show ? 8'd0 : spr_on ? spr_rgb[7:0]   : rtg_pal ? rtg_clut_b : rtg_b : blue;
 end
 
 
@@ -1081,8 +1170,11 @@ wire aud_ena_cpu;
 wire aud_clear;
 
 wire [22:0] aud_ramaddr;
-assign aud_ramaddr[15:0]=aud_addr;
-assign aud_ramaddr[22:16]=7'b1101111; // 0x6f0000 in SDRAM, 0x040000 to host, 0xec0000 to Amiga
+wire [22:0] cd_ramaddr;          // CD audio's side of that port; Natty is the other
+wire cd_ramreq;
+wire cd_fill;
+assign cd_ramaddr[15:0]=aud_addr;
+assign cd_ramaddr[22:16]=7'b1101111; // 0x6f0000 in SDRAM, 0x040000 to host, 0xec0000 to Amiga
 
 reg [9:0] aud_ctr;
 always @(posedge CLK_28) begin
@@ -1119,9 +1211,9 @@ VideoStream myaudiostream
     .baseaddr(25'b0),
     // SDRAM interface
     .a(aud_addr),
-    .req(aud_ramreq),
+    .req(cd_ramreq),
     .d(aud_fromram),
-    .fill(aud_fill & haveaudio),
+    .fill(cd_fill & haveaudio),
     // Display interface
     .rdreq(aud_next & haveaudio),
     .q(aud_sample)
@@ -1205,6 +1297,8 @@ assign rtg_blt_a32    = 6'd0;
 assign rtg_blt_d32    = 32'd0;
 assign rtg_crtc_we    = 1'b0;
 assign mg_we          = 1'b0;
+assign nt_we          = 1'b0;
+assign nt_a           = 5'd0;
 assign mg_long        = 1'b0;
 assign mg_a           = 5'd0;
 assign mg_d           = 32'd0;
@@ -1251,7 +1345,8 @@ TG68K #(
     // divider is clk_114's (10) times it.
     .cpu_clk_ratio(cpu_clk_divide/10),
     .chip32(chip32),
-    .honig(HONIG)
+    .honig(HONIG),
+    .natty(NATTY)
 ) tg68k (
     .clk          (CLK_114          ),
     .clk_cpu      (CLK_38           ),
@@ -1313,6 +1408,7 @@ TG68K #(
     .ziiiram2_active(cpu_boards[45] ),
     .ziiiram3_active(cpu_boards[46] ),
     .z3ram_rtg    (z3ram_rtg        ), // board 1 is the RTG video memory: write-through
+    .chip8m       (chip8m           ), // not held like the boards: a held Zorro II board goes before it
     .z3ram3_base  (cpu_boards[32 +: 8]),
     .z3ram2_base  (cpu_boards[24 +: 8]),
     .z3ram3x_base (cpu_boards[ 0 +: 24]),
@@ -1362,6 +1458,10 @@ TG68K #(
     .mg_reg_busy(mg_reg_busy),
     .mg_q(mg_q),
     .mg_busy(mg_busy),
+    .nt_we(nt_we),
+    .nt_a(nt_a),
+    .nt_busy(nt_busy),
+    .nt_q(nt_q),
     .mg_wr_idle(ddr3_wr_idle),
     .mg_ext_stb(mg_ext_stb),
     .mg_ext_busy(mg_ext_busy | eaga_hold),
@@ -1464,7 +1564,7 @@ sdram_ctrl #(.WCOMB(WCOMB), .BLIT(BLIT != 0 && WCOMB != 0 && havertg && !RTG_DDR
     //  .cpu_dma      (tg68_cdma        ),
     .chipWR       (ram_data         ),
     .chipWR2      (tg68_dat_out2    ),
-    .chipAddr     ({1'b0, ram_address[22:1]}),
+    .chipAddr     (ram_address      ),
     .chipU        (_ram_bhe         ),
     .chipL        (_ram_ble         ),
     .chipU2       (_ram_bhe2        ),
@@ -1476,8 +1576,8 @@ sdram_ctrl #(.WCOMB(WCOMB), .BLIT(BLIT != 0 && WCOMB != 0 && havertg && !RTG_DDR
     .chip48       (chip48           ),
 
     // RTG memory
-    .rtgAddr      (rtg_addr_mangled ),
-    .rtgce        (rtg_ramreq       ),   // (RTG_DDR3: 0, the RTG slot prunes)
+    .rtgAddr      (rtg_addr_mangled | nt_sd_addr),
+    .rtgce        (rtg_ramreq | nt_sd_req),   // (RTG_DDR3 without NATTY: 0, the RTG slot prunes)
     .rtgfill      (rtg_fill         ),
     .rtgRd        (rtg_fromram      ),
 
@@ -1864,6 +1964,7 @@ fpga_temp fpga_temp_inst (
 
 minimig #(
     .NTSC(1'b0),
+    .NATTY(NATTY),
     .CORE_CAPS(CORE_CAPS),
     // The third Zorro-III board is offered either way now: SDRAM scraps
     // (2/4 MB) without the DDR3, the DDR3 fast RAM board (16 MB) with it.
@@ -1876,6 +1977,7 @@ minimig #(
     .RTG_DDR3(RTG_DDR3 ? 1'b1 : 1'b0),
     .Z3RAM3_EXTRA(haveddr3 ? ddr3_extra_boards : 0),
     .NET_A2065(NET_A2065 != 0 ? 1'b1 : 1'b0),
+    .CHIP8M(CHIP8M != 0 ? 1'b1 : 1'b0),
     // the SD card engine's Gayle side; clk_114 / clk_28 = 4 (amiga_clk)
     .SD_ENGINE(SD_ENGINE != 0 ? 1'b1 : 1'b0),
     .SD_CLK_RATIO(4)
@@ -1900,7 +2002,7 @@ minimig #(
     //sram pins
     .ram_data     (ram_data         ), // SRAM data bus
     .ramdata_in   (ramdata_in       ), // SRAM data bus in
-    .ram_address  (ram_address[22:1]), // SRAM address bus
+    .ram_address  (ram_address      ), // SRAM address bus
     ._ram_bhe     (_ram_bhe         ), // SRAM upper byte select
     ._ram_ble     (_ram_ble         ), // SRAM lower byte select
     ._ram_bhe2    (_ram_bhe2        ), // SRAM upper byte select 2nd word
@@ -1910,13 +2012,19 @@ minimig #(
     .chip48       (chip48           ), // big chipram read
     //system  pins
     .rst_ext      (!RESET_N         ), // reset from ctrl block
-    .rst_out      (                 ), // minimig reset status
+    .rst_out      (chipset_reset    ), // minimig reset status
     .clk          (CLK_28           ), // output clock c1 ( 28.687500MHz)
     .clk7_en      (clk7_en          ), // 7MHz clock enable
     .clk7n_en     (clk7n_en         ), // 7MHz negedge clock enable
     .c1           (c1               ), // clk28m clock domain signal synchronous with clk signal
     .c3           (c3               ), // clk28m clock domain signal synchronous with clk signal delayed by 90 degrees
     .cck          (cck              ), // colour clock output (3.54 MHz)
+    .natty_new    (nt_new           ),
+    .natty_set    (nt_set           ),
+    .natty_clr    (nt_clr           ),
+    .natty_req    (nt_req           ),
+    .natty_end    (nt_end           ),
+    .natty_inten  (nt_inten         ),
     .eclk         (eclk             ), // 0.709379 MHz clock enable output (clk domain pulse)
     //rs232 pins
     .rxd          (AMIGA_RX         ), // RS232 receive
@@ -1981,6 +2089,7 @@ minimig #(
     .z3ram3x_base (z3ram3x_base     ), // -> TG68K: the extra DDR3 boards
     .z3ram3x_cfg  (z3ram3x_cfg      ),
     .z3ram_rtg    (z3ram_rtg        ), // -> TG68K: board 1 is RTG memory
+    .chip8m       (chip8m           ),
     .turbochipram (turbochipram     ), // turbo chipRAM
     .ichip_ok     (ichip_ok         ), // chip code may be cached (TG68K ap040_fast_ichip)
     .turbokick    (turbokick        ), // turbo kickstart
@@ -2160,6 +2269,7 @@ cfide #(
     .tick_in(aud_tick)
 );
 
+generate if (NATTY == 0) begin : g_audiomix
 AudioMix myaudiomix
 (
     .clk(CLK_28),
@@ -2171,6 +2281,59 @@ AudioMix myaudiomix
     .audio_l(AUDIO_L),
     .audio_r(AUDIO_R)
 );
+assign cd_fill     = aud_fill;
+assign aud_ramreq  = cd_ramreq;
+assign aud_ramaddr = cd_ramaddr;
+assign nt_busy     = 1'b0;
+assign nt_q        = 16'd0;
+assign nt_new      = 4'd0;
+assign nt_req      = 4'd0;
+assign nt_end      = 4'd0;
+assign nt_irq      = 1'b0;
+assign nt_sd_req   = 1'b0;
+assign nt_sd_addr  = 26'd0;
+assign nt_x_req    = 1'b0;
+assign nt_x_addr   = 24'd0;
+end else if (HONIG == 0) begin : g_natty_error
+    NATTY_needs_HONIG stop_here ();
+end else begin : g_natty
+wire         rd_req, f_we, f_last;
+wire [31:4]  rd_addr;
+wire [2:0]   f_idx;
+wire [15:0]  f_d;
+// "Natty reads this 64-byte block": for H01, stores to such a block must not stay in the data cache.  Nothing listens yet (doc/natty.md)
+wire         nt_blk_valid = rd_req;
+wire [31:6]  nt_blk       = rd_addr[31:6];
+reg          nt_reset_n = 1'b0;
+reg  [31:0]  z3_base = 32'd0;           // the boards, as g_honig has them
+reg  [3:0]   z3_ena  = 4'd0;
+reg  [7:0]   sd_base = 8'd0;
+reg          sd_ena  = 1'b0, card_ena = 1'b0;
+always @(posedge CLK_114) begin
+    nt_reset_n <= !chipset_reset;       // the chipset's reset: the CPU's RESET instruction too
+    z3_base    <= {cpu_boards[0 +: 24], cpu_boards[32 +: 8]};
+    z3_ena     <= {cpu_boards[40 +: 3], cpu_boards[46]};
+    card_ena   <= cpu_boards[44];
+    sd_base    <= cpu_boards[24 +: 8];
+    sd_ena     <= cpu_boards[45];
+end
+natty mynatty (
+    .clk(CLK_114), .reset_n(nt_reset_n), .we(nt_we), .lng(mg_long), .a({nt_a, mg_a}), .d(mg_d), .busy(nt_busy), .q(nt_q),
+    .c_set(nt_set), .c_clr(nt_clr), .c_new(nt_new), .c_req(nt_req), .c_end(nt_end), .inten(nt_inten),
+    .irq(nt_irq),           // to the core, as level 4 with vector 20, when it can take a vector (doc/natty.md)
+    .rd_req(rd_req), .rd_addr(rd_addr), .f_we(f_we), .f_idx(f_idx), .f_d(f_d), .f_last(f_last),
+    .left(nt_left), .right(nt_right));
+natty_mem #(.DDR3(EAGA), .SIZE_LOG2(z3ram3_size_log2), .EXTRA(ddr3_extra_boards)) mynatty_mem (
+    .clk(CLK_114), .reset_n(nt_reset_n), .rd_req(rd_req), .rd_addr(rd_addr), .f_we(f_we), .f_idx(f_idx), .f_d(f_d), .f_last(f_last),
+    .cd_req(cd_ramreq), .cd_addr(cd_ramaddr), .cd_fill(cd_fill),
+    .aud_req(aud_ramreq), .aud_addr(aud_ramaddr), .aud_fill(aud_fill), .aud_d(aud_fromram),
+    .sd_req(nt_sd_req), .sd_addr(nt_sd_addr), .sd_fill(rtg_fill), .sd_d(rtg_fromram), .sd_base(sd_base), .sd_ena(sd_ena),
+    .x_req(nt_x_req), .x_addr(nt_x_addr), .x_accept(nt_x_accept), .x_valid(nt_x_valid), .x_data(DDR3_RTG_RESP_RDATA),
+    .z3_base(z3_base), .z3_ena(z3_ena), .card_ena(card_ena));
+natty_mix mynatty_mix (
+    .clk(CLK_28), .l1(aud_amiga_left), .l2(aud_left), .r1(aud_amiga_right), .r2(aud_right), .l3(nt_left), .r3(nt_right),
+    .audio_l(AUDIO_L), .audio_r(AUDIO_R));
+end endgenerate
 
 
 endmodule

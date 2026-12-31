@@ -148,6 +148,7 @@
 
 module minimig #(
   parameter NTSC = 1'b0, //Agnus type (PAL/NTSC)
+  parameter NATTY = 0, // 1: the audio unit Natty stands beside Paula (rtl/natty/natty_paula.v)
   // Offer the third Zorro-III RAM board in the autoconfig chain.  0 only when
   // nothing answers at that board's address; see rtl/minimig/minimig_autoconfig.v.
   parameter Z3RAM3 = 1'b1,
@@ -163,6 +164,8 @@ module minimig #(
   parameter Z3RAM3_EXTRA = 0,
   // the A2065 network card (rtl/net/a2065.v; plan/complete/net-contract.md), the net_* ports
   parameter NET_A2065 = 1'b0,
+  // 1: the OSD can switch on 8 MB of chip RAM (plan/complete/chip8m.md)
+  parameter [0:0] CHIP8M = 1'b0,
   // Which CPU core the SoC around this instance is built with, for the OSD to
   // read back: bit 0 AP68040 fitted, bit 1 selectable, bit 2 FPU, bit 3 MMU.
   parameter [7:0] CORE_CAPS = 8'h00,
@@ -196,7 +199,7 @@ module minimig #(
   //sram pins
   output  [15:0] ram_data, //sram data bus
   input [15:0] ramdata_in, //sram data bus in
-  output  [22:1] ram_address, //sram address bus
+  output  [23:1] ram_address, //sram address bus; bit 23: chip RAM above 2 MB
   output  _ram_bhe, //sram upper byte select
   output  _ram_ble, //sram lower byte select
   output  _ram_bhe2, //sram upper byte select 2nd word
@@ -213,6 +216,13 @@ module minimig #(
   input c1, // clock enable signal
   input c3, // clock enable signal
   input cck, // colour clock enable
+  // Natty (clk_114): channels 0-3 are Paula's voices
+  input  [3:0] natty_new,
+  output [3:0] natty_set,
+  output [3:0] natty_clr,
+  input  [3:0] natty_req,
+  input  [3:0] natty_end,
+  output natty_inten,
   input [9:0] eclk, // ECLK enable (1/10th of CLK)
   //rs232 pins
   input rxd, //rs232 receive
@@ -285,6 +295,7 @@ module minimig #(
   output [23:0] z3ram3x_base, // ... and the extra DDR3 boards (Z3RAM3_EXTRA)
   output  [2:0] z3ram3x_cfg,  // ... which are configured
   output  reg   z3ram_rtg,   // the first ZIII board (SDRAM) is RTG video memory, not fast RAM
+  output  reg   chip8m,      // $200000-$7FFFFF is chip RAM, no Zorro II RAM; changes only under reset
   output  turbochipram,
   output  ichip_ok,           // chip RAM is 2 MB, no ROM overlay: a CPU may cache code from it
   output  turbokick,
@@ -372,7 +383,7 @@ wire  user_sdo; //userio spi data out
 
 //local signals for address bus
 wire  [23:1] cpu_address_out; //cpu address out
-wire  [20:1] dma_address_out; //agnus address out
+wire  [22:1] dma_address_out; //agnus address out
 wire  [23:1] ram_address_out; //ram address out
 
 //local signals for control bus
@@ -407,6 +418,7 @@ wire  xbs; //cross bridge access (memory and custom registers)
 wire  ovl; //kickstart overlay enable
 wire  _led; //power led
 wire  [3:0] sel_chip; //chip ram select
+wire  sel_chiphi; //chip ram above 2 MB
 wire  [2:0] sel_slow; //slow ram select
 wire  sel_kick; //rom select
 wire  sel_kickext; // extended rom select
@@ -661,6 +673,7 @@ agnus AGNUS1
   .data_in(custom_data_in),
   .data_out(agnus_data_out),
   .address_in(cpu_address_out[8:1]),
+  .chip8m(chip8m),
   .address_out(dma_address_out),
   .reg_address_out(reg_address),
   .cpu_custom(cpu_custom),
@@ -696,6 +709,30 @@ agnus AGNUS1
   .hblank_out(hblank_out)
 );
 
+// what Paula's register inputs see, and what of her and Agnus's answers reaches the bus
+wire [8:1]  paula_reg_address;
+wire [15:0] paula_data_in, paula_q;
+wire [15:0] natty_agnus_mask, natty_user_or;
+generate if (NATTY != 0) begin : g_natty
+  wire [3:0] gone;
+  natty_paula mynatty_paula (
+    .clk(clk), .clk7_en(clk7_en), .reset(reset), .ra(reg_address), .d(custom_data_in),
+    .p_ra(paula_reg_address), .p_d(paula_data_in), .gone(gone), .inten(natty_inten),
+    .clk_114(clk_114), .c_new(natty_new), .c_set(natty_set), .c_clr(natty_clr), .c_req(natty_req), .c_end(natty_end));
+  assign paula_data_out   = paula_q;
+  assign natty_agnus_mask = {12'd0, gone & {4{reg_address == 8'h01}}};     // DMACONR
+  assign natty_user_or    = {14'd0, reg_address == 8'h0B, 1'b0};           // POTGOR: chip ID 1, Paula's is 0
+end else begin : g_no_natty
+  assign paula_reg_address = reg_address;
+  assign paula_data_in     = custom_data_in;
+  assign paula_data_out    = paula_q;
+  assign natty_agnus_mask  = 16'd0;
+  assign natty_user_or     = 16'd0;
+  assign natty_set         = 4'd0;
+  assign natty_clr         = 4'd0;
+  assign natty_inten       = 1'b0;
+end endgenerate
+
 //instantiate paula
 paula PAULA1
 (
@@ -704,9 +741,9 @@ paula PAULA1
   .clk7n_en (clk7n_en),
   .cck(cck),
   .reset(reset),
-  .reg_address_in(reg_address),
-  .data_in(custom_data_in),
-  .data_out(paula_data_out),
+  .reg_address_in(paula_reg_address),
+  .data_in(paula_data_in),
+  .data_out(paula_q),
   .txd(txd),
   .rxd(rxd),
   .ntsc(ntsc),
@@ -767,6 +804,7 @@ paula PAULA1
 
 wire  [8-1:0] userio_memory_config; //memory configuration
 wire          userio_z3ram_rtg;     //the SDRAM ZIII board as RTG video memory
+wire          userio_chip8m;        //8 MB of chip RAM, if it is an AGA machine with 2 MB
 wire  [3:0] userio_floppy_config; //floppy drives configuration (drive number and speed)
 wire  [4:0] userio_chipset_config; //chipset features selection
 wire  [4:0] userio_ide_config0; //HDD & HDC config: bit #0 enables Gayle, bit #1 enables Master drive, bit #2 enables Slave drive, bits #3/#4 ATAPI
@@ -780,6 +818,7 @@ assign fastchip   = cpu_config_reg[4];
 always @(posedge clk) begin
   memory_config <= userio_memory_config;
   z3ram_rtg <= userio_z3ram_rtg | RTG_DDR3;
+  chip8m <= CHIP8M && userio_chip8m && userio_chipset_config[4] && (&userio_memory_config[1:0]);
   floppy_config <= userio_floppy_config;
   chipset_config <= userio_chipset_config;
   ide_config0 <= userio_ide_config0;
@@ -794,7 +833,7 @@ end
 localparam [7:0] CAPS_IDE2 = 8'h80;
 
 //instantiate user IO
-userio #(.CORE_CAPS(CORE_CAPS | CAPS_IDE2)) USERIO1
+userio #(.CORE_CAPS(CORE_CAPS | CAPS_IDE2), .CHIP8M(CHIP8M)) USERIO1
 (
   .clk(clk),
   .clk7_en(clk7_en),
@@ -836,6 +875,7 @@ userio #(.CORE_CAPS(CORE_CAPS | CAPS_IDE2)) USERIO1
   .osd_txt(osd_txt),
   .memory_config(userio_memory_config),
   .z3ram_rtg(userio_z3ram_rtg),
+  .chip8m(userio_chip8m),
   .chipset_config(userio_chipset_config),
   .floppy_config(userio_floppy_config),
   .scanline(scanline),
@@ -1091,6 +1131,7 @@ minimig_sram_bridge RAM1
   .c1(c1),
   .c3(c3),
   .bank(bank),
+  .chiphi(sel_chiphi),
   .address_in(ram_address_out),
   .data_in(ram_data_in),
   .data_out(ram_data_out),
@@ -1163,6 +1204,8 @@ gary GARY1
   .ovl(ovl),
   .dbr(dbr),
   .dbwe(dbwe),
+  .chip8m(chip8m),
+  .sel_chiphi(sel_chiphi),
   .dbs(dbs),
   .xbs(xbs),
   .memory_config(memory_config[3:0]),
@@ -1348,6 +1391,7 @@ minimig_autoconfig #(
   .fastram_config(memory_config[5:4]),
   .ddr3_only(memory_config[7]),
   .z3ram_rtg(z3ram_rtg),
+  .chip8m(chip8m),
   // The Zorro III boards (and the Toccata after them in the chain) are only
   // offered to a 32-bit CPU.  The OSD's stored CPU field said so for TG68K; an
   // AP68040 (CORE_CAPS[0]) always has 32 address bits, and its OSD cannot set
@@ -1463,7 +1507,8 @@ assign cpu_data_in[15:0] = gary_data_out[15:0]
   | net_data_out
   | autoconfig_data_out;
 
-assign custom_data_out[15:0] = agnus_data_out[15:0]
+assign custom_data_out[15:0] = (agnus_data_out[15:0] & ~natty_agnus_mask)
+  | natty_user_or
   | paula_data_out[15:0]
   | denise_data_out[15:0]
   | user_data_out[15:0];

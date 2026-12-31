@@ -17,4 +17,4 @@ its own memory port (shared with S01`s) so that Agnus stays as it is.  Channels 
 
 First test: this driver, unchanged, in a simulation with a small AHI-like caller, then on the board. A test for a second sound at the same time through channels 4-15 with polling.
 
-Coordinator, 2026-12-30: the author is done (cc-a01; core-complete merged in at 9b0ac5fa).  688 LUTs, 1 block RAM, 2 DSP by yosys.  Open before the merge: the critic, and a trial image (a1a) for the real size and timing.
+Merged 2026-12-31 (critic's points repaired).  Open: size and timing in an image (a1b), sound on the board, `arne.audio` itself.

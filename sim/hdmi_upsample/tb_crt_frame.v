@@ -225,7 +225,9 @@ initial longnl = $test$plusargs("long");
 integer    field_no = 0;   // vcnt wraps so far
 reg        ntsc_f = 0;     // this field is an NTSC one
 initial #1 ntsc_f = ntsc || (ntscfrom == 0);
-wire [8:0] vlast = ntsc_f ? (long_field ? 9'd262 : 9'd261) : (long_field ? 9'd312 : 9'd311);
+reg        jit = 0;        // +jit: every third field a line longer
+initial jit = $test$plusargs("jit");
+wire [8:0] vlast = (ntsc_f ? (long_field ? 9'd262 : 9'd261) : (long_field ? 9'd312 : 9'd311)) + (jit && field_no % 3 == 0);
 wire [8:0] hpos = hcnt[12:4];
 wire [12:0] h2 = (hcnt >= 13'd3632) ? hcnt - 13'd3632 : hcnt;   // +dbl: position in the half line
 wire [8:0]  h2pos = h2[12:4];
@@ -402,12 +404,19 @@ end
 //   +crtcsw=F    an RTG-to-RTG mode change: at field F to 640x480 HiColor
 //                (Paul's 1096 x 518 at 28.36 MHz), at F + 8 back ("rtgsw:")
 //   +crtcoff=F   ON cleared at field F: the chipset's picture again
+// Built with -DEAGA (crt_build.sh EAGA=1) the raster is rtl/eaga/eaga_raster.v (S03), the driver's side as above and
+//   +size=N +sizeon=F   Apollo's size N (1..21) asked for at field F (default 1)
+//   +size2=N +size2on=F   ... then size N (0: none, the driver's or the chipset's picture)
+//   +clut8       the picture in 8 bit
+//   (the raster takes the chipset's first fields for the end of a long steady run: in step from the first field it may)
+//   +vbloff=F +vblon=G   no vertical blank pulses of the chipset in fields F..G-1
+//   +nofollow, +badtap (MUTANTS): the raster never in step / the blank ends as for the driver
 //   +wrdx=N      the writer check's pixel offset (default 0), and
 //   +wrdup=1     every even pixel twice, no odd one: wrong expectations, for
 //                crtc_run.sh's planted faults
 reg     crtc = 0;
 integer p96w = 1280, p96h = 720, p96ht = 1504, p96hss = 0, p96hsz = 22, p96vt = 754, p96vss = 16, p96vsz = 4;
-integer p96cw = 1, crtcon = 4, crtcsw = -1, crtcoff = -1, cr_wrdx = 0, cr_wrdup = 0, cr_w = 1280;
+integer p96cw = 1, crtcon = 4, crtcsw = -1, crtcoff = -1, cr_wrdx = 0, cr_wrdup = 0, cr_w = 1280, cr_wd = 1280;
 initial begin
 	crtc = $test$plusargs("crtc");
 	if ($value$plusargs("p96w=%d", p96w)) ;
@@ -430,11 +439,58 @@ reg  [4:1]  cr_a = 4'd0;
 reg  [15:0] cr_d = 16'd0;
 wire [15:0] cr_q;
 wire        cr_on, cr_disp, cr_hs, cr_vs, cr_hb, cr_vb, cr_fs, cr_irq;
+reg  [3:0]  cr_pwd = 4'd1;   // akiko's control word: fetch divider, CLUT
+reg         cr_clutd = 1'b0;
+`ifdef EAGA
+integer     ea_size = 0, ea_on = 1, ea_size2 = 0, ea_on2 = 1000000, ea_voff = 1000000, ea_von = 1000000;
+reg         ea_8 = 1'b0, ea_vbl = 1'b0;
+initial begin
+	if ($value$plusargs("size=%d", ea_size)) ;
+	if ($value$plusargs("sizeon=%d", ea_on)) ;
+	if ($value$plusargs("size2=%d", ea_size2)) ;
+	if ($value$plusargs("size2on=%d", ea_on2)) ;
+	if ($value$plusargs("vbloff=%d", ea_voff)) ;
+	if ($value$plusargs("vblon=%d", ea_von)) ;
+	ea_8 = $test$plusargs("clut8");
+end
+always @(posedge clk_114) ea_vbl <= vcnt == 9'd0 && hpos == 9'd8 && !(field_no >= ea_voff && field_no < ea_von);   // agnus_beamcounter vbl_int
+wire [4:0]  ea_req = field_no >= ea_on2 ? 5'(ea_size2) : field_no >= ea_on ? 5'(ea_size) : 5'd0, ea_cur;
+wire [3:0]  ea_pw;
+wire [11:0] ea_w, ea_line;
+wire        ea_twice, ea_fn;
+eaga_raster cr (.clk(clk_114), .reset_n(1'b1), .we(cr_we), .a(cr_a), .d(cr_d), .q(cr_q),
+             .size(ea_req), .vbl(ea_vbl), .cur(ea_cur), .pw(ea_pw), .width(ea_w), .twice(ea_twice), .line(ea_line),
+             .on(cr_on), .disp(cr_disp), .hs(cr_hs), .vs(cr_vs), .hblank(cr_hb), .vblank(cr_vb),
+             .frame_n(ea_fn), .irq(cr_irq));
+assign      cr_fs = !ea_fn;
+wire        ea_ap = ea_cur != 5'd0;
+wire [3:0]  cr_pw = ea_ap ? ea_pw : cr_pwd;
+wire        cr_clut = !ea_ap && cr_clutd;
+reg         ea_bt = 1'b0;
+initial ea_bt = $test$plusargs("badtap");
+wire        ea_first = ea_ap && !ea_8 && !ea_bt;   // the blank ends in time for the first pixel (minimig_virtual_top.v)
+always @(posedge clk_114) if (cr_fs) cr_w = ea_ap ? int'(ea_w) : cr_wd;
+reg [4:0]   ea_cq = 5'd0;
+reg         ea_fq = 1'b0;
+always @(posedge clk_114) begin
+	ea_cq <= ea_cur; ea_fq <= cr.follow;
+	if (ea_cq != ea_cur) $display("eaga: size %0d at field %0d, line %0d, clock %0d", ea_cur, field_no, vcnt, hcnt);
+	if (ea_fq != cr.follow) $display("eaga: following %0d at field %0d", cr.follow, field_no);
+end
+initial begin
+	#1;
+	if ($test$plusargs("nofollow")) force cr.goods = 3'd0;
+	else begin force cr.goods = 3'd7; wait (field_no == 2); release cr.goods; end
+end
+`else
 rtg_crtc cr (.clk(clk_114), .reset_n(1'b1), .we(cr_we), .a(cr_a), .d(cr_d), .q(cr_q),
              .on(cr_on), .disp(cr_disp), .hs(cr_hs), .vs(cr_vs), .hblank(cr_hb), .vblank(cr_vb),
              .fstart(cr_fs), .irq(cr_irq));
-reg  [3:0]  cr_pw = 4'd1;    // akiko's control word: fetch divider, CLUT
-reg         cr_clut = 1'b0;
+wire [3:0]  cr_pw = cr_pwd;
+wire        cr_clut = cr_clutd, ea_ap = 1'b0, ea_first = 1'b0;
+localparam  ea_8 = 1'b0;
+always @* cr_w = cr_wd;
+`endif
 // one register write as akiko makes it: the level for a few clocks
 task cr_wr(input [4:1] a, input [15:0] d);
 	begin
@@ -455,7 +511,7 @@ task cr_mode(input integer w, input integer h, input integer ht, input integer h
 		hs0 = ((hss < 0) ? 0 : hss) * k2 / 2;
 		hs1 = hs0 + hsz * k2 / 2;
 		if (hs1 >= lc) hs1 = hs1 - lc;
-		cr_pw = cw[3:0]; cr_clut = cw[15]; cr_w = w;
+		cr_pwd = cw[3:0]; cr_clutd = cw[15]; cr_wd = w;
 		cr_wr(4'h4, 16'(lc - 1));
 		cr_wr(4'h5, 16'(lc - w * k2 / 2 - 1));
 		cr_wr(4'h6, 16'(hs0));
@@ -498,10 +554,10 @@ reg        cr_sel = 1'b0, cr_sel_d = 1'b0, cr_pd = 1'b0, cr_bd = 1'b1, cr_bd2 = 
 wire       cr_pix  = cr_ena && !cr_blank && cr_pc == cr_pw;
 wire       cr_cpix = cr_sel & !cr_sel_d;
 reg        cr_cstb = 1'b0;
-wire       cr_stb  = cr_clut && !oldstb ? cr_cstb : cr_pd | (cr_cpix & cr_clut);
+wire       cr_stb  = (cr_clut || (ea_ap && ea_8)) && !oldstb ? cr_cstb : cr_pd | (cr_cpix & cr_clut);
 always @(posedge clk_114) begin
 	cr_pd    <= cr_pix;
-	cr_cstb  <= cr_pd | cr_cpix;
+	cr_cstb  <= cr_pd | (cr_cpix & cr_clut);
 	cr_bd    <= cr_blank;
 	cr_bd2   <= cr_bd;
 	cr_sel_d <= cr_sel;
@@ -527,8 +583,11 @@ function [23:0] cr_code(input integer n);
 	end
 endfunction
 reg [23:0] cr_rgb = 24'd0;
-always @(posedge clk_114)
-	cr_rgb <= !(!cr_bd2 && cr_disp) ? 24'd0 : cr_clut ? cr_code(cr_cid) : cr_code(cr_qw);
+reg [23:0] cr_pal = 24'd0;   // Apollo's 8 bit: a step a pixel, then akiko's CLUT register
+always @(posedge clk_114) begin
+	cr_pal <= cr_code(cr_qw);
+	cr_rgb <= !(!(ea_first ? cr_bd : cr_bd2) && cr_disp) ? 24'd0 : cr_clut ? cr_code(cr_cid) : ea_ap && ea_8 ? cr_pal : cr_code(cr_qw);
+end
 wire rtgsrc_e = crtc ? cr_on : rtgsrc;   // the RTG source drives the scaler
 wire rtg_e    = crtc ? cr_on : rtg;      // i_rtg_enable (RTG_ENABLE)
 // the CRTC's frames shown (the PAL source runs on underneath, untouched)

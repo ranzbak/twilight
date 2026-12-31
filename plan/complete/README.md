@@ -62,5 +62,9 @@ A reimplementation gets a name of its own; Apollo's name stands only where we sa
 - Load: a simulation or synthesis on this PC only through `~/.cache/simslot.sh <command>` (two slots, nice 19).  Legs of a minute while iterating;
   the full set once before hand-over.  Longer runs: ask the coordinator for the VM.  No local Vivado.
 - **A proof "off = as today" is itself tested:** plant a fault at an input of every submodule that stays a black box; it must be found, and the number of compared points is printed.  (S03's first proof said 84 of 84 and compared almost nothing.)
+- The same for a comparison in simulation (equal sums over a boot, equal logs): plant a fault of the kind that is claimed not to exist and see it.  S04's 57 equal sums stayed equal with every store to 32 registers issued twice (2026-12-31).
+- An answer or flag kept for a "second pass" is cleared by that pass whatever has changed in between, not only while its condition still holds (S04: `xp`).
+- Big files and copies of trees go to `~/.cache/<task>-...`, never to /tmp (full twice, 30 and 31 December, both times with failed runs or lost output).
+- Stop your own jobs by process id only, never by a name pattern (31 December: a pattern stopped another task's batch, which then looked complete).  A script that waits for a batch counts its results, not only its end.
 - Commits on the own branch, with the project's trailer; nobody pushes.  Files under someone else's licence are not copied in.
 - Nobody touches the board, its serial port, the SD card or flash.

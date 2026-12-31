@@ -30,10 +30,11 @@ On the simulation VM (`tools/cloud/hzsim.sh run`, which leaves out `lib/AP68040*
 |---|---|
 | `AP080=0\|1`, `DDR3=0\|1` | the core; the DDR3 port with its boards (use with `+fast=3`) |
 | `HONIG=0\|1` | the Honig 3D span unit, the RTG blitter and the real DDR3 scheduler with a memory behind it (with `AP080=1 DDR3=1`) |
+| `NATTY=0\|1` | the audio unit Natty and EAGA (with `HONIG=1`) |
 | `COH=0\|1` | the unit's writes go to the core's data cache (`HONIG_COH`); needs a core with the parameter `EXT_WRITER`, `CORE080=<folder>` |
 | `ECOH=0\|1` | the same cache knows of the screen unit too (`EAGA_COH`); with `COH=1` and a core with the parameter `EXT_SCREEN` |
 | `CMAP=0\|1` | ... and only the blocks that these units use are write-through (`CORE_MAP`); a core with the parameter `EXT_MAP`. `eaga.c` then has step 19 as well: what neither unit uses stays in the cache |
-| `ROM=<path>\|memtest\|honig\|honig_coh\|eaga`, `TAG=<name>` | the ROM, or one of the tests below; the name of the log, `build/kick/<TAG>.log` |
+| `ROM=<path>\|memtest\|honig\|honig_coh\|natty\|eaga`, `TAG=<name>` | the ROM, or one of the tests below; the name of the log, `build/kick/<TAG>.log` |
 | `FAULT=<name>` | a fault planted in a copy of the RTL (below) |
 | `BUILD=0`, `RUN=0`, `THREADS=n` | skip the build or the run; Verilator threads (1 is the fastest) |
 | `+stop=<n>` | pass at milestone n (8); 9 goes on to the boot screen, with `+w_ms=6000` |
@@ -43,8 +44,9 @@ On the simulation VM (`tools/cloud/hzsim.sh run`, which leaves out `lib/AP68040*
 | `+w_commit=<ms>`, `+w_ms=<ms>`, `+w_total=<ms>` | watchdogs: no commit (60), no milestone (1500), total (12000), Amiga time |
 | `+fast=0..3`, `+turbo=0..3`, `+ide=0\|1` | the OSD's Fast RAM, turbo and IDE settings (0, 0, 1) |
 | `+slow=0..3` | the OSD's slow RAM setting (0) |
-| `+bus=1` | a sum over the chipset's bus, its picture and the SDRAM's pins every 2^20 clocks: two builds that print the same lines are the same clock for clock |
+| `CHIP8M=0\|1`, `+chip8m=0..2` | the core can have 8 MB of chip RAM; the OSD's setting: 0 off, 1 on, 2 on from the memory test's OSD reset (12) on |
 | `+chip=<n>` | the OSD's chipset byte ($18): $10 AGA, $08 ECS, $04 A1000, $02 NTSC |
+| `+bus=1` | a sum over the chipset's bus, its picture and the SDRAM's pins every 2^20 clocks: two builds that print other lines differ. The same lines do not prove that no access of the CPU moved: compare the clocks of the core's `tb/asm` for that |
 | `+fault=rom\|vec\|vbl\|dtack +fault_at=<n>` | planted fault, from the n-th milestone on |
 
 A trace line is `pc opcode sr registers-written @cycle`. The SR is the one before the instruction, or before the pair when two complete together, so it depends on
@@ -80,6 +82,7 @@ About 12 minutes on six cores (`JOBS_T=<n>` legs at a time, 4). A leg is 20 to 2
 | `nosnoop` | the core does not see the chipset's writes | test 06 |
 | `norstreq` | the reset does not wait for the dirty lines | test 11 |
 | `hold` | the boards go away at the start of the reset, not at its end | test 11 |
+| `hold8` | `CHIP8M=1`: the Zorro II board goes away as soon as the option for 8 MB of chip RAM is on | test 12 |
 | `hurry` | a chip bus cycle without an answer is not ended | the reset of phase 13 gets no answer |
 | `noack` | the core never answers `rst_req` | PASS: every reset comes after the limit of 4.6 ms |
 
@@ -183,3 +186,9 @@ Core 5e2e655: all milestones, Kickstart 3.1 goes on to the insert-disk screen. F
 - What comes after the first disk access: reading a disk, IDE commands, DOS.
 - Everything under Shortcuts, above all SDRAM and DDR3 timing, clock domain crossings and the firmware.
 - A Kickstart other than 40.68 for the A1200.
+
+## The audio unit
+
+`natty.c`, built like `honig.c`: the CPU writes a short sample into every memory that the machine has, and Natty (`doc/natty.md`) plays it from there, on channels 15 down
+and on channel 0 with Paula's DMACON and INTREQ. `./natty.sh` compares what goes to the mixer, sample by sample; `./natty.sh teeth` plants a fault that must be found (`FAULT=ntaddr`:
+the address of the SDRAM's `rtg` port not connected).

@@ -83,6 +83,7 @@ module autoconfig_tb;
   logic        ram_64meg = 1'b0;
   logic        ddr3_only = 1'b0;
   logic        z3ram_rtg = 1'b0;  // the first ZIII board as RTG video memory
+  logic        chip8m = 1'b0;     // 8 MB of chip RAM: no Zorro II RAM board
 
   logic        sel_r = 1'b0;      // bus select, steered to one of the two DUTs
   // 0 -> Z3RAM3=0, 1 -> Z3RAM3=1 (leftover SDRAM board), 2 -> Z3RAM3=1 with
@@ -116,7 +117,7 @@ module autoconfig_tb;
     .address_in(address), .data_out(dout0), .data_in(data_in),
     .rd(rd), .hwr(hwr), .lwr(lwr), .sel(sel0),
     .slowram_config(slowram_config), .fastram_config(fastram_config),
-    .m68020(m68020), .ram_64meg(ram_64meg), .ddr3_only(ddr3_only), .z3ram_rtg(z3ram_rtg),
+    .m68020(m68020), .ram_64meg(ram_64meg), .ddr3_only(ddr3_only), .z3ram_rtg(z3ram_rtg), .chip8m(chip8m),
     .board_configured(bcfg0), .board_shutup(bshut0),
     .toccata_base_addr(tocc0), .z3ram3_base(z3b0), .autoconfig_done(done0));
 
@@ -125,7 +126,7 @@ module autoconfig_tb;
     .address_in(address), .data_out(dout1), .data_in(data_in),
     .rd(rd), .hwr(hwr), .lwr(lwr), .sel(sel1),
     .slowram_config(slowram_config), .fastram_config(fastram_config),
-    .m68020(m68020), .ram_64meg(ram_64meg), .ddr3_only(ddr3_only), .z3ram_rtg(z3ram_rtg),
+    .m68020(m68020), .ram_64meg(ram_64meg), .ddr3_only(ddr3_only), .z3ram_rtg(z3ram_rtg), .chip8m(chip8m),
     .board_configured(bcfg1), .board_shutup(bshut1),
     .toccata_base_addr(tocc1), .z3ram3_base(z3b1), .autoconfig_done(done1));
 
@@ -136,7 +137,7 @@ module autoconfig_tb;
     .address_in(address), .data_out(dout2), .data_in(data_in),
     .rd(rd), .hwr(hwr), .lwr(lwr), .sel(sel2),
     .slowram_config(slowram_config), .fastram_config(fastram_config),
-    .m68020(m68020), .ram_64meg(ram_64meg), .ddr3_only(ddr3_only), .z3ram_rtg(z3ram_rtg),
+    .m68020(m68020), .ram_64meg(ram_64meg), .ddr3_only(ddr3_only), .z3ram_rtg(z3ram_rtg), .chip8m(chip8m),
     .board_configured(bcfg2), .board_shutup(bshut2),
     .toccata_base_addr(tocc2), .z3ram3_base(z3b2), .autoconfig_done(done2));
 
@@ -147,7 +148,7 @@ module autoconfig_tb;
     .address_in(address), .data_out(dout3), .data_in(data_in),
     .rd(rd), .hwr(hwr), .lwr(lwr), .sel(sel3),
     .slowram_config(slowram_config), .fastram_config(fastram_config),
-    .m68020(m68020), .ram_64meg(ram_64meg), .ddr3_only(ddr3_only), .z3ram_rtg(z3ram_rtg),
+    .m68020(m68020), .ram_64meg(ram_64meg), .ddr3_only(ddr3_only), .z3ram_rtg(z3ram_rtg), .chip8m(chip8m),
     .board_configured(bcfg3), .board_shutup(bshut3),
     .toccata_base_addr(tocc3), .z3ram3_base(z3b3), .z3ram2_base(z3b2_3), .autoconfig_done(done3));
 
@@ -165,7 +166,7 @@ module autoconfig_tb;
     .address_in(address), .data_out(dout4), .data_in(data_in),
     .rd(rd), .hwr(hwr), .lwr(lwr), .sel(sel4),
     .slowram_config(slowram_config), .fastram_config(fastram_config),
-    .m68020(m68020), .ram_64meg(ram_64meg), .ddr3_only(ddr3_only), .z3ram_rtg(z3ram_rtg),
+    .m68020(m68020), .ram_64meg(ram_64meg), .ddr3_only(ddr3_only), .z3ram_rtg(z3ram_rtg), .chip8m(chip8m),
     .board_configured(bcfg4), .board_shutup(bshut4),
     .toccata_base_addr(tocc4), .z3ram3_base(z3b4), .z3ram2_base(z3b2_4),
     .z3ram3x_base(xbase4), .z3ram3x_cfg(xcfg4), .autoconfig_done(done4));
@@ -1035,6 +1036,29 @@ module autoconfig_tb;
         end
     z3ram_rtg = 1'b0; ddr3_only = 1'b0; SHUTUP_IDX = -1;
     $display("");
+    $display(" %0d configurations checked, %0d bad.", x_checked, x_bad);
+
+    // ---- 8 MB of chip RAM: the same boards at the same addresses, without the Zorro II RAM board in front
+    $display("");
+    $display("=== 8 MB of chip RAM: no Zorro II RAM board, the others as before ===");
+    x_checked = 0; x_bad = 0;
+    for (z3 = 1; z3 <= 4; z3 = z3 + 1)
+      for (d3o = 0; d3o <= 1; d3o = d3o + 1)
+        for (rt = 0; rt <= 3; rt = rt + 1)
+          for (pol = 0; pol <= 1; pol = pol + 1) begin
+            dsel = z3[2:0]; fastram_config = rt[1:0]; slowram_config = 2'b00; m68020 = 1'b1; ram_64meg = 1'b0;
+            WRPOL = pol; SHUTUP_IDX = -1; z3ram_rtg = z3 >= 3; ddr3_only = d3o[0];
+            chip8m = 1'b0; do_reset(); config_chain(); s_boards = summary;
+            // today's list begins " | Z2 nM@$00200000", 18 characters
+            if (!d3o && rt != 0)
+              if (summary.len() > 18) s_boards = summary.substr(18, summary.len() - 1); else s_boards = "";
+            chip8m = 1'b1; do_reset(); config_chain();
+            s_verdict = (summary == s_boards && done === 1'b1 && bcfg[0] === 1'b0) ? "OK" : "FAIL";
+            x_checked = x_checked + 1;
+            if (s_verdict != "OK") x_bad = x_bad + 1;
+            $display(" build %0d ddr3only %0d fast %02b |%s  %s", z3, d3o, rt[1:0], summary, s_verdict);
+          end
+    chip8m = 1'b0; z3ram_rtg = 1'b0; ddr3_only = 1'b0;
     $display(" %0d configurations checked, %0d bad.", x_checked, x_bad);
 
     $finish;

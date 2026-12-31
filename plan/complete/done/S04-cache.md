@@ -43,7 +43,7 @@ Changed after the plan:
 
 - **Size 0 with a valid format names a picture while `ext_scr` is high.** RiVA writes `$0006` over a P96 screen. Address first, then the screen opens, then `$0006`: nothing was pushed (`t_screen` 16, fails on the first version).
 - **An address in the graphics card names nothing** if the store has its top byte (`z3ram_rtg`, `z3ram_base0`; that board is always written through). About 3 LUTs.
-- **An interrupt that waits clears `xp`.** Without it: a store that names nothing is asked, an interrupt comes before its second pass, the handler's naming store passes with the other store's answer and nothing is pushed (`t_screen` 15).
+- **The next access ends the answer of the first pass** (`xp`), whatever it is. The first version ended it only with a store that names something: a program that switches its picture off (`$1F4` = 0, then `$1EC` = 0) has the address asked while `ext_scr` is high; `ext_scr` falls before its second pass, the answer stays, and the next picture passes without a push. Found by the critic (`t_scroff`, which fails on that version with `+wait=rand +noburst +slowack=6` and only there).
 
 ## Result
 
@@ -56,9 +56,45 @@ Changed after the plan:
 **What T086 (H01) can build on**
 
 - `nam` in DC2: the decode of the naming stores; `tex`, `dst`, `zdst` go beside it. The store is asked once (`xt2`), and in WB its value lies on `rot`: the address for the map, a clock early for a look-up, without a path from EX.
-- `names` is the one place that decides; the answer for the second pass is `xp`, and it must die with an interrupt.
+- `names` is the one place that decides; the answer for the second pass is `xp`.
 - "Push" becomes "mark, and push if one was new". A mode without an address: the core does not know the address; the kept one is EAGA's.
 - What it saves: the card case with a repeated mode, see the costs.
 
 **Costs** (`eaga.md` section 6 for a store to `$DFF1F4` with no mode on)
 
+| | |
+|---|---|
+| LUTs, flip-flops (yosys, the control of `g_ext` alone, `EXT_SCREEN` 0 to 1) | 16 to 42, 25 to 27; no block RAM (the budget was 20: what is over is the card, size 0 and the listed modes) |
+| Off = as before | the model that Verilator makes of the whole core, `main` against this branch: 246,431 lines the same with `EXT_WRITER=0`, 246,853 with 1, but for 6 about the unused input. 22 planted faults (the clock of each instance in the three changed files, the two constants) all show; they test this comparison, not the benches |
+| No other access moves | 187 programs of `tb/asm` (all but `t_screen`), `EXT_WRITER=1`, `EXT_SCREEN` 0 against 1: the same number of clocks for each, in all four memory modes; the critic found the same in two of them, and his planted fault moved the clocks of 11 of 13 programs. (The bus sums of `sim/kick` do not prove it: they are blind to this) |
+| A push, 64 KB all changed | 197,408 clocks, 1.74 ms, whole machine |
+| The same mode again, picture in the card, nothing changed | 896 clocks (8 us) for the walk, then 1.2 ms of write-through |
+
+**Test**: `t_screen`, `t_scroff`, `tb_extw SCREEN=1` (core); `sim/kick/honig.sh eaga eagateeth` (whole machine, 66 pictures in the cases of section 4 of `eaga.md`, engine, blitter and interrupts beside).
+**Vivado** (not run): `syn/gate_s04.sh` in the core. Paths touched: byte lanes and address in DC2 to the reason for a second issue; the result in WB to the start of the push; `ext_scr` into flip-flops of `g_scr`.
+
+**Planted faults**, in the control of `g_ext` with `EXT_SCREEN=1`, and the test each falls in (`t_screen` and `t_scroff` with `+wait=rand +noburst +slowack=6`; `tb_extw` seeds 101 to 140)
+
+| Fault | `t_screen`, test | `tb_extw` |
+|---|---|---|
+| a name starts no push | 261 | yes |
+| a store of 0 pushes | 257 | yes |
+| `ext_scr` not looked at | 16 | yes |
+| the address names nothing | 517 | yes |
+| the answer of the first pass stays | 261 | yes |
+| ... stays when `ext_scr` falls | no; `t_scroff` | no |
+| a name does not start the count again | 526 | no |
+| a name in the clock in which write-through ends | 526 | no |
+| a value that is not there yet counts as 0 | 5381 | no |
+| the format's byte not looked at | 1285 | no |
+| format E missing | 1285 | no |
+| size 20 as the limit | 773 | no |
+| bytes that are not written looked at | 1537 | no |
+| the hold not looked at | 7 | yes |
+| changed lines not pushed | 259 | yes |
+| a push that was cut counts as whole | 522 | yes |
+| no write-through | the core's own check | the same |
+| the card's address names a picture | no | yes |
+| the card's compare without the byte enable | no | yes (a long word at `$1EE`) |
+| size 0 never names | 261 | no |
+| size 0 always names | 257 | no |

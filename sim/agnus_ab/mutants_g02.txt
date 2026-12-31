@@ -1,0 +1,34 @@
+# Faults in the bits 22 and 21 of the 8 MB chip RAM; the format of mutants.txt.
+# --- the mask: left out, only half of it, the wrong way round
+agnus s/address_mux\[22:21\] & {2{chip8m}}/address_mux[22:21]/
+agnus s/address_mux\[22:21\] & {2{chip8m}}/address_mux[22:21] \& {chip8m, 1'b1}/
+agnus s/address_mux\[22:21\] & {2{chip8m}}/address_mux[22:21] \& {2{~chip8m}}/
+# --- one engine forgotten in the priority choice
+agnus s/address_mux = address_dsk;/address_mux = address_dsk[20:1];/
+agnus s/address_mux = address_aud;/address_mux = address_aud[20:1];/
+agnus s/address_mux = address_bpl;/address_mux = address_bpl[20:1];/
+agnus s/address_mux = address_spr;/address_mux = address_spr[20:1];/
+agnus s/address_mux = address_cop;/address_mux = address_cop[20:1];/
+agnus s/address_mux = address_blt;/address_mux = address_blt[20:1];/
+# --- no carry out of $1FFFFF: the pointer goes on at the beginning of its own 2 MB
+agnus_diskdma s/dma ? address_out\[22:1\]+1'b1/dma ? {address_out[22:21], address_out[20:1]+20'd1}/
+agnus_audiodma s/: audptout\[22:1\] + 1'b1;/: {audptout[22:21], audptout[20:1] + 20'd1};/
+agnus_spritedma s/newptr = address_out\[22:1\] + spr_fmode_ptradd;/newptr[22:21] = address_out[22:21], newptr[20:1] = address_out[20:1] + spr_fmode_ptradd;/
+agnus_copper s/address_out\[22:1\] <= address_out\[22:1\] + 1'b1/address_out[20:1] <= address_out[20:1] + 1'b1/
+agnus_bitplanedma s/^    newpt\[22:1\] = address_out\[22:1\] + (fmode.*/&\n    newpt[22:21] = address_out[22:21];/
+agnus_blitter_adrgen s/t_newptr = bltptr_out + 20'h1;/begin t_newptr = bltptr_out; t_newptr[20:1] = bltptr_out[20:1] + 20'h1; end/
+agnus_blitter_adrgen s/t_newptr = bltptr_out - 20'h1;/begin t_newptr = bltptr_out; t_newptr[20:1] = bltptr_out[20:1] - 20'h1; end/
+# --- a modulo's sign that ends at bit 20
+agnus_bitplanedma s/{{7{bpl1mod_bscan\[15\]}}/{2'b00,{5{bpl1mod_bscan[15]}}/
+agnus_bitplanedma s/{{7{bpl2mod_bscan\[15\]}}/{2'b00,{5{bpl2mod_bscan[15]}}/
+agnus_blitter_adrgen s/t_newptr + {{7{bltmod_out\[15\]}}/t_newptr + {2'b00,{5{bltmod_out[15]}}/
+agnus_blitter_adrgen s/t_newptr - {{7{bltmod_out\[15\]}}/t_newptr - {2'b00,{5{bltmod_out[15]}}/
+# --- a bit lost when the pointer is written, or two changed over
+agnus_diskdma s/{data_in\[6:0\],/{1'b0,data_in[5:0],/
+agnus_audiodma s/<= #1 data_in\[6:0\]/<= #1 data_in[5:0]/
+agnus_audiodma s/dmas ? audlcout\[22:1\]/dmas ? {audptout[22:21], audlcout[20:1]}/
+agnus_spritedma s/: data_in\[6:0\]/: data_in[5:0]/
+agnus_copper s/cop1lch\[22:16\] <= data_in\[6:0\]/cop1lch[22:16] <= data_in[5:0]/
+agnus_copper s/cop2lch\[22:16\] <= data_in\[6:0\]/cop2lch[22:16] <= {data_in[6], 1'b0, data_in[4:0]}/
+agnus_bitplanedma s/: data_in\[6:0\]/: data_in[5:0]/
+agnus_blitter_adrgen s/: {data_in\[6:0\],/: {data_in[5], data_in[6], data_in[4:0],/

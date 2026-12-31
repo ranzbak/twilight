@@ -216,6 +216,8 @@ void kick_prb(int p) {
 	prb_q = p;
 }
 static int nide = 0;
+static int nhi = 0;
+void kick_hi(int a, int wr) { if (nhi++ < 8 && !own) say("the CPU %s chip RAM above 2 MB, %06x", wr ? "writes" : "reads", a); }
 void kick_ide(int a) { if (nide++ == 0) reach(M_DISK, "read of Gayle's IDE task file, %06x", a); }
 // memtest.s: COLOR00 is its display, and asks for resets
 static int own_reset = 0, own_seen = 0, own_flushes = 0; static u64 own_at = 0;
@@ -284,9 +286,10 @@ void kick_frame(int bpl, int cop, int dmacon) {
 // the configuration bytes the firmware sends (fw/ctrl/osd.h), then the release of the CPU
 int kick_cfg(int i) {
 	static const int fast = num("fast", 0), turbo = num("turbo", 0), ide = num("ide", 1);
-	static const int slow = num("slow", 0);
-	const int f[] = {0x0400 | (int)num("chip", 0x18), 0x1403 | turbo << 2, 0x2403 | slow << 2 | fast << 4, 0x4400, 0x5400 | ide, 0x0800};
+	static const int slow = num("slow", 0), mem = 0x2403 | slow << 2 | fast << 4, mem8 = 0x1000002 | mem << 8;    // mem8: with 8 MB of chip RAM
+	const int f[] = {0x0400 | (int)num("chip", 0x18), 0x1403 | turbo << 2, num("chip8m", 0) == 1 ? mem8 : mem, 0x4400, 0x5400 | ide, 0x0800};
 	if (own && i >= 6) {
+		if (spi.size() == 2 && num("chip8m", 0) == 2) { static bool sent; if (!sent) { sent = true; say("with 8 MB of chip RAM from this reset on"); return mem8; } }
 		if (spi.empty()) return -2;
 		const int x = spi.front(); spi.erase(spi.begin());
 		return x;

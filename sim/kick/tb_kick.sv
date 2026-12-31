@@ -12,6 +12,8 @@ module tb_kick #(
 	parameter int AP080 = 0,
 	parameter int DDR3  = 0,
 	parameter int L2    = 1,                   // SDRAM_L2
+	parameter int CHIP8M = 0,                  // the core can have 8 MB of chip RAM (+chip8m switches it on)
+	parameter int NATTY = 0,                  // the audio unit, and EAGA for its reader of the DDR3 (with HONIG)
 	parameter int HONIG = 0                   // the span unit, the RTG blitter and the real DDR3 scheduler (with AP080, DDR3)
 )(
 	input logic clk_114, clk_cpu, clk_28,      // rising edges aligned, as the MMCM's
@@ -36,7 +38,7 @@ wire  [31:0]  v_addr, r_addr;
 wire  [127:0] r_wdata, r_rdata;
 
 minimig_virtual_top #(
-	.havertg(HONIG), .HONIG(HONIG), .haveaudio(0), .havec2p(0), .havespirtc(0), .havei2c(0), .SD_ENGINE(0),
+	.havertg(HONIG), .HONIG(HONIG), .NATTY(NATTY), .EAGA(NATTY), .haveaudio(0), .havec2p(0), .havespirtc(0), .havei2c(0), .SD_ENGINE(0), .CHIP8M(CHIP8M),
 	.haveddr3(DDR3), .z3ram3_size_log2(DDR3 ? 27 : 24), .ddr3_extra_boards(DDR3 ? 3 : 0), .RTG_DDR3(DDR3), .DDR3_L2(0), .SDRAM_L2(L2),
 	.ap040_has_mmu(AP080 ? 0 : 1), .ap040_free_core(1), .ap040_faster(AP080 ? 0 : 1), .ap080(AP080), .cpu_clk_divide(AP080 ? 10 : 20)
 ) vt (
@@ -163,21 +165,24 @@ import "DPI-C" function void kick_ovl(input bit ovl);
 import "DPI-C" function void kick_int(input int intena, input int intreq);
 import "DPI-C" function void kick_prb(input int prb);                      // CIA-B port B: {/MTR, /SEL3-0, SIDE, DIR, /STEP}
 import "DPI-C" function void kick_ide(input int addr);                     // the CPU reads Gayle's task file, $DA0000-$DA3FFF
+import "DPI-C" function void kick_hi(input int addr, input int wr);        // the CPU in chip RAM above 2 MB
 import "DPI-C" function void kick_reg(input int r, input int d);           // COLOR00, COP1LCH/L, BPLCON0 written
 import "DPI-C" function void kick_frame(input int bpl, input int cop, input int dmacon);  // DMA cycles in the frame
 logic [14:0] intena_q = '0, intreq_q = '0;
 logic  [7:0] prb_q = 8'hFF;
-logic        ovl_q = 1'b0, ide_q = 1'b0;
+logic        ovl_q = 1'b0, ide_q = 1'b0, hi_q = 1'b0;
 int          nbpl = 0, ncop = 0;
 wire   [7:0] prb = {vt.minimig._motor, vt.minimig._sel3, vt.minimig._sel2, vt.minimig._sel1, vt.minimig._sel0, vt.minimig.side,
                     vt.minimig.direc, vt.minimig._step};
 wire  [23:1] ca  = vt.minimig.cpu_address_out;
 wire         ide = vt.minimig.cpu_rd && ca[23:16] == 8'hDA && ca[15:14] == 2'b00;   // the task file only: $DA8000 up are Gayle's own registers
+wire         hi  = vt.chip8m && !ca[23] && ca[22:21] != 2'b00 && (vt.minimig.cpu_rd || vt.minimig.cpu_hwr || vt.minimig.cpu_lwr);
 wire   [8:0] ra  = {vt.minimig.reg_address, 1'b0};
 always_ff @(posedge clk_28) if (vt.clk7_en) begin
 	ovl_q <= vt.minimig.ovl;                   if (ovl_q != vt.minimig.ovl) kick_ovl(vt.minimig.ovl);
 	prb_q <= prb;                              if (prb_q != prb) kick_prb({24'd0, prb});
 	ide_q <= ide;                              if (ide && !ide_q) kick_ide({8'd0, ca, 1'b0});
+	hi_q  <= hi;                               if (hi && !hi_q) kick_hi({8'd0, ca, 1'b0}, {31'd0, !vt.minimig.cpu_rd});
 	intena_q <= vt.minimig.PAULA1.pi1.intena;  intreq_q <= vt.minimig.PAULA1.pi1.intreq;
 	if (intena_q != vt.minimig.PAULA1.pi1.intena || intreq_q != vt.minimig.PAULA1.pi1.intreq)
 		kick_int({17'd0, vt.minimig.PAULA1.pi1.intena}, {17'd0, vt.minimig.PAULA1.pi1.intreq});
@@ -191,6 +196,15 @@ always_ff @(posedge clk_28) if (vt.clk7_en) begin
 		nbpl <= nbpl + 32'(vt.minimig.AGNUS1.dma_bpl); ncop <= ncop + 32'(vt.minimig.AGNUS1.dma_cop);
 	end
 end
+
+// what Natty gives to the mixer
+generate if (NATTY != 0) begin : g_nt
+logic [39:0] nt_o = 0;
+always @(posedge clk_114) begin
+	nt_o <= {vt.nt_left, vt.nt_right};
+	if (nt_o != {vt.nt_left, vt.nt_right}) $display("NATTY %0d %0d", $signed(vt.nt_left), $signed(vt.nt_right));
+end
+end endgenerate
 
 //--------------------------------------------------------------------------
 // In the place of EAGA's registers (S05; eaga.c): mode and address as the CPU or the Copper wrote them, and what the data cache wants to know of them
@@ -314,22 +328,23 @@ assign ack = req, q = '0, debugTxD = 1'b1, scandoubler = 1'b0, audio_ena = 1'b0,
 assign amiga_q = '0, amiga_ack = amiga_req, rtc_q = '0, scl_o = 1'b1, scl_t = 1'b1, sda_o = 1'b1, sda_t = 1'b1;
 assign pos_data_q = '0, pos_rtg_q = '0, ext_wstb = 1'b0, ext_rstb = 1'b0, ext_addr = '0, ext_d = '0;
 
-import "DPI-C" function int kick_cfg(input int i);   // the next SPI frame {command, byte}; -1: that was all; -2: none now
+import "DPI-C" function int kick_cfg(input int i);   // the next SPI frame {command, byte}, or {1, command, byte, byte}; -1: that was all; -2: none now
 int          i = 0, cnt = 0;
-logic [15:0] sh = '0;
+logic [23:0] sh = '0;
 int          f = 0;
+wire  [31:0] n = f[24] && f != -1 && f != -2 ? 128 : 0;    // clocks of a second byte
 initial begin sd_cs = 8'hFF; sd_clk = 1'b1; sd_do = 1'b1; end
 always_ff @(posedge clk_28) if (f != -1 && tb_kick.locked) begin
-	// 16 bits of 16 clocks each, chip select 32 clocks before and after
+	// 16 or 24 bits of 16 clocks each, chip select 32 clocks before and after
 	cnt <= cnt + 1;
 	if (cnt == 0) begin f <= kick_cfg(i); i <= i + 1; end
 	if (f == -2 && cnt == 1) cnt <= 0;
-	else if (cnt == 1) begin sh <= f[15:0]; sd_cs <= 8'hDF; end   // SPI_CS[5] = SPI_SS3: userio
-	if (cnt >= 32 && cnt < 288) begin
-		if (cnt[3:0] == 4'd0) begin sd_clk <= 1'b0; sd_do <= sh[15]; end
-		if (cnt[3:0] == 4'd8) begin sd_clk <= 1'b1; sh <= {sh[14:0], 1'b1}; end
+	else if (cnt == 1) begin sh <= n != 0 ? f[23:0] : {f[15:0], 8'hFF}; sd_cs <= 8'hDF; end   // SPI_CS[5] = SPI_SS3: userio
+	if (cnt >= 32 && cnt < 288 + n) begin
+		if (cnt[3:0] == 4'd0) begin sd_clk <= 1'b0; sd_do <= sh[23]; end
+		if (cnt[3:0] == 4'd8) begin sd_clk <= 1'b1; sh <= {sh[22:0], 1'b1}; end
 	end
-	if (cnt == 320) sd_cs <= 8'hFF;
-	if (cnt == 352) cnt <= 0;
+	if (cnt == 320 + n) sd_cs <= 8'hFF;
+	if (cnt == 352 + n) cnt <= 0;
 end
 endmodule

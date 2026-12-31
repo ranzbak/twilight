@@ -46,3 +46,20 @@ Then: reset with the network running, Offline and Online, the PC program stopped
 
 CTRL_SET=8 stays.  Block RAM (read from the reports by the space session): 5.5 more than n1b through MAX_BRAM=300: crt_post's tables 3 (saves 756 LUTs, keep), `rtg_sprite` m0 to m3 2 (73 LUTs: back
 into LUTs, S05 does it), VexOsd's cache tags 0.5 (82 LUTs: `ram_style` in a generated file, only if block RAM runs out).
+
+**a1b, a trial for the space** (2026-12-31, cc-a01 020573d1, core e79716e, as i1c with EAGA=1 NATTY=1; not for the board: Natty before its repairs, EAGA's registers not wired): 49,475 LUTs (78.0 %, i1c + 551), 14,748 slices (93.1 %),
+1,216 control sets, 129 block RAMs, 128 DSP, WNS +0.007, no failing path.  Natty about 500 LUTs in the image (688 by yosys), EAGA's pixel path 213.
+Still to come, estimated: S03 160, S05 180, H01 100-250, G02 100-130, A02 5, H02 310-500 if Paul wants it: 850 to 1,200 LUTs.
+
+**e1a, a trial for the space** (2026-12-31, cc-s05 d93a6900, core 4909797, as a1b with EAGA_COH=1: the whole of EAGA with its registers, and Natty repaired; not for the board before the critic of S05 is done): 49,849 LUTs (78.6 %, a1b + 374), 14,987 slices (94.6 %), 1,207 control sets, 127 block RAMs, 133 DSPs, WNS +0.041 ns, WHS +0.036 ns, no path fails. Not in it: 8 MB of chip RAM, H01, the new pointer.
+
+**i1c on the board since 2026-12-31 01:48** (JTAG; md5 9db465453fd0fe06272c95e06b3972f2).  Before: its CPU netlist in lock step with the source, 100 random programs and 712 runs of the fixed set, no difference (`t_extw` fails in both, as
+designed without its bench).  Boots with the firmware of 2026-12-22 that is on the card: SD card, Kickstart, hard disk; the HDMI chip answers on I2C.  Steps 1 to 5 of the table wait for Paul; 6 and 7 for the new firmware on the card.
+
+## Board test of the first image with Natty (NATTY=1)
+| What | Right when |
+|-|-|
+| Paula as before: a MOD player, a game, a demo, CD audio, Toccata | no difference |
+| `arne.audio` of SAGADriver 3.4 with AHI, a file in 16 bit stereo | clean sound, right pitch, no stop after minutes |
+| A MOD and an AHI player one after the other, and both together on other voices | each voice starts, none is lost |
+| A program on channels 4 to 15 (polling), two sounds at once | both heard |

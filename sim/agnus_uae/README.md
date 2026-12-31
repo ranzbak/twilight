@@ -2,7 +2,7 @@
 
 The same test program runs on FS-UAE and on this core's whole chipset in simulation (`sim/kick`). Both write down what every DMA slot of a frame did: line, colour
 clock, owner, register, address, data. `compare.py` says for each engine whether that is the same. Where it is not, the photos of real Amigas in vAmigaTS decide.
-The differences found are in `plan/complete/in-progress/G01-agnus-suite.md`. For "did a change alter anything", use `sim/agnus_ab`: it is faster and compares all.
+The differences found are in `plan/complete/done/G01-agnus-suite.md`. For "did a change alter anything", use `sim/agnus_ab`: it is faster and compares all.
 
 ## Build and run on a fresh Ubuntu 24.04
 
@@ -54,6 +54,17 @@ the rule in the source of UAE and WinUAE (seconds; it says `PASS`; without eithe
 ```
 iverilog -g2012 -o build/vhposr vhposr.sv ../../rtl/minimig/agnus_beamcounter.v && vvp build/vhposr
 ```
+
+## 8 MB of chip RAM
+
+`./chip8m.sh` needs no vAmigaTS. `chip8m.s` makes 16 blits (copies, windows with masks, descending, negative and the largest modulos, fill, lines) from and to each 2 MB block and over
+$200000, $400000, $600000 and the end at $800000, which is 0 again. Then a picture whose Copper lists, five bitplanes, sprites, four sounds and one large blit a frame lie there too. UAE runs it with 8 MB,
+the simulation with `CHIP8M=1` and the option on. The same program below 2 MB is the control: a slot that differs there too has nothing to do with the 8 MB. The disk is not in it; its pointer is
+checked in `sim/agnus_ab`.
+
+Bitplanes, sprites, Copper and all blits are the same as in UAE. The sound differs, and in the control in the same way: where the Copper stops and starts a channel in every frame, ours is one word
+further than UAE. `cmp` therefore also compares our two records with each other, slot by slot: above 2 MB everything, the sound too, has to happen in the same slots at the same distance from the border.
+`FAULT` plants a fault as in the next section.
 
 ## A fault is seen
 

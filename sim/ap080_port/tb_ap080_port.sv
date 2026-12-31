@@ -9,6 +9,8 @@
 //   +turbo=0 +aga=0   chipset bus through the 16-bit adapter               //
 // The program writes $600D to $F102 (PASS) or anything else (FAIL, its     //
 // number in $F100).  +minline=<n>: at least n line reads on the DDR3.      //
+// +chip8m: 8 MB of chip RAM, t_chip8m.s; what lies above 2 MB is on the     //
+// chipset bus whatever +turbo says; +minhi=<n>: at least n long cycles there. //
 // +honig: t_honig.s; the unit's real registers, and custom registers with  //
 // Agnus' decode (bits 8-1, a read is a write of $FFFF).                    //
 //--------------------------------------------------------------------------//
@@ -16,10 +18,11 @@
 module tb_ap080_port;
 logic clk = 0; always #4 clk = ~clk;
 logic reset = 0;
-int turbo = 1, aga = 1, minline = 0, timeout = 20000000, seed = 1;
+int turbo = 1, aga = 1, minline = 0, minhi = 0, timeout = 20000000, seed = 1;
 string prog;
 
-logic [15:0] chip [0:524287];           // 1 MB of chip RAM
+logic [15:0] chip [0:4194303];          // chip RAM: 1 MB, 8 MB with +chip8m
+bit chip8m; initial chip8m = $test$plusargs("chip8m") != 0;
 logic [15:0] ddr  [0:524287];           // 1 MB of the DDR3 board (repeats)
 function automatic int rnd(int n); return int'($urandom_range(n)); endfunction
 
@@ -28,7 +31,7 @@ logic [3:0] ph = 0; always @(posedge clk) ph <= ph + 1;
 wire ena7RD = ph == 6, ena7WR = ph == 14, ena28 = ph[1:0] == 2;
 logic [31:0] addr; logic [15:0] dw, dw2; logic as, uds, lds, uds2, lds2, rw;
 logic dtack = 1; int dwait = 0;
-wire [18:0] ca = addr[19:1];
+wire [21:0] ca = {addr[22:20] & {3{chip8m}}, addr[19:1]};
 wire        cust = addr[31:16] == 16'h00DF;
 wire [15:0] dr  = as ? 16'hDEAD : cust ? (addr[8:1] == 8'h01 ? 16'hA345 : 16'hFFFF) : chip[ca];
 wire [15:0] dr2 = as ? 16'hBEEF : chip[ca + 1];
@@ -67,13 +70,13 @@ TG68K dut (
 	.clk, .clk_cpu(clk), .reset, .clkena_in(ena28), .IPL(3'b111), .dtack, .vpa(1'b1), .ein(1'b1),
 	.data_read(dr), .data_read2(dr2), .ena7RDreg(ena7RD), .ena7WRreg(ena7WR),
 	.ram_rdat, .ram_ack, .ram_hit(1'b0), .ddr_rdat, .ddr_ack, .ddr_hit(1'b0), .ddr_line_ack(l_ack), .ddr_line_rdat(l_rdat), .ddr_ready(1'b1),
-	.ziiram_active(1'b0), .ziiiram_active(1'b0), .ziiiram2_active(1'b0), .ziiiram3_active(1'b1), .z3ram_rtg(1'b0),
+	.ziiram_active(1'b0), .ziiiram_active(1'b0), .ziiiram2_active(1'b0), .ziiiram3_active(1'b1), .z3ram_rtg(1'b0), .chip8m,
 	.z3ram3_base(8'h50), .z3ram2_base(8'h00), .z3ram3x_base(24'd0), .ziiiram3x_active(3'd0), .snoop_stb(1'b0), .snoop_addr(32'd0),
 	.eth_en(1'b1), .frometh(16'd0), .ethready(1'b0), .slow_config(2'b00), .aga(aga[0]), .turbochipram(turbo[0]), .turbokick(1'b0),
 	.fastchip(1'b0), .ichip_ok(1'b1), .rtg_clut_idx(8'd0), .rtg_blt_q(16'd0), .rtg_crtc_q(16'd0), .audio_buf(1'b0), .host_ack(1'b0), .host_q(16'd0),
 	.addr, .data_write(dw), .data_write2(dw2), .as, .uds, .lds, .uds2, .lds2, .rw, .vma(), .wrd(),
 	.ram_req, .ram_we, .ram_ir, .ram_wadr, .ram_bs, .ram_wdat, .ddr_req, .ddr_we, .ddr_ir, .ddr_wadr, .ddr_bs, .ddr_wdat, .ddr_line_req(l_req),
-	.mg_we, .mg_long, .mg_a, .mg_d, .mg_reg_busy, .mg_q, .mg_busy, .mg_wr_idle(1'b1), .mg_ext_stb(1'b0), .mg_ext_busy(1'b0), .mg_ext_addr(16'd0), .eaga_scr(1'b0),
+	.mg_we, .mg_long, .mg_a, .mg_d, .mg_reg_busy, .mg_q, .mg_busy, .nt_we(), .nt_a(), .nt_busy(1'b0), .nt_q(16'd0), .mg_wr_idle(1'b1), .mg_ext_stb(1'b0), .mg_ext_busy(1'b0), .mg_ext_addr(16'd0), .eaga_scr(1'b0),
 	.mg_ext_card(1'b0), .eaga_n(7'd0), .eaga_all(1'b0), .snd_req(1'b0), .snd_ln(26'd0), .snd_ok(),
 	.dbg_pc, .dbg_fault_addr(), .dbg_ir(), .dbg_sr(), .dbg_exc_vec(), .dbg_flags(), .dbg_phist(), .dbg_rtg(), .sel_eth(), .cache_inhibit(), .cacheline_clr(),
 	.nResetOut(), .skipFetch(), .CACR_out(), .VBR_out(), .rtg_addr(), .rtg_vbend(), .rtg_ext(), .rtg_pixelclock(), .rtg_clut(), .rtg_16bit(),
@@ -81,10 +84,10 @@ TG68K dut (
 	.audio_ena(), .audio_int(), .rst_req(1'b0), .rst_ack(), .host_req(), .host_addr(), .host_d(), .host_wr()
 );
 
-int result = 0, nline = 0, nram = 0, nchip = 0, nc32 = 0, errors = 0;
-function automatic void wrote(logic [18:0] a, logic [15:0] d);    // a word of chip RAM was written
-	if (a == 19'(32'hF102 >> 1)) result = d == 16'h600D ? 1 : 2;
-	if (a == 19'(32'hF100 >> 1)) $display("test %0d failed (pc %h)", d, dbg_pc);
+int result = 0, nline = 0, nram = 0, nchip = 0, nc32 = 0, nhi = 0, errors = 0;
+function automatic void wrote(logic [21:0] a, logic [15:0] d);    // a word of chip RAM was written
+	if (a == 22'(32'hF102 >> 1)) result = d == 16'h600D ? 1 : 2;
+	if (a == 22'(32'hF100 >> 1)) $display("test %0d failed (pc %h)", d, dbg_pc);
 endfunction
 function automatic logic [15:0] mix(logic [15:0] o, logic [15:0] d, logic hi, logic lo); return {hi ? d[15:8] : o[15:8], lo ? d[7:0] : o[7:0]}; endfunction
 function automatic void complain(string s); if (errors++ < 5) $display("ERROR %s at %0t", s, $time); endfunction
@@ -96,12 +99,13 @@ always @(posedge clk) begin
 		if (dwait != 0) dwait <= dwait - 1;
 		else begin
 			dtack <= 0; nchip++;
+			if (addr[31:21] == 0 ? 1'b0 : !uds2 || !lds2) nhi++;
 			if (!uds2 || !lds2) nc32++;
 			if (honig && cust) begin
 				if (addr inside {[32'hDFF250:32'hDFF28F], [32'hDFF3EA:32'hDFF3EB], [32'hDFF3FC:32'hDFF3FD]}) complain($sformatf("chipset cycle at %h", addr));
 				if (addr[8:1] != 8'h01 && addr != 32'hDFF000 && !rw) begin nmir++; if (trace) $display("chipset write %h %h", addr, dw); end
 			end
-			else if (addr[31:20] != 0) complain("chipset cycle outside chip RAM");
+			else if (addr[31:20] != 0 && !(chip8m && addr[31:23] == 0)) complain("chipset cycle outside chip RAM");
 			if (!rw && !cust) begin
 				chip[ca] = mix(chip[ca], dw, !uds, !lds); wrote(ca, chip[ca]);
 				if (!uds2 || !lds2) chip[ca + 1] = mix(chip[ca + 1], dw2, !uds2, !lds2);
@@ -111,13 +115,14 @@ always @(posedge clk) begin
 	end
 end
 // unit ports: the answer 2 to 9 clocks after the request, a level until the request drops
-wire [18:0] ra = ram_wadr[18:0], da = ddr_wadr[18:0];
+wire [21:0] ra = 22'(ram_wadr[19:0]);
+wire [18:0] da = ddr_wadr[18:0];
 always @(posedge clk) begin
 	if (!ram_req) begin ram_ack <= 0; rw8 <= 1 + rnd(7); ram_rdat <= 32'hDEADDEAD; end
 	else if (rw8 != 0) rw8 <= rw8 - 1;
 	else if (!ram_ack) begin
 		ram_ack <= 1; nram++;
-		if (ram_wadr[24:19] != 0) complain("SDRAM request outside chip RAM");
+		if (ram_wadr[24:20] != 0 || (ram_wadr[19] && !chip8m)) complain("SDRAM request outside chip RAM");
 		if (ram_we) begin
 			chip[ra] = mix(chip[ra], ram_wdat[31:16], ram_bs[3], ram_bs[2]);
 			chip[ra + 1] = mix(chip[ra + 1], ram_wdat[15:0], ram_bs[1], ram_bs[0]);
@@ -165,13 +170,16 @@ always @(posedge clk) if (trace && `CPU.mem_ack)
 
 initial begin
 	void'($value$plusargs("turbo=%d", turbo)); void'($value$plusargs("aga=%d", aga));
-	void'($value$plusargs("minline=%d", minline)); void'($value$plusargs("timeout=%d", timeout));
+	void'($value$plusargs("minline=%d", minline)); void'($value$plusargs("minhi=%d", minhi)); void'($value$plusargs("timeout=%d", timeout));
 	if (!$value$plusargs("prog=%s", prog)) $fatal(1, "+prog=<hex>");
-	for (int i = 0; i < 524288; i++) begin chip[i] = 0; ddr[i] = 16'(i * 7 + 3); end
+	for (int i = 0; i < 4194304; i++) chip[i] = 0;
+	for (int i = 0; i < 524288; i++) ddr[i] = 16'(i * 7 + 3);
 	$readmemh(prog, chip);
 	repeat (40) @(posedge clk); reset <= 1;
 	while (result == 0 && timeout > 0) begin @(posedge clk); timeout--; end
 	$display("%0d SDRAM units, %0d chipset cycles (%0d long), %0d DDR3 lines, pc %h", nram, nchip, nc32, nline, dbg_pc);
+	if (chip8m) $display("%0d long chipset cycles above 2 MB", nhi);
+	if (nhi < minhi) complain("too few long cycles above 2 MB");
 	if (honig) honig_end();
 	if (timeout == 0) $display("time limit");
 	if (nline < minline) $display("ERROR only %0d DDR3 line reads", nline);

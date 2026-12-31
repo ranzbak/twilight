@@ -7,7 +7,7 @@
 // when the last two frames are like the two before them, or after dmamax.   //
 // Before the frames count, only the blitter's slots are written, as BLT.    //
 //--------------------------------------------------------------------------//
-module dma_tap(input logic clk, clk7_en, dbr, dbwe, input logic [6:0] who, input logic [8:0] hpos, input logic [10:0] vpos, input logic [20:1] address_out,
+module dma_tap(input logic clk, clk7_en, dbr, dbwe, input logic [6:0] who, input logic [8:0] hpos, input logic [10:0] vpos, input logic [22:1] address_out,
 	input logic [8:1] reg_address, input logic [15:0] data_in, data_out);
 int          f = 0, frame = 0, from = 2, max = 12;
 int          line = -1;
@@ -21,7 +21,7 @@ initial begin
 	void'($value$plusargs("dmafrom=%d", from)); void'($value$plusargs("dmamax=%d", max));
 end
 always_ff @(posedge clk) if (clk7_en && f != 0) begin
-	seen <= seen | (who[5] && address_out[20:16] != 0);     // frames count from the program's own Copper list on; the loader's is at $6100
+	seen <= seen | (who[5] && address_out[22:16] != 0);     // frames count from the program's own Copper list on; the loader's is at $6100
 	if (start) begin
 		line <= int'(vpos);
 		if (vpos == 0 && seen) begin
@@ -33,7 +33,7 @@ always_ff @(posedge clk) if (clk7_en && f != 0) begin
 		automatic string k = who[0] ? "dsk" : who[1] ? "ref" : who[2] ? "aud" : who[3] ? "bpl" : who[4] ? "spr" : who[5] ? "cop" : seen ? "blt" : "BLT";
 		$fdisplay(f, "%0d %0d %0d %s %03x %06x %04x", frame, line, cc >= 8'd5 ? cc - 8'd5 : 9'd222 + cc, k, {reg_address, 1'b0}, {address_out, 1'b0}, dbwe ? data_out : data_in);
 		// the sprites' addresses are left out: a pointer that nobody sets goes on from frame to frame
-		if (seen) h <= {h[62:0], h[63]} ^ {h[50:0], 13'd0} ^ {hpos, vpos, reg_address, who[4] ? 20'd0 : address_out};
+		if (seen) h <= {h[62:0], h[63]} ^ {h[50:0], 13'd0} ^ {hpos, vpos, reg_address, who[4] ? 22'd0 : address_out};
 	end
 end
 endmodule

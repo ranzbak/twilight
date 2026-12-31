@@ -3,7 +3,8 @@
 #   ./run.sh                  the usual run, about a minute
 #   ./run.sh long             SEEDS (10) seeds from SEED0 (101) on, 600 random tests each
 #   ./run.sh toggle           with Verilator's line and toggle coverage; prints what the run left untouched in the new copy
-#   G02=1 ./run.sh [chip8m=1] for the 8 MB chip RAM: address_out is [22:1], G02_PORT the option's port in agnus.v (", .chip8m(chip8m)")
+#   chip8m=1                  with the option for 8 MB of chip RAM on
+#   G02=0 SRC=<folder> ./run.sh  for an Agnus from before the 8 MB: address_out [20:1], no option input.  G02_PORT: the option's port in agnus.v (", .chip8m(chip8m)")
 # In the environment: SRC=<folder> another new copy, REF=<commit> another reference, TAG=<name> another build folder, RUN=0 build only.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -18,7 +19,7 @@ for a in "$@"; do case $a in
 	*=*) A+=("+$a") ;;
 	*) echo "run.sh: unknown argument $a"; exit 2 ;;
 esac; done
-[ "${G02:-0}" = 0 ] || { V+=(+define+G02 "+define+G02_PORT=${G02_PORT-, .chip8m(chip8m)}"); TAG=${TAG}_g02; }
+[ "${G02:-1}" = 0 ] || { V+=(+define+G02 "+define+G02_PORT=${G02_PORT-, .chip8m(chip8m)}"); TAG=${TAG}_g02; }
 B=build/$TAG; mkdir -p "$B"
 # five registers of the Copper are written with "=" in clocked blocks and read by others on the same edge: hardware sees "<=" (sim/kick/run.sh does the same)
 fix() { sed -E 's/^(\s+(copjmp1|copjmp2|strobe1|strobe2|strobe)) = /\1 <= /'; }
