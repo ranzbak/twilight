@@ -1,16 +1,12 @@
-# AP68040 build, the design's only CPU since Stage E4a: the pipelined MC68040
-# of lib/AP68040-pipelined, with MMU, FPU and its split caches, inside rtl/soc/TG68K.vhd
-# (which presents a TG68K-shaped port set; the TG68KdotC kernel itself was
-# removed and builds at tag d3_stable).  Fileset generics
-#   HAVEDDR3=1 DDR3_FASTRAM_ILA=<0|1>
-# findings/ap68040/plan-v2-with-ddr3.md.
+# The build: the Minimig chipset with the AP68080 (lib/AP68080) behind
+# rtl/soc/ap68080_minimig.sv, inside rtl/soc/TG68K.vhd.  (The name is from the
+# 68040 that was here until 2026-12-31: repository MinimigAGA_TC64.)
 #
 #   vivado -mode batch -source tools/vivado/build_ap040.tcl -tclargs <report-dir> [<ila>] [<repo-root>] [<post-stores>] [<cpu-clk-divide>] [<cpu-ila-depth>]
 #
 # <ila> = 1 (default) puts ila_fastram on the CPU side of the DDR3 fast RAM so
 # a boot can be captured with tools/vivado/ila_fastram_capture.tcl; 0 builds
-# the shipping configuration.  Use 1 for bring-up: the first AP040 boot is
-# exactly when the traffic is worth seeing.
+# the shipping configuration.
 #
 # The generics are set on sources_1 immediately before the run and cleared
 # immediately after, so the project is left as it was found (project defaults
@@ -46,26 +42,13 @@
 # Vivado 2023.2 needs libtinfo.so.5 and must NOT be given -stack.
 #
 # Note the runs use the constraints fileset XC7A100T, not constrs_1.
-#
-# (tools/vivado/build.tcl, which built the TG68K design, is retired since
-# Stage E4a; this is the build script.)
 set out [lindex $argv 0]
 # Repo root, set explicitly: second -tclargs wins, else it is derived from
 # this script's own location.
 set ila [expr {[llength $argv] > 1 ? [lindex $argv 1] : 1}]
-# Posted stores in the AP68040's data cache: 1 is the design, 0 makes every
-# store synchronous.  The A/B leg for the D3 chip-RAM coherency defect -- with
-# Turbo chip RAM on, a store to chip RAM is a store to a CACHEABLE page and is
-# therefore acknowledged before it reaches memory, so display DMA or the
-# blitter can read the buffer before the write lands.  Stage D3 tripled the
-# core's rate against the bus and so tripled that window.
-# findings/ap68040/sdd-d3/d3-snoop-coherency.md.
+# Generic AP040_POST_STORES; it does nothing with the AP68080.
 set post [expr {[llength $argv] > 3 ? [lindex $argv 3] : 1}]
-# AP68040 island clock divider: 30 = clk_114/3 (stage D3, shipping),
-# 40 = clk_114/4, which is the PRE-D3 CPU RATE with the D3 architecture
-# otherwise untouched -- the single-variable bisect for whether the chip
-# RAM corruption is a rate-dependent window or a structural fault.
-# 20 = clk_114/2 = 56.72 MHz, the faster core's clock and its default (below).
+# The CPU's clock divider: 10, clk_114 itself, is the only one.
 set cpudiv_arg [expr {[llength $argv] > 4 ? [lindex $argv 4] : ""}]
 # ila_cpu040 capture depth (6th -tclargs, default 4096).  An ILA stores EVERY
 # probe at the full depth, so a wide probe is expensive: the 384-bit dbg_phist
@@ -81,29 +64,14 @@ if {[llength $argv] > 6} {
 set R [expr {[llength $argv] > 2 ? [file normalize [lindex $argv 2]] \
                                  : [file normalize [file dirname [info script]]/../..]}]
 
-# FASTER: the AP68040 `faster` core (lib/AP68040-faster, branch faster-dual)
-# behind its 68040 bus bridge (rtl/soc/ap68040_minimig.sv), TG68K.vhd's
-# ap040_faster.  Default 1 when the submodule is checked out; FASTER=0 in the
-# environment builds the pipelined core as before.  Its clock is clk_114/2
-# (CPU_CLK_DIVIDE 20) unless the 5th argument says otherwise, and a build at
-# divider 20 takes its CPU constraints from cpu_r2.xdc instead of cpu.xdc.
-set faster [expr {[file isdirectory $R/lib/AP68040-faster/rtl] &&
-                  !([info exists ::env(FASTER)] && $::env(FASTER) eq "0")}]
-if {[info exists ::env(FASTER)] && $::env(FASTER) eq "1" && !$faster} {
-    error "build_ap040.tcl: FASTER=1 but $R/lib/AP68040-faster is not checked out"
-}
-# AP080=1 in the environment: the AP68080 (lib/AP68080) behind
-# rtl/soc/ap68080_minimig.sv instead (TG68K.vhd ap080), on clk_114 itself:
-# CPU_CLK_DIVIDE 10, CPU constraints cpu_r1.xdc, extra reports
-# (ap080_reports.tcl).  Two pipes: PIPES in the wrapper.
-set ap080 [expr {[info exists ::env(AP080)] && $::env(AP080) eq "1"}]
-if {$ap080} {
-    set faster 0
-    if {![file exists $R/lib/AP68080/tools/rtl_files.sh]} { error "build_ap040.tcl: AP080=1 but $R/lib/AP68080 is not checked out" }
-    if {$cpudiv_arg ne "" && $cpudiv_arg != 10} { error "build_ap040.tcl: AP080=1 runs on clk_114 itself: CPU_CLK_DIVIDE 10, not $cpudiv_arg" }
-    set cpudiv_arg 10
-}
-set cpudiv [expr {$cpudiv_arg ne "" ? $cpudiv_arg : ($faster ? 20 : 30)}]
+# The AP68080 (lib/AP68080) behind rtl/soc/ap68080_minimig.sv (TG68K.vhd
+# ap080), on clk_114 itself: CPU_CLK_DIVIDE 10, CPU constraints cpu_r1.xdc,
+# extra reports (ap080_reports.tcl).  Two pipes: PIPES in the wrapper.
+# (AP080=1 in the environment, once needed, is the only setting.)
+if {[info exists ::env(AP080)] && $::env(AP080) ne "1"} { error "build_ap040.tcl: AP080='$::env(AP080)': the 68040 stayed in the repository MinimigAGA_TC64" }
+if {![file exists $R/lib/AP68080/tools/rtl_files.sh]} { error "build_ap040.tcl: $R/lib/AP68080 is not checked out: git submodule update --init" }
+if {$cpudiv_arg ne "" && $cpudiv_arg != 10} { error "build_ap040.tcl: the AP68080 runs on clk_114 itself: CPU_CLK_DIVIDE 10, not $cpudiv_arg" }
+set cpudiv 10
 # BOARD: core board and IO board.  qmtech (default) is the pair the project
 # was made for (the older QMTech core board, OpenAARS v5).  Any other board
 # names a directory of constraint files that replace the same-named files of
@@ -173,37 +141,16 @@ if {$sdc_ila} {
 #-----------------------------------------------------------------------------
 # Constraints
 #-----------------------------------------------------------------------------
-# cpu.xdc relaxes the CPU island's crossings for ratio 3; at ratio 2 they are
-# single-cycle and cpu_r2.xdc says so.  The one not used is disabled for the
-# run and re-enabled at the end (xdc_off).
-set xdc_off {}
-if {$ap080} {
-    set cpu_xdc_on  $R/fpga/openaars/aars_v5.0/xc7a100t/cpu_r1.xdc
-    set cpu_xdc_off [list $R/fpga/openaars/aars_v5.0/xc7a100t/cpu.xdc $R/fpga/openaars/aars_v5.0/xc7a100t/cpu_r2.xdc]
-} elseif {$cpudiv == 20} {
-    set cpu_xdc_on  $R/fpga/openaars/aars_v5.0/xc7a100t/cpu_r2.xdc
-    set cpu_xdc_off $R/fpga/openaars/aars_v5.0/xc7a100t/cpu.xdc
-} else {
-    set cpu_xdc_on  $R/fpga/openaars/aars_v5.0/xc7a100t/cpu.xdc
-    set cpu_xdc_off $R/fpga/openaars/aars_v5.0/xc7a100t/cpu_r2.xdc
-}
+set cpu_xdc_on $R/fpga/openaars/aars_v5.0/xc7a100t/cpu_r1.xdc
 add_xdc $cpu_xdc_on
-set_property IS_ENABLED true [get_files -of_objects [get_filesets XC7A100T] $cpu_xdc_on]
-foreach x $cpu_xdc_off {
-    foreach f [get_files -quiet -of_objects [get_filesets XC7A100T] $x] {
-        if {[get_property IS_ENABLED $f]} { set_property IS_ENABLED false $f; lappend xdc_off $f }
-    }
-}
 puts "build_ap040.tcl: CPU constraints [file tail $cpu_xdc_on] (CPU_CLK_DIVIDE $cpudiv)"
 # The board's files are only in the project for the run; the default build
 # makes no extra call (the mock test holds it call for call).  shortcut: a run
 # that dies before the end leaves them in and the originals disabled; fix by
 # hand (remove_files the board's xdc, IS_ENABLED true on the
 # aars_v5.0/xc7a100t namesakes).  Vivado's Tcl is 8.5: no lmap.
-# board_off, not xdc_off: the faster build's restore below empties xdc_off.
-set board_xdc {}
+set board_xdc [list $cpu_xdc_on]
 set board_off {}
-if {$ap080} { lappend board_xdc $cpu_xdc_on }
 if {$board ne "qmtech"} {
     set bdir $R/fpga/openaars/[dict get $board_dirs $board]
     foreach x [lsort [glob $bdir/*.xdc]] {
@@ -278,10 +225,9 @@ add_src $R/rtl/rtg/rtg_blit_sdram.v
 add_src $R/rtl/rtg/rtg_blit_ddr3.v
 add_src $R/rtl/rtg/rtg_blit2.v
 # HONIG=1 in the environment: the Honig 3D span unit (minimig_virtual_top
-# HONIG, plan/honig/README.md); with AP080=1 only.
+# HONIG, plan/honig/README.md).
 set honig [expr {[info exists ::env(HONIG)] && $::env(HONIG) eq "1"}]
 if {$honig} {
-    if {!$ap080} { error "build_ap040.tcl: HONIG=1 needs AP080=1" }
     foreach f [lsort [glob $R/rtl/honig/*.v]] { add_src $f }
 }
 # NET_A2065=1 in the environment: the A2065 network card (minimig_virtual_top NET_A2065)
@@ -378,10 +324,6 @@ add_src $R/rtl/openaars/adv7511/crt_swrom.mem
 # content ($readmemh by name, from fw/ctrl/tools/mkfontmem.py).
 add_src $R/rtl/openaars/adv7511/osd_text.v
 add_src $R/rtl/openaars/adv7511/osd_font.mem
-# The dual-port RAM the AP040 MMU's ATC and the caches instantiate (module
-# dpram); project_1 had it only as a hand-added source, so a fresh clone's
-# project did not.
-add_src $R/rtl/cpu040/dpram.v
 
 set ipdir $R/ip/ddr3
 file mkdir $ipdir
@@ -591,194 +533,31 @@ if {$ila} {
 }
 
 #-----------------------------------------------------------------------------
-# The CPU core: the faster AP68040 (FASTER, above), or else the pipelined
-# one (findings/ap040-pipelined/PLAN.md), its sources and its rtl/compat
-# (wrapper, cache, MMU, adapters).  The pipelined core comes from the
-# lib/AP68040-pipelined submodule, or from the checkout AP040_PIPE_DIR=<dir>
-# in the environment names.  Its rtl/compat carries lifted copies of
-# lib/AP68040's cache and adapters under the same module names, so
-# lib/AP68040's files are disabled for the run and re-enabled afterwards.
-# (The non-pipelined reference core and AP040_PIPE_DIR=none were removed
-# 2026-10-21; lib/AP68040 stays only for ap040_bus16_adapter.v, which the
-# faster build takes from it.)
+# The CPU core: the files its own tools name (packages first), the wrapper,
+# and the 16-bit adapter of the chipset bus.
 #-----------------------------------------------------------------------------
-set pipe_gen ""
-set pipe_off {}
-set pipe_dir ""
-if {[info exists ::env(AP040_PIPE_DIR)] && $::env(AP040_PIPE_DIR) ne ""} {
-    if {$::env(AP040_PIPE_DIR) eq "none"} {
-        error "build_ap040.tcl: AP040_PIPE_DIR=none built the reference core, which was removed; unset it to build lib/AP68040-pipelined"
-    }
-    set pipe_dir $::env(AP040_PIPE_DIR)
-} else {
-    set pipe_dir $R/lib/AP68040-pipelined
+set L [file normalize $R/lib/AP68080]
+set P $L/rtl
+add_src $R/rtl/soc/ap040_bus16_adapter.v
+set pf {}
+foreach f [exec bash $L/tools/rtl_files.sh] { lappend pf $L/$f }
+lappend pf $R/rtl/soc/ap68080_minimig.sv
+foreach f $pf {
+    add_src $f
+    set_property file_type SystemVerilog [get_files -of_objects [get_filesets sources_1] $f]
+    set_property IS_ENABLED true [get_files -of_objects [get_filesets sources_1] $f]
 }
-if {$ap080} {
-    # The AP68080: the files its own tools name (packages first), the wrapper,
-    # and lib/AP68040's 16-bit adapter.  Its ap68040_* units carry the faster
-    # core's module names, so every AP68040 file is off for the run.
-    set L [file normalize $R/lib/AP68080]
-    set P $L/rtl
-    add_src $R/lib/AP68040/rtl/ap040_bus16_adapter.v
-    foreach pat [list $R/lib/AP68040/rtl/*.v *AP68040-pipelined/rtl/* *AP68040-faster/rtl/* $R/rtl/soc/ap68040_minimig.sv] {
-        foreach f [get_files -quiet -of_objects [get_filesets sources_1] $pat] {
-            if {[file tail $f] eq "ap040_bus16_adapter.v"} { continue }
-            if {[get_property IS_ENABLED $f]} { set_property IS_ENABLED false $f; lappend pipe_off $f }
-        }
-    }
-    set_property IS_ENABLED true [get_files -of_objects [get_filesets sources_1] $R/lib/AP68040/rtl/ap040_bus16_adapter.v]
-    set pf {}
-    foreach f [exec bash $L/tools/rtl_files.sh] { lappend pf $L/$f }
-    lappend pf $R/rtl/soc/ap68080_minimig.sv
-    foreach f $pf {
-        add_src $f
-        set_property file_type SystemVerilog [get_files -of_objects [get_filesets sources_1] $f]
-        set_property IS_ENABLED true [get_files -of_objects [get_filesets sources_1] $f]
-    }
-    # first, so that no other core's file of the same name is included
-    set inc [list $P $P/fpu $P/gen]
-    foreach d [get_property include_dirs [get_filesets sources_1]] { if {[lsearch -exact $inc $d] < 0} { lappend inc $d } }
-    set_property include_dirs $inc [get_filesets sources_1]
-    # HAS_MMU=0 only takes the MMU out of what the OSD's capability word says
-    set pipe_gen " AP080=1 AP040_FASTER=0 AP040_FREE_CORE=1 AP040_HAS_MMU=0"
-    # every message syn/check_log.sh of the core counts, not the first hundred
-    foreach i {8-3331 8-7129 8-3332 8-3333 8-6014 8-223 8-7257 8-327} { set_msg_config -id "Synth $i" -limit 1000000 }
-    puts "build_ap040.tcl: AP68080 from $L ([llength $pf] files, CPU_CLK_DIVIDE $cpudiv)"
-} elseif {$faster} {
-    # The faster core: its SystemVerilog sources in the order of its own
-    # bench (tb/build_sim.sh: packages first), the bridge, and lib/AP68040's
-    # and the pipelined core's files off for the run (a crashed pipelined run
-    # can leave its files enabled; both carry modules the wrapper would not
-    # instantiate, but a stale enabled set is how black boxes happened before).
-    set P [file normalize $R/lib/AP68040-faster]/rtl
-    # (all but ap040_bus16_adapter.v: the wrapper keeps the 16-bit adapter for
-    # the chipset bus, the NMI vector and undecoded space; its ap040_defs.svh
-    # defines are the faster core's rtl/fpu copy, identical).  Added here, not
-    # taken on trust from the project: a project_1 without lib/AP68040's files
-    # left the adapter a black box (opt_design DRC INBB-3, 2026-10-26).
-    add_src $R/lib/AP68040/rtl/ap040_bus16_adapter.v
-    foreach f [get_files -quiet -of_objects [get_filesets sources_1] $R/lib/AP68040/rtl/*.v] {
-        if {[file tail $f] eq "ap040_bus16_adapter.v"} {
-            set_property IS_ENABLED true $f
-            continue
-        }
-        if {[get_property IS_ENABLED $f]} { set_property IS_ENABLED false $f; lappend pipe_off $f }
-    }
-    foreach f [get_files -quiet -of_objects [get_filesets sources_1] *AP68040-pipelined/rtl/*] {
-        set_property IS_ENABLED false $f
-    }
-    set pf {}
-    foreach n {ap68040_pkg.sv gen/ap68040_upkg.sv ap68040_alu.sv ap68040_alu_slow.sv
-               ap68040_muldiv.sv ap68040_biu.sv ap68040_ram.sv ap68040_atc.sv
-               ap68040_dmu.sv ap68040_predec.sv ap68040_fetch.sv ap68040_decode.sv
-               ap68040_useq.sv fpu/ap040_fpu.v ap68040_fpif.sv ap68040_ammx.sv ap68040_backend.sv
-               ap68040_snoop.sv ap68040.sv} {
-        lappend pf $P/$n
-    }
-    lappend pf $R/rtl/soc/ap68040_minimig.sv
-    foreach f $pf {
-        add_src $f
-        set_property file_type SystemVerilog [get_files -of_objects [get_filesets sources_1] $f]
-        set_property IS_ENABLED true [get_files -of_objects [get_filesets sources_1] $f]
-    }
-    set inc [get_property include_dirs [get_filesets sources_1]]
-    foreach d [list $P $P/fpu $P/gen] { if {[lsearch -exact $inc $d] < 0} { lappend inc $d } }
-    set_property include_dirs $inc [get_filesets sources_1]
-    # The core's own switches (TG68K.vhd ap040_fast_*): DUAL dual issue,
-    # DC1_ATC the data ATC's own port for DC1 (timing).  Both default 1.
-    set fdual [expr {[info exists ::env(FAST_DUAL)] && $::env(FAST_DUAL) eq "0" ? 0 : 1}]
-    set fdc1  [expr {[info exists ::env(FAST_DC1ATC)] && $::env(FAST_DC1ATC) eq "0" ? 0 : 1}]
-    # FAST_BTIC=0: the fetch BTB without its target words (BTIC)
-    set fbtic [expr {[info exists ::env(FAST_BTIC)] && $::env(FAST_BTIC) eq "0" ? 0 : 1}]
-    # FAST_ICHIP=0: code from chip/slow RAM and the ROM stays out of the
-    # instruction cache, as before (the A/B leg; findings/aga-perf/fix.md)
-    set fichip [expr {[info exists ::env(FAST_ICHIP)] && $::env(FAST_ICHIP) eq "0" ? 0 : 1}]
-    # FAST_AMMX=1: the 68080's AMMX subset (default 0)
-    set fammx [expr {[info exists ::env(FAST_AMMX)] && $::env(FAST_AMMX) eq "1" ? 1 : 0}]
-    set free_core 1
-    set pipe_gen " AP040_FASTER=1 AP040_FREE_CORE=1 AP040_FAST_DUAL=$fdual AP040_FAST_DC1ATC=$fdc1 AP040_FAST_BTIC=$fbtic AP040_FAST_ICHIP=$fichip AP040_FAST_AMMX=$fammx"
-    puts "build_ap040.tcl: FASTER core from $P (DUAL=$fdual DC1_ATC=$fdc1 BTIC=$fbtic ICHIP=$fichip AMMX=$fammx, CPU_CLK_DIVIDE $cpudiv, [llength $pipe_off] lib/AP68040 files disabled)"
-} else {
-    if {![file isdirectory $pipe_dir/rtl]} {
-        error "build_ap040.tcl: no CPU core sources in $pipe_dir/rtl (git submodule update --init lib/AP68040-pipelined, or AP040_PIPE_DIR=<checkout>)"
-    }
-    set P [file normalize $pipe_dir]/rtl
-    foreach f [get_files -quiet -of_objects [get_filesets sources_1] $R/lib/AP68040/rtl/*.v] {
-        if {[get_property IS_ENABLED $f]} {
-            set_property IS_ENABLED false $f
-            lappend pipe_off $f
-        }
-    }
-    set pf [list $P/ap040_pipe_pkg.sv]
-    foreach f [glob $P/ap040_*.v] { lappend pf $f }
-    foreach f [glob $P/compat/*.v] { lappend pf $f }
-    foreach f $pf {
-        add_src $f
-        set_property file_type SystemVerilog [get_files -of_objects [get_filesets sources_1] $f]
-        set_property IS_ENABLED true [get_files -of_objects [get_filesets sources_1] $f]
-    }
-    set inc [get_property include_dirs [get_filesets sources_1]]
-    foreach d [list $P $P/compat] { if {[lsearch -exact $inc $d] < 0} { lappend inc $d } }
-    set_property include_dirs $inc [get_filesets sources_1]
-    # (2026-10-05) Every CPU switch below defaults to the configuration the
-    # board runs (build/stage_r04mis: copyback + misaligned from the cache,
-    # xSysInfo 1.44): the MMU, the FPU, STORE_BUF FWD RAS PRECISE SB_MMU
-    # COPYBACK LDX BTFN DFP_MIS WALLOC on; BTB, MISPLIT, XC7, POST_CHIP, POST_CI and CWF off.  Each one can still be
-    # switched off from the environment (e.g. COPYBACK=0) for an A/B.
-    # AP040_PIPE_MMU: the lifted MMU (plan M7, gate 2); =0 leaves it out
-    set pmmu [expr {[info exists ::env(AP040_PIPE_MMU)] && $::env(AP040_PIPE_MMU) eq "0" ? 0 : 1}]
-    # AP040_PIPE_FPU: the lifted FPU (plan M10); every release image has it.
-    # =0 builds a 68LC040.
-    set pfpu [expr {[info exists ::env(AP040_PIPE_FPU)] && $::env(AP040_PIPE_FPU) eq "0" ? 0 : 1}]
-    # The pipelined core runs free of the bus wait (findings/unfreeze/): default
-    # since 2026-09-26 (board SysInfo 0.83x -> 1.00x).  FREE_CORE=0 in the
-    # environment builds the frozen core, for an A/B.
-    set free_core [expr {[info exists ::env(FREE_CORE)] && $::env(FREE_CORE) eq "0" ? 0 : 1}]
-    # STORE_BUF=1|2 in the environment: the core's store buffer
-    # (findings/storebuf/plan.md; 2 = the same hardware never posting).
-    set store_buf [expr {[info exists ::env(STORE_BUF)] && $::env(STORE_BUF) ne "" ? $::env(STORE_BUF) : 1}]
-    # FWD=1 / RAS=1: store-to-load forwarding and ID's return-address stack
-    # (findings/catchup/plan.md).
-    set fwd [expr {[info exists ::env(FWD)] && $::env(FWD) ne "" ? $::env(FWD) : 1}]
-    set ras [expr {[info exists ::env(RAS)] && $::env(RAS) ne "" ? $::env(RAS) : 1}]
-    # PRECISE=1 / MISPLIT=1: address-precise fast reads, misaligned split
-    set precise [expr {[info exists ::env(PRECISE)] && $::env(PRECISE) ne "" ? $::env(PRECISE) : 1}]
-    set misplit [expr {[info exists ::env(MISPLIT)] && $::env(MISPLIT) ne "" ? $::env(MISPLIT) : 0}]
-    # SB_MMU=1: store buffer stage 4, stores posted with translation on
-    set sb_mmu [expr {[info exists ::env(SB_MMU)] && $::env(SB_MMU) ne "" ? $::env(SB_MMU) : 1}]
-    # COPYBACK=1: the copyback data cache (CM = 01 pages, DDR3 board only)
-    set copyback [expr {[info exists ::env(COPYBACK)] && $::env(COPYBACK) ne "" ? $::env(COPYBACK) : 1}]
-    # BTB=1: IF's branch target buffer
-    set btb [expr {[info exists ::env(BTB)] && $::env(BTB) ne "" ? $::env(BTB) : 0}]
-    # LDX=1: late-operand load dispatch (findings/loadstore/plan.md step 1)
-    set ldx [expr {[info exists ::env(LDX)] && $::env(LDX) ne "" ? $::env(LDX) : 1}]
-    # BTFN=1: forward conditional branches guessed not taken (findings/loadstore/plan.md section 11)
-    set btfn [expr {[info exists ::env(BTFN)] && $::env(BTFN) ne "" ? $::env(BTFN) : 1}]
-    # DFP_MIS=1: misaligned accesses served from the data cache (findings/loadstore/plan.md step 3)
-    set dfp_mis [expr {[info exists ::env(DFP_MIS)] && $::env(DFP_MIS) ne "" ? $::env(DFP_MIS) : 1}]
-    # WALLOC=1: write-allocate on a copyback store miss (copyback plan S3; board 1.50 / 49,444)
-    set walloc [expr {[info exists ::env(WALLOC)] && $::env(WALLOC) ne "" ? $::env(WALLOC) : 1}]
-    # XC7=1: Artix-7 resource mapping in the core (cache tables in distributed RAM, -3.3k LUTs).
-    # Default 0: the XC7=1 board image (stage_combo1, 2026-10-09) failed at boot with
-    # #80000004/#80000005 while the same build with XC7=0 runs; every simulation passes
-    # with it on, the cause is open.
-    set xc7 [expr {[info exists ::env(XC7)] && $::env(XC7) ne "" ? $::env(XC7) : 0}]
-    # POST_CHIP=1: with the MMU on, stores to chip RAM are posted too; POST_CI=1|2:
-    # stores to cache-inhibited pages are (1 noncachable nonserialized, CM = 11:
-    # MuFastChip, a demo's DTT0 = $0000C060; 2 serialized ones, CM = 10, as well).
-    # findings/postchip.  Both default 0 until the board says otherwise.
-    set post_chip [expr {[info exists ::env(POST_CHIP)] && $::env(POST_CHIP) ne "" ? $::env(POST_CHIP) : 0}]
-    set post_ci [expr {[info exists ::env(POST_CI)] && $::env(POST_CI) ne "" ? $::env(POST_CI) : 0}]
-    # CWF=1: critical-word-first data-cache line fills with early restart (the core
-    # goes on when the missed longword arrives, the line finishes in the background;
-    # M68040UM 4.6.1).  Default 0 until the board says otherwise.
-    set cwf [expr {[info exists ::env(CWF)] && $::env(CWF) ne "" ? $::env(CWF) : 0}]
-    set pipe_gen " AP040_HAS_MMU=$pmmu AP040_HAS_FPU=$pfpu AP040_FREE_CORE=$free_core AP040_STORE_BUF=$store_buf AP040_FWD=$fwd AP040_RAS=$ras AP040_PRECISE=$precise AP040_MISPLIT=$misplit AP040_SB_MMU=$sb_mmu AP040_COPYBACK=$copyback AP040_BTB=$btb AP040_LDX=$ldx AP040_BTFN=$btfn AP040_DFP_MIS=$dfp_mis AP040_WALLOC=$walloc AP040_XC7=$xc7 AP040_POST_CHIP=$post_chip AP040_POST_CI=$post_ci AP040_CWF=$cwf"
-    puts "build_ap040.tcl: PIPELINED build from $P ([llength $pipe_off] lib/AP68040 files disabled), FREE_CORE=$free_core STORE_BUF=$store_buf FWD=$fwd RAS=$ras PRECISE=$precise MISPLIT=$misplit SB_MMU=$sb_mmu COPYBACK=$copyback BTB=$btb LDX=$ldx BTFN=$btfn DFP_MIS=$dfp_mis WALLOC=$walloc XC7=$xc7 POST_CHIP=$post_chip POST_CI=$post_ci CWF=$cwf"
-}
+# first, so that no other file of the same name is included
+set inc [list $P $P/fpu $P/gen]
+foreach d [get_property include_dirs [get_filesets sources_1]] { if {[lsearch -exact $inc $d] < 0} { lappend inc $d } }
+set_property include_dirs $inc [get_filesets sources_1]
+# HAS_MMU=0 only takes the MMU out of what the OSD's capability word says
+set core_gen " AP080=1 AP040_FASTER=0 AP040_FREE_CORE=1 AP040_HAS_MMU=0"
+# every message syn/check_log.sh of the core counts, not the first hundred
+foreach i {8-3331 8-7129 8-3332 8-3333 8-6014 8-223 8-7257 8-327} { set_msg_config -id "Synth $i" -limit 1000000 }
+puts "build_ap040.tcl: AP68080 from $L ([llength $pf] files, CPU_CLK_DIVIDE $cpudiv)"
 
-# The one functional difference from build.tcl: which kernel the wrapper
-# elaborates, and whether the fast-RAM ILA comes along for the ride.
+# Whether the fast-RAM ILA comes along for the ride.
 # FASTRAM_ILA=0 in the environment keeps the CPU ILA but drops the fast-RAM
 # one: with M14's cache copies in block RAM, both ILAs together need 279
 # RAMB18-equivalents of the 270 the device has (2026-09-24).
@@ -808,7 +587,7 @@ set ddr3_l2  [expr {[info exists ::env(DDR3_L2)] && $::env(DDR3_L2) eq "0" ? 0 :
 set sdram_l2 [expr {[info exists ::env(SDRAM_L2)] && $::env(SDRAM_L2) eq "0" ? 0 : 1}]
 # SDRAM_WCOMB=0: no write combining there either
 set sdram_wc [expr {[info exists ::env(SDRAM_WCOMB)] && $::env(SDRAM_WCOMB) eq "0" ? 0 : 1}]
-set_property generic "HAVEDDR3=1 DDR3_BIST_VIO=0 DDR3_L2=$ddr3_l2 SDRAM_L2=$sdram_l2 SDRAM_WCOMB=$sdram_wc DDR3_FASTRAM_ILA=$fila CPU040_DEBUG_ILA=$ila AP040_POST_STORES=$post CPU_CLK_DIVIDE=$cpudiv CHIP32=$chip32 SDRAM_CLK_LEAD_X10=[expr {-$sdph}]$pipe_gen$rv_gen[expr {$honig ? { HONIG=1} : {}}][expr {$net_a2065 ? { NET_A2065=1} : {}}][expr {$eaga ? { EAGA=1} : {}}][expr {$natty ? { NATTY=1} : {}}][expr {$chip8m ? { CHIP8M=1} : {}}]" \
+set_property generic "HAVEDDR3=1 DDR3_BIST_VIO=0 DDR3_L2=$ddr3_l2 SDRAM_L2=$sdram_l2 SDRAM_WCOMB=$sdram_wc DDR3_FASTRAM_ILA=$fila CPU040_DEBUG_ILA=$ila AP040_POST_STORES=$post CPU_CLK_DIVIDE=$cpudiv CHIP32=$chip32 SDRAM_CLK_LEAD_X10=[expr {-$sdph}]$core_gen$rv_gen[expr {$honig ? { HONIG=1} : {}}][expr {$net_a2065 ? { NET_A2065=1} : {}}][expr {$eaga ? { EAGA=1} : {}}][expr {$natty ? { NATTY=1} : {}}][expr {$chip8m ? { CHIP8M=1} : {}}]" \
     [get_filesets sources_1]
 
 # The host CPU's sources in, retired ones out, for this run only (restored below).
@@ -1002,7 +781,7 @@ proc try_report {name body} {
     }
 }
 try_report util_hier.rpt {
-    report_utilization -hierarchical -hierarchical_depth [expr {$ap080 ? 12 : 4}] -file $out/util_hier.rpt
+    report_utilization -hierarchical -hierarchical_depth 12 -file $out/util_hier.rpt
 }
 try_report util_hostcpu.rpt {
     report_utilization -cells [get_cells openaars_virtual_top/hostcpu] \
@@ -1051,7 +830,7 @@ try_report failing.rpt {
 try_report drc.rpt {
     report_drc -file $out/drc.rpt
 }
-if {$ap080} { source $R/tools/vivado/ap080_reports.tcl }
+source $R/tools/vivado/ap080_reports.tcl
 # RV_DEBUG=1: the debug module's evidence in one file -- the BSCANE2 cell(s)
 # and their JTAG_CHAIN (4 = USER4, what OpenOCD's BSCAN tunnel scans), the
 # VexOsd_DMT cell count (1; VexOsd 0), the rv_tck clock rv_debug.xdc creates,
@@ -1136,32 +915,7 @@ if {$sdc_ila} {
 
 set_property generic {} [get_filesets sources_1]
 set_property verilog_define {} [get_filesets sources_1]
-foreach f $pipe_off { set_property IS_ENABLED true $f }
-if {$pipe_gen ne ""} {
-    foreach f [get_files -quiet -of_objects [get_filesets sources_1] $P/*] { set_property IS_ENABLED false $f }
-    if {$ap080} {
-        set_property IS_ENABLED false [get_files -of_objects [get_filesets sources_1] $R/rtl/soc/ap68080_minimig.sv]
-    }
-    if {$faster} {
-        foreach f [get_files -quiet -of_objects [get_filesets sources_1] $R/rtl/soc/ap68040_minimig.sv] {
-            set_property IS_ENABLED false $f
-        }
-        # The project's resting state whatever an earlier run left behind (a
-        # run that dies in wait_on_run never reaches this point, and the next
-        # one finds nothing of its own to restore): lib/AP68040 on, cpu.xdc
-        # on, cpu_r2.xdc off.  Every build mode sets its own state at start.
-        foreach f [get_files -quiet -of_objects [get_filesets sources_1] $R/lib/AP68040/rtl/*.v] {
-            set_property IS_ENABLED true $f
-        }
-        foreach {x on} [list $R/fpga/openaars/aars_v5.0/xc7a100t/cpu.xdc true \
-                             $R/fpga/openaars/aars_v5.0/xc7a100t/cpu_r2.xdc false] {
-            foreach f [get_files -quiet -of_objects [get_filesets XC7A100T] $x] { set_property IS_ENABLED $on $f }
-        }
-        set xdc_off {}
-    }
-    puts "build_ap040.tcl: lib/AP68040 re-enabled, [expr {$ap080 ? {AP68080} : $faster ? {faster} : {pipelined}}] sources disabled"
-}
-foreach f $xdc_off { set_property IS_ENABLED true $f }
+foreach f [concat [get_files -quiet -of_objects [get_filesets sources_1] $P/*] $R/rtl/soc/ap68080_minimig.sv] { set_property IS_ENABLED false $f }
 foreach f $board_off { set_property IS_ENABLED true $f }
 foreach f $board_xdc { remove_files -fileset XC7A100T $f }
 hostcpu_restore
