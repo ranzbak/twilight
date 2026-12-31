@@ -100,6 +100,7 @@ ap68080_minimig dut (
 	.ichip_ena(ichip_ena), .slow_cfg(2'b01),
 	.snoop_stb(snoop_stb), .snoop_addr(snoop_addr),
 	.ext_stb(1'b0), .ext_busy(1'b0), .ext_addr(16'd0), .ext_scr(1'b0),
+	.ext_card(1'b0), .scr_n(7'd0), .scr_all(1'b0), .snd_req(1'b0), .snd_ln(26'd0), .snd_ok(),
 	.mem_req(mem_req), .mem_write(mem_write), .mem_instr(mem_instr), .mem_size(mem_size), .mem_line(mem_line),
 	.mem_addr(mem_addr), .mem_wdata(mem_wdata), .mem_fc(mem_fc), .mem_ack(mem_ack), .mem_burst(mem_burst),
 	.mem_rdata(mem_rdata), .ipl_n(~ipl),

@@ -32,6 +32,7 @@ On the simulation VM (`tools/cloud/hzsim.sh run`, which leaves out `lib/AP68040*
 | `HONIG=0\|1` | the Honig 3D span unit, the RTG blitter and the real DDR3 scheduler with a memory behind it (with `AP080=1 DDR3=1`) |
 | `COH=0\|1` | the unit's writes go to the core's data cache (`HONIG_COH`); needs a core with the parameter `EXT_WRITER`, `CORE080=<folder>` |
 | `ECOH=0\|1` | the same cache knows of the screen unit too (`EAGA_COH`); with `COH=1` and a core with the parameter `EXT_SCREEN` |
+| `CMAP=0\|1` | ... and only the blocks that these units use are write-through (`CORE_MAP`); a core with the parameter `EXT_MAP`. `eaga.c` then has step 19 as well: what neither unit uses stays in the cache |
 | `ROM=<path>\|memtest\|honig\|honig_coh\|eaga`, `TAG=<name>` | the ROM, or one of the tests below; the name of the log, `build/kick/<TAG>.log` |
 | `FAULT=<name>` | a fault planted in a copy of the RTL (below) |
 | `BUILD=0`, `RUN=0`, `THREADS=n` | skip the build or the run; Verilator threads (1 is the fastest) |
@@ -106,6 +107,7 @@ clocks after each such store: all of it must be there, or, behind a store that s
 
 ```
 CORE080=<core with EXT_SCREEN> bash sim/kick/honig.sh eaga eagateeth
+CORE080=<core with EXT_MAP> bash sim/kick/honig.sh map mapteeth
 ```
 
 `eaga.c` turns copyback on (DTT0). `honig.c` does not: its Fast RAM is write-through, as the core comes out of reset.

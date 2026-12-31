@@ -62,6 +62,7 @@ esac
 		-Wno-fatal -Werror-PINMISSING -Werror-IMPLICIT -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-UNUSEDSIGNAL -Wno-PINCONNECTEMPTY \
 		--top-module tb_bridge --Mdir "$B/obj" -o tb_bridge -Irtl -Irtl/fpu -CFLAGS "-O2" \
 		$(grep -q EXT_WRITER rtl/ap68080.sv && echo +define+HONIG_COH || true) $(grep -q EXT_SCREEN rtl/ap68080.sv && echo +define+EAGA_COH || true) \
+		$(grep -q EXT_MAP rtl/ap68080.sv && echo +define+CORE_MAP +define+NATTY_COH || true) \
 		+define+Z3BLK=$Z3BLK +define+DDRLAT=$DDRLAT +define+BURSTM=$BURSTM +define+BGAP=$BGAP \
 		$(bash tools/rtl_files.sh) "$W" "$D/tb_bridge.sv" > "$B/verilator.log" 2>&1 || { tail -30 "$B/verilator.log"; exit 1; }
 ) 9> "$B/lock"

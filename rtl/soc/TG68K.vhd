@@ -613,6 +613,13 @@ entity TG68K is
 		mg_ext_busy     : in     std_logic                     := '0';
 		mg_ext_addr     : in     std_logic_vector(21 downto 6) := (others => '0');
 		eaga_scr        : in     std_logic                     := '0'; -- a mode of the screen unit is on (EAGA_COH)
+		mg_ext_card     : in     std_logic                     := '0'; -- that write went into the card (CORE_MAP)
+		eaga_n          : in     std_logic_vector(6 downto 0)  := (others => '0'); -- the picture's length in 64 KB, rounded up; ...
+		eaga_all        : in     std_logic                     := '0'; -- ... is not that
+		-- a sound unit asks before it reads 64 bytes (NATTY_COH): a level, until snd_ok
+		snd_req         : in     std_logic                     := '0';
+		snd_ln          : in     std_logic_vector(31 downto 6) := (others => '0');
+		snd_ok          : out    std_logic;
 		-- Audio interface
 		audio_buf       : in     std_logic;
 		audio_ena       : out    std_logic;
@@ -1173,6 +1180,12 @@ ARCHITECTURE logic OF TG68K IS
 			ext_busy     : in  std_logic;
 			ext_addr     : in  std_logic_vector(21 downto 6);
 			ext_scr      : in  std_logic;
+			ext_card     : in  std_logic;
+			scr_n        : in  std_logic_vector(6 downto 0);
+			scr_all      : in  std_logic;
+			snd_req      : in  std_logic;
+			snd_ln       : in  std_logic_vector(31 downto 6);
+			snd_ok       : out std_logic;
 			mem_req      : out std_logic;
 			mem_write    : out std_logic;
 			mem_instr    : out std_logic;
@@ -2230,6 +2243,12 @@ BEGIN
 					ext_busy     => mg_ext_busy,
 					ext_addr     => mg_ext_addr,
 					ext_scr      => eaga_scr,
+					ext_card     => mg_ext_card,
+					scr_n        => eaga_n,
+					scr_all      => eaga_all,
+					snd_req      => snd_req,
+					snd_ln       => snd_ln,
+					snd_ok       => snd_ok,
 					mem_req      => m_req,
 					mem_write    => m_write,
 					mem_instr    => m_instr,
@@ -2261,6 +2280,7 @@ BEGIN
 
 		g_noack : IF ap080 = 0 GENERATE
 			rst_ack <= '0';
+			snd_ok  <= '0';
 		END GENERATE;
 
 		-- The master mux.  The walker owns it from the ce edge it raises wk_go

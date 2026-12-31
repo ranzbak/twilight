@@ -897,11 +897,14 @@ wire [5:1]   mg_a;
 wire [31:0]  mg_d;
 wire [15:0]  mg_q;
 // a write of it that the DDR3 controller has taken, a clock late; ext_busy stays until the last one is out
-reg          mg_ext_stb = 1'b0, mg_ext_busy = 1'b0;
+reg          mg_ext_stb = 1'b0, mg_ext_busy = 1'b0, mg_ext_card = 1'b0;    // (.._card: into the card's memory)
 reg  [21:6]  mg_ext_addr = 16'd0;
 // EAGA's screen, for the same cache (EAGA_COH; S05 drives them, plan/complete/in-progress/S04-cache.md): a mode or a P96 screen is on; its registers
 // name a picture outside of the card.  Both as written, by the CPU or by the Copper, not as shown
 wire         eaga_scr = 1'b0, eaga_hold = 1'b0;
+// CORE_MAP: the length of that picture in blocks of 64 KB, rounded up; eaga_all: it does not count (H01-write-through-per-block.md says when)
+wire  [6:0]  eaga_n = 7'd0;
+wire         eaga_all = 1'b0;
 generate
 if (BLIT != 0 && BLIT2 != 0 && RTG_DDR3 && havertg) begin : g_blit2
     // (sdram_ctrl's bl_* port is tied off below: its BLIT is 0)
@@ -933,6 +936,7 @@ if (BLIT != 0 && BLIT2 != 0 && RTG_DDR3 && havertg) begin : g_blit2
         mg_ext_stb  <= mg_busy && DDR3_RTG_REQ_VALID && DDR3_RTG_REQ_ACCEPT && DDR3_RTG_REQ_WR != 16'd0;
         mg_ext_busy <= mg_busy;
         mg_ext_addr <= DDR3_RTG_REQ_ADDR[21:6];
+        mg_ext_card <= DDR3_RTG_REQ_ADDR[27:24] == 4'hF;                    // (rtg_blit2's BASE)
     end
     honig #(.SIZE_LOG2(z3ram3_size_log2), .EXTRA(ddr3_extra_boards)) myhonig (
         .clk(CLK_114), .reset_n(tg68_rst_114),
@@ -1363,6 +1367,12 @@ TG68K #(
     .mg_ext_busy(mg_ext_busy | eaga_hold),
     .mg_ext_addr(mg_ext_addr),
     .eaga_scr(eaga_scr),
+    .mg_ext_card(mg_ext_card),
+    .eaga_n(eaga_n),
+    .eaga_all(eaga_all),
+    .snd_req(1'b0),
+    .snd_ln(26'd0),
+    .snd_ok(),
     .audio_buf(aud_addr[15]),
     .audio_ena(aud_ena_cpu),
     .audio_int(aud_int),

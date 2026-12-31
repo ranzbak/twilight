@@ -86,6 +86,13 @@ HDMI: **the scaler needs no change.** 8 of the 21 rasters ran through its RTL, f
   An address of which only the low word is written, as 0, is no name. The CPU write that starts it for a Copper must name a picture in Fast RAM.
 - Price: drawing with the CPU in cached fast RAM is up to 9 times slower (M, Masagin). Programs that draw with Honig pay this already; P96 with our driver pays nothing; with Apollo's P96 driver, whose screens lie in fast RAM, every program pays.
 - **The cure is T086's map, and it is one mechanism with S04**: first S04 (everything write-through), then T086 with the picture's blocks as marks. What T086 must do is in `planned/H01-write-through-per-block.md`. The largest picture (1280x1024x32) is 80 blocks of 64 KB, 81 if not aligned.
+- **With H01** (core `EXT_MAP`, build switch `CORE_MAP=1`; off = S04) only the blocks of the picture and of the 3D engine's jobs are write-through, and the limits above change:
+  a Copper's or a driver's picture is pushed by the core itself (everything, and everything stays write-through until the CPU names one); a picture in the card costs nothing, with a mode as well; a flip between pictures that are marked pushes nothing.
+  **What EAGA gives beside `eaga_scr` and `eaga_hold`** (`minimig_virtual_top.v`, tied to 0 until S05 has them):
+  - `eaga_n[6:0]`: the picture's length in blocks of 64 KB, rounded up: `ceil((lines x bytes from line to line) / 65536)`, 1 to 127. It counts from the block of the address; the core marks one more, for an address that is not aligned.
+  - `eaga_all`: high while `eaga_hold` holds a picture for which `eaga_n` does not count: the length is being added up; it is over 127 blocks; the modulo makes a line's step negative; the address, mode or modulo was written last by the Copper or by a driver.
+    It rises **at the latest 16 clocks of clk_114 after the CPU's write of mode or modulo has been acknowledged** and falls when `eaga_n` counts. It does **not** rise for the CPU's write of the address (upper half), which ends "the Copper wrote it".
+  - Both from the registers as written, not as shown, and steady in clk_114.
 - **Bandwidth** (C): 640x360x32 46 MB/s, 1280x720 in 16 / 32 bit 92 / 185, 1280x1024x32 262, of about 435.
 
 ## 5. What goes, is shared, stays
