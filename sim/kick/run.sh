@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# run.sh [AP080=0|1] [ROM=<path>|memtest|chipspd|honig|natty|eaga] [DDR3=0|1] [HONIG=0|1 [COH=0|1 [ECOH=0|1]] [NATTY=0|1]] [L2=0|1: SDRAM_L2] [CHIP8M=0|1] [THREADS=n] [BUILD=0|1] [RUN=0|1] [TAG=name] [+plusarg...]
+# run.sh [AP080=0|1] [ROM=<path>|memtest|chipspd|chip8m|honig|natty|eaga] [DDR3=0|1] [HONIG=0|1 [COH=0|1 [ECOH=0|1]] [NATTY=0|1]] [L2=0|1: SDRAM_L2] [WC=0|1: SDRAM_WCOMB] [CHIP8M=0|1] [THREADS=n] [BUILD=0|1] [RUN=0|1] [TAG=name] [+plusarg...]
 # Kickstart from reset to the first disk access; the last lines say KICK PASS or KICK FAIL (README.md).
 # Log: build/kick/<TAG>.log. In the environment: JOBS=n compile jobs (3), CORE080=<folder> another AP68080 (COH=1 needs one with EXT_WRITER, ECOH=1 one with EXT_SCREEN),
 # EXTRA=<files> more sources (sim/agnus_uae/tap.sv).
 set -euo pipefail
 cd "$(dirname "$0")"
 R=$(cd ../.. && pwd)
-AP080=0 DDR3=0 L2=${L2:-1} THREADS=1 BUILD=1 RUN=1 TAG=run HONIG=0 COH=0 ECOH=0 NATTY=0 CHIP8M=0
+AP080=0 DDR3=0 L2=${L2:-1} WC=${WC:-1} THREADS=1 BUILD=1 RUN=1 TAG=run HONIG=0 COH=0 ECOH=0 NATTY=0 CHIP8M=0
 ROM=/home/paul/work/amiga/sdcard/kickstart/Kickstart-v3.1-rev-40.68-1993-Commodore-A1200.rom
 [ -f "$ROM" ] || ROM=$R/vm_rom/$(basename "$ROM")      # on the VM
 plant() { # <variable with a file's name> <sed arguments>: that file, edited, in a copy
@@ -18,16 +18,21 @@ plant() { # <variable with a file's name> <sed arguments>: that file, edited, in
 lib() { [ -d "$R/lib/$1/rtl" ] && echo "$R/lib/$1" || echo "$R/vm_lib/$1"; }
 PLUS=() FAULT=
 for a in "$@"; do case $a in
-	AP080=[01]|DDR3=[01]|HONIG=[01]|COH=[01]|ECOH=[01]|NATTY=[01]|L2=[01]|CHIP8M=[01]|THREADS=[0-9]*|BUILD=[01]|RUN=[01]|TAG=*|ROM=*|FAULT=*) declare "$a" ;;
+	AP080=[01]|DDR3=[01]|HONIG=[01]|COH=[01]|ECOH=[01]|NATTY=[01]|L2=[01]|WC=[01]|CHIP8M=[01]|THREADS=[0-9]*|BUILD=[01]|RUN=[01]|TAG=*|ROM=*|FAULT=*) declare "$a" ;;
 	+*) PLUS+=("$a") ;;
 	*) echo "run.sh: unknown argument $a"; exit 2 ;;
 esac; done
-B=build/ap080_${AP080}_ddr3_${DDR3}_t${THREADS}$([ $L2 = 1 ] || echo _l2off)$([ $HONIG = 0 ] || echo _mg)$([ $COH = 0 ] || echo _coh)$([ $ECOH = 0 ] || echo _eaga)$([ $NATTY = 0 ] || echo _nt)$([ $CHIP8M = 0 ] || echo _c8)${FAULT:+_$FAULT}
+B=build/ap080_${AP080}_ddr3_${DDR3}_t${THREADS}$([ $L2 = 1 ] || echo _l2off)$([ $WC = 1 ] || echo _wcoff)$([ $HONIG = 0 ] || echo _mg)$([ $COH = 0 ] || echo _coh)$([ $ECOH = 0 ] || echo _eaga)$([ $NATTY = 0 ] || echo _nt)$([ $CHIP8M = 0 ] || echo _c8)${FAULT:+_$FAULT}
 mkdir -p "$B"
-if [ "$ROM" = memtest ] || [ "$ROM" = chipspd ]; then
-	S=$ROM
+if [ "$ROM" = memtest ] || [ "$ROM" = chipspd ] || [ "$ROM" = chip8m ]; then
+	S=$ROM D=
+	if [ $S = chip8m ]; then           # the Amiga program behind the ROM's own part; WANTED, WB: chip8m.sh
+		D="-DWANTED=${WANTED:-1} -DWB=${WB:-0}"
+		{ cat chip8m.s; grep -v "^	section" "$R/amiga_sw/Chip8M/Chip8M.asm"; printf '\torg\t$FFFFF0\n\tdcb.b\t16,0\n'; } > "$B/$TAG.s"
+		S=$B/$TAG
+	fi
 	ROM=$B/$TAG.rom
-	[ "$RUN" = 0 ] || "${VASM:-/opt/vbcc/bin/vasmm68k_mot}" -quiet -Fbin -m68040 -no-opt -DM080="$AP080" -L "$B/$S.lst" -o "$ROM" $S.s
+	[ "$RUN" = 0 ] || "${VASM:-/opt/vbcc/bin/vasmm68k_mot}" -quiet -Fbin -m68040 -no-opt -DM080="$AP080" $D -L "$B/$(basename "$S").lst" -o "$ROM" $S.s
 	PLUS=(+own=1 "${PLUS[@]}")
 fi
 if [ "$ROM" = honig ] || [ "$ROM" = honig_coh ] || [ "$ROM" = natty ] || [ "$ROM" = eaga ]; then            # honig_coh, eaga: without a cache push around the jobs
@@ -54,6 +59,7 @@ if [ "$AP080" = 1 ]; then
 	ntv20)    plant W -e "s/^\t\.ipl_v20 .*/\t.ipl_v20(1'b0),/" ;;
 	ntfirst)  plant W -e 's/irq_v20 \&\& ipl_n\[2\]/irq_v20/' ;;
 	nthide6)  plant W -e "s/irq_v20 \&\& ipl_n\[2\]/irq_v20 \&\& (ipl_n[2] || ipl_n == 3'b001)/" ;;
+	snoop8)   plant W -e "s/^\t\.snoop_addr .*/\t.snoop_addr(snoop_addr \& 32'hFF1FFFFF),/" ;;
 	noack)    plant W -e "s/^\t\.rst_ack .*/\t.rst_ack(),/" ;;
 	scroff)   plant W -e "s/^\t\.EXT_SCREEN .*//" ;;
 	scrany)   D=$B/ap68080_dcache.sv; sed "s/^\t\t\t\tnames = /&1'b1 || /" "$C/rtl/ap68080_dcache.sv" > "$D"; cmp -s "$D" "$C/rtl/ap68080_dcache.sv" && exit 1 ;;
@@ -68,21 +74,26 @@ fi
 [ "$DDR3" = 1 ] && G="$G -ghaveddr3=true -gz3ram3_size_log2=27 -gddr3_extra_boards=3 -grtg_ddr3=1 -gz3ram_stripe=0" \
 	|| G="$G -ghaveddr3=false -gz3ram3_size_log2=24 -gz3ram_stripe=8"
 # TG68K.vhd, its generics fixed here
-SEQ=$R/rtl/soc/ap040_ram_seq.vhd TG=$R/rtl/soc/TG68K.vhd TOP=$R/rtl/soc/minimig_virtual_top.v
+SEQ=$R/rtl/soc/ap040_ram_seq.vhd TG=$R/rtl/soc/TG68K.vhd TOP=$R/rtl/soc/minimig_virtual_top.v MOD=
 case $FAULT in
 decode) plant TG  -e 's/^\(\t*a16_req <= x_req\) AND x_req_q/\1/' ;;
 bytes)  plant SEQ -e 's/^\(\t*u_bs_r   <= bs_v\);/\1 OR "0001";/' ;;
 hold)   plant TOP -e 's/if (!cpu_rst_req) held/held/' ;;
 hold8)  plant TOP -e 's/ziiram_active(cpu_boards\[43\]  /ziiram_active(cpu_boards[43] \& ~chip8m/' ;;
+top8)   MOD=$R/rtl/minimig/minimig_sram_bridge.v; plant MOD -e 's/^assign address\[23\] = chiphi;/assign address[23] = chiphi \& ~\&address[22:20];/' ;;
+tg8)    plant TOP -e "/not held like the boards/s/(chip8m /(1'b0 /" ;;
+aga8)   MOD=$R/rtl/minimig/minimig.v; plant MOD -e '/CHIP8M && /s/ && userio_chipset_config\[4\]//' ;;
+mem8)   MOD=$R/rtl/minimig/minimig.v; plant MOD -e '/CHIP8M && /s/ && (&userio_memory_config\[1:0\])//' ;;
 hurry)  plant TOP -e "s/ & ~cpu_rst_hurry/ \& 1'b1/" ;;
 mgbusy)  plant TG  -e 's/ OR mg_dmaconr;/;/' ;;
 mgresp)  plant TOP -e 's/\.resp_rd(DDR3_RTG_RESP_RD)/.resp_rd(1'"'b1"')/' ;;
 mgstb)   plant TOP -e 's/\.mg_ext_stb(mg_ext_stb)/.mg_ext_stb(1'"'b0"')/' ;;
+nt8)     plant TOP -e "/nt_reset_n/s/\.chip8m(chip8m)/.chip8m(1'b0)/" ;;
 ntaddr)  plant TOP -e 's/(rtg_addr_mangled | nt_sd_addr)/(rtg_addr_mangled)/' ;;
 mgfence) plant TOP -e 's/\.mg_wr_idle(ddr3_wr_idle)/.mg_wr_idle(1'"'b1"')/' ;;
 scrlow)  plant TOP -e "s/\.eaga_scr(eaga_scr)/.eaga_scr(1'b0)/" ;;
 scrhold) plant TOP -e "s/ | eaga_hold)/)/" ;;
-""|norstreq|nosnoop|noack|scroff|scrany|ntv20|ntfirst|nthide6) ;;
+""|norstreq|nosnoop|snoop8|noack|scroff|scrany|ntv20|ntfirst|nthide6) ;;
 *) echo "run.sh: unknown FAULT=$FAULT"; exit 2 ;;
 esac
 ghdl --synth --std=08 -fsynopsys --out=verilog -gap040_free_core=1 -ghavertg=$([ $HONIG = 1 ] && echo true || echo false) -ghonig=$HONIG -gnatty=$NATTY -ghaveaudio=false -ghavec2p=false $G \
@@ -100,13 +111,13 @@ sed -E 's/^(\s+out)=mem/\1<=mem/' "$R/rtl/minimig/paula_floppy_fifo.v" > "$B/pau
 [ "$(cat "$B/agnus_copper.v" "$B/paula_floppy_fifo.v" | grep -cE '^\s+(copjmp[12]|strobe[12]?|out) ?<= ?')" = 10 ] || { echo "run.sh: the edit of agnus_copper.v or paula_floppy_fifo.v failed"; exit 1; }
 verilator --cc --exe --build -j "${JOBS:-3}" --threads "$THREADS" -O3 --x-assign fast --x-initial fast --no-timing \
 	-Wno-fatal -Werror-PINMISSING -Werror-IMPLICIT -Wno-lint -Wno-style -Wno-MULTIDRIVEN -Wno-STMTDLY -Wno-TIMESCALEMOD \
-	--top-module tb_kick -GAP080="$AP080" -GDDR3="$DDR3" -GL2="$L2" -GCHIP8M="$CHIP8M" -GHONIG="$HONIG" -GNATTY="$NATTY" $([ $HONIG = 0 ] || echo +define+XILINX_SIMULATOR) $([ $COH = 0 ] || echo +define+HONIG_COH) $([ $ECOH = 0 ] || echo +define+EAGA_COH) $([ $AP080 = 1 ] && grep -q ipl_v20 "$C/rtl/ap68080.sv" && echo +define+AP080_V20 || true) --Mdir "$B/obj" -o kick -CFLAGS "-DAP080=$AP080" \
+	--top-module tb_kick -GAP080="$AP080" -GDDR3="$DDR3" -GL2="$L2" -GWCOMB="$WC" -GCHIP8M="$CHIP8M" -GHONIG="$HONIG" -GNATTY="$NATTY" $([ $HONIG = 0 ] || echo +define+XILINX_SIMULATOR) $([ $COH = 0 ] || echo +define+HONIG_COH) $([ $ECOH = 0 ] || echo +define+EAGA_COH) $(grep -qsw chip8m "$C/rtl/ap68080.sv" && echo +define+AP080_CHIP8M || true) $(grep -qs ipl_v20 "$C/rtl/ap68080.sv" && echo +define+AP080_V20 || true) --Mdir "$B/obj" -o kick -CFLAGS "-DAP080=$AP080" \
 	-MAKEFLAGS "OPT_FAST='-O2 -march=native' OPT_SLOW=-O1 OPT_GLOBAL=-O2" \
 	-I"$C/rtl" -I"$C/rtl/fpu" -I"$C/rtl/gen" -I"$R/rtl/soc" -I"$R/fpga/openaars" \
 	kick.vlt -y "$R/rtl/minimig" -y "$R/rtl/sdram" -y "$R/rtl/rtg" -y "$R/rtl/fifo" -y "$R/rtl/io" -y "$R/rtl/clock" -y "$R/rtl/ddr3" -y "$R/rtl/honig" -y "$R/rtl/natty" -y "$R/rtl/eaga" \
 	-y "$R/rtl/openaars/pcf2123" +libext+.v+.sv "$R/rtl/openaars/pcf2123/spi_master.v" "$R/rtl/soc/openaars_defines.vh" \
 	"$R/rtl/sdram/dpram_inf_generic.v" "$R/rtl/minimig/minimig_autoconfig_rom.v" $CORE "$(lib AP68040)/rtl/ap040_bus16_adapter.v" \
-	"$B/tg68k.v" "$B/top.v" "$B/agnus_copper.v" "$B/paula_floppy_fifo.v" ${EXTRA:-} tb_kick.sv kick.cpp > "$B/verilate.log" 2>&1 || { grep -A4 "%Error\|error:" "$B/verilate.log" | head -60; exit 1; }
+	"$B/tg68k.v" "$B/top.v" "$B/agnus_copper.v" "$B/paula_floppy_fifo.v" $MOD ${EXTRA:-} tb_kick.sv kick.cpp > "$B/verilate.log" 2>&1 || { grep -A4 "%Error\|error:" "$B/verilate.log" | head -60; exit 1; }
 fi
 [ "$RUN" = 1 ] || exit 0
 O=$R/build/kick; mkdir -p "$O"

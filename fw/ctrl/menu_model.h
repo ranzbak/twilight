@@ -108,6 +108,7 @@ unsigned char mm_get_field(unsigned char f);
 extern unsigned char mm_chip8m;
 unsigned char mm_get_chip(unsigned char arg);
 void mm_step_chip(unsigned char arg, int dir);
+unsigned char mm_get_fast(unsigned char arg);
 void mm_set_field(unsigned char f, unsigned char v);
 /* OCS-A500, OCS-A1000, ECS, AGA */
 unsigned char mm_get_chipset(unsigned char arg);

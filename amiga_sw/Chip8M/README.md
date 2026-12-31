@@ -7,7 +7,8 @@ Gives AmigaOS the chip RAM from $200000 to $7FFFFF, 6 MB, of a core that is set 
 
 1. In the OSD menu, System: Chipset AGA, Chip RAM `8.0 MB`, then a reset. (The menu offers
    `8.0 MB` only if the core was built with `CHIP8M=1`.) The 8 MB Zorro II Fast RAM is gone
-   while this is on; the Zorro III boards stay.
+   while this is on; the Zorro III boards stay. For them Fast RAM is on `maximum` as long as `8.0 MB`
+   is chosen (the menu shows it, in grey); your own setting comes back with any other size.
 2. In `S:Startup-Sequence`, after `SetPatch`:
 
        C:Chip8M >NIL:
@@ -15,6 +16,9 @@ Gives AmigaOS the chip RAM from $200000 to $7FFFFF, 6 MB, of a core that is set 
 A reset forgets the memory; the Startup-Sequence adds it again. Programs get chip RAM below
 2 MB first, and above it when that is used up. Memory there is as fast as the low 2 MB:
 7 MB/s for the CPU, much slower than Fast RAM.
+
+An icon (a Tool, made with any icon editor) can start it from the Workbench too. It then says nothing;
+the title bar of the Workbench shows the memory.
 
 | Message | Return code |
 |---|---|
@@ -30,8 +34,21 @@ The blitter message comes from every core whose Agnus still ends at 2 MB: screen
 above that would show and play what lies in the low 2 MB. A core of ours that offers the menu entry
 has an Agnus for 8 MB (`plan/complete/chip8m.md`).
 
-A few old programs write rubbish into the upper bits of a chip address, which a real Amiga
-ignores. If a program shows garbage or crashes with 8 MB, set Chip RAM back to 2.0 MB.
+## What can go wrong
+
+If a program shows garbage or crashes with 8 MB, set Chip RAM back to 2.0 MB. Three kinds may fail:
+
+- Programs that write rubbish into the upper bits of a chip address. An Amiga with 2 MB ignores those bits.
+- Programs that take "the address is below $200000" as the test for chip RAM. With memory above it they
+  copy without need, or refuse. (`TypeOfMem()` is the right test.)
+- Programs that read `ExecBase->MaxLocMem` for the size of the chip RAM: it stays 2 MB, or every reset
+  would be a cold start.
+
+HRTmon keeps the chip RAM size it was loaded with. After a change take Reboot in the OSD, not Reset, or it
+goes on with the old size.
+
+With the AP68040 core and an MMU library: such a library maps the memory it finds when it starts, from
+SetPatch. Memory that is added later may not be in its map. Not tried. The AP68080 has no MMU.
 
 ## Build
 
@@ -49,4 +66,6 @@ Then, in this directory:
 reset. No window appears. `RUN=<path>/openaars/run.py` names the program if it is not in `~/work/fsuae-openaars`.
 `AMIGA_ROM=<rom>` takes another Kickstart: 3.1.4, 3.2.2 and 3.2.3 pass too. They have no icon.library, so
 give a disk that has it, or one without `Devs/Monitors/uaegfx`, in `AMIGA_HD`.
+`sim/kick/chip8m.sh` runs it on the real chipset and SDRAM controller in the simulator, with the
+memory there and not there, and as the Workbench starts it.
 `MemOut.asm` and `Warm.asm` are helpers of the test, not for use.

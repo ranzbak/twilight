@@ -1165,7 +1165,7 @@ wire aud_ena_host;
 wire aud_ena_cpu;
 wire aud_clear;
 
-wire [22:0] aud_ramaddr;
+wire [23:0] aud_ramaddr;
 wire [22:0] cd_ramaddr;          // CD audio's side of that port; Natty is the other
 wire cd_ramreq;
 wire cd_fill;
@@ -2274,7 +2274,7 @@ AudioMix myaudiomix
 );
 assign cd_fill     = aud_fill;
 assign aud_ramreq  = cd_ramreq;
-assign aud_ramaddr = cd_ramaddr;
+assign aud_ramaddr = {1'b0, cd_ramaddr};
 assign nt_busy     = 1'b0;
 assign nt_q        = 16'd0;
 assign nt_new      = 4'd0;
@@ -2315,7 +2315,7 @@ natty mynatty (
     .rd_req(rd_req), .rd_addr(rd_addr), .f_we(f_we), .f_idx(f_idx), .f_d(f_d), .f_last(f_last),
     .left(nt_left), .right(nt_right));
 natty_mem #(.DDR3(EAGA), .SIZE_LOG2(z3ram3_size_log2), .EXTRA(ddr3_extra_boards)) mynatty_mem (
-    .clk(CLK_114), .reset_n(nt_reset_n), .rd_req(rd_req), .rd_addr(rd_addr), .f_we(f_we), .f_idx(f_idx), .f_d(f_d), .f_last(f_last),
+    .clk(CLK_114), .reset_n(nt_reset_n), .chip8m(chip8m), .rd_req(rd_req), .rd_addr(rd_addr), .f_we(f_we), .f_idx(f_idx), .f_d(f_d), .f_last(f_last),
     .cd_req(cd_ramreq), .cd_addr(cd_ramaddr), .cd_fill(cd_fill),
     .aud_req(aud_ramreq), .aud_addr(aud_ramaddr), .aud_fill(aud_fill), .aud_d(aud_fromram),
     .sd_req(nt_sd_req), .sd_addr(nt_sd_addr), .sd_fill(rtg_fill), .sd_d(rtg_fromram), .sd_base(sd_base), .sd_ena(sd_ena),

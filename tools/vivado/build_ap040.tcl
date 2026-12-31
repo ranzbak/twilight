@@ -319,6 +319,8 @@ set core_defs {}
 if {$v20} { lappend core_defs AP080_V20=1 }
 if {$honig_coh} { lappend core_defs HONIG_COH=1 }
 if {$eaga_coh} { lappend core_defs EAGA_COH=1 }
+# a core with the port chip8m may cache code from the chip RAM above 2 MB
+if {$chip8m && [file exists $R/lib/AP68080/rtl/ap68080.sv] && ![catch {exec grep -qw chip8m $R/lib/AP68080/rtl/ap68080.sv}]} { lappend core_defs AP080_CHIP8M=1 }
 if {$fpu_bank != 0} { lappend core_defs AP080_FPU_BANK=$fpu_bank }
 set_property verilog_define $core_defs [get_filesets sources_1]
 # The RTG card's own raster minimig_virtual_top instantiates (R9).

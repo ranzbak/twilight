@@ -29,6 +29,7 @@ def colours(path):
         own = not name.startswith("$")
         keep = lambda n: not NEW(n)
         con = {p: b for p, b in c["connections"].items() if keep(p)}
+        if con.get("audAddr", [])[23:] == ["0"]: con["audAddr"] = con["audAddr"][:23]       # sdram_ctrl's, 24 bits since the 8 MB of Chip RAM
         d = c.get("port_directions", {})
         cells.append((name + " " + c["type"], H(c["type"], name.rsplit(".", 1)[-1] if own else "", sorted((k, v) for k, v in c["parameters"].items() if keep(k))), con, d))
     col = {}

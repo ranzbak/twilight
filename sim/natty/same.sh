@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
 # NATTY = 0 changes nothing, and Natty silent changes no sound.  yosys and ghdl, about two minutes.
-#   ./same.sh [commit]     against that commit (default: core-complete with Natty, S04 and the 8 MB option, before vector 20.  Natty itself
-#                          was compared with the tree before it, 38f33598; since those merges that commit differs, NATTY or not)
+#   ./same.sh [commit [commit]]   against that commit (default: core-complete, the last without Natty's bit for 8 MB of Chip RAM), and for the wrapper and TG68K.vhd
+#                          the second (the last without vector 20); they must have all other changes to these files, so give newer ones after the next merge
 # 1  minimig.v and minimig_virtual_top.v with NATTY = 0: the netlist of each module by itself, its instances left as they are, is the
 #    one of the commit, up to the names of wires; the new inputs and switches are 0, the new outputs go nowhere (netcmp.py)
 #    The core's wrapper with irq_v20 = 0: the same (the core with ipl_v20 = 0: tb/run_same.sh there); so TG68K.vhd (GHDL's Verilog) with
 #    natty = 0 and nothing given for nt_irq
 # 2  honig_port (TG68K.vhd) with natty = 0, and natty_mix with zeros beside AudioMix.vhd: proven by induction
+# 3  NATTY = 1 with 2 MB of Chip RAM: natty_mem with chip8m = 0 is the one of the commit, every register and output (yosys equiv)
 cd "$(dirname "$0")"; mkdir -p build
 S=$HOME/.cache/simslot.sh; [ ! -x $S ] || [ -n "$INSLOT" ] || INSLOT=1 exec $S "$PWD/${0##*/}" "$@"
-BASE=${1:-27f0c2d3}; R=../../rtl; rc=0
-# BASEDIR=<folder> with rtl/.. of that commit, where there is no git
-base() { if [ -n "$BASEDIR" ]; then cat "$BASEDIR/$1"; else git show "$BASE:$1"; fi; }
+BASE=${1:-a96492a4}; V20BASE=${2:-bf2c57f8}; R=../../rtl; rc=0
+# BASEDIR=<folder> with <commit>/rtl/.. of both, where there is no git
+base() { if [ -n "$BASEDIR" ]; then cat "$BASEDIR/${2:-$BASE}/$1"; else git show "${2:-$BASE}:$1"; fi; }
 say() { if [ "$1" = 0 ]; then echo "same:  $2"; else echo "FAIL:  $2 differs"; rc=1; fi; }
 net() { yosys -q -p "read_verilog -sv -D SOC_SIM -I $R/soc -I $R/minimig $1; hierarchy -top $2 $4; proc; opt_expr; opt_clean -purge; write_json $3" > $3.log 2>&1 || { tail -3 $3.log; return 1; }; }
 netsame() { # file, top, parameters, words
@@ -25,13 +26,13 @@ netsame minimig minimig "$BOARD -chparam Z3RAM3_DDR3 1 -chparam Z3RAM3_DDR3_LOG2
 netsame minimig minimig
 V20="; proc; opt_expr; opt_dff"               # (the constant register goes)
 wrap() { sed 's/= irq_v20 /= 1'"'"'b0 /' $R/soc/ap68080_minimig.sv | sed "${1:-}" | sed '1i `define AP080_V20' > build/wrap.sv; net build/wrap.sv ap68080_minimig build/wrap.json "$V20" && python3 -I netcmp.py build/base_wrap.json build/wrap.json; }
-base rtl/soc/ap68080_minimig.sv > build/base_wrap.sv; net build/base_wrap.sv ap68080_minimig build/base_wrap.json "$V20" && wrap; say $? "ap68080_minimig, irq_v20 = 0"
+base rtl/soc/ap68080_minimig.sv $V20BASE > build/base_wrap.sv; net build/base_wrap.sv ap68080_minimig build/base_wrap.json "$V20" && wrap; say $? "ap68080_minimig, irq_v20 = 0"
 # nt_irq, which the commit may not have, becomes a constant with the value the port has when nothing is connected
 tg() { # name, honig; TG68K.vhd on stdin, or of the commit
   rm -rf build/w_$1; mkdir -p build/w_$1; sed '/^\t\tnt_irq /{h;d}; /^ARCHITECTURE logic OF TG68K IS/{G;s/\n\t\tnt_irq *: in /\nconstant nt_irq : /}' > build/w_$1/TG68K.vhd
   ghdl --synth --std=08 -fsynopsys --workdir=build/w_$1 --out=verilog -gap040_free_core=1 -gap040_has_mmu=0 -gcpu_clk_ratio=1 -gap080=1 -ghonig=$2 -gnatty=0 -ghavertg=true -ghaveaudio=false -ghavec2p=false \
     $R/soc/ap040_ram_seq.vhd $R/akiko/cornerturn.vhd $R/akiko/akiko.vhd build/w_$1/TG68K.vhd -e TG68K > build/$1.v 2> build/$1.ghdl && net build/$1.v TG68K build/$1.json "; flatten; proc; opt"; }
-for h in 0 1; do base rtl/soc/TG68K.vhd | tg tg_a$h $h && tg tg_b$h $h < $R/soc/TG68K.vhd && python3 -I netcmp.py build/tg_a$h.json build/tg_b$h.json; say $? "TG68K, natty = 0, honig = $h"; done
+for h in 0 1; do base rtl/soc/TG68K.vhd $V20BASE | tg tg_a$h $h && tg tg_b$h $h < $R/soc/TG68K.vhd && python3 -I netcmp.py build/tg_a$h.json build/tg_b$h.json; say $? "TG68K, natty = 0, honig = $h"; done
 port() { sed -n '/^-- BEGIN honig_port/,/^-- END honig_port/p' > build/$1.vhd; ghdl --synth --std=08 --out=verilog build/$1.vhd -e honig_port 2> build/$1.ghdl | sed "s/\bhonig_port\b/$1/" > build/$1.v; }
 base rtl/soc/TG68K.vhd | port port_a; port port_b < $R/soc/TG68K.vhd
 # (the state's wires become ports, so that the induction may use that they are equal; -gnatty: nothing given, 0)
@@ -58,8 +59,20 @@ prove() { yosys -q -p "read_verilog -sv -formal $2; proc; expose $3; read_verilo
 ST="w:st w:p w:left w:wsh w:rsh w:wr w:done_r w:we_r"
 prove port "build/port_a.v build/port_b.v" "$ST"; say $? "honig_port, natty = 0"
 prove mix "build/AudioMix.v $R/natty/natty_mix.v" w:toggle; say $? "the mixer with Natty silent"
+# (both in a frame of the same pins, so that their registers have the same names)
+P8="input clk, reset_n, rd_req, input [31:4] rd_addr, output f_we, output [2:0] f_idx, output [15:0] f_d, output f_last, input cd_req, input [22:0] cd_addr, output cd_fill, aud_req, input aud_fill,
+  input [15:0] aud_d, output sd_req, output [25:0] sd_addr, input sd_fill, input [15:0] sd_d, input [7:0] sd_base, input sd_ena, output x_req, output [27:4] x_addr, input x_accept, x_valid,
+  input [127:0] x_data, input [31:0] z3_base, input [3:0] z3_ena, input card_ena, output [23:0] aud_addr"
+base rtl/natty/natty_mem.v | sed 's/module natty_mem/module nm_old/' > build/nm_old.v
+grep -q "chip8m," build/nm_old.v && { echo "FAIL:  $BASE has the 8 MB in natty_mem.v already"; exit 1; }
+mem8() { # natty_mem.v, value of chip8m
+  sed 's/module natty_mem/module nm_new/' $1 > build/nm_new.v
+  printf 'module gold (%s); nm_old #(.DDR3(1), .SIZE_LOG2(27), .EXTRA(3)) u (.aud_addr(aud_addr[22:0]), .*); assign aud_addr[23] = 1'"'b0"'; endmodule
+module gate (%s); nm_new #(.DDR3(1), .SIZE_LOG2(27), .EXTRA(3)) u (.chip8m(%s), .*); endmodule\n' "$P8" "$P8" "$2" > build/nm_top.sv
+  yosys -p "read_verilog -sv build/nm_old.v build/nm_new.v build/nm_top.sv; hierarchy; proc; flatten; opt_clean; equiv_make gold gate eq; hierarchy -top eq; equiv_simple; equiv_induct; equiv_status -assert" > build/mem8.log 2>&1; }
+mem8 $R/natty/natty_mem.v "1'b0"; say $? "natty_mem, chip8m = 0: $(grep -o 'Found [0-9]* .equiv cells' build/mem8.log | tail -1)"
 # ... and a fault in each must show: compared and different, not a file that does not compile.  First a pin or a switch of Natty that is not off
-hit() { if [ $2 != 0 ] && grep -q "that differ$\|proof did fail" $3; then echo "found: $1"; else echo "MISSED $1"; rc=1; fi; } # name, result, log
+hit() { if [ $2 != 0 ] && grep -q "that differ$\|proof did fail\|unproven .equiv cells in 'equiv_status" $3; then echo "found: $1"; else echo "MISSED $1"; rc=1; fi; } # name, result, log
 fault() { sed "$2" $R/soc/minimig_virtual_top.v > build/bad.v; cmp -s build/bad.v $R/soc/minimig_virtual_top.v && { echo "MISSED $1: changes nothing"; rc=1; return; }
   { net build/bad.v minimig_virtual_top build/bad.json && python3 -I netcmp.py build/base_minimig_virtual_top.json build/bad.json; } > build/bad.log; r=$?; hit "$1:$(head -1 build/bad.log | tr -s ' ')" $r build/bad.log; }
 fault NATTY1   "s/\.NATTY(NATTY)/.NATTY(1)/"
@@ -77,4 +90,6 @@ sed 's/paula_data_in     = custom_data_in;/paula_data_in     = paula_q;/' $R/min
 { net build/bad.v minimig build/bad.json && python3 -I netcmp.py build/base_minimig.json build/bad.json; } > build/bad.log; hit minimig $? build/bad.log
 sed 's/== old\[15\] ?/== old[14] ?/' $R/natty/natty_mix.v > build/bad.v; prove mix "build/AudioMix.v build/bad.v" w:toggle; hit mixer $? build/sat_mix.log
 sed 's/== 2.b00/== 2'"'"'b01/;s/16.h0264/16'"'"'h0266/' build/port_b.v > build/bad.v; cmp -s build/bad.v build/port_b.v && sed "0,/n[0-9]*_o = ~/s//&~/" build/port_b.v > build/bad.v; prove port "build/port_a.v build/bad.v" "$ST"; hit port $? build/sat_port.log
+mem8 $R/natty/natty_mem.v "1'b1"; hit chip8m $? build/mem8.log
+sed 's/(!bank || chip8m)/1'"'b1"'/' $R/natty/natty_mem.v > build/bad.v; mem8 build/bad.v "1'b0"; hit natty_mem $? build/mem8.log
 exit $rc
