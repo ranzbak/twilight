@@ -104,6 +104,8 @@ On the merge with `core-complete` `6d79ea05` and the repairs, core `efe262e`:
 | `sim/kick/honig.sh plain coh eaga eagateeth earegs earegsteeth`, `natty.sh` | pass, every fault found |
 | Kickstart 3.1 to the first disk access, `EAGA=1 ECOH=1` against `EAGA=0` | 107,936,541 clocks each, 102 of 102 bus sums the same |
 
+`eaga_n` and `eaga_all`, on `core-complete` `60382252`: `whole.sh` 8,303 (TG68K) and 2,918 (top, with `CHIP8M` 0 and 1) points proven; `regs.sh reach` with 44 seeds; 68 of 68 faults found; `show` (also the length against each of its 34 pictures), `ends`, `ptr`, `same`, `driver`, `sim/ap080_port`, `honig.sh eaga earegs` pass.
+
 The critic's fault "boards 2 to 4 rotated" was none: `{cpu_boards[8 +: 16], cpu_boards[0 +: 8]}` is `cpu_boards[0 +: 24]`. The one planted now (`eboards`) is, and is found.
 
 Not checked: Vivado (fit, timing) with these repairs, the board.
