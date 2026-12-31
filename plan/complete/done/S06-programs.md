@@ -56,3 +56,6 @@ Fault found there and mended: without a unit `$DFF800-83F` is the chipset's `$DF
 - Emulator: `OVER` with 1 MB, `11 OVER`, `101 OVER` with 1 MB (900 KB needed, out), `POINTER FLIP` with 1 MB (two parts not tested), Esc in `AUTO`, `FLIP` and `POINTER` from a Shell of priority 3 (it is 3 again), all four parts twice;
   the board lookup against a board that has the memory and one that has not; and the program against registers pretended in memory with a mode left on. No memory lost in any of them.
 - Two pages: `eaga-board-test.md` for the first morning, `eaga-board-test-long.md` for later.
+
+## Merged (2026-12-31)
+cc-s06 2e3f1caf, merge 89c0d2ed.  Legs 1 and 2 of `eagatest.sh` with the final picture code: 32 of 32 pictures right; on the merged tree leg 4 (10 sizes), `honig.sh eaga earegs plain`: pass.  The board test is Paul's: `eaga-board-test.md`, with image i3a.
