@@ -134,6 +134,10 @@ module ddr3_fastram #(
   input  wire [  4-1:0] cpu_cache_ctrl,
   output wire           ddr_ready,       // init + reset done
   output wire           wr_idle,         // no CPU write waiting to reach the controller
+  // Natty's fence, which a stream of writes cannot hold up: after a clock with wr_took and then one with wr_sent every
+  // write acknowledged before is in the controller.  (Not one in the RTG window's combine buffer: it goes by itself)
+  output wire           wr_took,         // none waits here
+  output wire           wr_sent,         // none is on its way to the controller
   input  wire           rtg_wr,          // RTG_WIN: another port wrote the window (pulse)
 
   // ---- CPU port, identical to sdram_ctrl's --------------------------------
@@ -428,6 +432,8 @@ always @ (posedge sysclk)
 // controller, none in the combine buffer (cpu_cache_new raises sdr_write_req before it acknowledges, and
 // B_WRITE lasts until the controller's ack, the clock after its accept).
 assign wr_idle = !writebuffer_req && bstate != B_WRITE && !wc_v;
+assign wr_took = !writebuffer_req || writebuffer_ack;
+assign wr_sent = bstate != B_WRITE;
 
 // RTG window reads: the last line read is held by the controller (p0_rdata,
 // SYNC), so further units of it are delivered from there until a write to

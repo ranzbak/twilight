@@ -124,7 +124,10 @@ module sdram_ctrl #(
     output reg            bl_wr_ack = 1'b0, // pulse: in the drain buffer
     input  wire           bl_fence,       // the blit starts: earlier CPU writes first
     output wire           bl_fence_ok,
-    output wire           bl_wr_idle      // every blitter line written, caches updated
+    output wire           bl_wr_idle,     // every blitter line written, caches updated
+    // Natty's fence, as ddr3_fastram's: a clock with wr_took, then one with wr_sent: the CPU's earlier writes to banks 1-3 come before a new read
+    output wire           wr_took,        // no line open in cpu_cache_new, or it leaves now
+    output wire           wr_sent         // the drain buffer is empty
 );
 
 
@@ -676,6 +679,8 @@ end
 // beats in ph6..ph13 (the chip snoop is ph3/ph4); the line buffer is cleared.
 assign bl_fence_ok = !wc_open || wc_ld;
 assign bl_wr_idle  = !dr_order && !snp_pend;
+assign wr_took     = WCOMB != 0 ? !wc_open || wc_ld : !writebuffer_req || writebuffer_hold;
+assign wr_sent     = WCOMB == 0 || !dr_pend;
 wire   bl_rq       = BLIT != 0 && bl_rd_req && bl_rq_d && !dr_order;
 always @(posedge sysclk) begin
     bl_rq_d <= #1 BLIT != 0 && bl_rd_req;

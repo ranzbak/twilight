@@ -26,7 +26,8 @@
 module natty_mem #(
   parameter DDR3 = 0,
   parameter integer SIZE_LOG2 = 24,         // the DDR3 fast RAM boards, as eaga_pixel
-  parameter integer EXTRA     = 0
+  parameter integer EXTRA     = 0,
+  parameter COH  = 0                        // 1: ask the CPU's data cache before every reading of Fast RAM (snd_*)
 ) (
   input  wire         clk,
   input  wire         reset_n,
@@ -62,7 +63,16 @@ module natty_mem #(
   input  wire [127:0] x_data,
   input  wire [31:0]  z3_base,
   input  wire [3:0]   z3_ena,
-  input  wire         card_ena
+  input  wire         card_ena,
+  // the CPU's data cache (COH = 1): a level with the address of 64 bytes until snd_ok, which stays until the level has gone.  Then what
+  // the CPU has stored there is out of the cache
+  input  wire         hurry,                // natty
+  output reg          snd_req,
+  output reg  [31:6]  snd_ln,
+  input  wire         snd_ok,
+  // and it is in memory after a clock with wr_took and then one with wr_sent: 0 sdram_ctrl's, 1 ddr3_fastram's
+  input  wire [1:0]   wr_took,
+  input  wire [1:0]   wr_sent
 );
   // ---- where it is; known one clock after the request
   localparam [1:0] NONE = 2'd0, CHIP = 2'd1, SDR = 2'd2, DDR = 2'd3;
@@ -94,6 +104,23 @@ module natty_mem #(
     top <= hit[0] ? hi[0] : hit[1] ? hi[1] : hit[2] ? hi[2] : hit[3] ? hi[3] : 4'hF;
   end
 
+  // ---- the question (COH = 1).  A reading of Fast RAM waits for its answer, and for the stores that were on their way then.  The core
+  // may be busy for long: when a sample is due soon (hurry) Natty reads without an answer, perhaps old data.  The question stays until
+  // it is answered, only then comes the next
+  reg         mineq = 1'b0;                 // this reading has asked
+  reg  [1:0]  out   = 2'd0;                 // 0: the cache has answered, 1: wr_took has been
+  reg         free  = 1'b0;                 // it may read
+  wire        may   = COH == 0 || free;
+  initial     snd_req = 1'b0;
+  always @(posedge clk) if (COH != 0) begin
+    if (snd_ok) snd_req <= 1'b0;
+    else if (go && at[1] && !mineq && !free && !snd_req) begin snd_req <= 1'b1; snd_ln <= rd_addr[31:6]; mineq <= 1'b1; end
+    if (snd_ok && snd_req && mineq) out[0] <= 1'b1;
+    if (out[0] && wr_took[at[0]]) out[1] <= 1'b1;
+    if (hurry || (out[1] && wr_sent[at[0]])) free <= go && at[1];
+    if (!go || f_last) begin mineq <= 1'b0; out <= 2'd0; free <= 1'b0; end
+  end
+
   // ---- the sound port
   reg         mine = 1'b0;                  // Natty has it
   reg  [2:0]  n    = 3'd0;                  // words of this burst
@@ -112,13 +139,13 @@ module natty_mem #(
   end
 
   // ---- the rtg port
-  assign sd_req  = go && at == SDR;
+  assign sd_req  = go && at == SDR && may;
   assign sd_addr = {1'b0, !low, bank, rd_addr[22:4], 4'd0} & {26{sd_req}};
 
   // ---- the DDR3: a line at once.  Its data change on the falling edge, so nothing stands before this register
   reg         asked = 1'b0, got = 1'b0;
   reg  [127:0] line;
-  assign x_req  = DDR3 != 0 && go && at == DDR && !asked;
+  assign x_req  = DDR3 != 0 && go && at == DDR && may && !asked;
   assign x_addr = {top, rd_addr[23:4]};
   always @(posedge clk) begin
     if (x_valid) line <= x_data;
