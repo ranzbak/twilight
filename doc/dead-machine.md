@@ -30,7 +30,7 @@ The line about the DDR3 memory:
 | `DDR3: read window 4 (51-54), tries 1` | good; 4 is the widest there is |
 | `DDR3: read window 4 (51-54), tries 2` | good now, but the first try failed: note it |
 | `DDR3: WARNING: narrow read window 2 (..)` | it runs at the edge: wrong data are possible |
-| `DDR3: WARNING: calibration FAILED, tries 4: no DDR3 memory` | the CPU stops at its first access to that memory, usually before there is a picture. Step 2 |
+| `DDR3: WARNING: calibration FAILED, tries 4: no DDR3 memory` | the CPU waits for ever at its first access to that memory, early in the boot. Step 2 |
 | `DDR3: unknown (an older core)` | the image is older than this message |
 | no line at all | the firmware did not get that far: SD card, or firmware and bitstream that do not match ([troubleshooting.md](troubleshooting.md)) |
 
