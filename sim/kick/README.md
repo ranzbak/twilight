@@ -36,7 +36,7 @@ On the simulation VM (`tools/cloud/hzsim.sh run`, which leaves out `lib/AP68040*
 | `EAGA=0\|1` | Apollo's screen is built in, with its registers; with `HONIG=1`. `ECOH=1` has it too |
 | `ECOH=0\|1` | the same cache knows of the screen unit too (`EAGA_COH`); with `COH=1` and a core with the parameter `EXT_SCREEN` |
 | `CMAP=0\|1` | ... and only the blocks that these units use are write-through (`CORE_MAP`); a core with the parameter `EXT_MAP`. `eaga.c` then has step 19 as well: what neither unit uses stays in the cache |
-| `ROM=<path>\|memtest\|blitf\|chip8m\|honig\|honig_coh\|natty\|nattyco\|nattyfill\|eaga\|eagatest\|earegs\|copper\|cophonig\|copnatty\|cophcrit`, `TAG=<name>` | the ROM, or one of the tests below; the name of the log, `build/kick/<TAG>.log` |
+| `ROM=<path>\|memtest\|blitf\|chip8m\|honig\|honig_coh\|natty\|nattyco\|nattyfill\|eaga\|eagatest\|earegs\|copper\|cophonig\|copnatty\|cophcrit|pip`, `TAG=<name>` | the ROM, or one of the tests below; the name of the log, `build/kick/<TAG>.log` |
 | `FAULT=<name>` | a fault planted in a copy of the RTL (below) |
 | `BUILD=0`, `RUN=0`, `THREADS=n` | skip the build or the run; Verilator threads (1 is the fastest) |
 | `+stop=<n>` | pass at milestone n (8); 9 goes on to the boot screen, with `+w_ms=6000` |
@@ -156,6 +156,15 @@ read back one by one, and the mirrors around that address. Without AGA (`+chip=8
 ```
 CORE080=<core with EXT_SCREEN> bash sim/kick/honig.sh copper copperteeth
 ```
+
+`pip.c`: the registers of Apollo's overlay windows, which we do not have (X01). Over a P96 screen or in a mode they must not reach the chipset registers that they mirror: lines of a field, colours, words and longs across the edges, the registers we do answer beside them, the Copper.
+`NOWATCH=1`: the planted faults once more, without the bench's own watch below. The proof that nothing changes without such a screen: `sim/eaga/fence_same.sh`.
+
+```
+CORE080=<core with EXT_SCREEN> bash sim/kick/honig.sh pip pipteeth
+```
+
+In every run each word that the CPU has for the chipset must be at its own register, or at none if it is one of those (`+nowatch`: not looked at).
 
 In every run, whatever the ROM, the bench looks at the chipset's buses in each cycle: with the register bus at rest (`$1FE`) no unit may drive the data bus; beside a word that the blitter or the disk writes
 no other unit may; at a word of the Copper's above `$1FF` the register bus must be at rest, and the word be the one in chip RAM; at a word of the CPU's to `$DFF380` it must be at rest too. A unit that answers in somebody else's cycle stops the run (`FAULT=cbus`).
