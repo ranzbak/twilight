@@ -418,6 +418,14 @@ end
 end
 end endgenerate
 
+// critpic.c: pixels for which the picture's FIFO had nothing, since the last write of COLOR00
+int dry_q = 0;
+always @(posedge clk_114) if (fill_on && EAGA != 0 && own && ra == 9'h180 && vt.clk7_en && g_dry.n != dry_q) begin $display("DRY %0d", g_dry.n - dry_q); dry_q <= g_dry.n; end
+bit fill_on = 1'b0;
+initial fill_on = $test$plusargs("fill");
+generate if (EAGA != 0) begin : g_dry int n = 0;
+	always @(posedge clk_114) if (vt.g_eaga.mypixel.unpack.reset_n && vt.g_eaga.mypixel.unpack.st == vt.g_eaga.mypixel.unpack.RUN && vt.g_eaga.mypixel.unpack.shift && !vt.g_eaga.mypixel.unpack.ready) n <= n + 1; end else begin : g_dry wire [31:0] n = 0; end endgenerate
+
 // earegs.c: each line of 16 bytes that the scan-out asks for, and the pointer's pixels: row, clocks after the blank, colour (bit 24: half transparent)
 import "DPI-C" function void kick_vid(input int addr);
 import "DPI-C" function void kick_ptr(input int row, input int clock, input int rgb);
