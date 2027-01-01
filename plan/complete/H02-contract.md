@@ -280,6 +280,8 @@ Why: `mem_req` drives the routers of SDRAM, chip RAM and registers, and `mem_ack
 - **`TG68K`** takes `m_addr`'s decode as it is: the DDR3, else `mem_lno`.  The long words pass through the address and data registers of `ap040_ram_seq`, which must be idle.
 - **`ddr3_fastram`** collects a block in the combine buffer that part A has.  At most two blocks are promised (`lw_n`): one there, one on its way to the controller.  The first is promised only when both places are empty, so a CPU store that waits there is written first and never mixes with the line.
 - **Fences.**  `lw_on` (a promise is open) holds `wr_idle` and `wr_sent` low, so Honig, the RTG card, the sound and the screen see an open line as a store under way.  `rst_ack` waits for it too.
+- **A fence goes first.**  While `wr_push` is up (Natty or the blitter waits) no further block gets room.  Without that a long push (CPUSHA) kept `lw_on` up to its end, and the fence with it.
+  No lock: a block that has room arrives and leaves whatever `wr_push` does, so `lw_on` falls and `wr_sent` comes.  The push does not starve: between two fences `wr_push` is low for a clock or more, and that gives room for the next block.
 - **Reset of the CPU in the middle:** promises are cleared, a half collected block is dropped, a whole one is written.  The board's reset clears all of it with the controller.
 - **An interrupt** ends a push behind the way, not behind 16 bytes.
 - **Bus error:** a line write has none; a memory that could give one must refuse.
@@ -288,6 +290,7 @@ Why: `mem_req` drives the routers of SDRAM, chip RAM and registers, and `mem_ack
 | From | To |
 |---|---|
 | `ddr3_fastram_i/{bstate,wc_v,lw_n}` | `lw_room`, a register; from there without another register to the core: `kl`, `krun`, `kd` in the data cache (which make the next read address) and `mem_lreq`: the one to look at first |
+| `wr_push` (a register of `natty_mem`, or the blitter's `blt_past` and `st`) | `lw_room`; new with "a fence goes first", so not in i12t |
 | `x_ddr` (decode of `mem_addr`) | `ddr_lw_req`, `lw_no`: registers behind the same decode as today's request |
 | `biu/ld` | the enables of `mem_addr`(5:2) and `mem_wdata` |
 | `m_wv` | the enable of the sequencer's address and data registers, and through `lw_v` that of the front end's `wadr`, `wdat` |

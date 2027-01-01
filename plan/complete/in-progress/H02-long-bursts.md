@@ -342,6 +342,12 @@ No block RAM.  The data cache costs more than my 12 LUTs by hand.
 **A fault found on the way**, in `ddr3_fastram`, repaired: when a store waited behind the last block of a line, the next line got room all the same, and its first long word overwrote that store.
 The random programs did not see it at first, for they had no uncached store between two lines that leave; now they have (`rnd_store.py`), three legs then failed with the old RTL, and the planted fault `wover` puts it back.
 
+**A second one, found by the critic**, repaired: a fence waited for the end of a long push (CPUSHA), for `lw_on` never fell between two lines.  In his whole machine Natty's waited up to 1694 clocks (177 to 182 without step C) and the blitter's up to 1487 (147).
+Now no block of a line gets room while `wr_push` is up: with that at most 181 and 172 there.  `t_push.s` with `+fence +maxfence=250` in `sim/ap080_port` guards it (longest there, with a screen and an engine: 179 and 176), and the planted fault `wfair` takes it out.
+Without line writes the same program reaches 286 clocks once in 42,671 fences: three stages that each wait for a busy DDR3.  That was so before; the bound there is 300.
+The speeds above have not changed.  With a fence asked again and again, each a few clocks behind the last, four dirty blocks cost 64 clocks a line instead of 48, one block the same 25: the push goes on beside them.
+With `DDR3_LINEW=0` `ddr3_fastram` is still proven equal to the one before step C (844 cells).
+
 **Tests** (simulated)
 - Off: the bus unit, the data cache and `ddr3_fastram` are proven equal to the ones before, cell by cell (294 and 297, 576,511, 844 cells).  The whole core with the image's switches: 32 runs side by side with the one before, every output equal in each of 117 million clocks.  `ap040_ram_seq` and `TG68K` have no switch of their own there: covered by the legs of the port bench without `LINEW`.
 - The core's programs (`tb/run_tests.sh`) with `LINE_WB=1`: all pass in the four memory modes; with the unit ports, one line in two refused; and with `LINE_WB` alone.  `t_berr` and `t_cpushirq` needed a change of the bench: its memory now refuses a line in which it would give a bus error, as section 5 of the core's MEMORY.md asks.

@@ -138,10 +138,11 @@ wire         req_v, req_acc, rsp_v, init, fr_idle; wire [15:0] req_wr; wire [31:
 assign       wr_idle = fr_idle && !wr_pend;           // as in minimig_virtual_top.v
 /* verilator lint_off PINMISSING */
 ddr3_fastram #(.SYNC(1), .RTG_WIN(4'hF), .L2(0), .POST(POST), .LINE64(LINE64), .LINEW(LINEW)) fr (.sysclk(clk), .reset_in(sysrst && !hard), .cache_rst(reset), .cacheline_clr(1'b0), .cpu_cache_ctrl(4'd0), .ddr_ready(memrdy),
-	.wr_idle(fr_idle), .rtg_wr(p2_v && p2_acc && p2_wr != 0), .cpu_req(ddr_req), .cpu_we(ddr_we), .cpu_ir(ddr_ir), .cpu_wadr(ddr_wadr), .cpu_bs(ddr_bs), .cpu_wdat(ddr_wdat), .cpu_rdat(ddr_rdat),
+	.wr_idle(fr_idle), .wr_push(fence && (nw == 1 || nw == 2)), .rtg_wr(p2_v && p2_acc && p2_wr != 0), .cpu_req(ddr_req), .cpu_we(ddr_we), .cpu_ir(ddr_ir), .cpu_wadr(ddr_wadr), .cpu_bs(ddr_bs), .cpu_wdat(ddr_wdat), .cpu_rdat(ddr_rdat),
 	.cpu_ack(ddr_ack), .cpu_hit(), .line_req(l_req), .line_ack(l_ack16), .line_rdat(l_rdat), .line_all(l_blk[0]), .line_go(l_go), .line_beat(l_beat), .lw_req, .lw_v, .lw_room, .lw_on, .clk_mem(clk), .init_done(init),
 	.req_valid(req_v), .req_wr(req_wr), .req_addr(req_a), .req_wdata(req_d), .req_accept(req_acc), .resp_valid(rsp_v), .resp_rdata(rsp_d));
 /* verilator lint_on PINMISSING */
+bit   fence; int nw = 0; initial fence = $test$plusargs("fence") != 0;
 bit   scan, eng, engfull; int maxwait = 0; initial begin scan = $test$plusargs("scan") != 0; eng = $test$plusargs("eng") != 0; engfull = $test$plusargs("engfull") != 0; void'($value$plusargs("maxwait=%d", maxwait)); end
 logic p1_v = 0, p2_v = 0; logic [31:0] p1_a = 32'h0F000000, p2_a = 32'h00800000; logic [15:0] p2_wr = 0; wire p1_acc, p1_ack, p2_acc;
 wire [14:0] fa; wire [2:0] fba; wire cas_n, cs_n, ras_n, we_n, wd_en, rd_en; wire [31:0] wd; wire [3:0] wm; logic [31:0] rd = 0; logic rd_valid = 0;
@@ -189,16 +190,19 @@ final if (scan) $display("the screen's FIFO: lowest %0d of 128, longest wait %0d
 store_rules stores (.clk, .on(memrdy && !hard), .nreset(reset), .wr_idle, .s_ack((dut.x_req && dut.x_ack_r && dut.x_we && dut.x_ddr) || dut.m_wv), .s_size(dut.m_wv ? 2'd2 : dut.x_size), .s_addr(dut.ddraddr), .s_data(dut.x_wdata),
 	.w_ack(req_v && req_acc && req_wr != 0), .w_be(req_wr), .w_addr(req_a), .w_data(req_d));
 // Natty's wait for the stores before its question (natty_mem.v, NATTY_COH), asked again and again: a clock with took, then one with sent.  +nopend: took
-// does not know of the store in ap040_ram_seq
+// does not know of the store in ap040_ram_seq.  +fence: with wr_push, as Natty and the blitter ask; +maxfence=<n>: none waits longer
 bit   nopend; initial nopend = $test$plusargs("nopend") != 0;
-wire  took = (!fr.writebuffer_req || fr.writebuffer_ack) && (!wr_pend || nopend), sent = fr.bstate != fr.B_WRITE && !fr.wc_v;
-int   nw = 0, nwaits = 0; longint nt = 0;
-always @(posedge clk) case (nw)
+// (gone: that store has left since the question came, in any clock, as nt_gone and blt_past[0] in minimig_virtual_top.v)
+logic gone = 0; always @(posedge clk) gone <= nw == 1 && (gone || !wr_pend);
+wire  took = fr.wr_took && (gone || nopend), sent = fr.wr_sent;
+int   nwaits = 0, nwc = 0, nwmax = 0, maxfence = 0; longint nt = 0; initial void'($value$plusargs("maxfence=%d", maxfence));
+always @(posedge clk) begin nwc <= nw == 1 || nw == 2 ? nwc + 1 : 0; if (nwc > nwmax) nwmax <= nwc; if (maxfence != 0 && nwc == maxfence) complain($sformatf("a fence waits for more than %0d clocks", maxfence)); case (nw)
 	0: if (reset && rnd(7) == 0) begin nw <= 1; nt <= stores.t; end
 	1: if (took) nw <= 2;
 	2: if (sent) nw <= 3;
 	3: begin foreach (stores.at[i]) if (stores.at[i] < nt) stores.bad("Natty reads before a store is written", i); nw <= 0; nwaits++; end
-endcase
+endcase end
+final if (fence) $display("%0d fences, the longest %0d clocks", nwaits, nwmax);
 int  nheld = 0; bit held_q = 0;                   // resets that the store in the sequencer held up: 0 would mean that nothing tests that
 always @(posedge clk) begin held_q <= dut.g_ap040_g_080_cpu.rst_ack && wr_pend; if (dut.g_ap040_g_080_cpu.rst_ack && wr_pend && !held_q) nheld++; end
 final if (resets != 0) $display("%0d of %0d resets held up", nheld, resets);

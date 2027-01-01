@@ -144,7 +144,7 @@ module ddr3_fastram #(
   output wire           ddr_ready,       // init + reset done
   output wire           wr_idle,         // no CPU write waiting to reach the controller
   // A fence that a stream of writes cannot hold up (wr_idle waits for a pause in it): after a clock with wr_took and then
-  // one with wr_sent every write acknowledged before is in the controller, if wr_push is up meanwhile (it empties the combine buffer)
+  // one with wr_sent every write acknowledged before is in the controller, if wr_push is up meanwhile (it empties the combine buffer, and no block of a line gets room)
   output wire           wr_took,         // none waits here
   output wire           wr_sent,         // none is on its way to the controller
   input  wire           wr_push,
@@ -635,7 +635,9 @@ always @ (posedge sysclk) begin
       lw_room <= #1 1'b0;
       if (lw_gap != 3'd0) lw_gap <= #1 lw_gap - 3'd1;
       // (writebuffer_req: a store that waits, behind the line before too: a long word would overwrite it)
-      if (lw_req && lw_gap == 3'd0 && !writebuffer_req && (lw_n == 2'd1 || (lw_n == 2'd0 && bstate == B_IDLE && cdc_ready && !wc_v))) begin
+      // (wr_push: no more blocks while a fence waits, or a long push keeps wr_sent down to its end.  The ones that have room come whatever the fence does,
+      // so it ends; the first clock without wr_push gives room again)
+      if (lw_req && !wr_push && lw_gap == 3'd0 && !writebuffer_req && (lw_n == 2'd1 || (lw_n == 2'd0 && bstate == B_IDLE && cdc_ready && !wc_v))) begin
         lw_room <= #1 1'b1;
         lw_gap  <= #1 3'd4;
       end

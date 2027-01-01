@@ -41,6 +41,8 @@
 #   line     (with them) DDR3_LINE64 = 1, alone (p2) and with DDR3_POST (p3):
 #            the same; hard: the board's reset too, in the middle of a line
 #            rate: t_rate, what stores and lines cost, p0 to p3
+#   push, fence   (with a core that has LINE_WB) t_push: long pushes; fence: no fence of Natty's or the blitter's waits longer than 250
+#            clocks beside them (300 without line writes: three waits for a busy DDR3, 286 seen);  wfair: room for a line's blocks while one waits:    MUST FAIL
 #   xpend    Natty's wait for the stores without the one in the sequencer;
 #   xidle    the fence without the combine buffer;  xrst: a reset that does
 #            not wait for the store in the sequencer;  xread, xline: the combine
@@ -99,6 +101,7 @@ W=$R/rtl/soc/ap68080_minimig.sv
 if [ "${LEGS:-all}" = all ] || [ "$LEGS" = post ]; then
 	SEEDS=${SEEDS:-3}
 	"$VASM" -quiet -Fbin -m68040 -no-opt -o build/t_rate.bin asm/t_rate.s; python3 "$C/tb/bin2hex.py" build/t_rate.bin build/t_rate.hex
+	"$VASM" -quiet -Fbin -m68040 -no-opt -o build/t_push.bin asm/t_push.s; python3 "$C/tb/bin2hex.py" build/t_push.bin build/t_push.hex
 	for s in $(seq $SEEDS); do for f in rnd far; do python3 rnd_store.py $s 6000 $f > build/$f$s.s
 		"$VASM" -quiet -Fbin -m68040 -no-opt -o build/$f$s.bin build/$f$s.s; python3 "$C/tb/bin2hex.py" build/$f$s.bin build/$f$s.hex; done; done
 	"$VASM" -quiet -Fbin -m68040 -no-opt -o build/lrst1.bin asm/t_lrst.s; python3 "$C/tb/bin2hex.py" build/lrst1.bin build/lrst1.hex; cp build/lrst1.hex build/lrst2.hex
@@ -132,6 +135,7 @@ if [ "${LEGS:-all}" = all ] || [ "$LEGS" = post ]; then
 		LINEW=1 build p4 build/tg68k_p4.v "$W"
 		POST=1 LINE64=1 LINEW=1 build p7 build/tg68k_p7.v "$W"
 	fi
+	push() { echo "   clocks for 1024 lines of one dirty block, of four: $(cat build/{push,fence}$1.log 2>/dev/null | awk '/^mark [13]:/ {printf "%s ", $3}') $(grep -h fences build/fence$1.log 2>/dev/null)"; }
 	lw() { [ $p -lt 4 ] || echo +minlw=${1:-100}; }          # (the legs that have to write lines)
 	for p in $COMB; do for a in "" +scan; do
 		leg rate$p$a p$p PASS +prog=build/t_rate.hex +turbo=1 $a
@@ -148,6 +152,8 @@ if [ "${LEGS:-all}" = all ] || [ "$LEGS" = post ]; then
 		P=far rnd far$p     p$p PASS +scan +eng $(lw)
 		P=far rnd rnd${p}rst p$p PASS +resets=200 +eng +stall
 		P=lrst SEEDS=2 rnd line_rst$p p$p PASS +resets=60 +eng +stall +hard
+		leg push$p p$p PASS +prog=build/t_push.hex +turbo=1 $(lw); push $p
+		for a in "" "+scan +eng"; do leg fence$p${a:+load} p$p PASS +prog=build/t_push.hex +turbo=1 +fence +maxfence=$([ $p -lt 4 ] && echo 300 || echo 250) $a $(lw); push $p${a:+load}; done
 		leg line_full$p p$p PASS +prog=build/t_rate.hex +turbo=1 +scan +eng +engfull +maxwait=${MAXWAIT:-95}
 	done
 	# a core with LONG_LINE where nothing takes 64 bytes: the SDRAM, the 7 MHz bus, 8 MB of chip RAM, the units' registers
@@ -231,15 +237,17 @@ if [ "${LEGS:-all}" = all ] || [ "$LEGS" = post ]; then
 			plant wover  "$F" "s/!writebuffer_req \&\& (lw_n == 2'd1 || (/(lw_n == 2'd1 || (!writebuffer_req \&\& /"
 			plant wthree "$F" "s/(lw_n == 2'd1 ||/(lw_n == 2'd1 || lw_n == 2'd2 ||/"
 			plant wgap   "$F" "s/lw_gap  <= #1 3'd4;/lw_gap  <= #1 3'd1;/"
+			plant wfair  "$F" "s/if (lw_req \&\& !wr_push \&\& /if (lw_req \&\& /"
 			plant whalf  "$F" "s/(lw_on ? lw_full :/(lw_on ? 1'b1 :/"
 			plant wfield "$Q" "s/(req = '1' AND done_r = '0') OR lw = '1' THEN/req = '1' AND done_r = '0' THEN/"
 			g="$BOARDS -ghonig=1 -gddr_post=1 -gddr_line64=1 -gddr_linew=1"; export POST=1 LINE64=1 LINEW=1
 			SEQ=build/wfield_ap040_ram_seq.vhd synth "$T" build/tg68k_wfield.v "$g"; build wfield build/tg68k_wfield.v "$W"
-			for m in wfence wmix wover wthree wgap whalf; do FAST=build/${m}_ddr3_fastram.v build $m build/tg68k_p7.v "$W"; done
+			for m in wfence wmix wover wthree wgap wfair whalf; do FAST=build/${m}_ddr3_fastram.v build $m build/tg68k_p7.v "$W"; done
 			unset POST LINE64 LINEW
 			for m in wfence wmix wgap whalf wfield; do rnd $m $m FAIL +scan +eng; done
 			P=far rnd wover wover FAIL +scan +eng +stall
 			P=far rnd wthree wthree FAIL +scan +eng +stall
+			leg wfair wfair FAIL +prog=build/t_push.hex +turbo=1 +fence +maxfence=250
 		fi
 	fi
 fi
