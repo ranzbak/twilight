@@ -261,6 +261,20 @@ always @(posedge clk_28) if (vt.clk7_en && locked) begin
 		$fatal(1);
 	end
 end
+// The CPU's words on the register bus: a register's own address, or a mirror of it, but for two lists: $DFF380/382 (S09) and, while the screen unit has a picture, the overlay windows' (X01, pip.c)
+function logic overlay(logic [15:0] a); return a inside {[16'hF3B0:16'hF3C2], [16'hF3D0:16'hF3E2], 16'hF37C, 16'hF37E, 16'hF38C, 16'hF38E}; endfunction
+logic [2:0] scr_q = 0;
+logic       nowatch = $test$plusargs("nowatch");
+wire        cpu28 = vt.minimig.sel_reg && !vt.minimig.dbr && (vt.minimig.cpu_rd || vt.minimig.cpu_hwr || vt.minimig.cpu_lwr);
+wire        kept  = EAGA != 0 && &scr_q && overlay({ca[15:1], 1'b0});
+always @(posedge clk_28) begin      // (+nowatch: pip.c has to find it)
+	scr_q <= {scr_q[1:0], EAGA != 0 && vt.eaga_scr};
+	if (vt.clk7_en && locked && !nowatch && cpu28 && !vt.minimig.pl_cpu && (&scr_q || !(|scr_q)) &&      // (not in the clocks where it changes)
+	    ra != (kept ? 9'h1FE : {ca[8:1], 1'b0})) begin
+		$display("KICK FAIL: the CPU's word for $%h is at register $%h, a picture %s", {8'd0, ca, 1'b0}, ra, scr_q[0] ? "on" : "off");
+		$fatal(1);
+	end
+end
 final if (n_far != 0) $display("%0d words of the Copper's above $1FF", n_far);
 
 // critic: each of the Copper's words above $1FF is taken once, whole, by the unit that has the address, and before the next one comes.  Honig's may
