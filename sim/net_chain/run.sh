@@ -44,13 +44,12 @@ software() {
 hardware() {
 	# the RTL, in copies: the unit delays go (their mix with assignments without one is a race of the simulator only)
 	S=$B/src; rm -rf "$S"; mkdir -p "$S"
-	cp "$R"/rtl/{minimig,sdram,rtg,fifo,io,clock,ddr3,host,net,openaars/toccata,openaars/pcf2123}/*.{v,sv,vh,mem} "$R/rtl/openaars/adv7511/i2c_master.v" "$S" 2>/dev/null || true
+	cp "$R"/rtl/{minimig,sdram,rtg,fifo,io,clock,ddr3,host,net,openaars/toccata,openaars/pcf2123}/*.{v,sv,vh,mem} "$S" 2>/dev/null || true
 	cp "$R"/rtl/host/vexriscv/VexOsd.v "$R"/rtl/soc/{minimig_virtual_top.v,openaars_defines.vh,minimig_defines.vh} "$S"
 	sed -i -E 's/<= *#1 /<= /' "$S"/*.v "$S"/*.sv
 	# "=" in clocked blocks that other blocks read on the same edge (sim/kick)
 	hook agnus_copper.v 's/^(\s+(copjmp1|copjmp2|strobe1|strobe2|strobe)) = /\1 <= /'
 	hook paula_floppy_fifo.v 's/^(\s+out)=mem/\1<=mem/'
-	hook i2c_master_mmio.sv '/\$monitor/d'
 	# the top: another 68k; the VHDL's generics are fixed below; TIMER can run faster
 	hook minimig_virtual_top.v '/^TG68K #\(/,/^\);/c net_cpu tg68k (.clk(CLK_114), .nreset(tg68_rst), .ena7RDreg(tg68_ena7RD), .ena7WRreg(tg68_ena7WR), .dtack(tg68_dtack), .data_read(tg68_dat_in), .addr(tg68_adr), .data_write(tg68_dat_out), .as(tg68_as), .uds(tg68_uds), .lds(tg68_lds), .uds2(tg68_uds2), .lds2(tg68_lds2), .rw(tg68_rw), .nResetOut(tg68_nrst_out), .ram_req(tg68_ram_req), .ram_we(tg68_ram_we), .ram_wadr(tg68_ram_wadr), .ram_bs(tg68_ram_bs), .ram_ack(tg68_ram_ack));'
 	hook minimig_virtual_top.v '/^cfide #\(/,/^\) mycfide \(/c cfide mycfide ('
@@ -87,7 +86,7 @@ simulator() { # <NET>
 	verilator --binary --timing -j 2 -O3 --x-assign fast --x-initial fast -Wno-fatal -Werror-IMPLICIT -Wno-lint -Wno-style -Wno-MULTIDRIVEN -Wno-STMTDLY \
 		-Wno-TIMESCALEMOD -Wno-PINMISSING -MAKEFLAGS "OPT_FAST='-O2 -march=native' OPT_GLOBAL=-O2" --top-module tb_chain -GNET="$1" $([ "$1" = 1 ] || echo -DNOCARD) --Mdir "$B/obj$1" -o chain \
 		-I"$S" -I"$R/fpga/openaars" "$B/net_chain.vlt" -y "$S" +libext+.v+.sv "$S/openaars_defines.vh" "$S/dpram_inf_generic.v" "$S/spi_master.v" \
-		"$S/minimig_autoconfig_rom.v" "$S/i2c_master_mmio.sv" "$S/i2c_master.v" "$B/vhdl/out/bridge.v" "$B/vhdl/out/cfide.v" "$S/minimig_virtual_top.v" \
+		"$S/minimig_autoconfig_rom.v" "$S/i2c_master_mmio.sv" "$B/vhdl/out/bridge.v" "$B/vhdl/out/cfide.v" "$S/minimig_virtual_top.v" \
 		"$R/sim/common/sd_spi_model.v" tb_chain.sv chain.cpp > "$B/verilate$1.log" 2>&1 || { grep -A3 "%Error\|error:" "$B/verilate$1.log" | head -40; exit 1; }
 }
 sym() { "$NM" -S "$B/fw/RV32OSDB.elf" | awk -v s="$1" '$NF == s { print $1, $2 }'; }

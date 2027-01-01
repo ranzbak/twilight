@@ -76,7 +76,6 @@
 #    "rtl/minimig/gayle_fifo.v"
 #    "rtl/minimig/gayle_port.v"
 #    "rtl/host/hostcache.v"
-#    "rtl/openaars/adv7511/i2c_master.v"
 #    "rtl/host/i2c_master_mmio.sv"
 #    "rtl/openaars/i2s_tx.v"
 #    "rtl/openaars/mcp23s17/mcp23s17_input.v"
@@ -145,7 +144,6 @@
 #    "fpga/openaars/aars_v5.0/xc7a100t/uart.xdc"
 #    "fpga/openaars/aars_v5.0/xc7a100t/rtc.xdc"
 #    "fw/ctrl_boot/OSDBoot_rv_ROM.vhd"
-#    "rtl/openaars/adv7511/i2c_master.v"
 #    "rtl/host/i2c_master_mmio.sv"
 #    "sim/hostcpu-i2c-bridge/i2c_slave_tb.v"
 #    "rtl/host/cfide.vhd"
@@ -252,7 +250,6 @@ proc checkRequiredFiles { origin_dir} {
  "[file normalize "$origin_dir/rtl/minimig/gayle_fifo.v"]"\
  "[file normalize "$origin_dir/rtl/minimig/gayle_port.v"]"\
  "[file normalize "$origin_dir/rtl/host/hostcache.v"]"\
- "[file normalize "$origin_dir/rtl/openaars/adv7511/i2c_master.v"]"\
  "[file normalize "$origin_dir/rtl/host/i2c_master_mmio.sv"]"\
  "[file normalize "$origin_dir/rtl/openaars/i2s_tx.v"]"\
  "[file normalize "$origin_dir/rtl/openaars/mcp23s17/mcp23s17_input.v"]"\
@@ -332,7 +329,6 @@ proc checkRequiredFiles { origin_dir} {
  "[file normalize "$origin_dir/fpga/openaars/aars_v5.0/xc7a100t/uart.xdc"]"\
  "[file normalize "$origin_dir/fpga/openaars/aars_v5.0/xc7a100t/rtc.xdc"]"\
  "[file normalize "$origin_dir/fw/ctrl_boot/OSDBoot_rv_ROM.vhd"]"\
- "[file normalize "$origin_dir/rtl/openaars/adv7511/i2c_master.v"]"\
  "[file normalize "$origin_dir/rtl/host/i2c_master_mmio.sv"]"\
  "[file normalize "$origin_dir/sim/hostcpu-i2c-bridge/i2c_slave_tb.v"]"\
  "[file normalize "$origin_dir/rtl/host/cfide.vhd"]"\
@@ -562,7 +558,6 @@ set files [list \
  [file normalize "${origin_dir}/rtl/minimig/gayle_fifo.v"] \
  [file normalize "${origin_dir}/rtl/minimig/gayle_port.v"] \
  [file normalize "${origin_dir}/rtl/host/hostcache.v"] \
- [file normalize "${origin_dir}/rtl/openaars/adv7511/i2c_master.v"] \
  [file normalize "${origin_dir}/rtl/host/i2c_master_mmio.sv"] \
  [file normalize "${origin_dir}/rtl/openaars/i2s_tx.v"] \
  [file normalize "${origin_dir}/rtl/openaars/mcp23s17/mcp23s17_input.v"] \
@@ -877,11 +872,6 @@ set file_obj [get_files -of_objects [get_filesets sources_1] [list "*$file"]]
 set_property -name "library" -value "work" -objects $file_obj
 
 set file "$origin_dir/rtl/host/hostcache.v"
-set file [file normalize $file]
-set file_obj [get_files -of_objects [get_filesets sources_1] [list "*$file"]]
-set_property -name "library" -value "work" -objects $file_obj
-
-set file "$origin_dir/rtl/openaars/adv7511/i2c_master.v"
 set file [file normalize $file]
 set file_obj [get_files -of_objects [get_filesets sources_1] [list "*$file"]]
 set_property -name "library" -value "work" -objects $file_obj
@@ -1363,7 +1353,6 @@ if {[string equal [get_filesets -quiet hostcpu-i2c-bridge] ""]} {
 # Set 'hostcpu-i2c-bridge' fileset object
 set obj [get_filesets hostcpu-i2c-bridge]
 set files [list \
- [file normalize "${origin_dir}/rtl/openaars/adv7511/i2c_master.v"] \
  [file normalize "${origin_dir}/rtl/host/i2c_master_mmio.sv"] \
  [file normalize "${origin_dir}/sim/hostcpu-i2c-bridge/i2c_slave_tb.v"] \
  [file normalize "${origin_dir}/rtl/host/cfide.vhd"] \
@@ -1373,11 +1362,6 @@ set files [list \
 add_files -norecurse -fileset $obj $files
 
 # Set 'hostcpu-i2c-bridge' fileset file properties for remote files
-set file "$origin_dir/rtl/openaars/adv7511/i2c_master.v"
-set file [file normalize $file]
-set file_obj [get_files -of_objects [get_filesets hostcpu-i2c-bridge] [list "*$file"]]
-set_property -name "library" -value "work" -objects $file_obj
-
 set file "$origin_dir/rtl/host/i2c_master_mmio.sv"
 set file [file normalize $file]
 set file_obj [get_files -of_objects [get_filesets hostcpu-i2c-bridge] [list "*$file"]]

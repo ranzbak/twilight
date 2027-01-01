@@ -350,10 +350,8 @@ wire        sda_t;
 wire        sda_o;
 wire        dv_scl_i;
 wire        dv_scl_t;
-wire        dv_scl_o;
 wire        dv_sda_i;
 wire        dv_sda_t;
-wire        dv_sda_o;
 
 // Display scaler: the PAL/NTSC picture's Video Pos, and the RTG screen's
 wire [15:0] vpos_data;
@@ -611,21 +609,16 @@ i2s_tx my_i2s_transmitter (
 i2c_sender myi2c_sender (
   .clk(clk_28),
   .rst(!reset_n),
-  .resend(1'b0),
-  .read_regs(1'b0),
-  // Not dv_int: the table goes out once, at reset, for the boot screen.  After
+  // Not on dv_int: the table goes out once, at reset, for the boot screen.  After
   // that the host firmware owns the ADV7511 (its hot-plug poll, Shift + '.',
   // the OSD HDMI page).  A re-send on every interrupt edge ran into the
   // firmware's own transfers on this shared, unarbitrated bus (io_scl/io_sda
   // below are a wired AND of both masters) -- and the firmware clears the
   // interrupt flags four times a second, so the edges came with its traffic.
-  .dv_int(1'b0),
   .scl_i(dv_scl_i),
   .scl_t(dv_scl_t),
-  .scl_o(dv_scl_o),
   .sda_i(dv_sda_i),
-  .sda_t(dv_sda_t),
-  .sda_o(dv_sda_o)
+  .sda_t(dv_sda_t)
 );
 
 // Video signal to dual data rate

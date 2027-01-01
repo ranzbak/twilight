@@ -63,7 +63,7 @@ fi
 
 # cfide instantiates i2c_master_mmio (its generate is off here, but the entity
 # must still be known to the VHDL analyser)
-"$VIVADO_PATH/bin/xvlog" -sv "$ROOT/rtl/host/i2c_master_mmio.sv" "$ROOT/rtl/openaars/adv7511/i2c_master.v" > compile.log 2>&1 || { echo COMPILE FAILED; tail -20 compile.log; exit 1; }
+"$VIVADO_PATH/bin/xvlog" -sv "$ROOT/rtl/host/i2c_master_mmio.sv" > compile.log 2>&1 || { echo COMPILE FAILED; tail -20 compile.log; exit 1; }
 "$VIVADO_PATH/bin/xvhdl" src/cfide.vhd >> compile.log 2>&1 || { echo COMPILE FAILED; tail -20 compile.log; exit 1; }
 "$VIVADO_PATH/bin/xvlog" -d MINIMIG_XILINX -i "$ROOT/rtl/minimig" -i "$ROOT/fpga/openaars" \
 	src/paula_floppy.v src/paula_floppy_fifo.v src/userio_osd.v src/userio_osd_spi.v \

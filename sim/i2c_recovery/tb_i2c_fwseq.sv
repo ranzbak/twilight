@@ -3,8 +3,7 @@
 // register WRITE, to see what the bus really does (Paul 2026-09-27: the OSD
 // HDMI clock delay reverts to the default as soon as the menu cursor moves).
 //
-//   xvlog -sv tb_i2c_fwseq.sv ../../rtl/host/i2c_master_mmio.sv ../../rtl/openaars/adv7511/i2c_master.v
-//   xelab tb_i2c_fwseq -s snap && xsim snap -R
+//   ./run.sh fwseq
 `timescale 1ns / 1ps
 module tb_i2c_fwseq;
 logic clk = 0, rst = 1;
@@ -15,8 +14,9 @@ logic        req = 0, wr = 0, sel = 0;
 logic [31:2] addr = 0;
 wire scl_o, scl_t, sda_o, sda_t;
 logic s_drive = 0;                       // the slave pulls SDA low
-wire scl = scl_t ? 1'b1 : scl_o;
-wire sda = (sda_t ? 1'b1 : sda_o) & !s_drive;
+logic s_scl = 0, o_sda = 0;              // it stretches SCL; another master pulls SDA low
+wire scl = (scl_t ? 1'b1 : scl_o) & !s_scl;
+wire sda = (sda_t ? 1'b1 : sda_o) & !s_drive & !o_sda;
 
 i2c_master_mmio dut (
     .clk(clk), .rst(rst), .d(d), .q(q), .interrupt(),
@@ -107,8 +107,16 @@ task i2c_read_reg(input [7:0] r, output [7:0] v);
     mmio_read(2'd0, t); v = t[7:0];
 endtask
 
-logic [7:0] v;
-integer w0;
+logic [7:0] v, r, shadow [0:255];
+integer w0, k, errors = 0, starts = 0, left = 0;
+logic stretch = 0, scl_p = 1, sda_p = 1;
+always @(negedge clk) begin
+    if (scl && scl_p && sda_p && !sda_t) starts++;
+    if (left != 0) left--;
+    else if (stretch && scl_p && !scl && $urandom_range(0, 3) == 0) begin s_scl = 1; left = $urandom_range(1, 400); end
+    if (left == 0) s_scl = 0;
+    scl_p = scl; sda_p = sda_t;
+end
 initial begin
     for (int i = 0; i < 256; i++) mem[i] = 8'h00;
     mem[8'h42] = 8'h60;                                // HPD + monitor sense
@@ -140,11 +148,54 @@ initial begin
     $display("    reg BA = %h, stray writes: %0d", mem[8'hba], nwrites - w0);
     // exactly the two intended register writes (BA <= 60, 96 <= C0), and the
     // reads return what the registers hold
-    if (nwrites == 2 && mem[8'hba] == 8'h60 && v == 8'h60)
-        $display("ALL TESTS PASSED (2 register writes, reads correct)");
+    if (nwrites == 2 && mem[8'hba] == 8'h60 && v == 8'h60) begin
+        $display("--- 5: 400 random writes, reads and recoveries, with a slave that stretches the clock");
+        for (int i = 0; i < 256; i++) shadow[i] = mem[i];
+        stretch = 1;
+        for (int i = 0; i < 400; i++) begin
+            r = $urandom(); k = $urandom_range(1, 3);
+            case ($urandom_range(0, 9))
+                0: mmio_write({4'h0, 4'hc, 8'($urandom_range(6, 40))});
+                1: begin mmio_write({4'h0, 4'hf, 8'h00}); wait_not_busy(); end
+                2, 3, 4: begin
+                    i2c_read_reg(r, v);
+                    if (v != shadow[r]) begin errors++; $display("read %h: %h, not %h", r, v, shadow[r]); end
+                end
+                default: begin
+                    i2c_set_address(8'h72); i2c_write(r);
+                    for (int j = 0; j < k; j++) begin v = $urandom(); i2c_write(v); shadow[8'(r + j)] = v; end
+                    i2c_stop(); wait_not_busy();
+                end
+            endcase
+        end
+        stretch = 0; wait_not_busy();
+        for (int i = 0; i < 256; i++) if (mem[i] != shadow[i]) begin errors++; $display("register %h: %h, not %h", i[7:0], mem[i], shadow[i]); end
+        $display("--- 6: another master has the bus: no START until its STOP");
+        mmio_write({4'h0, 4'hc, 8'd16}); wait_not_busy();
+        o_sda = 1; repeat (20) @(posedge clk); w0 = starts;
+        i2c_set_address(8'h72); i2c_write(8'h10); i2c_write(8'h77); i2c_stop();
+        repeat (3000) @(posedge clk); if (starts != w0 || !scl_t) begin errors++; $display("START on a busy bus"); end
+        o_sda = 0; wait_not_busy();
+        if (mem[8'h10] != 8'h77) begin errors++; $display("the write after it is lost"); end
+        for (k = 0; k < 28; k++) begin                  // ... its START comes while ours is on its way; the last 4 clocks nobody can see
+            i2c_set_address(8'h72); i2c_write(8'h10); i2c_write(8'(k)); i2c_stop();
+            repeat (k) @(posedge clk); w0 = starts; if (scl_t && sda_t) begin o_sda = 1; repeat (300) @(posedge clk);
+                if (starts != w0 || !scl_t) begin errors++; $display("START on a busy bus, %0d clocks after the commands", k); end end
+            o_sda = 0; wait_not_busy();
+            if (mem[8'h10] != 8'(k)) begin errors++; $display("the write %0d after it is lost", k); end
+        end
+        $display("--- 7: SDA stuck low hides a STOP; RESET, then a write");
+        o_sda = 1; repeat (20) @(posedge clk); i2c_set_address(8'h72); i2c_write(8'h11); i2c_stop();
+        mmio_write({4'h0, 4'hf, 8'h00}); fork begin repeat (9) @(posedge scl); o_sda = 0; end join_none   // a slave in the middle of a byte
+        wait_not_busy();
+        i2c_set_address(8'h72); i2c_write(8'h12); i2c_write(8'h55); i2c_stop(); wait_not_busy();
+        if (mem[8'h12] != 8'h55) begin errors++; $display("no write after the recovery"); end
+        if (errors == 0) $display("ALL TESTS PASSED (2 register writes, reads correct; random, another master, stuck SDA)");
+        else $display("TEST FAILED: %0d errors", errors);
+    end
     else
         $display("TEST FAILED: %0d register writes (expected 2), BA = %h, last read %h", nwrites, mem[8'hba], v);
     $finish;
 end
-initial begin #20000000 $display("FAIL: timeout"); $finish; end
+initial begin #200000000 $display("FAIL: timeout"); $finish; end
 endmodule

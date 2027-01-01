@@ -206,9 +206,7 @@ bash sim/host_bridge/run.sh compare xall vall
 
 `compare` diffs every `tb_*.log` of the two directories after removing the
 simulators' own lines (xsim's banner, `$finish called at`, `exit`;
-Verilator's `Verilog $finish`; with `havei2c = true` the `r_cmd_done=`
-lines of `i2c_master_mmio.sv`'s `$monitor`, which xsim prints once and
-Verilator at every evaluation) and with `run_<tag>/` paths as `run_*/`.
+Verilator's `Verilog $finish`) and with `run_<tag>/` paths as `run_*/`.
 Everything else must be identical: verdict, `main done`, `cycles`, the
 `=== TIME` checkpoints, `=== BOOT` / `=== STATS` counters, every `UART:` line,
 the `t_irqctl` test 4 iteration lines. It prints `SAME` / `DIFF` / `ONLY`
@@ -306,8 +304,7 @@ ccache.
   module, and `run.sh` deletes that module (and stops if it is still
   there afterwards). When the converted cfide instantiates
   `i2c_master_mmio` (`havei2c = true`), `run.sh` links the real
-  `rtl/host/i2c_master_mmio.sv` and `rtl/openaars/adv7511/i2c_master.v`
-  (their two lint waivers are in `verilator/l2.vlt`). This bench builds
+  `rtl/host/i2c_master_mmio.sv`. This bench builds
   cfide with `havei2c = false`, so the instance is not there at all,
   except in the `fwboot` runs (`havei2c = true`, see
   [Firmware boot](#firmware-boot-fwboot)). The
@@ -858,10 +855,6 @@ slave (SCL/SDA inputs held 1), every transfer ends with a NACK, the status
 is defined, and both simulators agree. The ADV7511 service of the main
 loop (`adv7511_poll()`) is not reached: its first `CheckTimer(adv_timer)`
 comes after the first pass, which already enters the error loop.
-`i2c_master_mmio.sv` starts a `$monitor` of `r_cmd_done`, which Verilator
-prints at every evaluation (13 M lines in 52 M cycles): the bench calls
-`$monitoroff` after the first time step under `FWBOOT` (`compare` drops
-the `r_cmd_done=` lines in any case).
 
 TIMER runs 643x fast (`tick_in = 1`), so the firmware's `WaitTimer(1000)`
 in `fpga_init()` is about 1 M cycles here.
@@ -1207,7 +1200,7 @@ Sources:
 | Bit | cfide signal | What |
 |---|---|---|
 | 0 | `vbl_int` | vertical blank (pulse) |
-| 1 | `i2c_int` | the I2C master's transfer event (`i2c_master_mmio` `r_interrupt`): set by its transfer events, cleared only by a read of the legacy `0xFFFFFFA0` window (`GetInterrupts()`; `i2c_master_mmio.sv`: `interrupt_select & !wr`) |
+| 1 | `i2c_int` | the I2C master's transfer event (`i2c_master_mmio` `interrupt`): set by its transfer events, cleared only by a read of the legacy `0xFFFFFFA0` window (`GetInterrupts()`; `i2c_master_mmio.sv`: `interrupt_select & !wr`) |
 | 2 | `amiga_req` | Akiko request (pulse per request) |
 | 3 | `i2c_ext_int` | the ADV7511's INT pin (also I2C status bit 0x400). Active high as the part is set up: `fw/ctrl/adv7511.c` writes no polarity register, clearing the part's interrupt flags takes the pin low (ADV7511 Programming Guide), and `i2c_master_mmio` and the firmware use it active high; no inversion. Meant for LEVEL mode |
 | 4..15 | `irq_src` | spare, new port (default 0), for IDE / floppy later |

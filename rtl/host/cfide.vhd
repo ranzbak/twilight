@@ -454,8 +454,8 @@ begin
     --   11 IRQ_MODE     R/W, reset 0; per bit 0 = EDGE, 1 = LEVEL
     -- Sources:
     --   0  vbl_int      vertical blank (pulse)
-    --   1  i2c_int      the I2C master's transfer event (i2c_master_mmio
-    --                   r_interrupt): set by its transfer events, cleared only
+    --   1  i2c_int      the I2C master's transfer event (i2c_master_mmio's
+    --                   interrupt): set when its queue has been worked off, cleared only
     --                   by a read of the legacy 0fffffa0 window
     --                   (i2c_master_mmio.sv: interrupt_select and not wr)
     --   2  amiga_req    Akiko request (pulse per request)
@@ -831,7 +831,6 @@ begin
     i2c_master : if (havei2c) generate
 
         -- I2C master
-        --   my_i2c_master: entity work.i2c_master port map (
         my_i2c_mmio : entity work.i2c_master_mmio
             port map(
                 clk              => clk_28,

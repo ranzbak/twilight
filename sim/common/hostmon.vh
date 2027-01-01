@@ -14,7 +14,7 @@
 //   hw bus snoop checks   stale ack, SPI accept (hm_hw_cycle / hm_hw_done), X on the bus
 //   uart_print            the UART line printer (hm_hw_done collects the characters)
 //   boot_seen             the first read of 0x2000 (SDCARD)
-//   FWBOOT                $monitor off, the SPI frame log (+SPI_LOG), the OSD reply-gap
+//   FWBOOT                the SPI frame log (+SPI_LOG), the OSD reply-gap
 //                         monitor, the stack low-water monitor
 //   hm_init               the plusargs of the above (call in the bench's initial block)
 //   hm_final_hw / hm_final_stats / hm_final_fwboot   the end-of-run counter lines
@@ -133,15 +133,6 @@
 `endif
 
 `ifdef FWBOOT
-  // i2c_master_mmio.sv (havei2c = true) starts a $monitor of r_cmd_done:
-  // under Verilator it prints at every evaluation (13 M lines in 52 M cycles),
-  // xsim on every change.  Off after the first time step; run.sh compare
-  // drops the r_cmd_done= lines anyway.
-  initial begin
-    #1;
-    $monitoroff;
-  end
-
   // ------------------------------------------------ FWBOOT: SPI frame log
   // A frame is a run of constant sd_cs (see the header).  Both directions
   // are sampled on the rising sd_clk edge, where cfide samples MISO.  The

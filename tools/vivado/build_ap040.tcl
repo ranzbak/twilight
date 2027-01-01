@@ -330,6 +330,12 @@ if {$up_v ne ""} {
     puts "build.tcl: removed source $up_v"
 }
 add_src $R/rtl/openaars/adv7511/pal_to_hd_upsample.sv
+# i2c_master.v is gone (2027-01-01, i2c_master_mmio.sv does it all); the same.
+set im_v [get_files -quiet -of_objects [get_filesets sources_1] */rtl/openaars/adv7511/i2c_master.v]
+if {$im_v ne ""} {
+    remove_files -fileset sources_1 $im_v
+    puts "build.tcl: removed source $im_v"
+}
 # HDMI CRT emulation (2026-10-09): the post stage pal_to_ddr.sv instantiates,
 # and its three tables ($readmemh by name: as memory files of the project,
 # synthesis finds them; a missing one leaves its effect black, the plain
