@@ -1,6 +1,7 @@
 // amiga_sw/EagaTest without AmigaOS: its test pictures, its use of Apollo's screen registers and its flip on the whole machine (run.sh HONIG=1 COH=1 EAGA=1 ROM=eagatest, eagatest.sh).
 // COLOR00 is the display, as in honig.c; $Cnn: kick.cpp writes the next nn whole pictures to files that have the number in $458 (tb_kick.sv catches the pixels where the
 // scaler takes them).  +param= bits: 1 registers, formats, the way over a P96 screen and back, the pointer   2 the flips   4 sizes 1 to 10   8 sizes 11 to 21
+// 64 the Copper above $DFF1FE: EagaTest's own lists (cop.c), and what it checks; 128 with it: a machine whose Copper has no bit 4 must be refused
 // 16 the flip as RiVA does it, YUV in the driver's raster, of 480 and of 360 lines   32 with it: laid out as EagaTest 0.1 did, for 360 lines: the pictures of 480 are wrong then
 #include "../../amiga_sw/EagaTest/pic.h"
 #define W(r)  (*(volatile u16 *)(0xdff000 + (r)))
@@ -76,6 +77,64 @@ static void p96_640(int lines, u32 at)           // 640 x 480 or 360 in 16 bit, 
 	DRV(0x00) = at >> 16 & 0xff; DRV(0x02) = at; DRV(0x7a) = 1; DRV(0x78) = 1;
 }
 static void counted(u32 at, u32 salt) { for (int i = 0; i < 800 * 40; i += 4) *(volatile u32 *)(at + i) = i * 0x10001 + salt; }
+
+// ---- the Copper's part, as amiga.c's: everything that a program can check, and four pictures for look.py
+enum { CLIST = 0x80000, CNONE = 0x90000, CTONE = 0x90010 };
+static void clist(void) { cop_begin((u16 *)CLIST, 0, 0, 40, CNONE); }
+static void crun(void) { cop_end(); __asm__ volatile("nop\n cpusha %%dc\n nop" ::: "memory"); L(0x80) = CLIST; W(0x96) = 0x8280; blank(2); }
+static u32 colour(int n) { while ((L(4) >> 8 & 0x7ff) < 150 || (L(4) >> 8 & 0x7ff) > 240) ; return table_get(n); }
+static void engine(void) { for (int n = 0; W(2) & 0x4000 || W(0x264) & 1; n++) if (n > 1000000) bad(0, 1, 0xdff264); }
+static void coppers(u32 mem)
+{
+	struct pic p;
+	const u32 mine = mem + 640 * 360 * 2, tex = mine + SQUARE * 128;
+	stage(0x50);
+	for (int i = 0; i < 16; i += 4) LOW(CNONE + i) = 0;
+	tone_make((u8 *)CTONE);
+	W(0x96) = 0x8200; W(0x29c) = 0xfff;
+	const u32 was = colour(PROBE), dma = W(2) & 0x7ff, ints = W(0x1c);
+	clist(); if (PARAM & 128) ((volatile u16 *)CLIST)[1] = 0; cop_probe(); crun();
+	if (PARAM & 128) { same(was, colour(PROBE), PROBE); same(dma | 0x80, W(2) & 0x7ff, 0xdff002); same(ints, W(0x1c), 0xdff01c); same(0, W(0x202), 0xdff202); return; }
+	same(PROBE_RGB, colour(PROBE), PROBE);
+	clist(); cop_table(); crun();
+	for (int n = 240; n < 256; n++) same(cop_shade(n), colour(n), n);
+	stage(0x51);
+	for (int ch = 15; ch > 3; ch -= 11) {
+		const int bit = 1 << (ch - 4);
+		clist(); cop_bars(); cop_tone(ch, CTONE, 1); crun(); same(bit, W(0x202), 0xdff202); same(bit, W(0x21e), 0xdff21e);
+		clist(); cop_bars(); cop_tone(ch, 0, 0); crun(); same(0, W(0x202), 0xdff202); W(0x29c) = bit; blank(1); same(0, W(0x21e), 0xdff21e);
+	}
+	stage(0x52);
+	pic_make(&p, 111, (u8 *)mem, COP_ROOM); saga_palette(); cop_rainbow_picture(&p); saga_show(0x0b01, &p);
+	clist(); cop_bars(); crun(); blank(10); shoot(5000000);
+	stage(0x53);
+	clist(); crun();
+	pic_make(&p, 112, (u8 *)mem, COP_ROOM); cop_picture(&p, "COPPER AND 3D ENGINE", "RIGHT: TWO EQUAL SQUARES", "LEFT: CPU. OTHER: COPPER");
+	for (int i = 0; i < SQUARE * 128; i += 4) LOW(mine + i) = 0;
+	box(&p, LEFT_X, SQUARE_Y, SQUARE, SQUARE, 0); box(&p, RIGHT_X, SQUARE_Y, SQUARE, SQUARE, 0);
+	tex_make((u8 *)tex);
+	__asm__ volatile("nop\n cpusha %%dc\n nop" ::: "memory");
+	const u32 left = mem + SQUARE_Y * p.bpr + 2 * LEFT_X, right = mem + SQUARE_Y * p.bpr + 2 * RIGHT_X;
+	square_draw(tex, mine, 128, 0); square_draw(tex, left, p.bpr, 0); engine();
+	saga_show(0x0b02, &p);
+	if (square_same(mine, 128, right, p.bpr)) bad(0, 1, right);          // not drawn yet
+	clist(); square_draw(tex, right, p.bpr, 1); crun(); engine();
+	__asm__ volatile("nop\n cpusha %%dc\n nop" ::: "memory");
+	if (!square_same(mine, 128, right, p.bpr)) bad(1, 0, right);
+	if (!square_same(mine, 128, left, p.bpr)) bad(1, 0, left);
+	shoot(5000001);
+	for (int new = 0; new < 2; new++) {
+		stage(0x54 + new);
+		clist(); crun();
+		box(&p, 0, 0, p.w, p.h, 0x202020); cop_boxes(&p, new ? 32 : 16);
+		pointer_hide(); if (!new) pointer_image();
+		clist(); if (new) cop_new_pointer(); else cop_pointer(); cop_place(POINT_X, POINT_Y); crun();
+		same((POINT_X + 16) << 16 | (POINT_Y + 8), BACK_L(0x1d0), 0xdfe1d0); blank(1);
+		shoot(5000002 + new);
+	}
+	clist(); crun(); pointer_hide();
+	W(0x96) = 0x0080;
+}
 
 void run(void)
 {
@@ -153,6 +212,7 @@ __attribute__((used)) void tests(void)
 		if (r.top < lines || r.top >= lines + 128) bad(lines, r.top, 0xdff204);
 		shot(); saga_put(&none); DRV(0x78) = 0; blank(3);
 	}
+	if (PARAM & 64) coppers(mem);
 	if (PARAM & 4) for (int s = 1; s <= 10; s++) show(10 * s + 2, mem);
 	if (PARAM & 8) for (int s = 11; s <= SIZES; s++) show(10 * s + 2, mem);
 	stage(0x0f0);

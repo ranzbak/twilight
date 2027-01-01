@@ -177,11 +177,11 @@ CORE080=<core with EXT_MAP> bash sim/kick/honig.sh cophonig cophonigteeth
 
 ## The test pictures, pixel by pixel
 
-`eagatest.c`: the pictures, registers, flips and pointer of `amiga_sw/EagaTest`, in a ROM of our own. `+shots=<folder>` writes what the FPGA's picture output shows, before the scaler, as PPM files;
+`eagatest.c`: the pictures, registers, flips, pointer and Copper lists of `amiga_sw/EagaTest`, in a ROM of our own. `+shots=<folder>` writes what the FPGA's picture output shows, before the scaler, as PPM files;
 `amiga_sw/EagaTest/look.py` compares every pixel with its own decoding of the same picture.
 
 ```
-CORE080=<core with EXT_SCREEN> bash sim/kick/eagatest.sh        # five legs at a time, about an hour; one leg: eagatest.sh 2
+CORE080=<core with EXT_SCREEN> bash sim/kick/eagatest.sh        # seven legs at a time, over an hour; one leg: eagatest.sh 2; the Copper's part: eagatest.sh 64 192
 bash sim/kick/eagatest.sh look                                  # only compare the pictures that are there
 ```
 

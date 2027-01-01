@@ -129,4 +129,4 @@ Last repairs, not in i10a:
 
 Late samples with PER below 59 were seen up to PER 37, with the Copper and without.
 
-Open, only on Paul's word: write-through that ends by itself after a word of the Copper's for Honig (`../S09-design.md`, section 4).  Not built: `EagaTest` with colour bars out of the Copper, the board test named above.
+Open, only on Paul's word: write-through that ends by itself after a word of the Copper's for Honig (`../S09-design.md`, section 4).  The board test named above is S10, `EagaTest COPPER`.

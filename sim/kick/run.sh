@@ -46,7 +46,7 @@ if [ "$ROM" = copall ] || [ "$ROM" = honig ] || [ "$ROM" = honig_coh ] || [ "$RO
 	[ $ROM != copall ] || PLUS=(+pix=1 "${PLUS[@]}")
 	# honig.c needs the m68k compiler of amiga_sw/HonigFlag/Makefile; without it (the VM) the image of an earlier run
 	D=$([ $ROM != honig_coh ] || echo -DCOH) S=${ROM%_coh}.c
-	T=$R/amiga_sw/HonigFlag/flag.c; [ $ROM != eagatest ] || T="$R/amiga_sw/EagaTest/pic.c $R/amiga_sw/EagaTest/saga.c"
+	T=$R/amiga_sw/HonigFlag/flag.c; [ $ROM != eagatest ] || T="$R/amiga_sw/EagaTest/pic.c $R/amiga_sw/EagaTest/saga.c $R/amiga_sw/EagaTest/cop.c"
 	ROM=$R/vm_lib/$ROM.rom
 	X=$(ls -d "$HOME"/.vscode/extensions/bartmanabyss.amiga-debug-*/bin/linux/opt/bin 2>/dev/null | tail -1) || true
 	[ -z "$X" ] || { mkdir -p "$R/vm_lib"
