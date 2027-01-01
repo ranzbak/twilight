@@ -291,7 +291,7 @@ The programs' gain is the table in section 8, measured with a model, not with th
 **Size** (yosys, xc7, the bus unit alone, `LONG_LINE=1`): 198 -> 205 LUTs, no flip-flop, no block RAM.
 
 **Tests** (simulated)
-- Off: `ap68080_biu` is core 12e3642's, cell by cell: 293 of 293 cells proven with `LONG_LINE=0`, 294 of 294 with 1.  The other files only hand the parameter on.
+- Off: `ap68080_biu` is core 12e3642's, cell by cell: 293 of 293 cells proven with `LONG_LINE=0`, 294 of 294 with 1.  The other files only hand the parameter on; 180 runs of old and new core side by side, every output equal in each of 236 million clocks.
 - The core's programs (`tb/run_tests.sh`), `STORE_B2B=1`: all pass in the four memory modes, and again with `LONG_LINE=1`.  Bus errors (on any of 16 stores in a row, and the last one), interrupts, snoops, registers and uncached stores have programs there.
   With the ports for the units (map, screen, sound), `LONG_LINE` and three slower memories all pass but `t_early`, `t_nmi_gone`, `t_icway` and `t_overlap`, and those fail the same way with `STORE_B2B=0`: their limits are not made for such a memory.
 - 150 random programs in lock step with the AP68040: no difference.
@@ -310,3 +310,43 @@ The programs' gain is the table in section 8, measured with a model, not with th
 With `+gap=3` the bench's limit "the sound waits behind stores" (4 clocks) was met once in 60 programs: a fill ended in the clock in which a fetch asked.  The wait there ends one clock later; the limit is 6 on `cc-h02c`.
 
 **Not done:** no timing, no board.
+
+## Step C: the dirty blocks of a line in one job, built, 2027-01-01 (branch `cc-h02c` here and in the core, on T089 and 8a)
+`DDR3_LINEW=1` (off by default): what it does, its signals and its paths are in [H02-contract.md](../H02-contract.md), section 8, "Step C as built".
+
+**Speed**, simulated in `sim/ap080_port`, clocks, loop included (in brackets with a 1280x720x32 screen)
+| | A+B | A+B+C |
+|---|---:|---:|
+| a store, long word | 8.1 (8.0) | 8.1 (8.0) |
+| a line read, nothing dirty | 49 (60) | 49 (60) |
+| ... one dirty block out | 106 (135) | **93** (114) |
+| ... four dirty blocks out | 229 (240) | **137** (144) |
+| a store that throws such a line out | 215 (224) | **126** (140) |
+
+The sketch of section 8 had 84 (108) for one block and 115 (127) for a store that throws out four: the real one is 9 and 11 clocks slower, for the reading starts behind the answer.  That is about the column "4 clocks more a block" there: +6 % on Gravity's heavy scene, +7 on Ink.  The programs have not been run again with the real one.
+
+**Size** (yosys, xc7, each unit alone; the mapper's own noise is some 10 to 50 LUTs)
+| | off -> on, LUTs | flip-flops |
+|---|---:|---:|
+| bus unit | 204 -> 216 | +4 |
+| data cache | 2769 -> 2836 | +3 |
+| `ddr3_fastram` | 1678 -> 1681 | +9 |
+| `ap040_ram_seq` (no switch: before -> after) | 468 -> 417 | +1 |
+
+No block RAM.  The data cache costs more than my 12 LUTs by hand.
+**In the image** (trial i12t by the coordinator: i11a's switches, `STORE_B2B=1 DDR3_LINEW=1`, these sources, not for the board): 88 LUTs more for 8a and C together (50,676), 15,632 slices (98.6 %), every clock met: WNS +0.120, WHS +0.036.
+
+**A fault found on the way**, in `ddr3_fastram`, repaired: when a store waited behind the last block of a line, the next line got room all the same, and its first long word overwrote that store.
+The random programs did not see it at first, for they had no uncached store between two lines that leave; now they have (`rnd_store.py`), three legs then failed with the old RTL, and the planted fault `wover` puts it back.
+
+**Tests** (simulated)
+- Off: the bus unit, the data cache and `ddr3_fastram` are proven equal to the ones before, cell by cell (294 and 297, 576,511, 844 cells).  The whole core with the image's switches: 32 runs side by side with the one before, every output equal in each of 117 million clocks.  `ap040_ram_seq` and `TG68K` have no switch of their own there: covered by the legs of the port bench without `LINEW`.
+- The core's programs (`tb/run_tests.sh`) with `LINE_WB=1`: all pass in the four memory modes; with the unit ports, one line in two refused; and with `LINE_WB` alone.  `t_berr` and `t_cpushirq` needed a change of the bench: its memory now refuses a line in which it would give a bus error, as section 5 of the core's MEMORY.md asks.
+- 100 random programs in lock step with the AP68040; fills (`tb_fill`, 250); map, screen and sound (`tb_extw`: 60 programs; 100 with questions of the sound unit 0 to 3 clocks behind each other, 20 with none between; resets, CINV, refusals); `tb_h01crit` (1080 directed, random and 497 recorded runs), with and without.
+  One `tb_extw` program failed at first: the bench looked at memory 29 clocks after the answer and knew only the oldest and the newest value of a byte.  Repaired in the bench.
+- `tb/lwb_faults.sh`: 9 planted faults, 9 found.
+- `sim/ap080_port`, 3 seeds, C alone and A+B+C: all legs that must pass do (95, with and without `LINEW`), and the planted faults that must fail do (22 older ones, 7 for the line write).  With `B2B=1` the speeds and the legs of A+B+C passed too, 1 seed, before the repair.
+  Four older faults had lost their place in the changed lines and were brought back.  Three are out of the list, for nothing shows any more without what they remove (the reasons stand in `run.sh`): one of B's (`lfly`, since the board's reset clears the controller too) and two of mine, whose terms stay in as a margin.
+  The bench was run in parts; the whole list in one go, after these last changes of the list, was not.
+- Whole machine, `POST=1 LINE64=1 LINEW=1 B2B=1`: `memtest.sh` (16 legs), `blitf`, `coh`, `eaga`, `earegs`, `map` and `natty.sh` pass, with core-complete edb80879 merged in; `mapc` passed before that merge.
+- Not run: the sound's `natty.sh wait` and `fill` in the whole machine (their test images need a compiler that the rented machine does not have), a real program, the board.

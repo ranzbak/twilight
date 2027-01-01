@@ -191,7 +191,7 @@ Switch `DDR3_LINE64=1` in `tools/vivado/build_ap040.tcl` (needs `AP080=1`, `DDR3
 - A03: merged.  A line is on its way longer in one piece, but Natty's question goes to the core, which knows of the line from before the first request, as today.
 - `cc-t089` (core): `ap68080_dcache.sv` is not in B.  Both change `tb/unit/tb_extw.sv`: B only adds the parameter `LONG` there.
 
-## 8. Step C: design and measurements (2026-12-31; 8a is built, the rest is not)
+## 8. Step C: design and measurements (2026-12-31; 8a and C are built, 8b is not)
 
 **Result.** C is worth its space: behind A+B it gives Gravity +7 and +2 %, Ink +8 and +7 %, for about 85 LUTs.  But two small things found on the way give more for each LUT and should come first:
 | | LUTs / FF (by hand) | Where |
@@ -265,6 +265,34 @@ Expected clocks: those of the sketch or up to 6 more, for the reading starts beh
 
 No new path meets `wr_mode_q` or the scheduler's accept.  None has been timed.
 
+### Step C as built (2027-01-01)
+Core: parameter `LINE_WB` (branch `cc-h02c`), default 0.  Here: `DDR3_LINEW=1` in the environment of `tools/vivado/build_ap040.tcl`; needs `AP080=1`, `DDR3_L2=0` and that core; independent of A, B and 8a.
+**It has a request of its own, and that is where it differs from the text above** ("ask first, then read" reused `mem_req` and `mem_ack`):
+| Signal | Meaning |
+|---|---|
+| `mem_lreq` (core) | a level, never together with `mem_req`; `mem_addr` lies in the line.  It falls in the clock behind the last `mem_lroom` |
+| `mem_lroom` (memory) | a pulse: there is room for 16 bytes.  Five clocks apart or more |
+| `mem_lno` (memory) | a pulse in place of the first `mem_lroom`: not done, nothing is written.  The core then writes this line long word by long word |
+| `mem_wv` (core) | a long word is on `mem_addr` and `mem_wdata`: four for each `mem_lroom`, one a clock, seven clocks behind it |
+
+Why: `mem_req` drives the routers of SDRAM, chip RAM and registers, and `mem_ack` comes back through all of them.  A line write now meets none of that, and the refusal is a signal instead of a rule about `mem_burst`.
+- **Core.**  `K_WR` hands the whole way to the bus unit (`dw_ln`).  Each `mem_lroom` sends four addresses down the load pipe; the bus unit takes the long words from it.  No buffer.  `dw_busy` and `dw_bus` stay high until the last `mem_wv`, for a push is one store of the bus unit.
+- **`TG68K`** takes `m_addr`'s decode as it is: the DDR3, else `mem_lno`.  The long words pass through the address and data registers of `ap040_ram_seq`, which must be idle.
+- **`ddr3_fastram`** collects a block in the combine buffer that part A has.  At most two blocks are promised (`lw_n`): one there, one on its way to the controller.  The first is promised only when both places are empty, so a CPU store that waits there is written first and never mixes with the line.
+- **Fences.**  `lw_on` (a promise is open) holds `wr_idle` and `wr_sent` low, so Honig, the RTG card, the sound and the screen see an open line as a store under way.  `rst_ack` waits for it too.
+- **Reset of the CPU in the middle:** promises are cleared, a half collected block is dropped, a whole one is written.  The board's reset clears all of it with the controller.
+- **An interrupt** ends a push behind the way, not behind 16 bytes.
+- **Bus error:** a line write has none; a memory that could give one must refuse.
+
+**Paths that got deeper** (the trial image i12t met every clock with them: WNS +0.120)
+| From | To |
+|---|---|
+| `ddr3_fastram_i/{bstate,wc_v,lw_n}` | `lw_room`, a register; from there without another register to the core: `kl`, `krun`, `kd` in the data cache (which make the next read address) and `mem_lreq`: the one to look at first |
+| `x_ddr` (decode of `mem_addr`) | `ddr_lw_req`, `lw_no`: registers behind the same decode as today's request |
+| `biu/ld` | the enables of `mem_addr`(5:2) and `mem_wdata` |
+| `m_wv` | the enable of the sequencer's address and data registers, and through `lw_v` that of the front end's `wadr`, `wdat` |
+| `ddr3_fastram_i/lw_n` | `wb_new`, `wr_idle`, `wr_sent` and the choice in `B_IDLE`: one input more |
+
 ### 8a: stores one behind the other
 `dw_rdy` also in `B_DONE` of a store, and the bus unit takes the next store there.  `mem_req` is then low for 2 clocks, not 3.  In the wrapper that saves two, for its decode looks at every other clock.
 - **Condition:** only if the last store had no bus error (`!err`, a register), or a store would leave before the error is reported.
@@ -284,5 +312,5 @@ Results and tests: `in-progress/H02-long-bursts.md`.
 
 ### What I would do
 1. 8a now, on its own branch of the core: more than C for Gravity and for every copy to the card.  **Built** (above).
-2. C in its cheapest form when T089 has its final core, if the image of A+B leaves the slices.  Behind 8a it still gives 6 to 7 % on Gravity's heavy scene and on Ink.
+2. C in its cheapest form when T089 has its final core, if the image of A+B leaves the slices.  **Built** (above).  Behind 8a it still gives 6 to 7 % on Gravity's heavy scene and on Ink.
 3. 8b only with a timing run that shows room at `wr_mode_q`.

@@ -175,11 +175,11 @@ if [ "${LEGS:-all}" = all ] || [ "$LEGS" = post ]; then
 		# (the fence without wr_pend is not found: a store in the sequencer has one in ddr3_fastram before it, or is there in the
 		# clock behind its answer.  Natty's own wait, natty_mem.v, does need it)
 		P=far rnd xpend p1 FAIL +eng +stall +nopend
-		plant xrst "$R/rtl/soc/TG68K.vhd" "s/c_rst_ack AND NOT rd_wpend;/c_rst_ack;/"
+		plant xrst "$R/rtl/soc/TG68K.vhd" "s/c_rst_ack AND NOT rd_wpend/c_rst_ack/"
 		synth build/xrst_TG68K.vhd build/tg68k_xrst.v "$BOARDS -ghonig=1 -gddr_post=1"; POST=1 build xrst build/tg68k_xrst.v "$W"; P=far rnd xrst xrst FAIL +resets=200 +eng +stall
-		plant xidle "$F" "s/ && bstate != B_WRITE && !wc_v;/ \&\& bstate != B_WRITE;/"
-		plant xread "$F" "s/(wb_new || cache_req || line_req/(wb_new || line_req/"
-		plant xline "$F" "s/(wb_new || cache_req || line_req/(wb_new || cache_req/"
+		plant xidle "$F" "s/ && bstate != B_WRITE && !wc_v/ \&\& bstate != B_WRITE/"
+		plant xread "$F" "s/wb_new || cache_req || line_req/wb_new || line_req/"
+		plant xline "$F" "s/wb_new || cache_req || line_req/wb_new || cache_req/"
 		plant xhiadr "$F" "s/wc_la == writebufferAddr\[27:4\]/wc_la[23:4] == writebufferAddr[23:4]/"
 		plant xoldbe "$F" "s/(wc_v ? wc_be : 16'h0000) | wr_be/wr_be/"
 		plant xbeold "$F" "s/(wc_v ? wc_be : 16'h0000) | wr_be/wc_be | wr_be/"
@@ -191,7 +191,7 @@ if [ "${LEGS:-all}" = all ] || [ "$LEGS" = post ]; then
 			plant learly "$Q" "s/^\t*v1   <= '1';/& done_r <= '1';/"
 			plant lburst "$T" "s/^\t*x_rdata_r <= rs_rdata;/& x_burst_r <= '1';/"
 			plant lorder "$F" "s/cdc_addr\[5:4\] + 2'd1/cdc_addr[5:4] - 2'd1/"
-			plant lfly   "$F" "s/resp_valid \&\& last_ans/resp_valid/"
+			# (inflight cleared by the first answer, resp_valid without last_ans, shows no longer: the board's reset clears the controller too, and B_READ waits for the last answer itself)
 			plant lstale "$F" "s/if (!cache_rst) ln_rd /if (1'b0) ln_rd /"
 			plant lage   "$F" "s/ || more_age\[5\]//"
 			plant lturn  "$S" "s/^assign p0_go_o = .*/assign p0_go_o = 2'b11;/"
@@ -207,7 +207,7 @@ if [ "${LEGS:-all}" = all ] || [ "$LEGS" = post ]; then
 			for m in lall learly; do SEQ=build/${m}_ap040_ram_seq.vhd synth "$T" build/tg68k_$m.v "$g"; build $m build/tg68k_$m.v "$W"; done
 			synth build/lburst_TG68K.vhd build/tg68k_lburst.v "$g"; build lburst build/tg68k_lburst.v "$W"
 			for m in lorder lage; do FAST=build/${m}_ddr3_fastram.v build $m build/tg68k_p3.v "$W"; done
-			for m in lfly lstale; do POST=0 FAST=build/${m}_ddr3_fastram.v build $m build/tg68k_p2.v "$W"; done
+			for m in lstale; do POST=0 FAST=build/${m}_ddr3_fastram.v build $m build/tg68k_p2.v "$W"; done
 			SCHED=build/lturn_ddr3_sched.v build lturn build/tg68k_p3.v "$W"
 			for m in lwait lkeep lcarry lheld; do FAST=build/${m}_ddr3_fastram.v build $m build/tg68k_p3.v "$W"; done
 			for m in lunc lshort; do BIU=build/${m}_ap68080_biu.sv build $m build/tg68k_p3.v "$W"; done
@@ -219,30 +219,27 @@ if [ "${LEGS:-all}" = all ] || [ "$LEGS" = post ]; then
 			leg learly  learly FAIL +prog=build/t_port.hex +turbo=1 +timeout=3000000
 			leg lburst  lburst FAIL +prog=build/t_skel.hex +turbo=1 +timeout=3000000
 			rnd lorder  lorder FAIL
-			P=lrst SEEDS=2 rnd lfly   lfly   FAIL +resets=60 +eng +stall +hard
 			P=lrst SEEDS=2 rnd lstale lstale FAIL +resets=60 +eng +stall +hard
 			leg lage    lage   FAIL +prog=build/t_rate.hex +turbo=1 +scan +eng +engfull +timeout=6000000
 			leg lturn   lturn  FAIL +prog=build/t_rate.hex +turbo=1 +scan +eng +engfull +maxwait=${MAXWAIT:-95}
 		fi
 		if [[ $COMB == *7 ]]; then      # LINEW
+			# (two terms with lw_on are a margin only, no fault without them shows: in wb_new, for the front end is idle beside an open line only with its block there and no store waiting;
+			# in TG68K's rst_ack, for a whole block outlives a reset of the CPU, and the last one is whole two clocks before that comes)
 			plant wfence "$F" "/^assign wr_idle/s/ \&\& !lw_on;/;/"
 			plant wmix   "$F" "s/(lw_n == 2'd0 \&\& bstate == B_IDLE .*!wc_v)/lw_n == 2'd0/"
 			plant wover  "$F" "s/!writebuffer_req \&\& (lw_n == 2'd1 || (/(lw_n == 2'd1 || (!writebuffer_req \&\& /"
 			plant wthree "$F" "s/(lw_n == 2'd1 ||/(lw_n == 2'd1 || lw_n == 2'd2 ||/"
 			plant wgap   "$F" "s/lw_gap  <= #1 3'd4;/lw_gap  <= #1 3'd1;/"
 			plant whalf  "$F" "s/(lw_on ? lw_full :/(lw_on ? 1'b1 :/"
-			plant wbeside "$F" "/^wire          wb_new/s/ \&\& !lw_on;/;/; s/end else if (cdc_ready \&\& !lw_on) begin/end else if (cdc_ready) begin/"
-			plant wrst   "$T" "s/ AND NOT rd_wpend AND NOT ddr_lw_on;/ AND NOT rd_wpend;/"
 			plant wfield "$Q" "s/(req = '1' AND done_r = '0') OR lw = '1' THEN/req = '1' AND done_r = '0' THEN/"
 			g="$BOARDS -ghonig=1 -gddr_post=1 -gddr_line64=1 -gddr_linew=1"; export POST=1 LINE64=1 LINEW=1
-			synth build/wrst_TG68K.vhd build/tg68k_wrst.v "$g"; build wrst build/tg68k_wrst.v "$W"
 			SEQ=build/wfield_ap040_ram_seq.vhd synth "$T" build/tg68k_wfield.v "$g"; build wfield build/tg68k_wfield.v "$W"
-			for m in wfence wmix wover wthree wgap whalf wbeside; do FAST=build/${m}_ddr3_fastram.v build $m build/tg68k_p7.v "$W"; done
+			for m in wfence wmix wover wthree wgap whalf; do FAST=build/${m}_ddr3_fastram.v build $m build/tg68k_p7.v "$W"; done
 			unset POST LINE64 LINEW
-			for m in wfence wmix wgap whalf wbeside wfield; do rnd $m $m FAIL +scan +eng; done
+			for m in wfence wmix wgap whalf wfield; do rnd $m $m FAIL +scan +eng; done
 			P=far rnd wover wover FAIL +scan +eng +stall
 			P=far rnd wthree wthree FAIL +scan +eng +stall
-			P=far rnd wrst wrst FAIL +resets=200 +eng +stall
 		fi
 	fi
 fi
