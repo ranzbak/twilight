@@ -12,5 +12,5 @@ M=rtl/minimig A=rtl/openaars/adv7511
 [ -n "$SKIP" ] || one kbd_release_gate $M/amiga_keyboard.v
 [ -n "$SKIP" ] || one denise_sprites $M/denise_sprites.v $M/denise_sprites_shifter.v $M/denise_bitplane_shifter.v
 [ -n "$SKIP" ] || one denise_bitplanes $M/denise_bitplanes.v $M/denise_bitplane_shifter.v
-one osd_text $A/osd_text.v
-one pal_to_hd_upsample $A/pal_to_hd_upsample.sv $A/bram_tdp.v
+[ -n "$SKIP2" ] || one osd_text $A/osd_text.v
+[ -n "$SKIPS" ] || one pal_to_hd_upsample $A/pal_to_hd_upsample.sv $A/bram_tdp.v
