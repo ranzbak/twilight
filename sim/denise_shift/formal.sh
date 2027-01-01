@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# F01: the data registers and shifters of denise_sprites and denise_bitplanes in LUT RAM (denise_word) are the same
+# F01: with CHIPSET_LUTRAM = 1 the data registers and shifters of denise_sprites and denise_bitplanes in LUT RAM (denise_word) are the same
 # machine as commit REF's with flip-flops, for every input.  yosys and yices, two steps:
 #   word   denise_word with denise_word_bus is a register of 64 bits and its copy (word_ref below), by induction
 #   sprites, planes   with word_ref in place of both, the two modules are the old ones: each register and output, by induction
 # One thing is taken from amiga_clk.v: clk7_en is every fourth clock, and high when c1 and c3 are low.
+# (CHIPSET_LUTRAM = 0: sim/chipset_lutram/proof.sh.)
 #   ./formal.sh            all three, then a planted fault in each part, which must fail
 set -eo pipefail
 cd "$(dirname "$0")"; mkdir -p build/f; R=../../rtl/minimig; REF=${REF:-e88883d4}; B=build/f
@@ -52,14 +53,14 @@ word() { # denise_bitplane_shifter.v -> PROVEN or not
 }
 same() { # module, folder of the new files
 	local m=$1 w=$2 ren="" n i
-	[ $m = denise_sprites ] && for n in 0 1 2 3 4 5 6 7; do for i in a b; do ren+="rename sps$n.word$i.dat sps$n.datl$i; rename sps$n.word$i.shadow sps$n.shadow$i; "; done; done
-	[ $m = denise_bitplanes ] && for n in 1 2 3 4 5 6 7 8; do ren+="rename bplshft$n.word.dat bpl${n}dat; rename bplshft$n.word.shadow bplshft$n.shadow; "; done
+	[ $m = denise_sprites ] && for n in 0 1 2 3 4 5 6 7; do for i in a b; do ren+="rename sps$n.g_ram.word$i.dat sps$n.datl$i; rename sps$n.g_ram.word$i.shadow sps$n.shadow$i; "; done; done
+	[ $m = denise_bitplanes ] && for n in 1 2 3 4 5 6 7 8; do ren+="rename bplshft$n.g_ram.word.dat bpl${n}dat; rename bplshft$n.g_ram.word.shadow bplshft$n.shadow; "; done
 	for f in denise_sprites denise_sprites_shifter denise_bitplanes denise_bitplane_shifter; do
 		git show $REF:rtl/minimig/$f.v > $B/old_$f.v
-		sed -E '/^\/\/ A data register of 64 bits/,$d; s/\[15:0\] part_dat/[63:0] part_dat/; s/\[ 16-1:0\] data_in,  \/\/ \(denise_word\)/[63:0] data_in,/' $w/$f.v > $B/new_$f.v
+		sed -E '/^\/\/ A data register of 64 bits/,$d; s/\[(15| 16-1):0\] part_dat/[63:0] part_dat/' $w/$f.v > $B/new_$f.v
 	done
 	for v in old new; do
-		yosys -q -l $B/$m.$v.log -p "read_verilog $B/${v}_denise_*.v $([ $v = new ] && echo $B/ref.v); hierarchy -check -top $m; proc; flatten; opt_clean
+		yosys -q -l $B/$m.$v.log -p "read_verilog $B/${v}_denise_*.v $([ $v = new ] && echo $B/ref.v); $([ $v = new ] && echo "chparam -set CHIPSET_LUTRAM 1 $m;") hierarchy -check -top $m; proc; flatten; opt_clean -purge
 			$([ $v = new ] && echo "cd $m; $ren cd ..;") rename $m $v; write_rtlil $B/$m.$v.il" > /dev/null
 	done
 	yosys -l $B/$m.log -p "read_rtlil $B/$m.old.il; read_rtlil $B/$m.new.il; equiv_make old new eq; hierarchy -top eq

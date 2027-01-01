@@ -1,4 +1,4 @@
-module amiga_keyboard
+module amiga_keyboard #(parameter CHIPSET_LUTRAM = 0)   // 1: the table of the keys that are down in LUT RAM
 (
   input        clk,               // clock
   input        clk7_en,
@@ -109,19 +109,19 @@ assign _rmb = 1'b1;
 // release, so opening the OSD while a key is held cannot leave it stuck.
 wire pass_ps2;
 wire pass_kms;
-wire       fz_down;             // the Amiga has fz_idx down
+wire [127:0] keys_down;
 wire       fz_inject;           // freeze_release: send the release of fz_idx
 wire [6:0] fz_idx;
 wire       fz_clr;              // the Amiga read it: clear fz_idx in the table
 
-kbd_release_gate gate_ps2
+kbd_release_gate #(.CHIPSET_LUTRAM(CHIPSET_LUTRAM)) gate_ps2
 (
   .clk(clk), .clk7_en(clk7_en), .reset(reset),
   .disabled(keyboard_disabled),
   .strobe_a(keystrobe_ps2), .code_a(keydat),
   .strobe_b(kbd_mouse_strobe & ~keystrobe_ps2), .code_b(kbd_mouse_data),
   .pass_a(pass_ps2), .pass_b(pass_kms),
-  .clr(fz_clr), .clr_idx(fz_idx), .clr_down(fz_down)
+  .clr(fz_clr), .clr_idx(fz_idx), .down_o(keys_down)
 );
 
 // The HRTmon freeze goes out only after the Amiga has the release of every
@@ -131,7 +131,7 @@ freeze_release fz
 (
   .clk(clk), .clk7_en(clk7_en), .reset(reset),
   .freeze_key(hrtmon_en && freeze_out),
-  .down(fz_down),
+  .down(keys_down),
   .busy(pass_ps2 || pass_kms),
   .keyack(keyack),
   .inject(fz_inject), .idx(fz_idx), .clr(fz_clr),
@@ -266,7 +266,7 @@ endmodule
 //               the OSD (arrows, Enter, Esc) stay blocked too.
 // Two sources share one table (the PS/2 keyboard, and keys the firmware
 // injects); the caller never presents both in the same clock.
-module kbd_release_gate
+module kbd_release_gate #(parameter CHIPSET_LUTRAM = 0)
 (
   input        clk,
   input        clk7_en,
@@ -280,35 +280,56 @@ module kbd_release_gate
   output       pass_b,
   input        clr,             // freeze_release: the Amiga read the release of clr_idx
   input  [6:0] clr_idx,
-  output       clr_down         // the Amiga has clr_idx down
+  output [127:0] down_o
 );
 
-// The table is a small RAM.  A reset clears it, an entry a clock (sweep); until that is done it reads as empty.
-// Every reset is longer than that (the shortest, the CPU's RESET instruction: 512 clocks).
-(* ram_style = "distributed" *) reg down [0:127];
-integer i;
-initial for (i = 0; i < 128; i = i + 1) down[i] = 1'b0;
-reg [7:0] sweep   = 8'h80;      // bit 7: done
-reg       reset_d = 1'b0;
+reg [127:0] down = 128'd0;
 
-wire [7:0] code  = strobe_a ? code_a : code_b;
-wire       allow = !disabled || (code[7] && sweep[7] && down[code[6:0]]);
-assign pass_a   = strobe_a && allow;
-assign pass_b   = strobe_b && allow;
-assign clr_down = down[clr_idx];     // (freeze_release reads it only outside a reset)
+// CHIPSET_LUTRAM = 1: the table is a small RAM in place of down, which nothing reads then (synthesis drops it).  A reset clears it, an entry
+// a clock (sweep); until that is done it reads as empty.  Every reset is longer than that (the shortest, the CPU's RESET instruction: 512 clocks).
+// Only the entry of the event and that of clr_idx are read, so each stands for the whole table.
+wire         q_ev, q_clr;
+wire [127:0] seen = CHIPSET_LUTRAM != 0 ? {128{q_ev}} : down;
+assign down_o     = CHIPSET_LUTRAM != 0 ? {128{q_clr}} : down;
 
-// one indexed write (an event, then clr)
+function allowed(input [7:0] code, input dis, input [127:0] dn);
+  allowed = !dis || (code[7] && dn[code[6:0]]);
+endfunction
+
+assign pass_a = strobe_a && allowed(code_a, disabled, seen);
+assign pass_b = strobe_b && allowed(code_b, disabled, seen);
+
+// one indexed write (a, then b, then clr): separate writes cost a decoder each
 wire       we = pass_a || pass_b || clr;
-wire [6:0] wi = (pass_a || pass_b) ? code[6:0] : clr_idx;
-wire       wv = (pass_a || pass_b) && !code[7];
+wire [6:0] wi = pass_a ? code_a[6:0] : pass_b ? code_b[6:0] : clr_idx;
+wire       wv = pass_a ? !code_a[7]  : pass_b && !code_b[7];
 
 always @(posedge clk) begin
-  reset_d <= reset;
-  if (reset && !reset_d) sweep <= 8'd0;
-  else if (!sweep[7])    sweep <= sweep + 8'd1;
-  if (!sweep[7] || (!reset && clk7_en && we))
-    down[sweep[7] ? wi : sweep[6:0]] <= sweep[7] && wv;
+  if (reset)
+    down <= 128'd0;
+  else if (clk7_en && we)
+    down[wi] <= wv;
 end
+
+generate if (CHIPSET_LUTRAM != 0) begin : g_ram
+  (* ram_style = "distributed" *) reg mem [0:127];
+  integer i;
+  initial for (i = 0; i < 128; i = i + 1) mem[i] = 1'b0;
+  reg [7:0] sweep   = 8'h80;      // bit 7: done
+  reg       reset_d = 1'b0;
+  wire [6:0] ev = strobe_a ? code_a[6:0] : code_b[6:0];
+  assign q_ev  = sweep[7] && mem[ev];
+  assign q_clr = mem[clr_idx];     // (freeze_release reads it only outside a reset)
+  always @(posedge clk) begin
+    reset_d <= reset;
+    if (reset && !reset_d) sweep <= 8'd0;
+    else if (!sweep[7])    sweep <= sweep + 8'd1;
+    if (!sweep[7] || (!reset && clk7_en && we))
+      mem[sweep[7] ? wi : sweep[6:0]] <= sweep[7] && wv;
+  end
+end else begin : g_noram
+  assign q_ev = 1'b0, q_clr = 1'b0;
+end endgenerate
 
 endmodule
 
@@ -338,7 +359,7 @@ module freeze_release
   input            clk7_en,
   input            reset,
   input            freeze_key,  // level: HRTmon's freeze key is down
-  input            down,        // kbd_release_gate's table at idx
+  input  [127:0]   down,
   input            busy,        // a keyboard event takes key_strobe this cycle
   input            keyack,
   output           inject,      // strobe the release of idx (when !busy)
@@ -353,7 +374,7 @@ reg        key_d = 1'b0;
 reg [16:0] cnt = 17'd0;
 reg        again = 1'b0;        // a key event during this pass: scan once more
 
-assign inject = clk7_en && st == SCAN && down && !busy;
+assign inject = clk7_en && st == SCAN && down[idx] && !busy;
 // keyack: the Amiga read it; timeout: counted as sent, so a missing keyack
 // cannot block the freeze; busy (a keyboard event overwrote it): kept, sent again
 assign clr    = clk7_en && st == ACK && (keyack || (cnt == RTO && !busy));
@@ -374,7 +395,7 @@ always @(posedge clk) begin
               idx <= 7'd0;
               again <= 1'b0;
             end
-      SCAN: if (down) begin
+      SCAN: if (down[idx]) begin
               if (!busy) begin
                 st <= ACK;
                 cnt <= 17'd0;

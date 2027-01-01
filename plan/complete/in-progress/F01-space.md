@@ -75,7 +75,13 @@ invalidations depends on its timing.  It is the last place to look for space, no
 
 ## The four changes, for the critic
 
-No change has a switch: each is proven or tested equal to the old unit, and each new memory is a plain Verilog array with the attribute
+**Switch**: changes 1 and 3 are in units that other boards build too, so they are behind the parameter `CHIPSET_LUTRAM` (minimig, denise, amiga_keyboard;
+default 0, the text from before F01).  An image sets it with `CHIPSET_LUTRAM=1` in the environment of `tools/vivado/build_ap040.tcl`.
+Changes 2 and 4 are in files of this board only (`rtl/openaars`) and have none.  `sim/chipset_lutram/proof.sh` proves both settings with yosys:
+0 is commit 8e61af11 (sprites 2,366 points, bitplanes 1,801, keys 172), 1 is commit b3fa3cfe, the version that had no switch (376, 812, 181, with
+`denise_word` and `denise_word_bus` compared as text); a planted fault for each unit and setting, all six found.
+With 1 the old registers stay in the text and nothing reads them; synthesis drops them (the sizes below are measured that way).
+Each change is proven or tested equal to the old unit, and each new memory is a plain Verilog array with the attribute
 `ram_style = "distributed"`, no Xilinx primitive.  Quartus ignores that attribute and infers its own RAM or registers.
 Quartus 20.1 (analysis and synthesis, Cyclone V): all four units build since the repair below.
 All commands start in the repository; the old unit is always the one of commit e88883d4.
@@ -85,7 +91,8 @@ All commands start in the repository; the old unit is always the one of commit e
   The word written and the word shown are two halves of a RAM that change places; 16 bits are written in each of the four clocks after clk7_en.
 - **Proof**: `sim/denise_shift/formal.sh`: `denise_word` is a 64-bit register and its copy (base case from power-up, induction), then sprites and bitplanes with
   plain registers in its place against the old files: 2,302 and 1,801 points, all proven.  `sim/denise_shift/run.sh 3`: 2,000,000 random clocks, 0 differences.
-- **Pictures**: 252 programs of G04 (136 A1200, 116 A500+: all with sprites or wide fetch), old beside new: picture, slots and CLXDAT the same in all.
+- **Pictures**: 252 programs of G04 (136 A1200, 116 A500+: all with sprites or wide fetch), old beside new: picture, slots and CLXDAT the same in all
+  (run with b3fa3cfe; with the switch a sample of 26 programs at 0 and at 1: the same in all).
 - **Planted faults**: part, load, fmode, datb, plane: all five found.  In the pictures, one (two parts of the word mixed up) changes 17 of 252.
 - **Power-up and reset**: the old registers had no reset either, so a reset differs in nothing; both start at 0.
 - **Weakest point**: clk7_en must be at least four clocks apart.  `amiga_clk.v` keeps that except for its first two pulses after the PLL locks (three apart),
@@ -136,7 +143,8 @@ All commands start in the repository; the old unit is always the one of commit e
 - **Palettes with a frame pulse that cuts a line** (`osd_cut.sh`): the frame pulse may come at any time, as at a mode change; what DE shows stays the same.
   This takes away the raster assumption of change 2 (ny >= 720 round the pulse); left is that DE is low for 40 clocks after the pulse (the shortest is 740).
 - **Devices without LUT RAM** (MAX 10, his Quartus reports): there the small RAMs become registers and the units grow: sprites 3,117 -> 4,123 logic elements,
-  bitplanes 2,424 -> 2,969, keys 342 -> 404.  They build; on the Artix-7 they save.
+  bitplanes 2,424 -> 2,969, keys 342 -> 404.  They build; on the Artix-7 they save.  Hence the switch:
+  quartus_map with `CHIPSET_LUTRAM` 0 gives 3,117 / 2,424 / 342 again, with 1 4,123 / 2,969 / 417 (the keys' port is wider than in his run).
 
 ## Savings, measured with yosys on each unit alone
 
@@ -148,6 +156,9 @@ All commands start in the repository; the old unit is always the one of commit e
 | Scaler sequencer | 927 -> 427 | 818 -> 337 |
 | Keys that are down | 408 -> 93 (Vivado had 107 for the old) | 157 -> 38 |
 | **Together** | about **-850** with -60 for the keys | **-4,295** |
+
+With the switch, the units of changes 1 and 3 alone, 0 -> 1: sprites 686 -> 642 LUTs, 2,215 -> 281 flip-flops; bitplanes 383 -> 335, 1,086 -> 152;
+`kbd_release_gate` without `freeze_release` 289 -> 48, 128 -> 9.  So with 1 the unread old registers are gone.
 
 Vivado's own figures, the slices and the timing have to come from the trial image.
 

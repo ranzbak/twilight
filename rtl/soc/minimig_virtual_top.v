@@ -98,6 +98,8 @@ module minimig_virtual_top #(
     parameter EAGA = 0,
     // 1: the OSD can switch on 8 MB of chip RAM (plan/complete/chip8m.md); 0: 2 MB, as before
     parameter CHIP8M = 0,
+    // 1: Denise's data registers and the keyboard's table in LUT RAM (minimig.v); 0: as before, for devices without LUT RAM
+    parameter CHIPSET_LUTRAM = 0,
     // 1: the audio unit Natty (rtl/natty, doc/natty.md), compatible with Apollo's Arne.  Needs HONIG (the CPU's register port).
     parameter NATTY = 0,
     parameter cpu_clk_divide = 30,
@@ -2156,6 +2158,7 @@ minimig #(
     .Z3RAM3_EXTRA(haveddr3 ? ddr3_extra_boards : 0),
     .NET_A2065(NET_A2065 != 0 ? 1'b1 : 1'b0),
     .CHIP8M(CHIP8M != 0 ? 1'b1 : 1'b0),
+    .CHIPSET_LUTRAM(CHIPSET_LUTRAM),
     .EAGA(EAGA != 0 ? 1'b1 : 1'b0),
     // the SD card engine's Gayle side; clk_114 / clk_28 = 4 (amiga_clk)
     .SD_ENGINE(SD_ENGINE != 0 ? 1'b1 : 1'b0),

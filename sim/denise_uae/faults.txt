@@ -9,7 +9,7 @@ scroll   | A500+ | simple2   | denise_bitplanes s/pf1h_del <= pf1h \+ extra_dela
 diw      | A500+ | diwtim2   | denise s/\(hpos\[8:0\]==hdiwstrt\[8:0\]\)/(hpos[8:0]==hdiwstrt[8:0]+9'd1)/
 hstart   | A500+ | sprites1  | denise_sprites_shifter s/hpos\[7:0\] == hstart\[7:0\]/hpos[7:0] == hstart[7:0]+8'd1/
 attach   | A1200 | attached5 | denise_sprites s/if \(attach1\)/if (sps0.attach)/
-sprwide  | A1200 | simple1   | denise_sprites s/spr_fmode_dat = \{data_in, chip48\[47:0\]\}/spr_fmode_dat = {chip48[47:0], data_in}/
+sprwide  | A1200 | simple1   | denise_sprites_shifter s/spr_fmode_dat = \{data_in, chip48\[47:0\]\}/spr_fmode_dat = {chip48[47:0], data_in}/
 collide  | A500+ | sprcoll1  | denise_collision s/cl\[9\]  = sprmatch\[0\] \& sprmatch\[1\]/cl[9]  = sprmatch[0] | sprmatch[1]/
 bplam    | A1200 | bplam1    | denise s/\} \^ bplxor;/};/
 ehb      | A500+ | killehb   | denise s/!killehb \&\& //

@@ -21,7 +21,7 @@
 // It supports all OCS sprite modes.
 
 
-module denise_sprites
+module denise_sprites #(parameter CHIPSET_LUTRAM = 0)   // 1: the data registers in LUT RAM (denise_word)
 (
   input   clk,          // 28MHz clock
   input clk7_en,
@@ -99,28 +99,34 @@ always @ (posedge clk) begin
   end
 end
 
-// switch data according to fmode
-reg  [64-1:0] spr_fmode_dat;
 
-always @ (*) begin
-  case(fmode[3:2])
-    2'b00   : spr_fmode_dat = {data_in, 48'h000000000000};
-    2'b11   : spr_fmode_dat = {data_in, chip48[47:0]};
-    default : spr_fmode_dat = {data_in, chip48[47:32], 32'h00000000};
-  endcase
-end
-
+// CHIPSET_LUTRAM = 1: the word on the bus for the shifters' denise_words
 wire   [1:0] part;
 wire  [15:0] part_dat;
 
-denise_word_bus word_bus
-(
-  .clk(clk),
-  .clk7_en(clk7_en),
-  .data_in(spr_fmode_dat),
-  .part(part),
-  .data_out(part_dat)
-);
+generate if (CHIPSET_LUTRAM != 0) begin : g_ram
+  // switch data according to fmode
+  reg  [64-1:0] spr_fmode_dat;
+
+  always @ (*) begin
+    case(fmode[3:2])
+      2'b00   : spr_fmode_dat = {data_in, 48'h000000000000};
+      2'b11   : spr_fmode_dat = {data_in, chip48[47:0]};
+      default : spr_fmode_dat = {data_in, chip48[47:32], 32'h00000000};
+    endcase
+  end
+
+  denise_word_bus word_bus
+  (
+    .clk(clk),
+    .clk7_en(clk7_en),
+    .data_in(spr_fmode_dat),
+    .part(part),
+    .data_out(part_dat)
+  );
+end else begin : g_noram
+  assign part = 2'd0, part_dat = 16'd0;
+end endgenerate
 
 
 // shift value
@@ -135,7 +141,7 @@ end
 
 
 // instantiate sprite 0
-denise_sprites_shifter sps0
+denise_sprites_shifter #(.CHIPSET_LUTRAM(CHIPSET_LUTRAM)) sps0
 (
   .clk(clk),
   .clk7_en(clk7_en),
@@ -145,6 +151,7 @@ denise_sprites_shifter sps0
   .hpos(hpos),
   .fmode(fmode),
   .shift(shift),
+  .chip48(chip48),
   .data_in(data_in),
   .part(part),
   .part_dat(part_dat),
@@ -153,7 +160,7 @@ denise_sprites_shifter sps0
 );
 
 // instantiate sprite 1
-denise_sprites_shifter sps1
+denise_sprites_shifter #(.CHIPSET_LUTRAM(CHIPSET_LUTRAM)) sps1
 (
   .clk(clk),
   .clk7_en(clk7_en),
@@ -163,6 +170,7 @@ denise_sprites_shifter sps1
   .hpos(hpos),
   .fmode(fmode),
   .shift(shift),
+  .chip48(chip48),
   .data_in(data_in),
   .part(part),
   .part_dat(part_dat),
@@ -171,7 +179,7 @@ denise_sprites_shifter sps1
 );
 
 // instantiate sprite 2
-denise_sprites_shifter sps2
+denise_sprites_shifter #(.CHIPSET_LUTRAM(CHIPSET_LUTRAM)) sps2
 (
   .clk(clk),
   .clk7_en(clk7_en),
@@ -181,6 +189,7 @@ denise_sprites_shifter sps2
   .hpos(hpos),
   .fmode(fmode),
   .shift(shift),
+  .chip48(chip48),
   .data_in(data_in),
   .part(part),
   .part_dat(part_dat),
@@ -189,7 +198,7 @@ denise_sprites_shifter sps2
 );
 
 // instantiate sprite 3
-denise_sprites_shifter sps3
+denise_sprites_shifter #(.CHIPSET_LUTRAM(CHIPSET_LUTRAM)) sps3
 (
   .clk(clk),
   .clk7_en(clk7_en),
@@ -199,6 +208,7 @@ denise_sprites_shifter sps3
   .hpos(hpos),
   .fmode(fmode),
   .shift(shift),
+  .chip48(chip48),
   .data_in(data_in),
   .part(part),
   .part_dat(part_dat),
@@ -207,7 +217,7 @@ denise_sprites_shifter sps3
 );
 
 // instantiate sprite 4
-denise_sprites_shifter sps4
+denise_sprites_shifter #(.CHIPSET_LUTRAM(CHIPSET_LUTRAM)) sps4
 (
   .clk(clk),
   .clk7_en(clk7_en),
@@ -217,6 +227,7 @@ denise_sprites_shifter sps4
   .hpos(hpos),
   .fmode(fmode),
   .shift(shift),
+  .chip48(chip48),
   .data_in(data_in),
   .part(part),
   .part_dat(part_dat),
@@ -225,7 +236,7 @@ denise_sprites_shifter sps4
 );
 
 // instantiate sprite 5
-denise_sprites_shifter sps5
+denise_sprites_shifter #(.CHIPSET_LUTRAM(CHIPSET_LUTRAM)) sps5
 (
   .clk(clk),
   .clk7_en(clk7_en),
@@ -235,6 +246,7 @@ denise_sprites_shifter sps5
   .hpos(hpos),
   .fmode(fmode),
   .shift(shift),
+  .chip48(chip48),
   .data_in(data_in),
   .part(part),
   .part_dat(part_dat),
@@ -243,7 +255,7 @@ denise_sprites_shifter sps5
 );
 
 // instantiate sprite 6
-denise_sprites_shifter sps6
+denise_sprites_shifter #(.CHIPSET_LUTRAM(CHIPSET_LUTRAM)) sps6
 (
   .clk(clk),
   .clk7_en(clk7_en),
@@ -253,6 +265,7 @@ denise_sprites_shifter sps6
   .hpos(hpos),
   .fmode(fmode),
   .shift(shift),
+  .chip48(chip48),
   .data_in(data_in),
   .part(part),
   .part_dat(part_dat),
@@ -261,7 +274,7 @@ denise_sprites_shifter sps6
 );
 
 // instantiate sprite 7
-denise_sprites_shifter sps7
+denise_sprites_shifter #(.CHIPSET_LUTRAM(CHIPSET_LUTRAM)) sps7
 (
   .clk(clk),
   .clk7_en(clk7_en),
@@ -271,6 +284,7 @@ denise_sprites_shifter sps7
   .hpos(hpos),
   .fmode(fmode),
   .shift(shift),
+  .chip48(chip48),
   .data_in(data_in),
   .part(part),
   .part_dat(part_dat),
