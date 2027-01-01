@@ -189,3 +189,5 @@ i8a (20:10, spare, not loaded): WNS +0.072, WHS +0.024, 15,387 slices (97.1 %); 
 **Garden on i11a (Paul, 2027-01-01, `Garden stats`, 640x360, 3D engine, Natty)**: 49.5 pictures a second (49.3 on i4a; 50.1 is the screen's rate), 3896 pictures (3878), none over 1/20 s, the slowest 42.0 ms (43.1), city 46.0 a second (44.5); lists 4.7 ms (4.9), engine 3.9 (4.2), textures 7.3 s (8.1); sound to the end by Natty.
 
 **Ink on i11a (Paul, 2027-01-01)**: 23.5 pictures a second, 20.0 before (i4a), +17.5 %.
+
+**Mesh on i11a (Paul, 2027-01-01, `mesh hires stats`, 1280x720)**: 4,748 frames in 9,600 ticks = 24.7 a second; 21.2 on p7a (2026-12-28, 4,077 frames; other core changes lie between); pattern 11, the slowest, 13.4 (11.4), the best 44.9 (38.2); scene 27 ms, to the screen 8, show and clear 4.
