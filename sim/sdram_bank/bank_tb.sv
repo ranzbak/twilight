@@ -1,5 +1,9 @@
 `timescale 1ps / 1ps
 // C02: a write of the CPU to another SDRAM bank than its write before, with every phase of the controller for its arrival (run.sh).  WCOMB = 0 as on the board.
+`ifndef WC
+`define WC 0
+`define WY 0
+`endif
 module bank_tb;
 localparam integer HALF = 4408;
 reg clk = 1; always #HALF clk = !clk;
@@ -17,15 +21,15 @@ sdr16mx16 chip (.Dq(dq), .Addr(pa), .Ba(pba), .Clk(pin_clk), .Cke(1'b1), .Cs_n(p
 
 reg [4:0] c16 = 0; wire clk7_en = c16[3:0] < 4;
 reg chip_on = 0, chip_rw = 1, chip_dma = 1; reg [23:1] chipAddr = 0; reg [15:0] chipWR = 0;
-reg cpu_req = 0, cpu_we = 0; reg [25:1] cpu_adr = 0; reg [31:0] cpu_d = 0; wire cpu_ack; wire [31:0] cpu_q; wire [15:0] chipRD; wire [47:0] c48;
+reg cpu_req = 0, cpu_we = 0, cpu_ir = 0; reg [25:1] cpu_adr = 0; reg [31:0] cpu_d = 0; wire cpu_ack; wire [31:0] cpu_q; wire [15:0] chipRD; wire [47:0] c48;
 reg cpu_n = 1; reg [3:0] cpu_bs = 15;      // cpu_n: the CPU's reset
 reg clr = 0; reg rtg = 0, rtg_on = 0; reg [25:0] rtgA = 0; wire rtgfill; wire [15:0] rtgQ;
 always @(posedge clk) c16 <= #1000 c16 + 1;
-sdram_ctrl #(.WCOMB(0), .BLIT(0), .WAYS(0)) a (.sysclk(clk), .clk7_en(clk7_en), .reset_in(rst), .cache_rst(rst && cpu_n), .cache_inhibit(1'b0), .cacheline_clr(1'b0), .cpu_cache_ctrl({clr, 3'b001}), .reset_out(rdy),
+sdram_ctrl #(.WCOMB(`WC), .BLIT(0), .WAYS(`WY)) a (.sysclk(clk), .clk7_en(clk7_en), .reset_in(rst), .cache_rst(rst && cpu_n), .cache_inhibit(1'b0), .cacheline_clr(1'b0), .cpu_cache_ctrl({clr, 3'b001}), .reset_out(rdy),
   .sdaddr(sa), .sd_cs(scs), .ba(sba), .sd_we(swe), .sd_ras(sras), .sd_cas(scas), .dqm(sdqm), .sdata(sdq), .hostWR(32'd0), .hostAddr(22'd0), .hostce(1'b0), .hostwe(1'b0), .hostbytesel(4'd0), .hostena(),
   .chipAddr(chipAddr), .chipL(1'b0), .chipU(1'b0), .chipL2(1'b1), .chipU2(1'b1), .chipRW(chip_rw || chip_dma), .chip_dma(chip_dma), .chipWR(chipWR), .chipWR2(16'd0), .chipRD(chipRD), .chip48(c48),
   .rtgAddr(rtgA), .rtgce(rtg), .rtgfill(rtgfill), .rtgRd(rtgQ), .audAddr(24'd0), .audce(1'b0), .audfill(), .audRd(),
-  .cpu_req(cpu_req), .cpu_we(cpu_we), .cpu_ir(1'b0), .cpu_wadr(cpu_adr), .cpu_bs(cpu_bs), .cpu_wdat(cpu_d), .cpu_rdat(cpu_q), .cpu_ack(cpu_ack),
+  .cpu_req(cpu_req), .cpu_we(cpu_we), .cpu_ir(cpu_ir), .cpu_wadr(cpu_adr), .cpu_bs(cpu_bs), .cpu_wdat(cpu_d), .cpu_rdat(cpu_q), .cpu_ack(cpu_ack),
   .bl_rd_req(1'b0), .bl_wr_req(1'b0), .bl_fence(1'b0), .bl_rd_adr(22'd0), .bl_wr_adr(22'd0), .bl_wr_dat(128'd0), .bl_wr_dqm(16'd0), .wr_push(1'b0));
 initial a.writebuffer_hold = 0;
 
@@ -136,6 +140,36 @@ task hreset(input integer ph, input integer d, input integer cd); begin
   want = $random; acc(1, B, want); acc(0, B, 0); if (cpu_q !== want) begin hurt = hurt + 1; $display("WRONG n %0d: after a hard reset %h is read, not %h", n, cpu_q, want); end repeat (60) @(posedge clk);
 end endtask
 integer i1, i2, i3, i4;
+//------------------------------------------------------------------ C05: a clear of the cache's tables (CINV, CPUSH) beside accesses, WAYS = 1 (./run.sh clear)
+// The line A is in the ways and no longer in the line buffer.  The clear; its read r clocks later (-2: its request comes with the clear), from row r + k of the tables, so that
+// the clear goes past it during the read, and with pre behind a read whose line still comes in; g clocks behind that a write elsewhere.  The read must be right, the write in memory, and the next read of A has to come from memory
+integer fetched = 0; always @(posedge clk) if (a.cpu_cache.sdr_read_ack && a.cpu_cache.sdr_read_req) fetched = fetched + 1;
+function [31:0] both(input [25:1] x); both = {get(at(x)), get(at(x) + 1)}; endfunction
+task prime(input [7:0] row); begin n = n + 1; A = {1'b0, 2'd0, 13'(n), row, 3'(2 * (n / 7))}; if (n[0]) A[24:23] = 2; B = {1'b0, 2'd3, 13'(n), row + 8'd99, 3'd0};
+  acc(0, A, 0); repeat (30) @(posedge clk); acc(0, A ^ 512, 0); repeat (30) @(posedge clk); end endtask
+task rdA(input [8*16-1:0] s, input [31:0] v); begin acc(0, A, 0); if (cpu_q !== v) begin hurt = hurt + 1; if (hurt - i3 < 20) $display("WRONG n %0d: %0s, %h is read, not %h", n, s, cpu_q, v); end end endtask
+task cinv(input integer r, input integer k, input pre, input ii, input [3:0] s, input integer g); reg [31:0] v; begin
+  cpu_ir <= #1000 ii; cpu_bs <= #1000 15; prime(r + k < 0 ? 8'd0 : 8'(r + k)); v = both(A); if (pre) begin acc(0, B + 64, 0); repeat (n[4:3]) @(posedge clk); end
+  fork begin clr <= #1000 1; @(posedge clk); @(posedge clk); clr <= #1000 0; end begin repeat (r + 2) @(posedge clk); cpu_bs <= #1000 s; acc(0, A, 0); end join
+  if (cpu_q[31:16] !== v[31:16] || (s[0] && cpu_q !== v)) begin hurt = hurt + 1; if (hurt - i3 < 20) $display("WRONG n %0d: %h is read, not %h (r %0d k %0d ir %b)", n, cpu_q, v, r, k, ii); end
+  cpu_bs <= #1000 15; repeat (g) @(posedge clk); want = {16'hE000 ^ 16'(n), 16'h0E00 ^ 16'(n)}; acc(1, B, want); repeat (330) @(posedge clk); cases = cases + 1;
+  if (both(B) !== want) begin hurt = hurt + 1; if (hurt - i3 < 20) $display("WRONG n %0d: the write behind the read is lost: %h in memory, not %h (r %0d k %0d ir %b bs %b g %0d)", n, both(B), want, r, k, ii, s, g); end
+end endtask
+// the chipset writes A's word, before the clear (d) or up to 160 clocks behind its start (later); rd: the CPU reads A right behind the clear, so that it is in the ways again if it can
+task snoop(input integer d, input integer later, input [7:0] row, input rd); begin
+  cpu_ir <= #1000 n[2]; cpu_bs <= #1000 15; prime(row); A[24:23] = 0; if (n[0]) begin acc(0, A, 0); repeat (30) @(posedge clk); acc(0, A ^ 512, 0); repeat (30) @(posedge clk); end
+  while (c16 != 13) @(posedge clk); chip_rw <= #1000 0; chipWR <= #1000 16'h5A00 ^ 16'(n);
+  fork begin repeat (32 * later) @(posedge clk); chipAddr <= #1000 {A[23:10] - 14'd1, A[9:1]}; chip_on <= #1000 1; while (c16 != 29) @(posedge clk); chip_on <= #1000 0; end
+    begin repeat (d) @(posedge clk); clr <= #1000 1; @(posedge clk); @(posedge clk); clr <= #1000 0; if (rd) begin @(posedge clk); acc(0, A, 0); repeat (30) @(posedge clk); acc(0, A ^ 512, 0); end end join
+  repeat (400) @(posedge clk); cases = cases + 1; fetched = 0; rdA("the chipset's", both(A)); if (both(A) >> 16 !== (16'h5A00 ^ 16'(n))) begin hurt = hurt + 1; $display("WRONG n %0d: the chipset's write is not in memory", n); end
+  if (!rd && fetched == 0) begin hurt = hurt + 1; if (hurt - i3 < 20) $display("WRONG n %0d: the clear is lost, d %0d", n, d); end repeat (60) @(posedge clk);
+end endtask
+task clears; begin i3 = 0;
+  for (i1 = -2; i1 < 20; i1 = i1 + 1) for (i2 = -12; i2 < 5; i2 = i2 + 1) for (rd = 0; rd < 4; rd = rd + 1) begin i4 = i1 * 17 + i2 + 99;
+    if (i1 < 8 || !rd[1]) cinv(i1 < 8 ? i1 : i1 < 14 ? i1 + 92 : i1 + 236, i2, rd[1], rd[0] ^ i4[0], (i4 + rd) % 3 == 0 ? 4'b1111 : 4'b1100, (i4 + rd) % 7); end
+  $display("  %0d reads beside a clear, %0d wrong", cases, hurt); i3 = hurt;
+  for (i1 = 0; i1 < 40; i1 = i1 + 1) for (i2 = 0; i2 < 10; i2 = i2 + 1) snoop(i1, i2 / 2, i1[0] ? 2 : 250, i2[0]);
+  $display("  %0d writes of the chipset beside a clear, %0d wrong", i1 * i2, hurt - i3); end endtask
 task resets; begin for (i1 = 1; i1 < 4; i1 = i1 + 1) for (i2 = 0; i2 < 16; i2 = i2 + 1) for (i3 = 0; i3 < 24; i3 = i3 + 1) begin i4 = i1 + i2 + i3;
     creset(i4 % 7 == 0 ? 0 : i1, i2, i3, i4 % 3 == 0 ? 1 : i4 % 3 == 1 ? 5 : 40, chip_on && i2[0] && i1 == 1 ? (i3 % 2) * 3 : i3 % 4, i4 % 5 != 0, chip_on && i2[0] && i1 == 1);
     if (hurt > 20) begin $display("BANK: FAIL, %0d of %0d cases wrong, no more", hurt, cases); $finish; end end
@@ -148,6 +182,7 @@ initial begin
 `endif
   A = 0; B = 0; #(HALF * 80) rst = 1; wait (rdy); repeat (64) @(posedge clk);
 `ifndef VENDOR
+  if ($test$plusargs("clear")) begin clears; $display("BANK: %s, %0d cases, %0d wrong", hurt ? "FAIL" : "PASS", cases, hurt); $finish; end
   if ($test$plusargs("reset")) begin many = 1;
     if (!$test$plusargs("hard")) begin
     $display("== the chipset silent"); resets; chipAddr = {1'b0, 13'd100, 9'h30}; chip_on = 1;

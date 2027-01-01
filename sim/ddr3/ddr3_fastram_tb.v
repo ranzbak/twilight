@@ -43,6 +43,7 @@ wire clk_mem = clk;                               // phase-locked island clock
 // ---------------------------------------------------------------- DUT wires
 reg          reset_in  = 1'b0;                    // active low
 reg          cache_rst = 1'b0;                    // active low
+reg          cinv = 1'b0;                         // CINV, CPUSH: one clock clears the tables
 // The unit port (Stage E2 Task 3): see rtl/sdram/cpu_cache_new.v.
 reg  [27:1]  cpuAddr   = 27'd0;                   // word address of word A
 reg          cpu_req   = 1'b0;
@@ -72,7 +73,7 @@ ddr3_fastram #(.SYNC(SYNC), .L2(`L2)) dut (
   .reset_in       (reset_in),
   .cache_rst      (cache_rst),
   .cacheline_clr  (1'b0),
-  .cpu_cache_ctrl (4'b0011),
+  .cpu_cache_ctrl ({cinv, 3'b011}),
   .ddr_ready      (ddr_ready),
   .cpu_req        (cpu_req),
   .cpu_we         (cpu_we),
@@ -494,6 +495,21 @@ initial begin
     chk_word(wa, 1'b1, "f2/first");
   end
   record("(f2) a CPU reset right behind two writes", errs);
+
+  // ---------------------------------------------------------- (f3) CINV beside a read that hits, then a write (C05)
+  errs = 0;
+  for (k = 0; k < 64; k = k + 1) begin
+    wa = {WBASE[27:12], 11'd0} + (k / 8) * 8;             // rows 0..7 of the tables, which a clear does first
+    chk_word(wa, k[0], "f3/prime");
+    chk_word(wa ^ 11'h200, k[0], "f3/prime");              // (the line buffer has another line now)
+    @(posedge clk); cinv = 1'b1; @(posedge clk); cinv = 1'b0;
+    repeat (k % 8) @(posedge clk);
+    chk_word(wa, k[0], "f3/read");
+    cpu_write(wa + 11'h400, 16'h1100 + k, 2'b11, cyc); ref_write(wa + 11'h400, 16'h1100 + k, 2'b11);
+    repeat (300) @(posedge clk);
+    chk_word(wa + 11'h400, k[0], "f3/write");
+  end
+  record("(f3) a write behind a read beside a CINV", errs);
 
   // ---------------------------------------------------------- (g) CDC stress
   errs = 0;
