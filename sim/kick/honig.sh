@@ -67,7 +67,8 @@ pipteeth)
 	# (the bench looks at each word of the CPU's and is mostly the first to see it; NOWATCH=1 leaves the finding to pip.c)
 	t() { if [ -n "${NOWATCH:-}" ]; then p $1 "test $2"; else p $1 "is at register .$3"; fi; }
 	[ -n "${NOWATCH:-}" ] || t fkey - 1e0      # (registers that nothing shows: only the watch can find it)
-	t fnone 81 1d0; t fgate 80 1fe; t fwide 82 1fe; t fpal 82 18c; t fwr 82 17c; t fpage 82 1fe; t fscr 81 1d0 ;;
+	t fnone 81 1d0; t fgate 80 1fe; t fwide 82 1fe; t fpal 82 18c; t fwr 82 17c; t fpage 82 1fe; t fscr 81 1d0
+	p kfpage "test 81" ;;      # (no watch sees it)
 cophonig)
 	leg cophonig  PASS HONIG=1 COH=1 ECOH=1 NATTY=1 ROM=cophonig & free
 	leg cophonigm PASS HONIG=1 COH=1 ECOH=1 CMAP=1 NATTY=1 ROM=cophonig & free ;;
