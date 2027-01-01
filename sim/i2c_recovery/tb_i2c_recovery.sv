@@ -2,9 +2,7 @@
 // recovery: nine SCL clocks with SDA released, then a STOP, with the status
 // register's busy bit (0x10) set until it is done.
 //
-//   (xsim: iverilog cannot parse i2c_master_mmio.sv's "typedef enum name {")
-//   xvlog -sv tb_i2c_recovery.sv ../../rtl/host/i2c_master_mmio.sv \
-//         ../../rtl/openaars/adv7511/i2c_master.v && xelab tb_i2c_recovery -s snap && xsim snap -R
+//   ./run.sh recovery
 `timescale 1ns / 1ps
 module tb_i2c_recovery;
 logic clk = 0, rst = 1;
