@@ -24,3 +24,5 @@ On the board: B8 of `../eaga-board-test.md`, with image i10a or later.
 
 Found on the way: the texture was three quarters black and `square_same()` takes black for "not drawn", so the program would have said `WRONG` on a good core.
 Not run again: legs 1 to 16, whose machine now has Natty in it too.  Not tried anywhere: the tone with AHI open, Apollo's own card.
+
+**Merged 2027-01-01**: all seven legs pass in one run with i11a's core and switches (64 and 192 as well); program in `~/.cache/eagatest3/eagatest3.zip`; the run on the board is open.
