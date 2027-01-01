@@ -3,7 +3,7 @@
 // samples that were late; DRY the pixels for which the picture's FIFO had nothing.  The rings stand still: 4078 frames, twice round the bench's numbers.
 //   step $10 + picture * 4 + load * 2 + period:  picture 0 none, 1 640x400x16, 2 640x480x16, 3 1280x1024x8 (more than there is), 4 640x400x16 in Fast RAM
 //   load 0 the CPU alone, in chip RAM; 1 super hires, 8 planes, FMODE 15, 8 sprites, Copper, blitter with four channels and BLTPRI.  Period 59 (60 kHz), 32 (110 kHz)
-// PARAM: bits 4, 5 where the samples are: 0 chip RAM, 1 DDR3, 2 SDRAM Fast RAM, 3 chip RAM and the CPU reads the ROM
+// PARAM: bits 4, 5 where the samples are: 0 chip RAM, 1 DDR3, 2 SDRAM Fast RAM, 3 chip RAM and the CPU reads the ROM; bit 6: only the steps with load 1 and period 32
 #define FILL_RUN run_fill
 #include "nattyfill.c"
 #define PARAM LOW(0xf80008)
@@ -33,19 +33,16 @@ static void step(int pic, int load, int per, u32 at, int rom)
 	W(0x96) = 0x03e0;
 	if (load) heavy();
 	W(0x1e6) = 0; L(0x1ec) = pic == 4 ? FAST + 0x400000 : pic == 3 ? 0x1000 : PLANES; W(0x1f4) = mode[pic];
-	while (line() < 300) ;
-	while (line() > 200) ;
-	while (line() < 300) { if (load) blit(); }
+	W(0x9c) = 0x20; while (!(W(0x1e) & 0x20)) ;
+	W(0x9c) = 0x20; while (!(W(0x1e) & 0x20)) { if (load) blit(); }
 	for (int c = 0; c < 16; c++) {
 		volatile u32 *const r = CHAN(c);
 		r[0] = at + 0x4000 * c + 0x30; r[1] = WIDE / 2; r[2] = 0x08080005; *(volatile u16 *)(r + 3) = per ? 32 : 59;
 	}
 	stage(0x10 + 4 * pic + 2 * load + per);
 	W(0x96) = 0x820f; W(0x296) = 0x8fff;
-	for (int k = 0, was = 0, n = 0; n < 2; k++) {        // two pictures
-		const int l = line();
-		if (l < 100 && was > 200) n++;
-		was = l;
+	for (int k = 0, n = 0; n < 2; k++) {        // two pictures, or a few more: a blit with BLTPRI holds the CPU for longer than one
+		if (W(0x1e) & 0x20) { W(0x9c) = 0x20; n++; }
 		if (load) blit();
 		if (rom) fetch((u32 *)(0xf80000 + (k & 127) * 0x1000), 0x40); else copy((u32 *)(0x28000), (u32 *)(0x2c000), 0x40);
 	}
@@ -59,6 +56,6 @@ void run(void)
 	const u32 at = where == 1 ? FAST + 0x1000000 : where == 2 ? 0x240000 : RINGS;
 	for (int c = 0; c < 16; c++) fill(at + 0x4000 * c + 0x30, WIDE, 0, WIDE);
 	__asm__ volatile("nop\n cpusha %%dc\n nop" ::: "memory");
-	for (int pic = 0; pic < 5; pic++) for (int load = 0; load < 2; load++) for (int per = 0; per < 2; per++) step(pic, load, per, at, where == 3);
+	for (int pic = 0; pic < 5; pic++) for (int load = 0; load < 2; load++) for (int per = 0; per < 2; per++) if (!(PARAM & 64) || (load && per)) step(pic, load, per, at, where == 3);
 	stage(0x70);
 }

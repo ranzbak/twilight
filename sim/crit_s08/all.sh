@@ -23,11 +23,11 @@ eq() { local t=$1; shift; for e in 0 1; do ./run.sh $SW ECHIP=$e BUILD=0 TAG=eq$
 JOBS=14 ./run.sh $SW ECHIP=1 ROM=critpic RUN=0 2>&1 | tail -n 2
 bld ECHIP=0 & BP=$!
 N=(0 10 10 6 6 6 6 4)
-for w in 0 3 1 2; do free 9; st 1 $w & done
+for w in 4 7 5 6; do free 9; st 1 $w & done
 for p in 3 2 7 5 1 4 6; do free 9; et part$p "" $((4096 + p * 8192)) ${N[$p]} & done
 wait $BP
 free 10; eq slots2 ROM=slots +param=1 +fast=3 +slow=3 & free 10; eq slots8 ROM=slots +param=9 +chip8m=1 +fast=3 +slow=3 & free 10; eq earegs ROM=earegs +fast=3 +slow=3 +turbo=3 & free 10; eq fill ROM=nattyfill +fast=3 +slow=3 +turbo=3 &
-for w in 0 3 1 2; do free 10; st 0 $w & done
+for w in 4 7 5 6; do free 10; st 0 $w & done
 for p in 2 3 7; do free 13; et part${p}_8 "" $((4608 + p * 8192)) ${N[$p]} & done
 wait
 for l in $O/stress_*.log; do echo "== $l"; grep -a "DRY\|LINE\|ASK\|FILL\|test" $l | tail -n 200 | cut -c1-200; done | head -c 60000
