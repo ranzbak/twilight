@@ -247,7 +247,7 @@ if [ "${LEGS:-all}" = all ] || [ "$LEGS" = post ]; then
 			for m in wfence wmix wgap whalf wfield; do rnd $m $m FAIL +scan +eng; done
 			P=far rnd wover wover FAIL +scan +eng +stall
 			P=far rnd wthree wthree FAIL +scan +eng +stall
-			leg wfair wfair FAIL +prog=build/t_push.hex +turbo=1 +fence +maxfence=250
+			leg wfair wfair FAIL +prog=build/t_push.hex +turbo=1 +fence +maxfence=250 +scan +eng      # (without that load the fence finds its gaps: 42 clocks)
 		fi
 	fi
 fi
