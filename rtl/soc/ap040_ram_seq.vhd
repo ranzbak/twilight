@@ -11,13 +11,15 @@
 -- "hi" is the even byte address (big endian), matching the nuds/nlds lanes
 -- the 16-bit adapter this replaces drove.
 --
--- Rather than encode D3's hand-written split table, this walks the operand's
--- byte range and takes, each step, as many bytes as fit in BOTH the current
--- two-word window AND the current 16-byte line.  "No unit crosses a line" is
--- then a property of the arithmetic instead of a table entry that can be
--- mistyped -- and it comes out cheaper than the table: a longword at an odd
--- offset needs TWO units (offset 1 -> bytes 1..3 as bs=0111, then byte 4),
--- not the table's byte+word+byte.  The worst case anywhere is two units.
+-- The operand covers up to five byte lanes from the word at addr on.  A unit
+-- has four lanes, or two when that word is the last one of its line; what is
+-- left is a second unit, and there is never a third: a longword at an odd
+-- offset is bytes 1..3 as bs=0111, then byte 4.  The second unit starts four
+-- lanes on, or two: so its data are the first unit's as they stand, or with
+-- the words exchanged, and one register with the operand rotated into its
+-- lanes serves both (F02; sim/ram_seq/proof.sh: the same as the version that
+-- walked the operand byte by byte).  Lanes that u_bs does not select carry
+-- anything.
 --
 -- Data alignment follows the core, not the bus: wdata and rdata are
 -- RIGHT-aligned by size (byte in [7:0], word in [15:0], long in [31:0]),
@@ -122,12 +124,12 @@ ARCHITECTURE rtl OF ap040_ram_seq IS
 	SIGNAL v1     : std_logic;                  -- line64: the unit port's data register gets a long word at this edge's end
 	SIGNAL st     : state_t;
 
-	SIGNAL cur    : unsigned(aw-1 downto 0);      -- byte address of the next byte
-	SIGNAL left   : unsigned(2 downto 0);       -- operand bytes still to move
-	SIGNAL pos    : unsigned(2 downto 0);       -- operand bytes already moved
-	SIGNAL wsh    : std_logic_vector(31 downto 0);  -- write operand, left-aligned
-	SIGNAL rbuf   : std_logic_vector(31 downto 0);  -- read operand, left-aligned
-	SIGNAL sz_r   : std_logic_vector(1 downto 0);
+	SIGNAL odd    : std_logic;                  -- the operand starts in lane 1
+	SIGNAL last   : std_logic;                  -- the first unit has the last word of its line
+	SIGNAL second : std_logic;                  -- this is the second unit
+	SIGNAL more   : std_logic_vector(3 downto 1);  -- u_bs(3 downto 1) of the second unit, 0: there is none
+	SIGNAL rbuf   : std_logic_vector(31 downto 0) := (OTHERS => '0');  -- read operand, in the first unit's lanes
+	SIGNAL sz_r   : std_logic_vector(1 downto 0) := "00";
 	SIGNAL done_r : std_logic;
 	SIGNAL wpend_r : std_logic;
 	SIGNAL armed  : std_logic;                  -- this unit's fields are out
@@ -139,26 +141,13 @@ ARCHITECTURE rtl OF ap040_ram_seq IS
 	SIGNAL u_req_r  : std_logic;
 	SIGNAL u_we_r   : std_logic;
 	SIGNAL u_ir_r   : std_logic;
-	SIGNAL u_wadr_r : std_logic_vector(aw-1 downto 1);
+	SIGNAL u_wadr_r : std_logic_vector(aw-1 downto 1) := (OTHERS => '0');
 	SIGNAL u_bs_r   : std_logic_vector(3 downto 0);
-	SIGNAL u_wdat_r : std_logic_vector(31 downto 0);
+	SIGNAL u_wdat_r : std_logic_vector(31 downto 0) := (OTHERS => '0');
 
-	-- shape of the unit that starts at cur
-	SIGNAL p0     : integer RANGE 0 TO 1;       -- first byte's slot in the window
-	SIGNAL ncov   : integer RANGE 1 TO 4;       -- bytes this unit carries
+	SIGNAL load   : std_logic;                  -- an access, or lw: its fields go out at this edge
+	SIGNAL next_u : std_logic;                  -- the second unit's do
 
-	-- operand length in bytes
-	FUNCTION size_bytes(s : std_logic_vector(1 downto 0)) RETURN unsigned IS
-	BEGIN
-		CASE s IS
-			WHEN "00"   => RETURN to_unsigned(1, 3);
-			WHEN "01"   => RETURN to_unsigned(2, 3);
-			WHEN OTHERS => RETURN to_unsigned(4, 3);
-		END CASE;
-	END FUNCTION;
-
-	-- the write operand, left-aligned, so byte n of the operand is always
-	-- wsh(31-8n downto 24-8n) whatever its size
 	-- long word n (A3:A2) of a line as the line port carries it
 	FUNCTION lword(l : std_logic_vector(127 downto 0);
 	               n : unsigned(1 downto 0)) RETURN std_logic_vector IS
@@ -168,63 +157,70 @@ ARCHITECTURE rtl OF ap040_ram_seq IS
 		RETURN l(32*k + 15 downto 32*k) & l(32*k + 31 downto 32*k + 16);
 	END FUNCTION;
 
-	FUNCTION left_align(d : std_logic_vector(31 downto 0);
-	                    s : std_logic_vector(1 downto 0)) RETURN std_logic_vector IS
+	-- the operand rotated into its lanes; what its size does not have, anything
+	FUNCTION lanes(d : std_logic_vector(31 downto 0); s : std_logic_vector(1 downto 0);
+	               o : std_logic) RETURN std_logic_vector IS
+		VARIABLE w : std_logic_vector(31 downto 0);
 	BEGIN
-		CASE s IS
-			WHEN "00"   => RETURN d(7 downto 0) & x"000000";
-			WHEN "01"   => RETURN d(15 downto 0) & x"0000";
-			WHEN OTHERS => RETURN d;
-		END CASE;
+		w := d;
+		IF s(1) = '0' THEN w(31 downto 16) := d(15 downto 0); END IF;
+		IF s = "00" THEN w(31 downto 24) := d(7 downto 0); END IF;
+		IF o = '1' THEN w := w(7 downto 0) & w(31 downto 8); END IF;
+		RETURN w;
 	END FUNCTION;
 
 BEGIN
 
-	--------------------------------------------------------------------------
-	-- Shape of the unit starting at cur.  The two-word window holds the four
-	-- bytes (cur AND NOT 1) .. (cur AND NOT 1)+3, so a byte at an odd address
-	-- starts in slot 1 and only three of the four slots are reachable.  The
-	-- line limit is what keeps a unit inside one 16-byte line.
-	--------------------------------------------------------------------------
-	p0 <= 1 WHEN cur(0) = '1' ELSE 0;
+	load   <= '1' WHEN st = RS_IDLE AND ((req = '1' AND done_r = '0') OR lw = '1') ELSE '0';   -- (lw: only the fields count)
+	next_u <= '1' WHEN st = RS_LAUNCH AND armed = '0' ELSE '0';
 
-	PROCESS(cur, left, p0)
-		VARIABLE lim_win  : integer RANGE 3 TO 4;   -- slots left in the window
-		VARIABLE lim_line : integer RANGE 1 TO 16;  -- bytes left in the line
-		VARIABLE n        : integer RANGE 1 TO 4;
+	-- address and data: they need no reset
+	PROCESS(clk)
+		VARIABLE step : unsigned(1 downto 0);
 	BEGIN
-		lim_win  := 4 - p0;
-		lim_line := 16 - to_integer(cur(3 downto 0));
-		n := to_integer(left);
-		IF n < 1 THEN n := 1; END IF;
-		IF n > lim_win  THEN n := lim_win;  END IF;
-		IF line_mutant = 0 AND n > lim_line THEN n := lim_line; END IF;
-		ncov <= n;
+		IF rising_edge(clk) THEN
+			IF load = '1' THEN
+				u_wadr_r <= addr(aw-1 downto 1);
+				u_wdat_r <= lanes(wdata, size, addr(0));
+				sz_r     <= size;
+				odd      <= addr(0);
+			ELSIF next_u = '1' THEN
+				-- two words on, or one: the next line
+				step := "01" WHEN last = '1' ELSE "10";
+				u_wadr_r <= std_logic_vector(unsigned(u_wadr_r) + step);
+				IF last = '1' THEN u_wdat_r <= u_wdat_r(15 downto 0) & u_wdat_r(31 downto 16); END IF;
+			ELSIF line64 /= 0 AND st = RS_LREQ AND (l_ack = '1' OR bcnt /= 0) THEN
+				u_wadr_r(3 downto 2) <= std_logic_vector(unsigned(u_wadr_r(3 downto 2)) + 1);
+			END IF;
+
+			-- what comes back, into the lanes of the first unit.  A long word
+			-- of a line is taken at every clock, valid or not: only done_r
+			-- knows (line64).
+			IF (st = RS_WAIT AND u_ack = '1') OR (line64 /= 0 AND (st = RS_LREQ OR st = RS_LBEAT)) THEN
+				IF second = '0' THEN
+					rbuf <= u_rdat;
+				ELSIF last = '0' THEN
+					rbuf(31 downto 24) <= u_rdat(31 downto 24);
+				ELSE
+					rbuf(15 downto 0) <= u_rdat(31 downto 16);
+					IF odd = '1' THEN rbuf(31 downto 24) <= u_rdat(15 downto 8); END IF;
+				END IF;
+			ELSIF line64 = 0 AND line_burst /= 0 AND st = RS_LREQ THEN
+				rbuf <= lword(l_rdat, bidx);
+			ELSIF line64 = 0 AND line_burst /= 0 AND st = RS_LBEAT AND take = '1' THEN
+				rbuf <= lword(l_rdat, bidx + 1);
+			END IF;
+		END IF;
 	END PROCESS;
 
 	PROCESS(clk, reset)
-		VARIABLE bs_v   : std_logic_vector(3 downto 0);
-		VARIABLE wd_v   : std_logic_vector(31 downto 0);
-		VARIABLE k      : integer RANGE 0 TO 7;
-		-- the first unit's shape, straight from the inputs: RS_IDLE presents it
-		-- in the same edge that latches the access, so the setup cycle IS the
-		-- latch cycle (Stage E2 Task 5a, -1 clk per access)
-		VARIABLE a_v    : unsigned(aw-1 downto 0);
-		VARIABLE w_v    : std_logic_vector(31 downto 0);
-		VARIABLE p0_v   : integer RANGE 0 TO 1;
-		VARIABLE n_v    : integer RANGE 1 TO 4;
-		VARIABLE lw_v   : integer RANGE 3 TO 4;
-		VARIABLE ll_v   : integer RANGE 1 TO 16;
-		VARIABLE lf_v   : integer RANGE 1 TO 4;
+		VARIABLE m    : std_logic_vector(0 to 4);      -- the lanes that the operand covers
 	BEGIN
 		IF reset = '0' THEN
 			st       <= RS_IDLE;
-			cur      <= (OTHERS => '0');
-			left     <= (OTHERS => '0');
-			pos      <= (OTHERS => '0');
-			wsh      <= (OTHERS => '0');
-			rbuf     <= (OTHERS => '0');
-			sz_r     <= (OTHERS => '0');
+			last     <= '0';
+			second   <= '0';
+			more     <= (OTHERS => '0');
 			done_r   <= '0';
 			wpend_r  <= '0';
 			armed    <= '0';
@@ -236,9 +232,7 @@ BEGIN
 			u_req_r  <= '0';
 			u_we_r   <= '0';
 			u_ir_r   <= '0';
-			u_wadr_r <= (OTHERS => '0');
 			u_bs_r   <= (OTHERS => '0');
-			u_wdat_r <= (OTHERS => '0');
 		ELSIF rising_edge(clk) THEN
 			-- the completion level lasts exactly as long as the request does
 			-- (a burst's beats ride over the router's q_req masks: take ends it)
@@ -247,59 +241,31 @@ BEGIN
 			END IF;
 			lw_r <= lw;
 
-			-- take this unit's bytes, MSB first, into the left-aligned read
-			-- buffer.  A long word of a line (pos and p0 are 0, ncov is 4) is
-			-- taken at every clock, valid or not: only done_r knows (line64).
-			IF (st = RS_WAIT AND u_ack = '1') OR (line64 /= 0 AND (st = RS_LREQ OR st = RS_LBEAT)) THEN
-				FOR p IN 0 TO 3 LOOP
-					IF p >= p0 AND p < p0 + ncov THEN
-						k := to_integer(pos) + (p - p0);
-						rbuf(31 - 8*k downto 24 - 8*k) <=
-							u_rdat(31 - 8*p downto 24 - 8*p);
-					END IF;
-				END LOOP;
-			END IF;
-
 			CASE st IS
 
 				WHEN RS_IDLE =>
 					u_req_r <= '0';
-					IF (req = '1' AND done_r = '0') OR lw = '1' THEN      -- (lw: only the fields count)
-						a_v    := unsigned(addr);
-						w_v    := left_align(wdata, size);
-						cur    <= a_v;
-						left   <= size_bytes(size);
-						pos    <= (OTHERS => '0');
-						wsh    <= w_v;
-						rbuf   <= (OTHERS => '0');
-						sz_r   <= size;
+					IF load = '1' THEN
 						nblk   <= (OTHERS => blk(0));
 						v1     <= '0';
 						u_we_r <= we;
 						u_ir_r <= ir;
 						-- the first unit's fields, so RS_LAUNCH only waits for
-						-- the gate.  Same arithmetic as the ncov process, on
-						-- the inputs instead of the registered copies.
-						IF a_v(0) = '1' THEN p0_v := 1; ELSE p0_v := 0; END IF;
-						lw_v := 4 - p0_v;
-						ll_v := 16 - to_integer(a_v(3 downto 0));
-						lf_v := to_integer(size_bytes(size));
-						n_v  := lf_v;
-						IF n_v > lw_v THEN n_v := lw_v; END IF;
-						IF line_mutant = 0 AND n_v > ll_v THEN n_v := ll_v; END IF;
-						bs_v := (OTHERS => '0');
-						wd_v := (OTHERS => '0');
-						FOR p IN 0 TO 3 LOOP
-							IF p >= p0_v AND p < p0_v + n_v THEN
-								k := p - p0_v;
-								bs_v(3 - p) := '1';
-								wd_v(31 - 8*p downto 24 - 8*p) :=
-									w_v(31 - 8*k downto 24 - 8*k);
-							END IF;
-						END LOOP;
-						u_wadr_r <= std_logic_vector(a_v(aw-1 downto 1));
-						u_bs_r   <= bs_v;
-						u_wdat_r <= wd_v;
+						-- the gate
+						m(0) := NOT addr(0);
+						m(1) := addr(0) OR size(0) OR size(1);
+						m(2) := size(1) OR (size(0) AND addr(0));
+						m(3) := size(1);
+						m(4) := size(1) AND addr(0);
+						second <= '0';
+						last   <= '0';
+						u_bs_r <= m(0 to 3);
+						more   <= m(4) & "00";
+						IF line_mutant = 0 AND addr(3 downto 1) = "111" THEN
+							last   <= '1';
+							u_bs_r <= m(0 to 1) & "00";
+							more   <= m(2 to 4);
+						END IF;
 						armed  <= '1';
 						IF lw = '0' THEN st <= RS_LAUNCH; END IF;
 						IF post /= 0 AND we = '1' AND lw = '0' THEN
@@ -309,7 +275,7 @@ BEGIN
 						IF line_burst /= 0 AND line = '1' AND we = '0' THEN
 							-- the line port instead of the unit port (no gate: the
 							-- DDR3 sequencer runs ungated, ddr_gate_free)
-							bidx    <= a_v(3 downto 2);
+							bidx    <= unsigned(addr(3 downto 2));
 							bcnt    <= (OTHERS => '0');
 							l_req_r <= '1';
 							st      <= RS_LREQ;
@@ -329,7 +295,6 @@ BEGIN
 						END IF;
 						IF l_ack = '1' OR bcnt /= 0 THEN
 							v1   <= '1';
-							u_wadr_r(3 downto 2) <= std_logic_vector(unsigned(u_wadr_r(3 downto 2)) + 1);
 							bcnt <= bcnt + 1;
 							IF bcnt = 3 THEN
 								nblk <= nblk - 1;
@@ -338,7 +303,6 @@ BEGIN
 						END IF;
 					ELSIF l_ack = '1' THEN
 						l_req_r <= '0';
-						rbuf    <= lword(l_rdat, bidx);
 						done_r  <= '1';
 						st      <= RS_LBEAT;
 					END IF;
@@ -358,7 +322,6 @@ BEGIN
 							done_r <= '0';
 							st     <= RS_IDLE;
 						ELSE
-							rbuf <= lword(l_rdat, bidx + 1);
 							bidx <= bidx + 1;
 						END IF;
 						bcnt <= bcnt + 1;
@@ -372,19 +335,11 @@ BEGIN
 					-- cycle early, as the old port had the address a cycle
 					-- before the select.  Every unit is gated, not just the
 					-- first.
-					bs_v := (OTHERS => '0');
-					wd_v := (OTHERS => '0');
-					FOR p IN 0 TO 3 LOOP
-						IF p >= p0 AND p < p0 + ncov THEN
-							k := to_integer(pos) + (p - p0);
-							bs_v(3 - p) := '1';
-							wd_v(31 - 8*p downto 24 - 8*p) :=
-								wsh(31 - 8*k downto 24 - 8*k);
-						END IF;
-					END LOOP;
-					u_wadr_r <= std_logic_vector(cur(aw-1 downto 1));
-					u_bs_r   <= bs_v;
-					u_wdat_r <= wd_v;
+					IF next_u = '1' THEN
+						second <= '1';
+						u_bs_r <= more & '0';
+						more   <= (OTHERS => '0');
+					END IF;
 					armed    <= '1';
 					IF (gate = '1' OR hit = '1') AND armed = '1' THEN
 						u_req_r  <= '1';
@@ -393,9 +348,6 @@ BEGIN
 
 				WHEN RS_WAIT =>
 					IF u_ack = '1' THEN
-						cur     <= cur + to_unsigned(ncov, aw);
-						left    <= left - to_unsigned(ncov, 3);
-						pos     <= pos + to_unsigned(ncov, 3);
 						u_req_r <= '0';
 						armed   <= '0';
 						-- The LAST unit finishes here, on the acknowledge edge:
@@ -404,7 +356,7 @@ BEGIN
 						-- this edge can do (Stage E2 Task 5a, -2 clk per
 						-- access; with the 1:3 quantisation that is often a
 						-- whole clk_38 period).
-						IF left = to_unsigned(ncov, 3) THEN
+						IF more = "000" THEN
 							IF post = 0 OR u_we_r = '0' THEN
 								done_r <= '1';
 							END IF;
@@ -447,9 +399,17 @@ BEGIN
 	ack   <= done_r;
 	wpend <= wpend_r;
 
-	-- right-align the read operand again for the core
-	rdata <= x"000000" & rbuf(31 downto 24) WHEN sz_r = "00" ELSE
-	         x"0000"   & rbuf(31 downto 16) WHEN sz_r = "01" ELSE
-	         rbuf;
+	-- right-align the read operand for the core
+	PROCESS(rbuf, sz_r, odd)
+		VARIABLE w : std_logic_vector(31 downto 0);
+	BEGIN
+		w := rbuf;
+		IF odd = '1' THEN w := rbuf(23 downto 0) & rbuf(31 downto 24); END IF;
+		CASE sz_r IS
+			WHEN "00"   => rdata <= x"000000" & w(31 downto 24);
+			WHEN "01"   => rdata <= x"0000" & w(31 downto 16);
+			WHEN OTHERS => rdata <= w;
+		END CASE;
+	END PROCESS;
 
 END rtl;

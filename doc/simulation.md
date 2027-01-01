@@ -126,10 +126,12 @@ result is given.
 | `sim/cia_timer` | iverilog | `RUNTAG=x sim/cia_timer/run.sh` (add `inmode reload` for the mutants) | CIA timer count-source selection and the E-clock-aligned reload; its `run_<mode>/` logs are tracked, hence `RUNTAG` | PASS; both mutants FAIL (as wanted) |
 | `sim/autoconfig` | iverilog | `sim/autoconfig/run.sh` (`-v` for register dumps) | which boards the autoconfig chain offers for every OSD memory setting, and where the OS puts the third Zorro III board | prints a table; the 8 rows marked FAIL are 64 MB platforms (`ram_64meg=1`), not this board |
 | `sim/toccata` | Verilator | `sim/toccata/run.sh` (add `old` for the teeth check) | the Toccata sound card against UAE's behaviour and the AD1848 data sheet: registers, interrupts, sample order and rates, volume, dummy recording | PASS, 30 cases; the card of a4961d8b fails 22 of them (as wanted) |
+| `sim/i2c_sender` | ghdl + iverilog | `sim/i2c_sender/run.sh` | the start-up table of the HDMI chip and the audio DAC on the I2C bus, byte by byte as the sender of v0.1 sent it, with clock stretching, another master on the bus, before and in the sender's pause, and a reset in the middle; bus timing | PASS, 5 legs |
 | `sim/ddr3` | iverilog | `cd sim/ddr3 && ./run.sh [seed]` | the DDR3 fast RAM's cache backend and clock crossing, against a behavioural memory | `DDR3 FASTRAM TB: 9 passed, 0 failed` |
 | `sim/sdram_coherency` | iverilog | `cd sim/sdram_coherency && ./run.sh fast sg7 +nobg +rounds=50` | CPU and chipset sharing chip RAM through the real `sdram_ctrl` | PASS; known defects are counted apart, see below |
 | `sim/sdram_timing` | iverilog | `cd sim/sdram_timing && ./run.sh fast sg7` | on which clock edge SDRAM read data arrives, per process corner | **doesn't build on this branch** (the bench's port list is older than `sdram_ctrl`) |
 | `sim/ram_seq` | xsim | `sim/ram_seq/run.sh` | `ap040_ram_seq`, the unit splitter between the CPU and the RAM ports; open, gated and mutant legs | not run for this document |
+| `sim/ram_seq` | ghdl + yosys | `sim/ram_seq/proof.sh [mutants]` | proof by induction that `ap040_ram_seq` does the same as the version that walked the operand byte by byte, in the builds of the SDRAM and the DDR3 | proven, 3 builds; 6 planted faults found |
 | `sim/ddr3_full` | xsim | `cd sim/ddr3_full && ./run.sh [seed]` | the Zorro III fast RAM with the DDR3 controller and the Micron DDR3 model | not run; overwrites the tracked `xsim_run.log` |
 | `sim/ddr3_island` | xsim | `cd sim/ddr3_island && ./run.sh [skew_ps ...]` | the DDR3 controller island at several clock skews (runs them in parallel) | not run; overwrites tracked logs |
 
@@ -142,8 +144,8 @@ that AGA gives the CPU through that port. All else fails the leg.
 
 **Without a runner script:** `sim/rtc_spi_clock`, the older waveform
 benches in `sim/toccata` (`toccata_*top_tb.sv`),
-`sim/i2c_sender`, `sim/hostcpu-i2c-bridge` (Vivado simulator projects with
-`.wcfg` waveform setups), `sim/autoconfig_add_snd`. (`sim/tg68vswf68ksim`,
+`sim/hostcpu-i2c-bridge` (a Vivado simulator project with a `.wcfg`
+waveform setup), `sim/autoconfig_add_snd`. (`sim/tg68vswf68ksim`,
 an empty bench, and `sim/rom-hostcpu-test`, which compared the retired
 EightThirtyTwo's boot ROM with an older copy, were deleted 2026-10-25; tag
 `osd-832-final` has them.) The benches of

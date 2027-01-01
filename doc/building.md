@@ -195,6 +195,7 @@ the script quietly builds the pipelined core instead (section 2).
 | `DDR3_LINEW=1` | with `AP080=1`, `DDR3_L2=0` and a core that has `LINE_WB`: the dirty 16-byte blocks of a cache line that leaves go to the DDR3 in one job, not as four stores each |
 | `STORE_B2B=1` | with `AP080=1` and a core that has `STORE_B2B`: its bus unit takes the next store while it ends one; a store to the DDR3 takes 6 clocks instead of 8 (with `DDR3_POST=1`) |
 | `AREA_BLOCKS=1` | the FPU, AMMX and small I/O blocks of `fpga/openaars/aars_v5.0/xc7a100t/area_blocks.xdc` synthesised for area: about 1,800 LUTs less, 2 block RAM tiles more |
+| `AREA_BLOCKS=2` | also the blocks of `area_blocks_more.xdc`, a trial list; `tools/vivado/area_diff.py` compares two `util_hier.rpt` block by block |
 | `SYNTH_DIRECTIVE=<d>`, `OPT_DIRECTIVE=<d>` | `synth_design`'s and `opt_design`'s directive (default `Default`). `OPT_DIRECTIVE=ExploreArea` saves about 700 LUTs; `AreaOptimized_*` for the whole design misses timing by 1.7 ns |
 | `RV_DEBUG=1`                                                  | the LAB bitstream: the OSD host CPU with its RISC-V debug module                                                                                        |
 | `SDC_ILA=1`                                                   | adds the SD card path ILA; `SDC_ILA_DEPTH` (default 2048) is its depth                                                                                  |
