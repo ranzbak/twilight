@@ -605,7 +605,7 @@ end
 //   the picture's first line after this frame's restart: TOP + L of this
 //        restart (the chipset at 31 kHz: the field from the vsync's line, L)
 // It runs ~375 clk_in (six divisions) from the restart (scl_seq, at the end of
-// this file); the reader takes its outputs from HD line 8 of the frame (the r_rtg_w pattern: static
+// this file), about 3.3 us; the reader takes y and dy at HD line 1, at least 22 us after the restart (the r_rtg_w pattern: static
 // registers, wizard.xdc's clk_114 -> clk_148 bound).  Until a whole RTG
 // frame is measured and the restart sits at its move (r_sval) the RTG
 // picture is black: one or two black frames at a mode change.
@@ -797,8 +797,8 @@ assign o_vphase = r_vph;
 // The row's two lines: where they start in the ring (r_ltab, entry a + the
 // picture's first line) and whether the picture has them (chipset 15 kHz: a >= 0; the
 // sequencer's: 0 <= a < H and
-// the sequencer's geometry holds, r_val_o; neither before y is loaded at HD
-// line 8, r_hdl[3]: lines 0..7 still step the last frame's y, all blanking).
+// the sequencer's geometry holds, r_val_o; neither in lines 0..7, r_hdl[3]:
+// all blanking, and the first ones still step the last frame's y).
 // r_lc .. r_nv follow r_yn (the next HD line's y) and are taken at the HD
 // line's start.  The table is read all the time, a and a + 1 in turn by the
 // HD pixel clock (r_hd_clk_); r_ltq is a's while r_hd_clk_ is 0.
