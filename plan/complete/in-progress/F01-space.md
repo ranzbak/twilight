@@ -76,7 +76,8 @@ invalidations depends on its timing.  It is the last place to look for space, no
 ## The four changes, for the critic
 
 No change has a switch: each is proven or tested equal to the old unit, and each new memory is a plain Verilog array with the attribute
-`ram_style = "distributed"`, no Xilinx primitive.  Quartus ignores that attribute and infers its own RAM or registers (not tried here).
+`ram_style = "distributed"`, no Xilinx primitive.  Quartus ignores that attribute and infers its own RAM or registers.
+Quartus 20.1 (analysis and synthesis, Cyclone V): all four units build since the repair below.
 All commands start in the repository; the old unit is always the one of commit e88883d4.
 
 ### 1. Denise's data registers and shown words (a1901541)
@@ -124,6 +125,18 @@ All commands start in the repository; the old unit is always the one of commit e
 - **Weakest point**: this is a simulation, not a proof: a mode with lines or frames far shorter than those tested is not covered.  A change of
   QHD, LAGC or the bands must now be made in the list of constants in `scl_seq`.
 - Arrays and DSP are inferred (`use_dsp` was there before).
+- **Repair after the critic**: Quartus 20.1 stopped on the first version (internal error in `verivalue_elab.cpp`: a struct variable written in the `case` of
+  the program).  The case now writes 14 bits, which are assigned to the struct.  A pure rewrite: yosys proves all 1,865 points equal, and finds a
+  changed step (2 points unproven).  Legs p50, n60, dbl, rtg640, rtg720 and nat31 again: every line as before.
+
+## What the critic proved beyond this (branch `cc-f01crit`, `sim/f01crit`; his results, not run again here)
+- **Denise behind the real clock** (`denise_clock.sh`): `denise_word` behind the clock enables of `amiga_clk.v` itself, with the PLL's lock at any time, is the
+  register and its copy, if nothing is written before the second pulse after the lock.  This proves the assumption of change 1; its weakest point is then only
+  a write in the very clock of the lock, inside the reset.
+- **Palettes with a frame pulse that cuts a line** (`osd_cut.sh`): the frame pulse may come at any time, as at a mode change; what DE shows stays the same.
+  This takes away the raster assumption of change 2 (ny >= 720 round the pulse); left is that DE is low for 40 clocks after the pulse (the shortest is 740).
+- **Devices without LUT RAM** (MAX 10, his Quartus reports): there the small RAMs become registers and the units grow: sprites 3,117 -> 4,123 logic elements,
+  bitplanes 2,424 -> 2,969, keys 342 -> 404.  They build; on the Artix-7 they save.
 
 ## Savings, measured with yosys on each unit alone
 
@@ -149,4 +162,4 @@ meets timing only a build can tell, and I would not promise it.  If more is need
 
 ## Not done
 - Clock chip buffer: 25 slices at most, and not equal in the clocks of a CPU write.
-- No Vivado run, no board.  Nothing tried on Quartus.
+- No Vivado run, no board.  Quartus: analysis and synthesis only, no fit and no timing.
