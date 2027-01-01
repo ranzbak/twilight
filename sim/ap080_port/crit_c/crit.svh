@@ -3,9 +3,9 @@
 logic [7:0] sh [int], acc [int];                                   // the CPU's stores as they enter the store buffer; what the controller has taken
 function automatic int phy(input logic [31:0] a); return int'(a[27:0]); endfunction
 `define DC `CPU.core.backend.dcache
-bit  snd = 0, blt = 0, nofence = 0; int sgap = 300, lat = 0, lwlate = 0, irqp = 0; string expf;
+bit  snd = 0, blt = 0, nofence = 0; int sgap = 300, bgap = 400, hon = 0, hoff = 0, lat = 0, lwlate = 0, irqp = 0; string expf;
 initial begin snd = $test$plusargs("snd") != 0; blt = $test$plusargs("blt") != 0; nofence = $test$plusargs("nofence") != 0;
-	void'($value$plusargs("sgap=%d", sgap)); void'($value$plusargs("lat=%d", lat)); void'($value$plusargs("lwlate=%d", lwlate)); void'($value$plusargs("irqp=%d", irqp)); end
+	void'($value$plusargs("sgap=%d", sgap)); void'($value$plusargs("bgap=%d", bgap)); void'($value$plusargs("hon=%d", hon)); void'($value$plusargs("hoff=%d", hoff)); void'($value$plusargs("lat=%d", lat)); void'($value$plusargs("lwlate=%d", lwlate)); void'($value$plusargs("irqp=%d", irqp)); end
 // room late: the front end sees the request only now and then
 int lwh = 0; always @(posedge clk) lwh <= lwh != 0 ? lwh - 1 : lwlate != 0 && rnd(7) == 0 ? rnd(lwlate) : 0;
 assign lw_req_f = lw_req && lwh == 0;
@@ -44,7 +44,7 @@ bit [2:0] past = 0; bit brun = 0; int bw = 0, bwmax = 0, nblt = 0, nblate = 0; l
 assign blt_push = POST != 0 && brun && !past[2];
 always @(posedge clk) if (blt && reset) begin
 	past <= brun ? past | {past[1] && fr.wr_sent, (past[0] || !wr_pend) && fr.wr_took, past[0] || !wr_pend} : 3'd0;
-	if (!brun) begin if (rnd(400) == 0) begin brun <= 1; bt <= stores.t; bw <= 0; nblt++; end end
+	if (!brun) begin if (rnd(bgap) == 0) begin brun <= 1; bt <= stores.t; bw <= 0; nblt++; end end
 	else if (past[2]) begin brun <= 0; if (bw > bwmax) bwmax = bw; if (bw > 400) nblate++; foreach (stores.at[i]) if (stores.at[i] < bt) stores.bad("the blitter starts before a store is written", i); end
 	else bw <= bw + 1;
 end
@@ -53,6 +53,18 @@ final begin if (snd) $display("CRIT sound: %0d questions, answers after %0d cloc
 // how long lw_on stays up without a pause; the fences of the front end
 int lon = 0, lonmax = 0, unsent = 0, unsentmax = 0; always @(posedge clk) begin lon <= lw_on ? lon + 1 : 0; if (lon > lonmax) lonmax = lon; unsent <= fr.wr_sent ? 0 : unsent + 1; if (unsent > unsentmax) unsentmax = unsent; end
 final $display("CRIT lw_on up for %0d clocks at most, wr_sent down for %0d", lonmax, unsentmax);
+// +hon=<n> +hoff=<n>: wr_push besides, up for 1 to n + 1 clocks, down for 1 to n + 1, all the time
+int hamc = 0; bit ham = 0; always @(posedge clk) if (hon != 0) begin if (hamc != 0) hamc <= hamc - 1; else begin ham <= !ham; hamc <= ham ? rnd(hoff) : rnd(hon); end end
+// the other direction, what the fence costs the CPU: a line's wait for room, a CPUSHA or CPUSHP from its start to its end or its cut, an interrupt until its level is in SR, an instruction outside of a push
+int lrw = 0, lrmax = 0, kw_ = 0, kwmax = 0, nkw = 0, iw = 0, iwmax = 0, pw = 0, pwmax = 0, up_ = 0, upmax = 0; wire kin = `DC.kcm && `DC.ks != 0; longint kwsum = 0, iwsum = 0, upsum = 0, lrsum = 0; logic [31:0] pcq = 0;
+always @(posedge clk) if (reset) begin
+	lrw <= lw_req && !lw_room ? lrw + 1 : 0; if (lrw > lrmax) lrmax = lrw; if (lw_req && !lw_room) lrsum++;
+	kw_ <= kin ? kw_ + 1 : 0; if (kw_ > kwmax) kwmax = kw_; if (kin) kwsum++; if (kin && kw_ == 0) nkw++;
+	iw <= !irqn && `CPU.core.backend.sr[10:8] == 0 ? iw + 1 : 0; if (iw > iwmax) iwmax = iw; if (iw != 0) iwsum++;
+	pcq <= dbg_pc; pw <= dbg_pc == pcq && !kin && result == 0 && $time > 50000 ? pw + 1 : 0; if (pw > pwmax) pwmax = pw;
+	up_ <= fr.wr_push ? up_ + 1 : 0; if (up_ > upmax) upmax = up_; if (fr.wr_push) upsum++;
+end
+final $display("CRIT push: wr_push up %0d clocks at most, %0d in all; a line waits for room %0d at most, %0d in all; %0d pushes of a page or all, %0d at most, %0d in all; interrupt %0d at most, %0d in all; an instruction %0d; end at %0d", upmax, upsum, lrmax, lrsum, nkw, kwmax, kwsum, iwmax, iwsum, pwmax, $time / 1000);
 // interrupts: level 3 until the handler writes $F120
 logic irqn = 1; int nirq = 0, irq_q = 0; assign ipl_c = irqn ? 3'b111 : 3'b100;
 always @(posedge clk) begin if (irqn && irqp != 0 && reset && rnd(irqp) == 0) begin irqn <= 0; nirq++; end irq_q <= irq_w; if (irq_w != irq_q) irqn <= 1; end

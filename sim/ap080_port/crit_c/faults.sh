@@ -2,6 +2,7 @@
 # faults.sh [<name> ..]: the critic's planted faults of DDR3_LINEW: each against the critic's programs and against the author's (../rnd_store.py, as ../run.sh runs them).  JOBS, P
 cd "$(dirname "$0")"; C=../../../lib/AP68080 VASM=${VASM:-/opt/vbcc/bin/vasmm68k_mot}; ONLY="$*"; mkdir -p build/p
 for s in 1 2 3; do for f in rnd far; do p=build/p/$f$s; [ -s $p.hex ] || { python3 -I ../rnd_store.py $s 6000 $f > $p.s; $VASM -quiet -Fbin -m68040 -no-opt -o $p.bin $p.s; python3 $C/tb/bin2hex.py $p.bin $p.hex; }; done; done
+p=build/p/held; python3 -I held.py $p.s; $VASM -quiet -Fbin -m68040 -no-opt -o $p.bin $p.s; python3 $C/tb/bin2hex.py $p.bin $p.hex
 L='none|
 rdpass|fast=s/end else if (cdc_ready \&\& !lw_on) begin/end else if (cdc_ready) begin/
 held|fast=s/ || !cache_rst || lw_on) begin/ || !cache_rst) begin/
@@ -27,8 +28,10 @@ while IFS='|' read -r n f; do
 	A="+snd +blt +irqp=3000"; N=${N:-3}
 	r=$(T=x bash run.sh run f_$n 1 $N 3000 $A +scan +eng; T=z bash run.sh run f_$n 21 $((20 + N)) 3000 $A +scan +eng +stall)
 	q=$(T=r bash run.sh run f_$n 31 $((30 + N)) 3000 +eng +stall +resets=40)
+	c=$(T=c bash run.sh run f_$n 41 $((40 + N)) 2000 +scan +eng +hard +resets=60 +cutlw)
 	b=build/f_$n; rm -f $b/a.*.log
 	w=$(for s in 1 2 3; do for x in "rnd" "rnd +scan +eng" "far +scan +eng" "far +scan +eng +stall" "far +resets=200 +eng +stall"; do echo "$s $x"; done; done | xargs -P ${P:-4} -I{} bash -c 'set -- {}; l='$b'/a.$(echo "$*" | tr " +=" "___").log; '$b'/obj/tb +prog=build/p/$2$1.hex +turbo=1 +verilator+seed+$1 "${@:3}" > $l 2>&1; grep -q "^AP080 PORT: PASS" $l || echo "$* $(grep -m1 "RULE\|^test\|ERROR\|time limit" $l)"' 2>/dev/null)
+	$b/obj/tb +prog=build/p/held.hex +turbo=1 > $b/held.log 2>&1; grep -q "^AP080 PORT: PASS" $b/held.log && echo "$n held.py: pass" || echo "$n held.py: FAIL $(grep -m1 "RULE\|^test\|ERROR\|time limit\|FAIL" $b/held.log)"
 	echo "== $n: author's 15 runs: $(grep -c . <<< "$w") fail $(head -1 <<< "$w" | cut -c1-170)"
-	grep " pass " <<< "$r"; grep " pass " <<< "$q"; grep -m2 FAIL <<< "$r"; grep -m1 FAIL <<< "$q"
+	grep " pass " <<< "$r"; grep " pass " <<< "$q$c"; grep -m2 FAIL <<< "$r"; grep -m1 FAIL <<< "$q"; grep -m1 FAIL <<< "$c"
 done <<< "$L"
