@@ -155,8 +155,10 @@ module cpu_cache_new #(
   wire [ 8-1:0] cpu_adr_idx;
   wire [TW-1:0] cpu_adr_tag;
   // cache line cache
-  reg   [8-1:0] cpu_cacheline_lo[0:7];
-  reg   [8-1:0] cpu_cacheline_hi[0:7];
+  (* ram_style = "distributed" *) reg [8-1:0] cpu_cacheline_lo[0:7];
+  (* ram_style = "distributed" *) reg [8-1:0] cpu_cacheline_hi[0:7];
+  wire          way_hit;   // a way holds the line (WAYS)
+  wire [32-1:0] way_dat;   // its two words
   reg  [AW-1:4] cpu_cacheline_adr;
   wire          cpu_cacheline_valid;
   reg           cpu_cacheline_dirty;
@@ -353,6 +355,23 @@ module cpu_cache_new #(
   end
 `endif
 
+  // The line buffer is written here and nowhere else, so that without the ways it is a small memory with one
+  // write port and not 128 registers: a word of the burst, or (WAYS) two words of the way that hits.
+  wire [3-1:0] lb_adr = cpu_sm_state == CPU_SM_FILL1 ? cpu_blk_a : cpu_sm_adr_next[2:0];
+  wire         lb_hit = WAYS != 0 && cpu_sm_state == CPU_SM_READ && cc_en && way_hit;
+  always @ (posedge clk) if (!rst) begin
+    if ((cpu_sm_state == CPU_SM_FILL1 || cpu_sm_state == CPU_SM_FILL2) && sdr_read_ack) begin
+      cpu_cacheline_lo[lb_adr] <= #1 sdr_dat_r[7:0];
+      cpu_cacheline_hi[lb_adr] <= #1 sdr_dat_r[15:8];
+    end
+    if (lb_hit) begin
+      cpu_cacheline_lo[{cpu_adr_blk_ptr_prev[2:1], 1'b0}] <= #1 way_dat[ 7: 0];
+      cpu_cacheline_hi[{cpu_adr_blk_ptr_prev[2:1], 1'b0}] <= #1 way_dat[15: 8];
+      cpu_cacheline_lo[{cpu_adr_blk_ptr_prev[2:1], 1'b1}] <= #1 way_dat[23:16];
+      cpu_cacheline_hi[{cpu_adr_blk_ptr_prev[2:1], 1'b1}] <= #1 way_dat[31:24];
+    end
+  end
+
   // cpu side state machine
   always @ (posedge clk) begin
     if (rst) begin
@@ -496,38 +515,22 @@ module cpu_cache_new #(
 
           cpu_adr_blk_ptr <= cpu_adr_blk_ptr_next;
           // on hit update LRU flag in tag memory
-          if (cc_en && itag0_match && itag0_valid) begin
+          if (WAYS != 0 && cc_en && itag0_match && itag0_valid) begin
             // data is already in instruction cache way 0
             cpu_sm_itag_we <= #1 (cpu_cacheline_cnt == 2'b00); // update at the first cycle only
             cpu_sm_tag_dat_w <= #1 {1'b0, itram_cpu_dat_r[RW-2:0]};
-            cpu_cacheline_lo[{cpu_adr_blk_ptr_prev[2:1], 1'b0}] <= #1 idram0_cpu_dat_r[ 7: 0];
-            cpu_cacheline_hi[{cpu_adr_blk_ptr_prev[2:1], 1'b0}] <= #1 idram0_cpu_dat_r[15: 8];
-            cpu_cacheline_lo[{cpu_adr_blk_ptr_prev[2:1], 1'b1}] <= #1 idram0_cpu_dat_r[23:16];
-            cpu_cacheline_hi[{cpu_adr_blk_ptr_prev[2:1], 1'b1}] <= #1 idram0_cpu_dat_r[31:24];
-          end else if (cc_en && itag1_match && itag1_valid) begin
+          end else if (WAYS != 0 && cc_en && itag1_match && itag1_valid) begin
             // data is already in instruction cache way 1
             cpu_sm_itag_we <= #1 (cpu_cacheline_cnt == 2'b00); // update at the first cycle only
             cpu_sm_tag_dat_w <= #1 {1'b1, itram_cpu_dat_r[RW-2:0]};
-            cpu_cacheline_lo[{cpu_adr_blk_ptr_prev[2:1], 1'b0}] <= #1 idram1_cpu_dat_r[ 7: 0];
-            cpu_cacheline_hi[{cpu_adr_blk_ptr_prev[2:1], 1'b0}] <= #1 idram1_cpu_dat_r[15: 8];
-            cpu_cacheline_lo[{cpu_adr_blk_ptr_prev[2:1], 1'b1}] <= #1 idram1_cpu_dat_r[23:16];
-            cpu_cacheline_hi[{cpu_adr_blk_ptr_prev[2:1], 1'b1}] <= #1 idram1_cpu_dat_r[31:24];
-          end else if (cc_en && dtag0_match && dtag0_valid) begin
+          end else if (WAYS != 0 && cc_en && dtag0_match && dtag0_valid) begin
             // data is already in data cache way 0
             cpu_sm_dtag_we <= #1 (cpu_cacheline_cnt == 2'b00); // update at the first cycle only
             cpu_sm_tag_dat_w <= #1 {1'b0, dtram_cpu_dat_r[RW-2:0]};
-            cpu_cacheline_lo[{cpu_adr_blk_ptr_prev[2:1], 1'b0}] <= #1 ddram0_cpu_dat_r[ 7: 0];
-            cpu_cacheline_hi[{cpu_adr_blk_ptr_prev[2:1], 1'b0}] <= #1 ddram0_cpu_dat_r[15: 8];
-            cpu_cacheline_lo[{cpu_adr_blk_ptr_prev[2:1], 1'b1}] <= #1 ddram0_cpu_dat_r[23:16];
-            cpu_cacheline_hi[{cpu_adr_blk_ptr_prev[2:1], 1'b1}] <= #1 ddram0_cpu_dat_r[31:24];
-          end else if (cc_en && dtag1_match && dtag1_valid) begin
+          end else if (WAYS != 0 && cc_en && dtag1_match && dtag1_valid) begin
             // data is already in data cache way 1
             cpu_sm_dtag_we <= #1 (cpu_cacheline_cnt == 2'b00); // update at the first cycle only
             cpu_sm_tag_dat_w <= #1 {1'b1, dtram_cpu_dat_r[RW-2:0]};
-            cpu_cacheline_lo[{cpu_adr_blk_ptr_prev[2:1], 1'b0}] <= #1 ddram1_cpu_dat_r[ 7: 0];
-            cpu_cacheline_hi[{cpu_adr_blk_ptr_prev[2:1], 1'b0}] <= #1 ddram1_cpu_dat_r[15: 8];
-            cpu_cacheline_lo[{cpu_adr_blk_ptr_prev[2:1], 1'b1}] <= #1 ddram1_cpu_dat_r[23:16];
-            cpu_cacheline_hi[{cpu_adr_blk_ptr_prev[2:1], 1'b1}] <= #1 ddram1_cpu_dat_r[31:24];
           end else begin
             // on miss fetch data from SDRAM
             cpu_acked <= #1 1'b0;
@@ -565,8 +568,6 @@ module cpu_cache_new #(
             // beat (CPU_SM_FILL2, fill_first).
             if (!cpu_two) cpu_cache_ack <= #1 1'b1;
             fill_first <= #1 1'b1;
-            cpu_cacheline_lo[cpu_blk_a] <= #1 sdr_dat_r[7:0];
-            cpu_cacheline_hi[cpu_blk_a] <= #1 sdr_dat_r[15:8];
             cpu_rdat[31:16] <= sdr_dat_r;
             if (cache_inhibit) begin
               // don't update cache if caching is inhibited
@@ -617,8 +618,6 @@ module cpu_cache_new #(
             end
             if (!cpu_req) cpu_acked <= #1 1'b1;
             // cache line fill 2nd...8th word
-            cpu_cacheline_lo[cpu_sm_adr_next[2:0]] <= #1 sdr_dat_r[7:0];
-            cpu_cacheline_hi[cpu_sm_adr_next[2:0]] <= #1 sdr_dat_r[15:8];
             fill <= #1 1'b1;
             cpu_sm_adr[2:0] <= #1 cpu_sm_adr_next[2:0];
             cpu_sm_bs <= #1 ~cpu_sm_bs;
@@ -852,6 +851,19 @@ module cpu_cache_new #(
   end
 
 
+  // WAYS = 0: no memories, and nothing that looks at them
+  generate if (WAYS == 0) begin : g_none
+    assign {itag0_match, itag1_match, dtag0_match, dtag1_match, itag0_valid, itag1_valid, dtag0_valid, dtag1_valid} = 8'd0;
+    assign {sdr_itag0_match, sdr_itag1_match, sdr_dtag0_match, sdr_dtag1_match, sdr_itag0_valid, sdr_itag1_valid, sdr_dtag0_valid, sdr_dtag1_valid} = 8'd0;
+    assign {itag_lru, dtag_lru, way_hit} = 3'd0;
+    assign {itram_cpu_dat_r, dtram_cpu_dat_r} = {2*RW{1'b0}};
+    assign way_dat = 32'd0;
+  end else begin : g_ways
+
+  assign way_hit = (itag0_match && itag0_valid) || (itag1_match && itag1_valid) || (dtag0_match && dtag0_valid) || (dtag1_match && dtag1_valid);
+  assign way_dat = itag0_match && itag0_valid ? idram0_cpu_dat_r : itag1_match && itag1_valid ? idram1_cpu_dat_r :
+                   dtag0_match && dtag0_valid ? ddram0_cpu_dat_r : ddram1_cpu_dat_r;
+
   //// instruction memories ////
 
   // instruction tag ram
@@ -1046,6 +1058,8 @@ ddram1 (
     .data_b     (ddram1_sdr_dat_w ),
     .q_b        (ddram1_sdr_dat_r )
   );
+
+  end endgenerate
 
 
 endmodule
