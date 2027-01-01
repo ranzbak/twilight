@@ -165,7 +165,8 @@ no other unit may; at a word of the Copper's above `$1FF` the register bus must 
 
 `cophcrit.c`: the critic's mixes of Copper and CPU on Honig: WaitBlit() against a list that keeps the engine busy, the time of the CPU's
 stores after a word of the Copper's, rubbish by both with interrupts, targets and steps named by the one and started by the other, resets
-with the list running. In the log an even stage in 40-47 means that nothing went wrong, an odd one that it did:
+with the list running. In the log an even stage in 40-47 means that nothing went wrong, an odd one that it did;
+`+unsafe` (run.sh gives it to this ROM) lets the core count the changed lines that it loses there, where it stops in any other program:
 
 ```sh
 CORE080=<core with EXT_MAP> bash sim/kick/honig.sh cophcrit

@@ -69,6 +69,7 @@ cophonigteeth)
 	h hxstb 2; h hxall 31; h hxname 30; h hxend 2      # (a word in the same clock as the CPU's: sim/honig w1, by chance never here)
 	for f in "hxhit has lost the word" "hxa not the word" "hxtwice class 3"; do leg x_${f%% *} "${f#* }" HONIG=1 COH=1 ECOH=1 CMAP=1 NATTY=1 ROM=cophonig FAULT=${f%% *} & free; done      # (the count of the words in tb_kick.sv finds them)
 	leg x_hxdrop "has lost the word" HONIG=1 COH=1 ECOH=1 CMAP=1 NATTY=1 ROM=cophcrit FAULT=hxdrop +param=35 & free      # (in cophonig no word waits)
+	leg x_dropped "test 4b|simulation stopped" HONIG=1 COH=1 ECOH=1 CMAP=1 NATTY=1 ROM=cophcrit FAULT=dropped +param=35 & free      # (the core says so itself and stops)
 	leg x_hxstay "test 4a" HONIG=1 COH=1 ECOH=1 CMAP=1 NATTY=1 ROM=cophcrit FAULT=hxstay +param=35 & free ;;
 *) echo "honig.sh: $a?"; exit 2 ;;
 esac; done

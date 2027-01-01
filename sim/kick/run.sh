@@ -44,6 +44,7 @@ if [ "$ROM" = copall ] || [ "$ROM" = honig ] || [ "$ROM" = honig_coh ] || [ "$RO
 	[ $ROM != eaga ] || PLUS=(+pictures=$([ $CMAP = 0 ] && echo 66 || echo 83) "${PLUS[@]}")
 	[ $ROM != copper ] || PLUS=(+pix=1 "${PLUS[@]}")
 	[ $ROM != copall ] || PLUS=(+pix=1 "${PLUS[@]}")
+	[ $ROM != cophcrit ] || PLUS=(+unsafe "${PLUS[@]}")      # (the steps from 40 on break Honig's rules: the core counts the changed lines that it loses, and goes on)
 	# honig.c needs the m68k compiler of amiga_sw/HonigFlag/Makefile; without it (the VM) the image of an earlier run
 	D=$([ $ROM != honig_coh ] || echo -DCOH) S=${ROM%_coh}.c
 	T=$R/amiga_sw/HonigFlag/flag.c; [ $ROM != eagatest ] || T="$R/amiga_sw/EagaTest/pic.c $R/amiga_sw/EagaTest/saga.c $R/amiga_sw/EagaTest/cop.c"
@@ -73,10 +74,11 @@ if [ "$AP080" = 1 ]; then
 	scroff)   plant W -e "s/^\t\.EXT_SCREEN .*//" ;;
 	mapoff)   plant W -e "s/^\t\.EXT_MAP .*//" ;;
 	mark)     D=$B/ap68080_dcache.sv; sed "s/^\t\t\tassign mark = .*/\t\t\tassign mark = 1'b0;/" "$C/rtl/ap68080_dcache.sv" > "$D"; cmp -s "$D" "$C/rtl/ap68080_dcache.sv" && exit 1 ;;
+	dropped)  D=$B/ap68080_dcache.sv; sed "s/dirty_q\[w\] & {4{tq\[w\]\[TW\]}}/dirty_q[w]/" "$C/rtl/ap68080_dcache.sv" > "$D"; cmp -s "$D" "$C/rtl/ap68080_dcache.sv" && exit 1 ;;
 	scrany)   D=$B/ap68080_dcache.sv; sed "s/^\t*names = /&1'b1 || /" "$C/rtl/ap68080_dcache.sv" > "$D"; cmp -s "$D" "$C/rtl/ap68080_dcache.sv" && exit 1 ;;
 	esac
 	CORE="$(cd "$C" && for f in $(bash tools/rtl_files.sh); do echo "$C/$f"; done) $W tap080.sv"
-	[ "$FAULT" != scrany ] && [ "$FAULT" != mark ] || CORE=${CORE/$C\/rtl\/ap68080_dcache.sv/$D}
+	[ "$FAULT" != scrany ] && [ "$FAULT" != mark ] && [ "$FAULT" != dropped ] || CORE=${CORE/$C\/rtl\/ap68080_dcache.sv/$D}
 	[ $LINE64 = 0 ] || grep -qw LONG_LINE "$C/rtl/ap68080.sv" || { echo "run.sh: LINE64=1 needs a core with LONG_LINE"; exit 2; }
 	[ $LINEW = 0 ] || grep -qw LINE_WB "$C/rtl/ap68080.sv" || { echo "run.sh: LINEW=1 needs a core with LINE_WB"; exit 2; }
 	[ $B2B = 0 ] || grep -qw STORE_B2B "$C/rtl/ap68080.sv" || { echo "run.sh: B2B=1 needs a core with STORE_B2B"; exit 2; }
@@ -164,7 +166,7 @@ pxa)     plant TOP -e "s/\(\.x_hit(eaga_pt_hit), \.x_a(\)eaga_t_a/\1{eaga_t_a[5:
 ntxhit)  plant TOP -e "s/\.x_hit(eaga_nt_hit)/.x_hit(2'b00)/" ;;
 ntxhi)   plant TOP -e "s/\.x_hi(eaga_pal\[31:16\])/.x_hi(eaga_pal[15:0])/" ;;
 ntxa)    plant TOP -e "s/\.x_a({eaga_nt_a, eaga_t_a})/.x_a({2'b11, eaga_t_a})/" ;;
-""|norstreq|nosnoop|snoop8|noack|scroff|scrany|mapoff|mark|ntv20|ntfirst|nthide6) ;;
+""|norstreq|nosnoop|snoop8|noack|scroff|scrany|mapoff|mark|dropped|ntv20|ntfirst|nthide6) ;;
 *) echo "run.sh: unknown FAULT=$FAULT"; exit 2 ;;
 esac
 ghdl --synth --std=08 -fsynopsys --out=verilog -gap040_free_core=1 -ghavertg=$([ $HONIG = 1 ] && echo true || echo false) -ghonig=$HONIG -gddr_post=$POST -gddr_line64=$LINE64 -gddr_linew=$LINEW -geaga=$EAGA -gnatty=$NATTY -ghaveaudio=false -ghavec2p=false $G \
