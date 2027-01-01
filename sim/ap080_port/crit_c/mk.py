@@ -8,7 +8,8 @@ def sub(a, b, n=1):
 sub("wire lw_req, lw_v, lw_room, lw_on;", "wire lw_req, lw_v, lw_room, lw_on, lw_req_f, snd_push, blt_push, snd_ok; logic snd_req = 0; logic [25:0] snd_ln = 0; wire [2:0] ipl_c; int irq_w = 0;")
 sub(".IPL(3'b111)", ".IPL(ipl_c)")
 sub(".snd_req(1'b0), .snd_ln(26'd0), .snd_ok()", ".snd_req, .snd_ln, .snd_ok")
-sub(".lw_req, .lw_v,", ".lw_req(lw_req_f), .wr_push(snd_push || blt_push || ham), .lw_v,")
+sub(".lw_req, .lw_v,", ".lw_req(lw_req_f), .lw_v,")
+sub(".wr_push(fence && (nw == 1 || nw == 2))", ".wr_push(snd_push || blt_push || ham || (fence && (nw == 1 || nw == 2)))")
 sub(".ziiram_active(1'b0)", ".ziiram_active(1'b1)")
 # the SDRAM's other banks: the Zorro II board
 sub("if (ram_wadr[24:20] != 0 || (ram_wadr[19] && !chip8m)) complain(\"SDRAM request outside chip RAM\");", "")

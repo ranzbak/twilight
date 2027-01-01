@@ -5,6 +5,7 @@
 //   4n mixes that doc/honig.md calls unsafe, the even number: nothing went wrong.  40/41 the target by the Copper, 1.5 ms later the start by the CPU, 42/43 the step, 44/45 a job of the CPU's that continues the Copper's,
 //      46/47 a job of the CPU's behind one of the Copper's: are the lines that it drew dropped?
 //      48/49 a texture that the CPU writes, without a flush, between two jobs of a list that are 11 ms apart, 4c/4d the second of them by its start word alone; 4a the CPU's job straight behind the Copper's: coherent as ever
+//      4b what is lost in 41 is lost, but no other memory is written for it
 //   5n the RESET instruction with such a list at work, 60 to 63 the four resets of kick.cpp
 #define COPHCRIT
 #include "cophonig.c"
@@ -137,6 +138,21 @@ mixes:
 		finish(); idle(); listed = 0; job(1, old, 5, RTG + A, 1000); idle(); MW(0x5e, 1000); idle(); flush();
 		u32 n = 0; for (u32 i = 4000; i < 8000; i += 4) n += rd(RTG + A + i) != rd(RTG + B2 + i);
 		stage(0x4c + (n != 0)); if (n) stage(0x4e);
+	}
+
+	stage(0x4b);                                    // 40/41 loses changed lines 4 MB behind the target, and only those: the address of the lines that the CPU has read last stays as it is.  First with the target from the CPU: nothing is lost
+	for (int k = 0; k < 2; k++) {
+		const u32 t = FAST + A, o = t + NEXT, x = FAST + 0x580000;
+		clear(o, 0x2000); for (u32 i = 0; i < 0x4000; i += 4) put(x + i, val(i, 7));
+		flush(); lapse(); lapse();
+		listed = 0; job(0, FAST + TEX, 9, RTG + A, 1); idle();
+		at(LIST); listed = 1; words = 0; reg(0x54, t); done(); start_list(); finish(); idle(); lapse(); lapse(); listed = 0;
+		for (u32 i = 0; i < 0x2000; i += 4) put(o + i, val(i, 8));
+		for (u32 i = 0x2000; i < 0x4000; i += 64) (void)rd(x + i);
+		if (!k) ML(0x54, t);
+		MW(0x5e, 2047); idle(); flush();
+		for (u32 i = 0; i < 0x4000; i += 4) same(val(i, 7), rd(x + i), x + i);
+		if (!k) for (u32 i = 0; i < 0x2000; i += 4) same(val(i, 8), rd(o + i), o + i);
 	}
 
 	stage(0x4a);                                    // the CPU's job in the very moment in which the Copper's is over: its lines are dropped as ever, no flush (a job in the card and one in Fast RAM)

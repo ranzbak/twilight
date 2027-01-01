@@ -125,7 +125,7 @@ HDMI: **the scaler needs no change.** 8 of the 21 rasters ran through its RTL, f
 
 ## 4. Memory
 
-- **Any DDR3 address**, translated once a picture with `honig_mem`'s decode. Chip RAM: S08, the switch `EAGA_CHIP` (`in-progress/S08-chip-ram-pictures.md`); without it, and for the SDRAM boards always, such an address leaves the picture of the chipset or of P96 on the screen. `AllocMem(MEMF_ANY)`, what the samples use, gives DDR3 first.
+- **Any DDR3 address**, translated once a picture with `honig_mem`'s decode. Chip RAM: S08, the switch `EAGA_CHIP` (`done/S08-chip-ram-pictures.md`); without it, and for the SDRAM boards always, such an address leaves the picture of the chipset or of P96 on the screen. `AllocMem(MEMF_ANY)`, what the samples use, gives DDR3 first.
 - **The CPU's cache.** Fast RAM is copyback, so a drawing may still be in the cache. **Only a store of the CPU can start a push** (`ap68080_dcache.sv` 662-683). S04: a store of a valid mode to `$DFF1F4`, or to `$DFF1EC-1EF` while a mode or a P96 screen is on, pushes all changed lines and turns write-through on;
   EAGA then holds it with `ext_busy`, taken from the mode and address **written**, not the ones shown, for as long as they name a picture outside the card. Clearing the registers pushes nothing. Over a P96 screen a size 0 with a valid format counts too (RiVA's `$0006`). An address in the card's memory pushes nothing if the store carries its top byte;
   a mode does, the core does not know the address: with a picture in the card and the same mode written every picture that is one walk through the cache and 1.2 ms of write-through each time.

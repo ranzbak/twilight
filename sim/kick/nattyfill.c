@@ -71,7 +71,10 @@ static void film(int n)
 	}
 	stage(0x40); W(0x296) = 0x0fff; pause(20);
 }
-void run(void)
+#ifndef FILL_RUN                                // (critpic.c has its own)
+#define FILL_RUN run
+#endif
+void FILL_RUN(void)
 {
 	stage(0); config();
 	__asm__ volatile("movec %0,%%dtt0" :: "d"(0x00ffc020));      // copyback everywhere, as SetPatch has it

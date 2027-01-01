@@ -1,4 +1,4 @@
-// The registers of Apollo's overlay windows, which we do not have (X01, plan/complete/in-progress/X01-other-eaga-features.md): $DFF3B0-3C2, $DFF3D0-3E2, $DFF37C, $DFF38C.
+// The registers of Apollo's overlay windows, which we do not have (X01, plan/complete/done/X01-other-eaga-features.md): $DFF3B0-3C2, $DFF3D0-3E2, $DFF37C, $DFF38C.
 // For the chipset they are mirrors of $DFF1xx.  While a P96 screen or a mode is on, it must not see them (run.sh ECOH=1 NATTY=1 ROM=pip, README.md); tb_kick.sv looks at each word of the CPU's too.
 //   80 no such screen: window 1's format, $DFF3DC, is BEAMCON0 as before, 60 Hz; the colours too
 //   81 a P96 screen: still PAL   82 each register by word, long, byte, at odd addresses, by reads: no colour changes; the other half of a long that has one of them still gets through
@@ -34,6 +34,7 @@ void run(void)
 
 	stage(0x81); screen(SCREEN, 1); pause(20);
 	window(0x3d0, 0x0102); pal(1);
+	*(volatile u16 *)0xdf03dc = 0x0102; pal(0); W(0x1dc) = 0x0020; pal(1);      // another copy of the page is the chipset's, fenced nowhere
 	if (aga) {
 		stage(0x82); inks();
 		window(0x3b0, 0x0102); still(0);

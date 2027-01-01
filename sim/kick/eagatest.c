@@ -197,6 +197,57 @@ static void chips(u32 mem, u32 card)
 	}
 }
 
+// ---- the critic's (+param=4096, with 512 of 8 MB; bits 13 to 15: only part 1 to 7, 10 10 6 6 6 6 4 pictures): what S08's own legs leave out.  4096 alone: every format at odd places, the CPU's stores without a flip, a storm of modes, the CPU's RESET
+static void __attribute__((noinline)) cpu_reset(void)            // called with the stack in chip RAM
+{
+	__asm__ volatile("nop\n reset\n move.w #2000,%%d0\n1: dbra %%d0,1b\n move.b #3,0xbfe201\n move.b #2,0xbfe001\n nop" ::: "d0", "cc");
+	config(); W(0x1dc) = 0x20;
+}
+static void crits(u32 mem, u32 card)
+{
+	const u32 up = PARAM & 512 ? 0x400000 : 0, at = PICV + up;
+	const int part = PARAM >> 13 & 7;
+	static const struct { u16 nr; u16 off; } f[] = { {31, 1}, {31, 15}, {41, 7}, {42, 2}, {42, 14}, {33, 6}, {34, 1}, {34, 15}, {35, 2}, {35, 14}, {36, 4}, {36, 12}, {37, 10}, {38, 6}, {162, 8}, {96, 0}, {85, 6}, {151, 3}, {141, 13} };
+	struct pic p;
+	u32 r = 0x1234567;
+	LOW(0x474) = 0;
+	saga_palette();
+	draw(&p, 11, mem); saga_show(0x0101, &p); blank(12);
+	for (u32 i = 0; i < sizeof f / sizeof *f; i++) { if (part && part != (i < 10 ? 1 : 2)) continue; stage(0x80 + i); chip_pic(f[i].nr, at + f[i].off, mem); next(f[i].nr, at + f[i].off, f[i].nr); }
+	if (!part || part == 2) {
+	stage(0xa0);                                    // no flip, no push: the stores, and nothing on the bus behind them
+	for (u32 i = 0; i < pic_bytes(42); i += 4) LOW(at + i) = 0x12345678;
+	draw(&p, 42, mem); pic_make(&p, 42, (u8 *)at, pic_bytes(42)); saga_show(0x0402, &p); blank(3);
+	while (saga_line() < 300) ;
+	LOW(0x458) = 42 + 1000 * ++LOW(0x474);
+	to_chip(at, mem, pic_bytes(42));
+	for (volatile int i = 0; i < 1; i++) ;
+	blank(1); shoot(LOW(0x458));
+	}
+	for (int k = 0; k < 8; k++) {                   // a storm: any mode, any address, at any time
+		static const u16 m[] = { 0, 0x0301, 0x0402, 0x0501, 0x0b02, 0x0d01, 0x1201, 0x0305, 0x0006, 0x0404 };
+		static const u32 a[] = { 0, PICV + 0x1234, 0x1ff800, 0x7ff001, FAST + 0x400000, FAST + 0x433333, 0x200000, 0xc00000, RTG + 0x300000, 0x9000000 };
+		if (part && part != 3 + k / 2) { r += 77; continue; }
+		stage(0xb0 + k);
+		for (int i = 0; i < 150; i++) {
+			r = r * 0x9e3779b1 + 0x1234567;
+			if (r >> 30 == 0) W(0x1f4) = m[(r >> 8 & 0xff) % 10]; else if (r >> 30 == 1) L(0x1ec) = a[(r >> 8 & 0xff) % 10]; else if (r >> 30 == 2) { W(0x1e6) = r >> 8; } else { W(0x1f4) = m[(r >> 8 & 0xff) % 10]; L(0x1ec) = a[(r >> 16 & 0xff) % 10]; }
+			for (u32 n = k & 1 ? r >> 4 & 0x3ff : r >> 4 & 0xf; n; n--) (void)W(6);
+		}
+		const int nr = k & 2 ? 31 : 42;
+		chip_pic(nr, at, mem); pic_make(&p, nr, (u8 *)at, pic_bytes(nr)); saga_show(pic_mode(nr), &p); blank(12);
+		next(nr, at, nr); draw(&p, 11, mem); next(11, mem, 11); next(nr, at, nr);
+	}
+	for (int k = 0; k < 4; k++) {                   // the CPU's RESET instruction in the middle of such a picture
+		if (part && part != 7) break;
+		stage(0xc0 + k);
+		while (saga_line() > 100) ;
+		while (saga_line() < 120 + 31 * k) ;
+		__asm__ volatile("move.l %%sp,%%a2\n lea 0x4000,%%sp\n jsr (%0)\n move.l %%a2,%%sp" :: "a"(cpu_reset) : "d0", "d1", "a0", "a1", "a2", "cc", "memory");
+		blank(3); saga_palette(); pic_make(&p, 42, (u8 *)at, pic_bytes(42)); chip_pic(42, at, mem); saga_show(0x0402, &p); blank(12); next(42, at, 42);
+	}
+}
+
 void run(void)
 {
 	stage(0); config();
@@ -274,6 +325,7 @@ __attribute__((used)) void tests(void)
 		shot(); saga_put(&none); DRV(0x78) = 0; blank(3);
 	}
 	if (PARAM & (256 | 1024 | 2048)) chips(mem, card);
+	if (PARAM & 4096) crits(mem, card);
 	if (PARAM & 64) coppers(mem);
 	if (PARAM & 4) for (int s = 1; s <= 10; s++) show(10 * s + 2, mem);
 	if (PARAM & 8) for (int s = 11; s <= SIZES; s++) show(10 * s + 2, mem);

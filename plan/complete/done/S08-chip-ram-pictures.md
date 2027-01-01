@@ -183,5 +183,6 @@ address is taken as the Amiga sees it, so above 2 MB in bank 1, and behind the e
 - `sim/eaga/run.sh` could not be built since B03 (the pin `mem_rst`); its cut of `minimig_virtual_top.v` and three benches know it again.
 
 **Found on the way, not S08's and not touched:** in `sdram_ctrl.v` with `WCOMB=0`, as on the board, `wb_slot2ok` is for one clock still about the address of the write before. A write of the CPU to another bank that reaches the write buffer in that clock (one in 16)
-can open a bank in slot 2 that slot 1 has open; the vendor's model reports it, without a picture too. `rtg_slot2bank_ok` beside it was made for the same fault. Seen in the bench with writes to bank 0 after writes to bank 1. On the board the CPU reaches chip RAM, slow RAM and
-Kickstart over the chip bus and most Fast RAM is in the DDR3, so what is left are writes that change between Zorro II RAM and the SDRAM's Zorro III board (not followed up).
+can open a bank in slot 2 that slot 1 has open; the vendor's model reports it, without a picture too. `rtg_slot2bank_ok` beside it was made for the same fault. Seen in the bench with writes to bank 0 after writes to bank 1. On the board the CPU reaches chip RAM over the chip
+bus, but slow RAM ($C00000-$D7FFFF) goes through the SDRAM port, bank 0; so writes that change between slow RAM and Zorro II RAM or the SDRAM's Zorro III board can do it, right behind a
+CINV or CPUSH of the instruction cache. Repaired as C02.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# run.sh [AP080=0|1] [ROM=<path>|memtest|blitf|chipspd|chip8m|honig|natty|nattyco|nattyfill|eaga|eagatest|earegs|copper|cophonig|copnatty|cophcrit|copall|slots|pip] [DDR3=0|1] [HONIG=0|1 [EAGA=0|1] [COH=0|1 [ECOH=0|1: with EAGA [CMAP=0|1]]] [NATTY=0|1: with EAGA [NCOH=0|1] [ECHIP=0|1: EAGA_CHIP]]] [POST=0|1: DDR3_POST] [LINE64=0|1: DDR3_LINE64] [LINEW=0|1: DDR3_LINEW] [L2=0|1: SDRAM_L2] [WC=0|1: SDRAM_WCOMB] [CHIP8M=0|1] [THREADS=n] [BUILD=0|1] [RUN=0|1] [TAG=name] [+plusarg...]
+# run.sh [AP080=0|1] [ROM=<path>|memtest|blitf|chipspd|chip8m|honig|natty|nattyco|nattyfill|eaga|eagatest|earegs|copper|cophonig|copnatty|cophcrit|copall|slots|pip|critpic] [DDR3=0|1] [HONIG=0|1 [EAGA=0|1] [COH=0|1 [ECOH=0|1: with EAGA [CMAP=0|1]]] [NATTY=0|1: with EAGA [NCOH=0|1] [ECHIP=0|1: EAGA_CHIP]]] [POST=0|1: DDR3_POST] [LINE64=0|1: DDR3_LINE64] [LINEW=0|1: DDR3_LINEW] [L2=0|1: SDRAM_L2] [WC=0|1: SDRAM_WCOMB] [CHIP8M=0|1] [THREADS=n] [BUILD=0|1] [RUN=0|1] [TAG=name] [+plusarg...]
 # Kickstart from reset to the first disk access; the last lines say KICK PASS or KICK FAIL (README.md).
 # Log: build/kick/<TAG>.log. In the environment: JOBS=n compile jobs (3), CORE080=<folder> another AP68080 (COH=1 needs one with EXT_WRITER, ECOH=1 one with EXT_SCREEN, CMAP=1 one with EXT_MAP, NCOH=1 one with EXT_SOUND),
 # EXTRA=<files> more sources (sim/agnus_uae/tap.sv).
@@ -38,13 +38,15 @@ if [ "$ROM" = memtest ] || [ "$ROM" = blitf ] || [ "$ROM" = chipspd ] || [ "$ROM
 	[ "$RUN" = 0 ] || "${VASM:-/opt/vbcc/bin/vasmm68k_mot}" -quiet -Fbin -m68040 -no-opt -DM080="$AP080" $D -L "$B/$(basename "$S").lst" -o "$ROM" $S.s
 	PLUS=(+own=1 "${PLUS[@]}")
 fi
-if [ "$ROM" = copall ] || [ "$ROM" = honig ] || [ "$ROM" = honig_coh ] || [ "$ROM" = natty ] || [ "$ROM" = nattyco ] || [ "$ROM" = nattyfill ] || [ "$ROM" = eaga ] || [ "$ROM" = earegs ] || [ "$ROM" = eagatest ] || [ "$ROM" = copper ] || [ "$ROM" = cophonig ] || [ "$ROM" = copnatty ] || [ "$ROM" = cophcrit ] || [ "$ROM" = slots ] || [ "$ROM" = pip ]; then            # honig_coh, eaga, earegs, copper, cophonig: without a cache push around the jobs
+if [ "$ROM" = copall ] || [ "$ROM" = honig ] || [ "$ROM" = honig_coh ] || [ "$ROM" = natty ] || [ "$ROM" = nattyco ] || [ "$ROM" = nattyfill ] || [ "$ROM" = eaga ] || [ "$ROM" = earegs ] || [ "$ROM" = eagatest ] || [ "$ROM" = copper ] || [ "$ROM" = cophonig ] || [ "$ROM" = copnatty ] || [ "$ROM" = cophcrit ] || [ "$ROM" = slots ] || [ "$ROM" = pip ] || [ "$ROM" = critpic ]; then            # honig_coh, eaga, earegs, copper, cophonig: without a cache push around the jobs
 	[ $ROM != nattyco ] || PLUS=(+pictures=4 "${PLUS[@]}")
 	[ $ROM != nattyfill ] || PLUS=(+fill "${PLUS[@]}")
+	[ $ROM != critpic ] || PLUS=(+fill "${PLUS[@]}")
 	[ $ROM != eaga ] || PLUS=(+pictures=$([ $CMAP = 0 ] && echo 66 || echo 83) "${PLUS[@]}")
 	[ $ROM != copper ] || PLUS=(+pix=1 "${PLUS[@]}")
 	[ $ROM != pip ] || PLUS=(+pix=1 "${PLUS[@]}")
 	[ $ROM != copall ] || PLUS=(+pix=1 "${PLUS[@]}")
+	[ $ROM != cophcrit ] || PLUS=(+unsafe "${PLUS[@]}")      # (the steps from 40 on break Honig's rules: the core counts the changed lines that it loses, and goes on)
 	# honig.c needs the m68k compiler of amiga_sw/HonigFlag/Makefile; without it (the VM) the image of an earlier run
 	D=$([ $ROM != honig_coh ] || echo -DCOH) S=${ROM%_coh}.c
 	T=$R/amiga_sw/HonigFlag/flag.c; [ $ROM != eagatest ] || T="$R/amiga_sw/EagaTest/pic.c $R/amiga_sw/EagaTest/saga.c $R/amiga_sw/EagaTest/cop.c"
@@ -56,7 +58,7 @@ if [ "$ROM" = copall ] || [ "$ROM" = honig ] || [ "$ROM" = honig_coh ] || [ "$RO
 		-Wno-pointer-sign -Wno-array-bounds -Wno-sign-compare -I"$B" -Wa,-I"$B" -Wl,-Ttext=0xf80000,-Tbss=0x48000100,--no-warn-rwx-segments,--oformat=binary \
 		honig_start.S $S $T -o "$ROM"
 	truncate -s 512K "$ROM"; }
-	PLUS=("${PLUS[@]}" +own=1 +param=$((1 + 2 * CMAP + 8 * NCOH)) $([ $S = natty.c ] || [ $S = nattyco.c ] || [ $S = nattyfill.c ] || [ $S = eagatest.c ] || [ $S = slots.c ] || echo +fmode=3) +w_total=1500)      # (the first one counts)
+	PLUS=("${PLUS[@]}" +own=1 +param=$((1 + 2 * CMAP + 8 * NCOH)) $([ $S = natty.c ] || [ $S = nattyco.c ] || [ $S = nattyfill.c ] || [ $S = eagatest.c ] || [ $S = slots.c ] || [ $S = critpic.c ] || echo +fmode=3) +w_total=1500)      # (the first one counts)
 fi
 if [ "$BUILD" = 1 ]; then
 exec 8> "$B/lock"; flock 8        # two ROMs, one machine: the same folder
@@ -74,10 +76,11 @@ if [ "$AP080" = 1 ]; then
 	scroff)   plant W -e "s/^\t\.EXT_SCREEN .*//" ;;
 	mapoff)   plant W -e "s/^\t\.EXT_MAP .*//" ;;
 	mark)     D=$B/ap68080_dcache.sv; sed "s/^\t\t\tassign mark = .*/\t\t\tassign mark = 1'b0;/" "$C/rtl/ap68080_dcache.sv" > "$D"; cmp -s "$D" "$C/rtl/ap68080_dcache.sv" && exit 1 ;;
+	dropped)  D=$B/ap68080_dcache.sv; sed "s/dirty_q\[w\] & {4{tq\[w\]\[TW\]}}/dirty_q[w]/" "$C/rtl/ap68080_dcache.sv" > "$D"; cmp -s "$D" "$C/rtl/ap68080_dcache.sv" && exit 1 ;;
 	scrany)   D=$B/ap68080_dcache.sv; sed "s/^\t*names = /&1'b1 || /" "$C/rtl/ap68080_dcache.sv" > "$D"; cmp -s "$D" "$C/rtl/ap68080_dcache.sv" && exit 1 ;;
 	esac
 	CORE="$(cd "$C" && for f in $(bash tools/rtl_files.sh); do echo "$C/$f"; done) $W tap080.sv"
-	[ "$FAULT" != scrany ] && [ "$FAULT" != mark ] || CORE=${CORE/$C\/rtl\/ap68080_dcache.sv/$D}
+	[ "$FAULT" != scrany ] && [ "$FAULT" != mark ] && [ "$FAULT" != dropped ] || CORE=${CORE/$C\/rtl\/ap68080_dcache.sv/$D}
 	[ $LINE64 = 0 ] || grep -qw LONG_LINE "$C/rtl/ap68080.sv" || { echo "run.sh: LINE64=1 needs a core with LONG_LINE"; exit 2; }
 	[ $LINEW = 0 ] || grep -qw LINE_WB "$C/rtl/ap68080.sv" || { echo "run.sh: LINEW=1 needs a core with LINE_WB"; exit 2; }
 	[ $B2B = 0 ] || grep -qw STORE_B2B "$C/rtl/ap68080.sv" || { echo "run.sh: B2B=1 needs a core with STORE_B2B"; exit 2; }
@@ -147,6 +150,18 @@ cmirror) MOD=$R/rtl/minimig/minimig.v; plant MOD -e "s/{cpu_address_out\[15:2\],
 cnext)   MOD=$R/rtl/minimig/minimig.v; plant MOD -e "s/{cpu_address_out\[15:2\], 2'b00} == 16'hF380/{cpu_address_out[15:3], 3'd0} == 16'hF380/" ;;
 cread)   MOD=$R/rtl/minimig/minimig.v; plant MOD -e '/^wire         pl_cpu/s/ && (cpu_hwr || cpu_lwr)//' ;;
 cecs)    MOD=$R/rtl/minimig/minimig.v; plant MOD -e '/ pl_adr <= /s/chipset_config\[4\] && //' ;;
+# the critic's of S08 and X01 (../crit_s08/all.sh)
+kdrv)    MOD=$R/rtl/eaga/eaga_pixel.v; plant MOD -e 's/chip <= in_chip \&\& !in_drv;/chip <= in_chip;/' ;;      # the driver's picture from chip RAM while a program's address there is left over
+klow)    MOD=$R/rtl/eaga/eaga_fetch.v; plant MOD -e 's/show \&\& !in_chip \&\& used/show \&\& used/' ;;          # Honig and the RTG blitter wait for a picture in chip RAM
+k8m)     plant TOP -e '/EAGA_CHIP)) mypixel/,/prog_hi/s/\.chip8m(chip8m)/.chip8m(1'"'b1"')/' ;;              # $200000 on counts as chip RAM with 2 MB too
+k8n)     plant TOP -e '/EAGA_CHIP)) mypixel/,/prog_hi/s/\.chip8m(chip8m)/.chip8m(1'"'b0"')/' ;;
+kcn)     MOD=$R/rtl/eaga/eaga_fetch.v; plant MOD -e "s/assign c_addr     = blk\[23:4\]/assign c_addr     = {2'b00, blk[21:4]}/" ;;
+kcard)   MOD=$R/rtl/eaga/eaga_fetch.v; plant MOD -e "s/we <= c_fill \&\& cn\[0\];/we <= c_fill \&\& cn[0] \&\& cn != 3'd7;/" ;;   # a line's last word lost
+kfpage)  MOD=$R/rtl/minimig/minimig.v; plant MOD -e "s/cpu_address_out\[15:8\] == 8'hF3/cpu_address_out[11:8] == 4'h3/" ;;   # other copies of the page too
+kflate)  MOD=$R/rtl/minimig/minimig.v; plant MOD -e "s/^reg          fence = 1'b0;/reg fence = 1'b0, fe_a = 1'b0, fe_b = 1'b0, fe_c = 1'b0; always @(posedge clk) {fe_c, fe_b, fe_a} <= {fe_b, fe_a, fence};/" -e 's/{8{fence}}/{8{fe_c}}/' ;;
+kfshown) plant TOP -e 's/\.eaga_scr     (eaga_scr /.eaga_scr     (crtc_on /' ;;             # as shown, not as written
+kfe4)    MOD=$R/rtl/minimig/minimig.v; plant MOD -e "s/7'b1110_00?/7'b1110_0??/" ;;
+kfbyte)  MOD=$R/rtl/minimig/minimig.v; plant MOD -e "s/{8{fence}}/{8{fence \&\& cpu_lwr}}/" ;;            # a byte at an even address gets through
 # the overlay windows' registers (pip.c)
 fnone)   MOD=$R/rtl/minimig/minimig.v; plant MOD -e 's/ | {8{fence}})/)/' ;;
 fgate)   MOD=$R/rtl/minimig/minimig.v; plant MOD -e 's/EAGA != 0 \&\& eaga_scr \&\& sel_reg/EAGA != 0 \&\& sel_reg/' ;;
@@ -173,7 +188,7 @@ pxa)     plant TOP -e "s/\(\.x_hit(eaga_pt_hit), \.x_a(\)eaga_t_a/\1{eaga_t_a[5:
 ntxhit)  plant TOP -e "s/\.x_hit(eaga_nt_hit)/.x_hit(2'b00)/" ;;
 ntxhi)   plant TOP -e "s/\.x_hi(eaga_pal\[31:16\])/.x_hi(eaga_pal[15:0])/" ;;
 ntxa)    plant TOP -e "s/\.x_a({eaga_nt_a, eaga_t_a})/.x_a({2'b11, eaga_t_a})/" ;;
-""|norstreq|nosnoop|snoop8|noack|scroff|scrany|mapoff|mark|ntv20|ntfirst|nthide6) ;;
+""|norstreq|nosnoop|snoop8|noack|scroff|scrany|mapoff|mark|dropped|ntv20|ntfirst|nthide6) ;;
 *) echo "run.sh: unknown FAULT=$FAULT"; exit 2 ;;
 esac
 ghdl --synth --std=08 -fsynopsys --out=verilog -gap040_free_core=1 -ghavertg=$([ $HONIG = 1 ] && echo true || echo false) -ghonig=$HONIG -gddr_post=$POST -gddr_line64=$LINE64 -gddr_linew=$LINEW -geaga=$EAGA -gnatty=$NATTY -ghaveaudio=false -ghavec2p=false $G \

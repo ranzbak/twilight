@@ -134,11 +134,11 @@ Without switches, the plain machine with the AP68080 (this one has not been run 
 IMG=plain KEEP_BIT=1 tools/vivado/image_080.sh
 ```
 
-Everything on, with the settings of the image that is on the board (`i12b`, built this way):
+Everything on, with the settings of the image that is on the board (`i13a`, built this way):
 
 ```bash
-IMG=all KEEP_BIT=1 XENV="SDRAM_L2=0 SDRAM_WCOMB=0 HONIG=1 HONIG_COH=1 EAGA=1 EAGA_COH=1 NATTY=1 NATTY_COH=1 CHIP8M=1 \
-    CORE_MAP=1 DDR3_POST=1 DDR3_LINE64=1 DDR3_LINEW=1 STORE_B2B=1 NET_A2065=1 FPU_BANK=2 MAX_BRAM=300 CTRL_SET=8 IMPL_EFFORT=high \
+IMG=all KEEP_BIT=1 XENV="SDRAM_L2=0 SDRAM_WCOMB=0 HONIG=1 HONIG_COH=1 EAGA=1 EAGA_COH=1 EAGA_CHIP=1 NATTY=1 NATTY_COH=1 CHIP8M=1 \
+    CORE_MAP=1 CHIPSET_LUTRAM=1 DDR3_POST=1 DDR3_LINE64=1 DDR3_LINEW=1 STORE_B2B=1 NET_A2065=1 FPU_BANK=2 MAX_BRAM=300 CTRL_SET=8 IMPL_EFFORT=high \
     PLACE_DIRECTIVE=AltSpreadLogic_high OPT_DIRECTIVE=ExploreArea" tools/vivado/image_080.sh
 ```
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# EAGA_CHIP = 0 (S08, plan/complete/in-progress/S08-chip-ram-pictures.md) is the commit BASE, proven by yosys; a commit, or a folder with its rtl.
+# EAGA_CHIP = 0 (S08, plan/complete/done/S08-chip-ram-pictures.md) is the commit BASE, proven by yosys; a commit, or a folder with its rtl.
 #   ./chip_same.sh          eaga_pixel with what is under it, and natty_mem, every register and output; and natty_mem with PIC = 1 while no picture asks
 #                           minimig_virtual_top around them: EAGA=1 CHIP8M=1 BASE=8e604572 ./whole.sh minimig_virtual_top
 #   ./chip_same.sh faults   EAGA_CHIP = 1 in place of 0, and each new line by itself: each must show

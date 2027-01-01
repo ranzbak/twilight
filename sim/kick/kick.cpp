@@ -462,6 +462,7 @@ int main(int argc, char **argv) {
 		}
 	}
 	double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+	t->final();                                   // (the counts of the final blocks)
 	if (!passed && !done) printf("KICK FAIL: the simulation stopped at %.2f ms\n", ms(cyc));
 	if (passed && own) printf("KICK PASS: memtest\n");
 	else if (passed) printf("KICK PASS: every milestone, the last one %s\n", ms_name[stop_ms]);
