@@ -6,24 +6,12 @@
 // a full power cycle cured it (JTAG reloads do not reset it).
 //
 //   default:  write, write, stop (what audio_volume() and adv7511.c do) -> PASS
-//   +fix:     i2c_write_multi with LAST_BYTE on the last byte -> FAILS: the
-//             multi path sends no STOP and the next transfer is appended to the
-//             open one (the bytes land in registers 3 and 4).  i2c_write_multi
-//             is unused in the firmware; do not start using it without fixing
-//             STATE_WRITE_MULTI's stop in i2c_master_mmio.sv.
+//   +fix:     i2c_write_multi -> FAILS: i2c_master_mmio.sv does not have the
+//             command (the firmware does not use it).
 // Derived from tb_i2c_fwseq.sv; the slave is the same register file (its
 // 0x39 address stands in for the MAX9850).
 //
-//   xvlog -sv tb_i2c_vol.sv ../../rtl/host/i2c_master_mmio.sv ../../rtl/openaars/adv7511/i2c_master.v
-//   xelab tb_i2c_vol -s vsnap && xsim vsnap -R [-testplusarg fix]
-//
-// was: tb_i2c_fwseq -- the OSD firmware's ADV7511 I2C sequences through
-// rtl/host/i2c_master_mmio.sv against a register-file slave that logs every
-// register WRITE, to see what the bus really does (Paul 2026-09-27: the OSD
-// HDMI clock delay reverts to the default as soon as the menu cursor moves).
-//
-//   xvlog -sv tb_i2c_fwseq.sv ../../rtl/host/i2c_master_mmio.sv ../../rtl/openaars/adv7511/i2c_master.v
-//   xelab tb_i2c_fwseq -s snap && xsim snap -R
+//   ./run.sh vol
 `timescale 1ns / 1ps
 module tb_i2c_vol;
 logic clk = 0, rst = 1;

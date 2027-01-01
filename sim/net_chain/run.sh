@@ -50,7 +50,6 @@ hardware() {
 	# "=" in clocked blocks that other blocks read on the same edge (sim/kick)
 	hook agnus_copper.v 's/^(\s+(copjmp1|copjmp2|strobe1|strobe2|strobe)) = /\1 <= /'
 	hook paula_floppy_fifo.v 's/^(\s+out)=mem/\1<=mem/'
-	hook i2c_master_mmio.sv '/\$monitor/d'
 	# the top: another 68k; the VHDL's generics are fixed below; TIMER can run faster
 	hook minimig_virtual_top.v '/^TG68K #\(/,/^\);/c net_cpu tg68k (.clk(CLK_114), .nreset(tg68_rst), .ena7RDreg(tg68_ena7RD), .ena7WRreg(tg68_ena7WR), .dtack(tg68_dtack), .data_read(tg68_dat_in), .addr(tg68_adr), .data_write(tg68_dat_out), .as(tg68_as), .uds(tg68_uds), .lds(tg68_lds), .uds2(tg68_uds2), .lds2(tg68_lds2), .rw(tg68_rw), .nResetOut(tg68_nrst_out), .ram_req(tg68_ram_req), .ram_we(tg68_ram_we), .ram_wadr(tg68_ram_wadr), .ram_bs(tg68_ram_bs), .ram_ack(tg68_ram_ack));'
 	hook minimig_virtual_top.v '/^cfide #\(/,/^\) mycfide \(/c cfide mycfide ('
