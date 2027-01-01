@@ -51,7 +51,7 @@ Honig, another brand of soups. And Honig happens to be the surname of this core'
 January 2027, one board (OpenAARS v5 with the older QMTech core board):
 
 - Kickstart 3.1 and Workbench boot from hard disk images; SysInfo, AIBB, RTG, AMMX and 3D demos run.
-- The image with all switches on (below) meets timing with 0.07 ns to spare and fills 80 % of the LUTs, 98 % of the
+- The image with all switches on (below) meets timing with 0.14 ns to spare and fills 79 % of the LUTs, 96 % of the
   slices and 95 % of the block RAM. There is hardly any room left: a change can fail to fit.
 - **Put a fan on the FPGA.** Without one it reached about 68 degrees and programs became unstable.
 - Programs that need an MMU (Enforcer, MuForce, virtual memory) do not work.
