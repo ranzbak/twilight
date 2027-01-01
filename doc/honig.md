@@ -93,8 +93,9 @@ The Copper can write `$DFF250-$DFF28F` (FMODE bit 4, by moves of 16 and of 32 bi
   through from then on. That ends when the CPU writes the picture's address (`$DFF1EC`) again. A program that shows a new picture by the CPU each time pays only from the list's word to its next picture; one that shows the same
   picture, or changes it by the Copper, should write the address again after the list's last job.
 - Not safe: the Copper writes the target's address and the CPU starts the job, with a target in Fast RAM. The cache drops its lines at the addresses that Honig writes, to the place within 4 MB, and before a job of the CPU's it
-  first writes out the changed ones of the blocks that **the CPU** has named. The Copper's target is not among them, so a changed line there, or one of another program at the same place within another 4 MB, is lost. There is no
-  time after which this becomes safe. Write the target's address by the one that writes the start.
+  first writes out the changed ones of the blocks that **the CPU** has named. The Copper's target is not among them, so a changed line there, or one of another program at the same place within another 4 MB, is lost. In the images
+  up to i12b it can be worse: a later flush of the whole cache then writes such a line to another address, so it can damage memory of any program (found 2027-01-01 in simulation, repair under way).
+  There is no time after which this becomes safe. Write the target's address by the one that writes the start.
 - A 32-bit move is two words: one to `$8264` also clears bit 1 of `$DFF264`.
 
 ## Mip level (bit 4 of `size`)
