@@ -65,6 +65,19 @@ always @(posedge clk) if (reset) begin
 	up_ <= fr.wr_push ? up_ + 1 : 0; if (up_ > upmax) upmax = up_; if (fr.wr_push) upsum++;
 end
 final $display("CRIT push: wr_push up %0d clocks at most, %0d in all; a line waits for room %0d at most, %0d in all; %0d pushes of a page or all, %0d at most, %0d in all; interrupt %0d at most, %0d in all; an instruction %0d; end at %0d", upmax, upsum, lrmax, lrsum, nkw, kwmax, kwsum, iwmax, iwsum, pwmax, $time / 1000);
+// resets in the middle of a line (+hard +cutlw, +cutbrd): where they hit, and that nothing of the line is left 40 clocks later
+int rq_ = 0, ncut = 0, n1 = 0, n2 = 0, nhalf = 0, nfull = 0, nout = 0, ngo = 0, nrf = 0; int nword [0:4]; initial foreach (nword[i]) nword[i] = 0;
+always @(posedge clk) begin
+	rq_ <= hard || cut || !reset ? rq_ + 1 : 0;
+	if (rq_ == 0 && (hard || cut) && lw_on) begin
+		ncut++; if (fr.lw_n == 1) n1++; else n2++;
+		if (fr.wc_v && fr.lw_full) nfull++; else if (fr.wc_v) begin nhalf++; nword[int'(fr.wc_be[0]) + int'(fr.wc_be[4]) + int'(fr.wc_be[8]) + int'(fr.wc_be[12])]++; end
+		if (fr.bstate == fr.B_WRITE && fr.lw_out) nout++;
+		if (lw_req) ngo++; end
+	if (rq_ == 40 && !hard && !cut && (lw_on || fr.lw_n != 0 || lw_room || fr.lw_full || lw_req)) complain("something of a line is left behind a reset");
+	if (rq_ == 0 && reset && lw_on && lw_req && fr.lw_n == 3) complain("three blocks have room");
+end
+final if (ncut != 0) $display("CRIT cut: %0d line writes cut by a reset: %0d with one block on its way, %0d with two; %0d in the middle of a block (behind 1, 2, 3 long words: %0d %0d %0d), %0d with a whole block waiting, %0d with one on its way to the controller, %0d with more to ask for", ncut, n1, n2, nhalf, nword[1], nword[2], nword[3], nfull, nout, ngo);
 // interrupts: level 3 until the handler writes $F120
 logic irqn = 1; int nirq = 0, irq_q = 0; assign ipl_c = irqn ? 3'b111 : 3'b100;
 always @(posedge clk) begin if (irqn && irqp != 0 && reset && rnd(irqp) == 0) begin irqn <= 0; nirq++; end irq_q <= irq_w; if (irq_w != irq_q) irqn <= 1; end
