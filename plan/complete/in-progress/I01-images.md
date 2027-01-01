@@ -193,3 +193,5 @@ i8a (20:10, spare, not loaded): WNS +0.072, WHS +0.024, 15,387 slices (97.1 %); 
 **Mesh on i11a (Paul, 2027-01-01, `mesh hires stats`, 1280x720)**: 4,748 frames in 9,600 ticks = 24.7 a second; 21.2 on p7a (2026-12-28, 4,077 frames; other core changes lie between); pattern 11, the slowest, 13.4 (11.4), the best 44.9 (38.2); scene 27 ms, to the screen 8, show and clear 4.
 
 **Mesh at 640x480 on i11a (Paul, 2027-01-01, `mesh stats`)**: 6,791 frames in 9,599 ticks = 35.4 a second; 30.1 on p6a (2026-12-27); pattern 11 19.9 (16.7), patterns 0 and 1 at the cap of 50; scene 20 ms (25), to the screen 3 (4), show and clear 1 (2).
+
+**Intrinsic Gravity on i11a (Paul, 2027-01-01, `Intrinsic stats`, 640x360)**: 25.6 pictures a second; squares 45.0 (this program stops at 50 a second, the one of 2026-12-29 did not: 62.2), dots 22.7, lace 14.5, cubes 25.1, eye 21.1, triangles 41.9, rings 23.9, torus 30.9, sunflower 16.7, ribbons 15.3, wheel 38.3, stripes 15.4, posters 12.1, end card 17.7; drawing 28.2 ms, to the screen 8.8 (10.7), flip 1.9.
