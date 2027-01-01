@@ -11,7 +11,7 @@ if [ "$1" = mutants ]; then
 		if FILE=build/m_$1.vhd ./proof.sh > build/m_$1.txt; then echo "$1: NOT FOUND"; rc=1; else echo "$1: found in $(grep -c NOT build/m_$1.txt) of 3 builds"; fi
 		grep -q "model found\|Reached" build/proof*.log || { echo "$1: no verdict, see build/proof1.log"; rc=1; }
 	}
-	mut step  's/step := "01" WHEN last/step := "10" WHEN last/'
+	mut step  's/THEN step := "01"/THEN step := "10"/'
 	mut swap  's/u_wdat_r(15 downto 0) & u_wdat_r(31 downto 16)/u_wdat_r/'
 	mut byte4 's/rbuf(31 downto 24) <= u_rdat(15 downto 8)/rbuf(31 downto 24) <= u_rdat(7 downto 0)/'
 	mut more  's/more   <= m(2 to 4)/more   <= m(2 to 3) \& "0"/'
@@ -21,6 +21,7 @@ if [ "$1" = mutants ]; then
 fi
 git show "${REF:-80296510}:rtl/soc/ap040_ram_seq.vhd" > build/old.vhd
 cat "${FILE:-../../rtl/soc/ap040_ram_seq.vhd}" > build/new.vhd
+ghdl -s --std=93c build/new.vhd || { echo "not VHDL-93, as Vivado reads it"; exit 1; }
 n=0
 for g in "" "-gaw=28 -gline_burst=1 -gpost=1 -gline64=1" "-gaw=28 -gline_burst=1"; do
 	n=$((n+1)); aw=$([ $n = 1 ] && echo 26 || echo 28)

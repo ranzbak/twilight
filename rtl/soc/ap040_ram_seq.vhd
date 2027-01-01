@@ -186,7 +186,7 @@ BEGIN
 				odd      <= addr(0);
 			ELSIF next_u = '1' THEN
 				-- two words on, or one: the next line
-				step := "01" WHEN last = '1' ELSE "10";
+				IF last = '1' THEN step := "01"; ELSE step := "10"; END IF;   -- (VHDL-93: Vivado reads this file so)
 				u_wadr_r <= std_logic_vector(unsigned(u_wadr_r) + step);
 				IF last = '1' THEN u_wdat_r <= u_wdat_r(15 downto 0) & u_wdat_r(31 downto 16); END IF;
 			ELSIF line64 /= 0 AND st = RS_LREQ AND (l_ack = '1' OR bcnt /= 0) THEN
