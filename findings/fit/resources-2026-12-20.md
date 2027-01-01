@@ -60,9 +60,13 @@ in the slices around it (162).
   - disk DMA (`dsk1`) 14, `amiga_clk` 14, `hostcpu` 10
   - all others together 85, each below 10
 
-## Rewrites measured alone in Vivado (2027-01-01, default synthesis, each block by itself; an image can differ)
+## Rewrites measured alone in Vivado (2027-01-01, each block by itself; an image can differ)
+All with AreaOptimized_high, before and after. The "default" figures from the same sessions are not used: after an area run the next
+"default" run in that session gave the area result again, so old against new would compare two settings (the FPU's -561 was that).
 | block | LUTs before -> after | registers before -> after |
 |---|---|---|
-| RAM sequencer, SDRAM | 329 -> 151 | 169 -> 111 |
+| FPU with its interface (state frame without registers of its own) | 6,813 -> 6,628 | 3,360 -> 3,126 |
+| bit field unit | 679 -> 594 | 179 -> 173 |
+| RAM sequencer, SDRAM | 312 -> 151 | 169 -> 111 |
 | RAM sequencer, DDR3 | 335 -> 162 | 179 -> 122 |
 | firmware's I2C master (before 90333278, which adds ~8 LUTs by yosys) | 258 -> 76 | 204 -> 73 |
