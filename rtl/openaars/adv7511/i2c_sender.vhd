@@ -188,8 +188,11 @@ begin
         phase  <= (others => '0');
         div    <= (others => '0');
         active <= '0';
-      elsif (scl = '1' and scl_s(1) = '0') or (slot = 0 and phase = 0 and active = '1') then
-        null;                                              -- somebody else holds the clock or the bus
+      elsif scl = '1' and scl_s(1) = '0' then
+        null;                                              -- somebody else holds the clock
+      elsif slot = 0 and phase(1) = '0' and active = '1' then
+        phase <= (others => '0');                          -- ... or the bus: START half a bit after its STOP
+        div   <= (others => '0');
       elsif div /= C_quarter - 1 then
         div <= div + 1;
       else

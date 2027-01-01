@@ -127,8 +127,9 @@ Without it, "Maximum, all" gives only the 8 MB Zorro II board. This is what
   screen each keep their own).
 - **RTG:** a Picasso96 display (`minimig.card`, `amiga_sw/rtg`). The frame
   buffer is in Zorro II fast RAM; 16-bit HiColor and 8-bit 256-colour modes.
-  The Akiko chunky-to-planar converter is not built into this board's image
-  (`havec2p` is 0 in `minimig_openaars_top.v`).
+  The Akiko chunky-to-planar converter is in this board's image, although
+  `havec2p` is `"false"` in `minimig_openaars_top.v`: a text from Verilog does
+  not switch off the VHDL's boolean. It stays in.
 
 ## Audio
 
