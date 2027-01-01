@@ -9,7 +9,7 @@ Start: image m6a, 48,479 LUTs, 121 of 135 block RAMs, 93.3 % of the slices, WNS 
 | Task | What | Needs | LUTs | Block RAM |
 |---|---|---|---:|---:|
 | C01 | Shorter address path into the SDRAM | - | 0 | 0 |
-| C02 | Possible old fault in `sdram_ctrl.v`, found 2027-01-01 by S08's benches: with WCOMB=0 `wb_slot2ok` is for one clock about the previous write's address, so slot 2 can open a bank that slot 1 has open. First a failing case, whether the board can meet it, since when; then the repair and a critic (branch cc-c02) | - | small | 0 |
+| C02 | Old fault in `sdram_ctrl.v` (since ef7fcf53, 2020; with SDRAM_WCOMB=0, so v0.1 to i12b): a write right behind CINV/CPUSH of the instruction cache can come in a phase in which slot 2's bank is judged by the address before, and a bank is opened twice: a word lost, or written into chip RAM. Needs slow RAM and the SDRAM as main memory; with the DDR3 as main memory almost never. Proven 2027-01-01 (bench and whole machine); repair of 5 LUTs being built (branch cc-c02), then a critic | - | 5 | 0 |
 | B01 | Scaler line buffers of the exact length | - | 0 | -6 |
 | B03 | The DDR3's start: its calibration's result in the boot log, tried again when it fails, a hard reset that cannot leave its users dead (seven units, not two); handed in (cc-b03), critic 2026-12-31: no failing case in 900 random resets, `sim/ddr3_island` passes with a good and a stuck line; merged 2026-12-31 (e33bf6c3), waits for an image and for new firmware on the card (the boot log's line) | - | 20 | 0 |
 | N01 | Network card: the FPGA part | contract in `net-contract.md` | 200-300 | 9-10 |
