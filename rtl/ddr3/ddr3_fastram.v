@@ -349,6 +349,7 @@ generate if (L2 != 0) begin : g_l2
       // chipset DMA reads it, so a buffered write can never be read stale.
     .clk              (sysclk),                     // clock
     .rst              (!reset || !cache_rst),       // cache reset
+    .wc_rst           (!reset),
     .cache_en         (1'b1),                       // cache enable
     .cpu_cache_ctrl   (cpu_cache_ctrl),             // CPU cache control
     .cache_inhibit    (RTG_WIN != 4'h0 && cpu_wadr[27:24] == RTG_WIN), // the RTG window

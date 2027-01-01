@@ -138,8 +138,7 @@ over 15 minutes. Two defects that only Turbo chip RAM can show (writes that
 reach the chipset late; with `+nobg` the line buffer that is not told of the
 chipset's writes) are counted as "expected failures": no image has Turbo chip
 RAM. `slowcells.v` shows that the chipset cannot read slow RAM, the other memory
-that AGA gives the CPU through that port. With `WCOMB=0`, as in the image, the
-writes lost at a CPU reset (F5) are counted apart too. All else fails the leg.
+that AGA gives the CPU through that port. All else fails the leg.
 
 **Without a runner script:** `sim/rtc_spi_clock`, the older waveform
 benches in `sim/toccata` (`toccata_*top_tb.sv`),
