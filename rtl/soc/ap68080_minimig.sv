@@ -136,6 +136,15 @@ assign mem_wv   = 1'b0;
 `ifdef CORE_STORE_B2B
 	.STORE_B2B    (`CORE_STORE_B2B),
 `endif
+`ifdef CORE_LSW
+	.LSW          (`CORE_LSW),           // 16: 8 and 16 bytes of the AMMX unit and the FPU in one step (T087)
+`endif
+`ifdef CORE_AMMX128
+	.AMMX128      (`CORE_AMMX128),       // the 128-bit AMMX; needs CORE_LSW=16
+`endif
+`ifdef CORE_PAIR_V
+	.PAIR_V       (`CORE_PAIR_V),        // an integer instruction beside an AMMX step; needs CORE_LSW=16
+`endif
 `ifdef AP080_FPU_BANK
 	.FPU_BANK     (`AP080_FPU_BANK),     // FPU registers 8 to 31 and three operands, for maggie.library (a core with T082)
 `endif

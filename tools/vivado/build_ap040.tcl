@@ -294,6 +294,11 @@ if {$store_b2b} {
     if {[catch {exec grep -qw STORE_B2B $R/lib/AP68080/rtl/ap68080.sv}]} { error "build_ap040.tcl: STORE_B2B=1 needs a lib/AP68080 with STORE_B2B" }
     lappend core_defs CORE_STORE_B2B=1
 }
+# AMMX128=1: the 128-bit AMMX beside the 64-bit one, with its 16-byte way to the data cache (LSW=16) and an integer instruction beside an AMMX step (PAIR_V); needs a lib/AP68080 with the parameter AMMX128
+if {[info exists ::env(AMMX128)] && $::env(AMMX128) eq "1"} {
+    if {[catch {exec grep -qw PAIR_V $R/lib/AP68080/rtl/ap68080.sv}]} { error "build_ap040.tcl: AMMX128=1 needs a lib/AP68080 with AMMX128 and PAIR_V" }
+    lappend core_defs CORE_LSW=16 CORE_AMMX128=1 CORE_PAIR_V=1
+}
 # a core with the port chip8m may cache code from the chip RAM above 2 MB
 if {$chip8m && [file exists $R/lib/AP68080/rtl/ap68080.sv] && ![catch {exec grep -qw chip8m $R/lib/AP68080/rtl/ap68080.sv}]} { lappend core_defs AP080_CHIP8M=1 }
 if {$fpu_bank != 0} { lappend core_defs AP080_FPU_BANK=$fpu_bank }
