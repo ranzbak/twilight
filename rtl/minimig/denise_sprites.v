@@ -99,6 +99,29 @@ always @ (posedge clk) begin
   end
 end
 
+// switch data according to fmode
+reg  [64-1:0] spr_fmode_dat;
+
+always @ (*) begin
+  case(fmode[3:2])
+    2'b00   : spr_fmode_dat = {data_in, 48'h000000000000};
+    2'b11   : spr_fmode_dat = {data_in, chip48[47:0]};
+    default : spr_fmode_dat = {data_in, chip48[47:32], 32'h00000000};
+  endcase
+end
+
+wire   [1:0] part;
+wire  [15:0] part_dat;
+
+denise_word_bus word_bus
+(
+  .clk(clk),
+  .clk7_en(clk7_en),
+  .data_in(spr_fmode_dat),
+  .part(part),
+  .data_out(part_dat)
+);
+
 
 // shift value
 reg shift;
@@ -122,8 +145,9 @@ denise_sprites_shifter sps0
   .hpos(hpos),
   .fmode(fmode),
   .shift(shift),
-  .chip48(chip48),
   .data_in(data_in),
+  .part(part),
+  .part_dat(part_dat),
   .sprdata(sprdat0),
   .attach()
 );
@@ -139,8 +163,9 @@ denise_sprites_shifter sps1
   .hpos(hpos),
   .fmode(fmode),
   .shift(shift),
-  .chip48(chip48),
   .data_in(data_in),
+  .part(part),
+  .part_dat(part_dat),
   .sprdata(sprdat1),
   .attach(attach1)
 );
@@ -156,8 +181,9 @@ denise_sprites_shifter sps2
   .hpos(hpos),
   .fmode(fmode),
   .shift(shift),
-  .chip48(chip48),
   .data_in(data_in),
+  .part(part),
+  .part_dat(part_dat),
   .sprdata(sprdat2),
   .attach()
 );
@@ -173,8 +199,9 @@ denise_sprites_shifter sps3
   .hpos(hpos),
   .fmode(fmode),
   .shift(shift),
-  .chip48(chip48),
   .data_in(data_in),
+  .part(part),
+  .part_dat(part_dat),
   .sprdata(sprdat3),
   .attach(attach3)
 );
@@ -190,8 +217,9 @@ denise_sprites_shifter sps4
   .hpos(hpos),
   .fmode(fmode),
   .shift(shift),
-  .chip48(chip48),
   .data_in(data_in),
+  .part(part),
+  .part_dat(part_dat),
   .sprdata(sprdat4),
   .attach()
 );
@@ -207,8 +235,9 @@ denise_sprites_shifter sps5
   .hpos(hpos),
   .fmode(fmode),
   .shift(shift),
-  .chip48(chip48),
   .data_in(data_in),
+  .part(part),
+  .part_dat(part_dat),
   .sprdata(sprdat5),
   .attach(attach5)
 );
@@ -224,8 +253,9 @@ denise_sprites_shifter sps6
   .hpos(hpos),
   .fmode(fmode),
   .shift(shift),
-  .chip48(chip48),
   .data_in(data_in),
+  .part(part),
+  .part_dat(part_dat),
   .sprdata(sprdat6),
   .attach()
 );
@@ -241,8 +271,9 @@ denise_sprites_shifter sps7
   .hpos(hpos),
   .fmode(fmode),
   .shift(shift),
-  .chip48(chip48),
   .data_in(data_in),
+  .part(part),
+  .part_dat(part_dat),
   .sprdata(sprdat7),
   .attach(attach7)
 );
