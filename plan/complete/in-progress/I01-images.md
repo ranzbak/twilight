@@ -187,3 +187,5 @@ i8a (20:10, spare, not loaded): WNS +0.072, WHS +0.024, 15,387 slices (97.1 %); 
 **Masagin on i11a (Paul, 2027-01-01 02:55, `Masagin stats`, masagin11's program line by line comparable with its run on m3a, 2026-12-30)**: 30.8 pictures a second (27.1 on m3a, 27.6 on i4a); drawing 18.6 ms (20.6), to the card 8.6 (10.5), 3D engine 3.2 (3.7), flip 2.0 (2.1); sound to the end (474.4 s), no shape left out.  **64 bytes not in the cache: 474 and 410 ns to read (1294 and 1234 before H02), 1014 to write (1871); plain writes to the card 54.2 MB/s (37.6).**  That is 135 to 156 MB/s for reading, 145 was calculated.  The picture is there (HDMI), i11a runs.
 
 **Garden on i11a (Paul, 2027-01-01, `Garden stats`, 640x360, 3D engine, Natty)**: 49.5 pictures a second (49.3 on i4a; 50.1 is the screen's rate), 3896 pictures (3878), none over 1/20 s, the slowest 42.0 ms (43.1), city 46.0 a second (44.5); lists 4.7 ms (4.9), engine 3.9 (4.2), textures 7.3 s (8.1); sound to the end by Natty.
+
+**Ink on i11a (Paul, 2027-01-01)**: 23.5 pictures a second, 20.0 before (i4a), +17.5 %.
