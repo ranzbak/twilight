@@ -10,3 +10,17 @@ The board test that S09 (`../done/S09-copper-to-4ff.md`) left open. Branch cc-s1
 
 Gate: `sim/kick/eagatest.sh 64` (four pictures compared) and `192` (no bit 4: refused, nothing changed); the program in the emulator, with Esc and Ctrl-C.
 On the board: B8 of `../eaga-board-test.md`, with image i10a or later.
+
+## Result (2027-01-01)
+
+| Check | Result |
+|---|---|
+| Leg 192, no bit 4 | passes: DMACON, INTENA, DMACON2 and the colour as before |
+| Leg 64, colours, tone (channels 15 and 4), rainbow, 3D engine | passes |
+| Leg 64, both pointers | passes, in a run of its own that leaves the colours, the tone and the rainbow out |
+| Leg 64 in one go | **not seen to the end**: the rented machine stopped behind the 3D engine's stage. Run `sim/kick/eagatest.sh 64` once more |
+| Planted fault: the low half of green lost on the way to `$DFF388` | found, 124,848 wrong pixels in the rainbow |
+| Emulator (no EAGA, no bit 4) | refuses; with the words above `$DFF1FE` left out the whole part runs, Esc and Ctrl-C give all back, no memory lost |
+
+Found on the way: the texture was three quarters black and `square_same()` takes black for "not drawn", so the program would have said `WRONG` on a good core.
+Not run again: legs 1 to 16, whose machine now has Natty in it too.  Not tried anywhere: the tone with AHI open, Apollo's own card.
