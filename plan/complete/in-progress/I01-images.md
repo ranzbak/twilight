@@ -214,3 +214,10 @@ WNS +0.075, WHS +0.038, 50,803 LUTs (i11a 50,588), 15,606 slices (98.5 %), 42,63
 File `~/.cache/ap080-images/i12b_9fd1b5a2+fee67d4_LINEW_B2B.bit`, md5 6d6f150a2ff6b1d4d527da288f806481.  Whole machine before the load: all legs pass (Kickstart to the first
 disk access, 12 legs of Honig, Natty with 397,705 samples, 0 wrong).  Processor check on its netlist running since 06:06.  The image to go back to: i11a.
 New in the build log, no fault: two undriven nets `sl_iport0` in Xilinx's own debug blocks (ila_fastram, vio_ddr3); they show when Vivado makes these blocks new.
+
+**i13t** (trial, 2027-01-01 06:45, not for the board): i12b's sources and F01's four changes (b3fa3cfe).  WNS +0.091, WHS +0.015, 50,280 LUTs, 15,311 slices (96.6 %),
+38,221 flip-flops, 1,137 control sets (i12b 1,243), 128 block RAMs.  The next image gets F01 with `CHIPSET_LUTRAM=1`.
+
+**i12b's processor check, complete 07:07**: 732 programs on its netlist, 724 pass, 8 expected (`t_map`, `t_screen`, four modes each: they need EXT_IDLE=0); 100 of 100 random programs in lock step.
+cophcrit with the map (CMAP=1) was stopped by a new check of the core ("a line with dirty blocks is dropped"): the mix that `doc/honig.md` calls not safe (the Copper gives the target,
+the CPU starts the job), the same in the cores 1c05e8e, 27b32bb and ace689c; in the legs of correct programs the check never fires.
