@@ -20,17 +20,20 @@ localparam OSLAT = 40;
 
 wire pass_a, pass_b, inject, clr, fire;
 wire [6:0] idx;
-wire [127:0] down;
+wire [127:0] down;              // the gate's table
+wire         clr_down;
+genvar k;
+generate for (k = 0; k < 128; k = k + 1) assign down[k] = gate.down[k]; endgenerate
 
 kbd_release_gate gate (
   .clk(clk), .clk7_en(clk7_en), .reset(reset), .disabled(disabled),
   .strobe_a(strobe_a), .code_a(code_a), .strobe_b(1'b0), .code_b(8'h00),
-  .pass_a(pass_a), .pass_b(pass_b), .clr(clr), .clr_idx(idx), .down_o(down));
+  .pass_a(pass_a), .pass_b(pass_b), .clr(clr), .clr_idx(idx), .clr_down(clr_down));
 
 reg keyack = 0;
 freeze_release #(.RTO(17'd2000), .GAP(17'd200)) fz (
   .clk(clk), .clk7_en(clk7_en), .reset(reset), .freeze_key(freeze_key),
-  .down(down), .busy(pass_a || pass_b), .keyack(keyack),
+  .down(clr_down), .busy(pass_a || pass_b), .keyack(keyack),
   .inject(inject), .idx(idx), .clr(clr), .fire(fire));
 
 // CIA-A SDR + the OS keyboard handler
@@ -88,7 +91,7 @@ endtask
 
 integer t, i0;
 initial begin
-  repeat (5) @(negedge clk); reset = 0;
+  repeat (130) @(negedge clk); reset = 0;
   repeat (5) @(negedge clk);
 
   // T1 Ctrl held, freeze
