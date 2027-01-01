@@ -133,6 +133,21 @@ create_generated_clock -name clk_ddr4x_90 [get_pins $ddr3_pll/CLKOUT3]
 # flops and IDELAYCTRL, as before.
 
 #-----------------------------------------------------------------------------
+# T at the pads
+#-----------------------------------------------------------------------------
+# The output enable of the 18 DQ and DQS pads passes the OSERDESE2 without a
+# clock (DATA_RATE_TQ = BUF), so nothing else bounds its way from the flip-flops
+# (ddr3_dfi_phy.v dqs_out_en_n_q, one per pad).  The data's way, CLK -> OQ ->
+# pad, is 2.67 ns in the slow corner.  T may come at most 2.6 ns later than the
+# data: the strobe's first edge is 2.75 ns after the first word.  4.9 ns here =
+# 2.2 ns later; the shortest way seen is 4.0 ns.  A lower bound is not
+# needed: T may come 1.2 ns before the data, and a flip-flop, the SERDES and
+# the pad take longer than that by themselves.
+set_max_delay -datapath_only 4.900 \
+    -from [get_cells -hier -filter { NAME =~ "*ddr3_island/u_phy/dqs_out_en_n_q_reg*"}] \
+    -to   [get_ports {ddr3_dq[*] ddr3_dqs_p[*] ddr3_dqs_n[*]}]
+
+#-----------------------------------------------------------------------------
 # The island reset
 #-----------------------------------------------------------------------------
 # --- board reset, dll_28 -> clk_ddr -------------------------------------------
