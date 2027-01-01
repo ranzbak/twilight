@@ -253,6 +253,12 @@ if {$honig_coh && !$honig} { error "build_ap040.tcl: HONIG_COH=1 needs HONIG=1" 
 # EAGA_COH=1 as well: a picture of EAGA's outside of the card is pushed out of the data cache; needs a lib/AP68080 with the parameter EXT_SCREEN
 set eaga_coh [expr {[info exists ::env(EAGA_COH)] && $::env(EAGA_COH) eq "1"}]
 if {$eaga_coh && !($eaga && $honig_coh)} { error "build_ap040.tcl: EAGA_COH=1 needs EAGA=1 HONIG_COH=1" }
+# CORE_MAP=1 as well: write-through only for the 64 KB blocks that these units use (H01); needs a lib/AP68080 with the parameter EXT_MAP
+set core_map [expr {[info exists ::env(CORE_MAP)] && $::env(CORE_MAP) eq "1"}]
+if {$core_map && !$honig_coh} { error "build_ap040.tcl: CORE_MAP=1 needs HONIG_COH=1" }
+# NATTY_COH=1 as well: Natty asks the data cache before it reads Fast RAM; needs a lib/AP68080 with the parameter EXT_SOUND
+set natty_coh [expr {[info exists ::env(NATTY_COH)] && $::env(NATTY_COH) eq "1"}]
+if {$natty_coh && !$natty} { error "build_ap040.tcl: NATTY_COH=1 needs NATTY=1" }
 # FPU_BANK=2: the core's FPU registers 8 to 31 (lib/AP68080 with the parameter FPU_BANK), a define for the same reason
 set fpu_bank [expr {[info exists ::env(FPU_BANK)] && $::env(FPU_BANK) ne "" ? $::env(FPU_BANK) : 0}]
 # The core's input ipl_v20 (Natty's interrupt: vector 20) is connected when lib/AP68080 has it; without it channels 4-15 can only be polled
@@ -265,6 +271,14 @@ set core_defs {}
 if {$v20} { lappend core_defs AP080_V20=1 }
 if {$honig_coh} { lappend core_defs HONIG_COH=1 }
 if {$eaga_coh} { lappend core_defs EAGA_COH=1 }
+if {$core_map} { lappend core_defs CORE_MAP=1 }
+if {$natty_coh} { lappend core_defs NATTY_COH=1 }
+# DDR3_LINE64=1: a line of 64 bytes is read from the DDR3 with one request (plan/complete/H02-contract.md, part B); needs a lib/AP68080 with the parameter LONG_LINE
+set ddr3_line64 [expr {[info exists ::env(DDR3_LINE64)] && $::env(DDR3_LINE64) eq "1"}]
+if {$ddr3_line64} {
+    if {[catch {exec grep -qw LONG_LINE $R/lib/AP68080/rtl/ap68080.sv}]} { error "build_ap040.tcl: DDR3_LINE64=1 needs a lib/AP68080 with LONG_LINE" }
+    lappend core_defs CORE_LONG_LINE=1
+}
 # a core with the port chip8m may cache code from the chip RAM above 2 MB
 if {$chip8m && [file exists $R/lib/AP68080/rtl/ap68080.sv] && ![catch {exec grep -qw chip8m $R/lib/AP68080/rtl/ap68080.sv}]} { lappend core_defs AP080_CHIP8M=1 }
 if {$fpu_bank != 0} { lappend core_defs AP080_FPU_BANK=$fpu_bank }
@@ -583,11 +597,15 @@ if {![string is integer -strict $sdph] || $sdph > 0 || $sdph % 45} { error "buil
 puts "build_ap040.tcl: SDRAM clock phase [expr {$sdph / 10.0}] deg"
 # DDR3_L2=0: no second-level cache in front of the DDR3 fast RAM
 set ddr3_l2  [expr {[info exists ::env(DDR3_L2)] && $::env(DDR3_L2) eq "0" ? 0 : 1}]
+# DDR3_POST=1: the AP68080's stores to the DDR3 are answered at once and combined (plan/complete/H02-contract.md, part A)
+set ddr3_post [expr {[info exists ::env(DDR3_POST)] && $::env(DDR3_POST) eq "1"}]
+if {$ddr3_post && (!$ap080 || $ddr3_l2)} { error "build_ap040.tcl: DDR3_POST=1 needs AP080=1 and DDR3_L2=0" }
+if {$ddr3_line64 && (!$ap080 || $ddr3_l2)} { error "build_ap040.tcl: DDR3_LINE64=1 needs AP080=1 and DDR3_L2=0" }
 # SDRAM_L2=0: the same for the SDRAM (its line buffer and write combining stay)
 set sdram_l2 [expr {[info exists ::env(SDRAM_L2)] && $::env(SDRAM_L2) eq "0" ? 0 : 1}]
 # SDRAM_WCOMB=0: no write combining there either
 set sdram_wc [expr {[info exists ::env(SDRAM_WCOMB)] && $::env(SDRAM_WCOMB) eq "0" ? 0 : 1}]
-set_property generic "HAVEDDR3=1 DDR3_BIST_VIO=0 DDR3_L2=$ddr3_l2 SDRAM_L2=$sdram_l2 SDRAM_WCOMB=$sdram_wc DDR3_FASTRAM_ILA=$fila CPU040_DEBUG_ILA=$ila AP040_POST_STORES=$post CPU_CLK_DIVIDE=$cpudiv CHIP32=$chip32 SDRAM_CLK_LEAD_X10=[expr {-$sdph}]$core_gen$rv_gen[expr {$honig ? { HONIG=1} : {}}][expr {$net_a2065 ? { NET_A2065=1} : {}}][expr {$eaga ? { EAGA=1} : {}}][expr {$natty ? { NATTY=1} : {}}][expr {$chip8m ? { CHIP8M=1} : {}}]" \
+set_property generic "HAVEDDR3=1 DDR3_BIST_VIO=0 DDR3_L2=$ddr3_l2 SDRAM_L2=$sdram_l2 SDRAM_WCOMB=$sdram_wc DDR3_FASTRAM_ILA=$fila CPU040_DEBUG_ILA=$ila AP040_POST_STORES=$post CPU_CLK_DIVIDE=$cpudiv CHIP32=$chip32 SDRAM_CLK_LEAD_X10=[expr {-$sdph}]$core_gen$rv_gen[expr {$ddr3_post ? { DDR3_POST=1} : {}}][expr {$ddr3_line64 ? { DDR3_LINE64=1} : {}}][expr {$honig ? { HONIG=1} : {}}][expr {$net_a2065 ? { NET_A2065=1} : {}}][expr {$eaga ? { EAGA=1} : {}}][expr {$natty ? { NATTY=1} : {}}][expr {$chip8m ? { CHIP8M=1} : {}}]" \
     [get_filesets sources_1]
 
 # The host CPU's sources in, retired ones out, for this run only (restored below).
@@ -688,7 +706,7 @@ set_property STEPS.SYNTH_DESIGN.ARGS.MAX_BRAM $max_bram $synthrun
 set ctrl_set [expr {[info exists ::env(CTRL_SET)] ? $::env(CTRL_SET) : "auto"}]
 set_property STEPS.SYNTH_DESIGN.ARGS.CONTROL_SET_OPT_THRESHOLD $ctrl_set $synthrun
 set_property STEPS.OPT_DESIGN.ARGS.DIRECTIVE $opt_dir $impl
-puts "build_ap040.tcl: synth_design $syn_dir, MAX_BRAM=$max_bram, CTRL_SET=$ctrl_set, opt_design $opt_dir, DDR3_L2=$ddr3_l2, SDRAM_L2=$sdram_l2, SDRAM_WCOMB=$sdram_wc, HONIG=$honig, EAGA=$eaga, NATTY=$natty, CHIP8M=$chip8m, HONIG_COH=$honig_coh, EAGA_COH=$eaga_coh, FPU_BANK=$fpu_bank, NET_A2065=$net_a2065"
+puts "build_ap040.tcl: synth_design $syn_dir, MAX_BRAM=$max_bram, CTRL_SET=$ctrl_set, opt_design $opt_dir, DDR3_L2=$ddr3_l2, DDR3_POST=$ddr3_post, DDR3_LINE64=$ddr3_line64, SDRAM_L2=$sdram_l2, SDRAM_WCOMB=$sdram_wc, HONIG=$honig, EAGA=$eaga, NATTY=$natty, CHIP8M=$chip8m, HONIG_COH=$honig_coh, EAGA_COH=$eaga_coh, CORE_MAP=$core_map, NATTY_COH=$natty_coh, FPU_BANK=$fpu_bank, NET_A2065=$net_a2065"
 set gen_now  "[get_property generic [get_filesets sources_1]] SYNTH_DIRECTIVE=$syn_dir MAX_BRAM=$max_bram CTRL_SET=$ctrl_set AREA_BLOCKS=$area_blocks $core_defs"
 set gen_file $R/project_1/.last_generics
 set gen_was  ""

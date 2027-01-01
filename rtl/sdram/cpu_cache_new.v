@@ -84,6 +84,7 @@ module cpu_cache_new #(
   output wire [ 16-1:0] wc_dqm,        // word k {U,L} at [2k+1:2k], active low
   input  wire           wc_ack,
   output wire           wc_open,       // the line holds bytes not yet in sdram_ctrl (R8's fence)
+  input  wire           wc_push,       // close it now (Natty's fence)
   // snoop
   input  wire           snoop_act, // snoop act (write only - just update existing data in cache)
   input  wire [ AW-1:0] snoop_adr, // chip address
@@ -687,7 +688,7 @@ module cpu_cache_new #(
   // CLOSED (wc_req) when full, when a combinable write wants another line,
   // when a read to SDRAM wants this line (it waits in CPU_SM_SDWAI until the
   // line is in sdram_ctrl, whose arbiter then writes before it reads), after
-  // 32 clocks without a write (the scan-out sees every pixel), and on rst (a
+  // 32 clocks without a write (the scan-out sees every pixel), when wc_push asks, and on rst (a
   // CPU reset flushes it).  A closed line takes no more bytes; sdram_ctrl
   // copies it and acks in one clock.  Only wc_rst, the controller's power-on
   // reset, drops it.
@@ -702,7 +703,7 @@ module cpu_cache_new #(
   wire          wc_ok    = !wc_valid || (wc_same && !wc_req);
   wire          wc_take  = !rst && (cpu_sm_state == CPU_SM_IDLE) && cpu_req && cpu_we && cpu_wc && wc_ok;
   wire          wc_alias = (WCOMB != 0) && wc_valid && wc_same;
-  wire          wc_close = rst || &wc_be || &wc_tmo
+  wire          wc_close = rst || &wc_be || &wc_tmo || wc_push
                         || ((cpu_sm_state == CPU_SM_IDLE) && cpu_req && cpu_we && cpu_wc && !wc_same)
                         || ((cpu_sm_state == CPU_SM_SDWAI) && wc_same);
   wire [16-1:0] wc_unit_be;

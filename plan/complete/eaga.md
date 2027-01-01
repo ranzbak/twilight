@@ -90,6 +90,12 @@ What Apollo says (`ApolloKnowledgeBase/core/saga-registers/pointer.md`, `ApolloL
 | Hot spot | Not in hardware: `ApolloLib` has the fields and does not use them; a program subtracts it from the place |
 
 - Image and colours count at once, from the next line on; the place at the next picture. Writing 512 longs takes longer than a blank, so a new image can be seen half done for one picture, as on Apollo's card.
+- **The Copper** (S09, FMODE bit 4) writes `$DFF390`, `$DFF394`, `$DFF3A8`, `$DFF3AA` and the old pointer's colours `$DFF3A2-3A6`, by 16 and 32 bits, and the place `$DFF1D0/1D2`. Apollo's pages say that it reaches them and nothing more, so the simplest was built:
+  - One place in the image and one colour's number for the CPU and the Copper together, as each is one register. A program that lets both write an image or colours in the same moment gets them mixed; nothing hangs. A list writes `$DFF390` or `$DFF3A8` first and does not rely on what was there.
+  - Each word counts by itself (`$DFF394` a pixel, `$DFF396` a pixel and the place goes on), as from the CPU.
+  - It chooses the pointer shown as the CPU does: the last image written, or the old one's colours. So a list that colours the old pointer in every picture brings it back in every picture.
+  - Image and colours count as from the CPU, from the next line on (the old one's colours at once), so on a picture in step with the chipset's a list can change them on the way down.
+  - `$DFF800` (the old image) and `$DFD000` are above `$DFF4FF`: the CPU's only.
 - A word written to `$DFF3AC` is the port's too: `$DFF3AA` is not a multiple of four, and a long there leaves the CPU as two words (`sim/ap080_port`, legs `eaga`, `eaga16`). Before S07 the second one reached the chipset, as a mirror of `$DFF1AC`, a colour of AGA's. Reads there and longs at `$DFF3AC` go to the chipset as before.
   The bus with EAGA on differs from S05 in these writes of a word or a byte and in nothing else; what S05 changed is in section 1.
 - Over a black picture (a format or address not supported) and over the chipset's own screen there is no pointer, as with the old one.
@@ -131,6 +137,16 @@ HDMI: **the scaler needs no change.** 8 of the 21 rasters ran through its RTL, f
 - **With `EAGA_COH` a store to `$DFF1F4` costs the CPU some clocks even with no mode set** (the core waits for its value). So "clock for clock as before" holds for software that does not write there; one that clears the whole register block pays (critic: about 2,850 clocks in 156 ms of nothing but such writes). Accepted with S04.
 - Price: drawing with the CPU in cached fast RAM is up to 9 times slower (M, Masagin). Programs that draw with Honig pay this already; P96 with our driver pays nothing; with Apollo's P96 driver, whose screens lie in fast RAM, every program pays.
 - **The cure is T086's map, and it is one mechanism with S04**: first S04 (everything write-through), then T086 with the picture's blocks as marks. What T086 must do is in `planned/H01-write-through-per-block.md`. The largest picture (1280x1024x32) is 80 blocks of 64 KB, 81 if not aligned.
+- **With H01** (core `EXT_MAP`, build switch `CORE_MAP=1`; off = S04) only the blocks of the picture and of the 3D engine's jobs are write-through, and the limits above change:
+  after a new mode everything is write-through as with S04, until the CPU **flips** (a store of the address with the mode on and its length known); from then on only the pictures' blocks. A flip between pictures that are marked, and the same mode again, push nothing;
+  a picture in the card costs nothing, with a mode as well. A Copper's or a driver's picture is pushed by the core itself, and everything stays write-through until the CPU flips.
+  **Limit:** the Copper's *first* flip after a flip by the CPU: its push begins with the Copper's write and must be done when EAGA takes the address, at the end of the blank (0.8 ms after its start; 16 KB of changed lines take 0.4 ms, 64 KB 1.5): one picture may tear once. A program in which only the Copper flips never meets it.
+  **What EAGA gives beside `eaga_scr` and `eaga_hold`** (`minimig_virtual_top.v`):
+  - `eaga_n[6:0]`: the picture's length in blocks of 64 KB, rounded up: `ceil((lines x bytes from line to line) / 65536)`, 1 to 127. It counts from the block of the address; the core marks one more, for an address that is not aligned.
+  - `eaga_all`: high whenever `eaga_n` does not count, **whether `eaga_hold` is high or not** (the mode may come before the address): the length is being added up; it is over 127 blocks; the modulo makes a line's step negative; the address, mode or modulo was written last by the Copper or by a driver.
+    It rises **at the latest 16 clocks of clk_114 after the CPU's write of mode or modulo has been acknowledged** and falls when `eaga_n` counts. It does **not** rise for the CPU's write of the address (upper half), which ends "the Copper wrote it", nor for a mode or modulo that is the one it has (RiVA writes `$DFF1F4` with every picture).
+  - Both from the registers as written, not as shown, and steady in clk_114.
+  - The top gives the core `eaga_hold` in bit 0 of the length while `eaga_all` is high. `eaga_all` is high all day with Workbench's screen, and a job of Honig alone must not make everything write-through then (found in `sim/kick`, `eaga.c` step 19, with the real signals).
 - **Bandwidth** (C): 640x360x32 46 MB/s, 1280x720 in 16 / 32 bit 92 / 185, 1280x1024x32 262, of about 435.
 
 ## 5. What goes, is shared, stays
@@ -176,13 +192,14 @@ to `$DFF1F4` and a read of `$DFF006` behind it 20,768 instead of 20,576, 2 clock
 | writes a valid mode by accident (231 of 65,536) | still nothing: the address must also lie in a fast RAM board or the card. A CPU store of such a value costs one push (up to 1.5 ms) |
 | writes both by accident | **a wrong picture until the next write or reset.** A machine without fast RAM cannot get there (until S08). No further condition closes it: Apollo's programs neither set FMODE bit 4 nor read `$DFE1F4` first |
 | uses mirrors of chipset registers at just our addresses above `$DFF200`, `$DFE1xx` or `$DFD000` | the access is ours. I know of none |
+| writes COLOR00 or COLOR01 of an AGA machine through the mirror `$DFF380/382` (S09) | the long there is `$00RRGGBB` with the number on top, for the chipset's table, as on Apollo's card. Reads there, every other mirror (`$DFF384`, `$DFF580`, `$DF1380`), ECS and OCS are as before. I know of no program that does it. By 16 or 32 bits only: Apollo's page has it as a 32-bit port, so what a write of a byte does is undefined. A colour set there does not show in HRTmon's copy of the registers |
 | Kickstart 1.3 to 3.2 at start-up | no ROM names our registers by address; loops are for the bench to show |
 
 ## 7. What would break this, and what I could not find out
 
 - Bitplanes, sprites or Copper colours **over** a chunky picture: not shown. Whether Apollo mixes them is in no document I found. If it does: a task of its own.
 - A program that counts on 60 blanks a second runs 17 % slower.
-- Apollo's 32-bit Copper move (FMODE bit 4) is a change of Agnus; the list goes wrong from there. `$DFF1xx` by the Copper works.
+- Apollo's Copper above `$1FF` and its 32-bit move (FMODE bit 4, S09): of those addresses `$DFF380`, `$DFF388`, the pointers' `$DFF390-396` and `$DFF3A2-3AC`, Honig's `$DFF250-28F` and Natty's `$DFF296-29C` and `$DFF400-4FF` take the word, any other is passed over without harm. `$DFF000-1FE` works, by 16 and 32 bits.
 - `$DFF380/384`, PIP, zoom, scanlines, other reads at `$DFE0xx`/`$DFE1xx`: X01.
 - Unknown: when exactly Apollo takes `$DFF1EC`; its YUV matrix; `$0E`. A V4 owner's probe can answer these (I02 of Honig).
 - Not checked: Vivado (the slices are 93 % full); 13 rasters; any raster in step with the chipset, 313 lines above all (first test of S03).

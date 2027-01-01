@@ -182,14 +182,16 @@ grep -q "=== ALL DONE ===" build/$N.log && echo BUILD OK || grep "^ERROR" build/
 
 | Variable | Effect |
 |---|---|
-| `HONIG=1`, `HONIG_COH=1` | the 3D span engine ([honig.md](honig.md)); its writes go to the CPU's data cache as well |
+| `HONIG=1`, `HONIG_COH=1`, `CORE_MAP=1` | the 3D span engine ([honig.md](honig.md)); its writes go to the CPU's data cache as well; only the 64 KB blocks that it uses are written through |
 | `EAGA=1`, `EAGA_COH=1` | the SAGA-compatible screen registers; the CPU's cache knows of the screen's reads |
-| `NATTY=1` | the 16-channel sound unit ([natty.md](natty.md)); needs `HONIG` |
+| `NATTY=1`, `NATTY_COH=1` | the 16-channel sound unit ([natty.md](natty.md)), needs `HONIG`; it plays from Fast RAM without a cache flush by the program |
 | `CHIP8M=1` | 8 MB of chip RAM as a choice in the OSD |
 | `NET_A2065=1` | the network card |
 | `FPU_BANK=2` | FP8 to FP31 and three operands (`maggie.library` 5.0 needs it); 0 is the default |
 | `SDRAM_L2=0`, `SDRAM_WCOMB=0` | no second-level cache and no write combining in the SDRAM controller: saves room; the CPU's own caches do the work |
 | `DDR3_L2=0` | no second-level cache in front of the DDR3 fast RAM |
+| `DDR3_POST=1` | with `AP080=1` and `DDR3_L2=0`: the CPU's stores to the DDR3 (fast RAM and the RTG card) are answered at once and written in blocks of 16 bytes; about 15 LUTs more |
+| `DDR3_LINE64=1` | with `AP080=1`, `DDR3_L2=0` and a core that has `LONG_LINE`: the CPU reads a cache line of 64 bytes from the DDR3 with one request, not four |
 | `AREA_BLOCKS=1` | the units of `fpga/openaars/aars_v5.0/xc7a100t/area_blocks.xdc` synthesised for area |
 | `MAX_BRAM=<n>`, `CTRL_SET=<n>` | limits for the synthesis: block RAMs, and the fan-out below which a control signal becomes logic |
 | `SYNTH_DIRECTIVE`, `OPT_DIRECTIVE`, `PLACE_DIRECTIVE` | Vivado's directives for these steps |

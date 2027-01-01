@@ -43,17 +43,18 @@ Only the text "the chipset's picture", and `WRONG MEMORY` in the Shell afterward
 | A6 | From RTG Workbench start a game with its own screen, quit, and do it once more (Banshee or Super Stardust) | the game's picture, sprites on the right place; afterwards Workbench is back | which change went wrong: to the game or back |
 | A7 | `Masagin STATS`, to the end (it uses the 3D engine, whose registers now share their way with EAGA's) | picture and sound as before; it was 27.1 pictures a second | the scene; the figure |
 
-## B. The new pictures (EagaTest, 5 minutes)
+## B. The new pictures (EagaTest, 6 minutes)
 
-In a Shell: `RAM:EagaTest`. It runs by itself for about three minutes. **Every picture has its number in it: if one is wrong, write down the number and go on watching.**
+In a Shell: `RAM:EagaTest`. It runs by itself for about three and a half minutes. **Every picture has its number in it: if one is wrong, write down the number and go on watching.**
 Left button = next picture, right button or Esc = stop. The text at the end has a table; `RAM:EagaTest >RAM:e.txt` keeps it in a file (then no text appears; `Type RAM:e.txt`).
 
 | | You see | Right when | Wrong: write down |
 |-|-|-|-|
 | B1 | about 30 pictures, 2 seconds each (alone: `EagaTest AUTO`) | a white frame of one pixel on all four sides; fine lines evenly spaced; red, green, blue and grey run smoothly; the picture stands still. Small sizes are enlarged, so their lines are softer; sizes above 1280x720 may lose fine lines, the HDMI picture is smaller. Number 116 (YUV): thin coloured lines have wrong colours, that is right | the number, and: which edge is missing, wrong colour, shift, stripes, shaking, or "the chipset's picture" (a screen that says so) |
-| B2 | a bar that moves over a picture, four times (`EagaTest FLIP`) | the bar is whole and moves smoothly. The third and fourth are RiVA's way: there one jerk in ten seconds is no fault, and with an RTG mode of 640x480 the picture stands at the top with **black** beneath | the name in the picture, and: torn bar, two bars, jerks, a second picture or green beneath the first (EagaTest 0.1 did that by itself: `Version RAM:EagaTest` must say 0.2), or only a grey screen |
+| B2 | a bar that moves over a picture, four times (`EagaTest FLIP`) | the bar is whole and moves smoothly. The third and fourth are RiVA's way: there one jerk in ten seconds is no fault, and with an RTG mode of 640x480 the picture stands at the top with **black** beneath | the name in the picture, and: torn bar, two bars, jerks, a second picture or green beneath the first (EagaTest 0.1 did that by itself: `Version RAM:EagaTest` must say 0.2 or later), or only a grey screen |
 | B3 | an old pointer that jumps through five boxes, then moves (`EagaTest POINTER`) | it stands exactly inside each box, no trail, and is gone at the end | which box, how many pixels beside it |
 | B4 | `STEP 1` to `9`: a test picture over an AGA screen, then over RTG screens (`EagaTest OVER`) | after each test picture the screen beneath is back, complete. Steps 4, 6, 7 and 8: black beneath the picture, as in B2 | the step |
+| B8 | seven steps of four seconds, each says what is right (`EagaTest COPPER`; **it needs image i10a or later**; stop music players first) | 1. a rainbow behind the chipset's picture, colours change softly from line to line. 2. the same, and one steady tone. 3. the tone has stopped. 4. a rainbow in a test picture. 5. two equal squares. 6. a yellow frame with a cyan cross, exactly in its box. 7. a green frame in its box, inside it dark red above and purple below (half transparent), in the middle a hole, black above and blue below | the step; hard steps or stripes in the rainbow; the tone crackles, does not start or does not stop; colours and place of the pointer |
 | B5 | the text when it is over | `All right` | every line with `WRONG` and every line with `NOT TESTED`; keep the file |
 | B6 | start it again and press Esc in the middle; then again, and Ctrl-C | Workbench is back within a second | what stays on the screen |
 | B7 | Workbench once more | its colours and its pointer are as in A2 | what has changed; whether another mode and back mends it |
@@ -61,6 +62,7 @@ Left button = next picture, right button or Esc = stop. The text at the end has 
 - `WRONG MEMORY`: as in step 0.
 - Wrong colours in a 256-colour Workbench after B: known, the test cannot give the palette back. Change the mode once.
 - A number was wrong: look again with `RAM:EagaTest 112` (that number); it stays until you click.
+- `The Copper: NOT TESTED`: the image is older than i10a. `A tone by Natty: NOT TESTED, another program has AHI open`: end that program and run `RAM:EagaTest COPPER` again.
 - Do not use `ANYWAY` on the board, it is for the emulator.
 
 ## C. RiVA (4 minutes)

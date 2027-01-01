@@ -44,12 +44,23 @@ on the upstream version are not tried.  vAmigaTS is GPL-3.0: nothing of it is in
 
 ## Does it see a fault?
 
-`faults.txt` has a planted fault for each part of Denise, put into a copy: `./faults.sh build` (half a minute each), then `./faults.sh run`, after the programs
-named in the file have been run.  All 16 are found.
+`faults.txt` has a planted fault for each part of Denise, and takes each repair of G06 out again, in a copy: `./faults.sh build` (half a minute each), then `./faults.sh run`, after the programs
+named in the file have been run.  All 30 are found.
+
+## What the programs do not show
+
+`unit.sv` drives Denise alone: the colours read back by the CPU while the picture stays whole, and sprites directly side by side.  It must say `PASS`:
+
+```
+mkdir -p build
+verilator --binary -j 2 --timing --x-initial 0 --x-assign 0 -Wno-fatal -Wno-lint -Wno-style -Wno-MULTIDRIVEN -Wno-STMTDLY --top-module unit \
+    --Mdir build/unit unit.sv ../../rtl/minimig/denise*.v ../../rtl/sdram/dpram_inf_generic.v && build/unit/Vunit
+```
 
 ## Is it really that cause?
 
 `repairs.txt` (same format as `faults.txt`) and `scroll_sketch.py` change a copy so that a found difference goes away: they prove the cause and are no finished repairs.
+Those of L1 and L3 to L16 are gone from the file since the repairs are in (G06); `git log` has them.
 `FAULT='<file and sed command>' BIN=build/r_name ./run.sh build`, then `BIN=build/r_name OUT=<another folder with links to the .ram .reg .rom .uae .pix files> ./run.sh sim A1200 <disk>`.
 
 ## What to know when reading a difference
@@ -57,6 +68,7 @@ named in the file have been run.  All 16 are found.
 - "Edges only": on AGA UAE's whole picture lies one super hires dot (35 ns) beside ours, and its window edges and hires dots again one beside that.  Nobody can see it;
   `picture.py` counts what is more than that apart.
 - `-a FILE.raw`, the picture of vAmiga next to the test: a third opinion, in hires dots and only the middle of the line.  vAmiga is no reference for AGA.
+- `sprcoll8` and `8d` differ from their photos in bit 0 of CLXDAT (8400 and 840a here and in UAE, 8401 and 840b there), see L9 in `plan/complete/in-progress/G06-denise-repairs.md` (or `done/`).
 - The programs start from a loader in a ROM of our own.  The photos were made under a real Kickstart, which leaves other values in registers that a program does not set.
 - Chip RAM is what it was at the start of the frame before; the CPU's writes in the frame itself come from UAE's record, the blitter
   and the Copper are ours.  What a disk loads is not there.

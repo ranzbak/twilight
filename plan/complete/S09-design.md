@@ -32,8 +32,8 @@ FETCH3: selins = skip_flag; selreg = ~skip_flag; dma_req = 1; skip = skip_flag &
 | Above `$4FF` | its words are taken, nothing is written, the Copper goes on. **open**. The same for every address no unit takes |
 | Chipset's bus | shows `$1FE`, its rest value, for every address above `$1FF`. The adder's carry belongs in `far`, else `$87FE` writes `$DFF000` |
 | Bit 4 goes off in the middle (CPU) | the move ends as it began: `far` asks for `third` too, else the low word for `$382` lands in COLOR01 |
-| Reset, COPJMP, frame start in the middle | state RESET, as today. The low word never comes: a port, Natty's PTR and LEN write only with the low word, so nothing happens; a classic pair keeps its new high half, as with two moves today. `$8088` jumps to list 1; its second word is not written |
-| Limit | a 32-bit move to COPINS (`$08C`) overwrites its own address, so its low word goes anywhere. No use known |
+| Reset, COPJMP, frame start in the middle | state RESET, as today. The low word never comes: a port, Natty's PTR and LEN write only with the low word, so nothing happens; a classic pair keeps its new high half, as with two moves today. `$8088` jumps to list 1; its second word is still written, to `$08A` (COPJMP2), one slot more: list 1 is taken all the same |
+| Limit | a 32-bit move to COPINS (`$08C`) overwrites its own address, so its low word goes anywhere; the same if the CPU writes COPINS in the middle of such a move. No use known |
 
 ## 2. The way to the units, and who waits
 
@@ -47,9 +47,9 @@ FETCH3: selins = skip_flag; selreg = ~skip_flag; dma_req = 1; skip = skip_flag &
 | Planar port | nothing: it is written in the Copper's own bus slot, in which nobody else can write to Denise | 0 | proven |
 | Chunky port | the CPU's low word on Akiko's bus. Between two of them the request is low for a clock | about 5 | proven |
 | Natty | the engine at that channel (16), a line from memory (8 + 1), a CPU word (1); in the worst order twice | 36 | proven, with the change below |
-| Pointers (step 4) | the CPU's word on the same bus, as the chunky port | about 5 | same way as the chunky port, not simulated |
+| Pointers (step 4) | the CPU's word for a pointer, one clock each | 2 | simulated as built |
 
-- **Natty.** Today a write waits up to two passes (512 clocks) behind any DMA start, in one register; that would lose Copper words, and a FIFO of any length can be filled by a list that starts channels. So the Copper gets a way of its own into the RAM (`natty.v`, port A: Copper, CPU, memory) that does not wait for DMA starts.
+- **Natty.** The CPU's write waits behind a DMA start (until 2026-12-31 up to two passes behind any, now up to one behind its own channel's), in one register; that would lose Copper words, and a FIFO of any length can be filled by a list that starts channels. So the Copper gets a way of its own into the RAM (`natty.v`, port A: Copper, CPU, memory) that does not wait for DMA starts.
   **Limit:** PTR or LEN written by the Copper less than 16 colour clocks after the start of the same channel may already count for that start. The CPU's order stays. The CPU goes first in the one clock both could share (`$296-$29C`); the Copper's turn is one clock.
 - Both writing the same colour or register: the later one stays. Each writer has its own high half, so two halves never mix.
 
@@ -85,7 +85,7 @@ Not hardware's to stop: a wrong target address **overwrites whatever program lie
 
 **Decided (Paul: follow Apollo's card): the CPU's `$DFF380/382` works without FMODE bit 4**, as the KB describes it and as `$388` does today. It needs no way of its own: Agnus shows `$1FE` instead of the mirror and the word is taken off the bus, with the same timing. This is the one place where bit 4 off is not as before.
 For the compatibility notes (`eaga.md` section 6): *on a real AGA machine `$DFF380/382` are mirrors of COLOR00/01; here a write there sets the planar table. All other mirrors stay. No program is known that uses them.*
-**Step 4:** the KB lets the Copper write *every* register to `$4FF`, so also the pointers' at `$390-$396`, `$3A2-$3A6`, `$3A8-$3AC`. The pointer's place (`$1D0/$1D2`) works already.
+**Step 4:** the KB lets the Copper write *every* register to `$4FF`, so also the pointers' at `$390-$396`, `$3A2-$3A6`, `$3A8-$3AC`. The pointer's place (`$1D0/$1D2`) works already. Built: `eaga.md` section 2a, "The Copper".
 
 ## 4. The CPU's cache (H01, A03, T089)
 
@@ -94,14 +94,16 @@ For the compatibility notes (`eaga.md` section 6): *on a real AGA machine `$DFF3
 - **Natty: nothing to tell either.** With `NATTY_COH` it asks for the 64 bytes it is about to read, by address, whoever wrote PTR; T089 changes only how fast the core answers. Without `NATTY_COH`: flush first, as for the CPU.
 - **Honig: a job of the Copper's names nothing for the core.** So Honig may read old textures, old lines may be written over its pixels later, and the CPU reads the old target: wrong pictures.
   **Worse, with H01's map as it is:** the core drops the lines that Honig writes, by address modulo 4 MB, and relies on marked targets to have no changed lines there. A Copper's target in fast RAM is not marked, so **changed data of another program could be thrown away** (not with a target in the card, not in today's core).
-  **Cure, in `minimig_virtual_top.v` only, part of step 3:** one flip-flop, `cop <= x_we | (cop & mg_busy)`. It holds back `mg_ext_stb`: nothing is dropped. And it raises `eaga_all` and bit 0 of `eaga_n` ("somebody else has named it"): the core then pushes its changed lines by itself and writes through until 1.2 ms after the last job. The push takes up to 1.5 ms, so it helps from then on. Read in the core's source, not simulated.
+  **Cure, in `minimig_virtual_top.v` only, part of step 3:** one flip-flop, `cop <= x_we | (cop & mg_busy)`. It holds back `mg_ext_stb`: nothing is dropped. And it raises `eaga_all` and bit 0 of `eaga_n` ("somebody else has named it"): the core then writes through while the job runs.
+  Simulated since (`cophonig.c`, the critic's `cophcrit.c`). What stays, and is in `doc/honig.md` as a rule:
+  - *The core does not replace the program's flush.* It ends write-through 1.2 ms after the last job, so with jobs further apart each one starts anew; no time makes the flush unnecessary.
+  - *With a picture in Fast RAM write-through does not end by itself* after one word of the Copper's (stores three times slower) until the CPU names the picture again. **Proposal, not built:** the core clears `flp` ("the picture is marked, copyback is
+    right") for a word of Honig's as it does for a picture of the Copper's, because `eaga_all` says no more than "somebody else". With `eaga_all` = 1 bits 1-6 of `eaga_n` are free, so one of them could say "a job only"; the core then keeps `flp` and goes back
+    after the job. A few LUTs in `ap68080_dcache.sv`, one wire here; but then every group of jobs costs the core a walk through its cache (up to 1.5 ms of push). So not free, and only for programs that mix the two.
+  - *The Copper names the target, the CPU starts:* `cop` is 0, the lines at Honig's addresses are dropped, and the core had not written out changed ones there. Without an end, with `CORE_MAP=1`.
 - cc-a03 changes `natty.v` and `natty_mem.v` (`hurry`): the Natty part comes after it.
 
-**For `doc/honig.md`, with step 3:**
-> The Copper can write `$DFF250-$DFF28F` (FMODE bit 4). As with the blitter, nothing stops it when Honig is busy.
-> - Safe: only one of CPU and Copper uses Honig at a time, and a list writes a job only when none waits. The Copper **cannot WAIT for Honig** (only for the blitter): leave time by the beam. A write while a job waits may be lost.
-> - `CacheClearU()` after the CPU's last write to textures and targets and before the list runs; again before the CPU reads what was drawn.
-> - Do not poll `$DFF264` without an end while such a list runs.
+The rules for programs: `doc/honig.md`, "The Copper".
 
 ## 5. Size
 
@@ -117,7 +119,7 @@ yosys, sketch against today's file, LCs without wide multiplexers; S05's figures
 | **Step 1** | **113** | **35** |
 | **Step 2: Natty** (355 to 401) and its address in the tap | **about 55** | **7** |
 | **Step 3: Honig**: `honig_regs` (30 to 65), tap 1, `cop` 2 | **38** | **5** |
-| **Step 4: pointers**, `rtg_sprite` (225 to 269) | **44** | **2** |
+| **Step 4: pointers**, `rtg_sprite` (225 to 269; built: 225 to 251) | **44** | **2** |
 | All | **about 250** (190 to 325) | 49 |
 
 No block RAM, no DSP. About 70 to 90 slices, 0.4 to 0.6 %, of the 3.0 % that the trial image with H01 has left. Timing: Agnus and Denise get up to two LUTs and a carry in clk_28 (35 ns). In clk_114 one multiplexer before the palette's and Natty's write ports. Honig's is in front of a register. If +0.047 ns goes there, `cc` and `x_go` become registers (2 flip-flops, a clock each, within the 64).

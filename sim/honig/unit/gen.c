@@ -1,5 +1,6 @@
 // Work for the whole Honig unit as a text stream (its commands: mg_mem.vh), with the memory tools/honig/model.c expects.
 //   gen rnd <batches> <seed>                 random jobs in every mode; resets (odd seeds) or blits beside them (even)
+//   gen wild <batches> <seed>                rubbish by CPU and Copper at once, with resets, then random jobs
 //   gen scene <triangles> <seed> [file.ppm]  textured triangles, 640x360, registers in the order maggie.library writes them
 //   gen direct <rows>                        as a program that drives the registers itself: a zooming picture, 512 x <rows>, 32 bit
 //   gen speed <think>                        the speed cases; <think>: clocks the CPU needs for something else in every job
@@ -100,6 +101,21 @@ static void rnd(int batches) {
         if (one_in(16)) { changed('M'); printf("C 0 %x\n", bad); W(0x64, 0); bad = 0; }
     }
     changed('M'); printf("C 0 %x\n", bad);
+}
+
+// ---- wild: words without a rule, to any address; then the unit must get idle, and a job with fresh registers must be right ----
+static void wild(int batches) {
+    puts("G 1 0");
+    for (int i = 0; i < 40 * batches; i++) {
+        uint32_t r = mag_rnd(), a = 0xdff250 + (mag_rnd() & 0x3e), d = mag_rnd();
+        if (r % 9 < 4) { a = 0xdff25e; d = (d & 0xf800) | (r & 0x700 ? 1 + (d & 63) : 0x7ff); }
+        else if (r % 9 == 4) { a = 0xdff250 + 4 * (d % 3); d = 0x40400000 | (d >> 8); }
+        if (a & 2 || r & 0x800) printf("W %x %x\n", a, d & 0xffff); else printf("L %x %x\n", a, d);
+        if (r % 13 == 0) printf("T %x 0\n", mag_rnd() % 3000);
+        if (r % 211 == 0) puts("R 0 0");
+    }
+    puts("G 0 0\nW dff264 0");
+    rnd(batches);
 }
 
 // ---- textures for the scene and the speed cases: 2^s DXT1 with all levels ----
@@ -268,6 +284,7 @@ int main(int argc, char **argv) {
     if (argc > 3) mag_seed = strtoul(argv[3], 0, 0);
     if (argc < 2) return 2;
     if (!strcmp(argv[1], "rnd")) rnd(n);
+    else if (!strcmp(argv[1], "wild")) wild(n);
     else if (!strcmp(argv[1], "scene")) scene(n, argc > 4 ? argv[4] : 0);
     else if (!strcmp(argv[1], "direct")) direct(n);
     else if (!strcmp(argv[1], "speed")) speed(n);

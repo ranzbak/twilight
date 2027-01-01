@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# hzsim.sh - run simulation legs on a short-lived Hetzner Cloud VM (Paul, 2026-12-19: EUR 50 credit for tests; 2026-12-28: EUR 25 more; 2026-12-31: EUR 20 more, two VMs).
+# hzsim.sh - run simulation legs on a short-lived Hetzner Cloud VM (Paul, 2026-12-19: EUR 50 credit for tests; 2026-12-28: EUR 25 more; 2026-12-31: EUR 20 more, twice, two VMs).
 # A second VM: HZSIM_DIR=~/.cache/minimig-hz2 before any of the commands below; the ledger and the budget are shared.
 #
 #   hzsim.sh up [--type ccx43] [--hours 3]   create the VM (one per HZSIM_DIR), install iverilog/verilator/ghdl, wait until ready
@@ -27,7 +27,7 @@ TOKEN_FILE=${HZ_TOKEN_FILE:-$HOME/.config/topor/hcloud-token}
 D=${HZSIM_DIR:-$HOME/.cache/minimig-hz}; mkdir -p "$D"; chmod 700 "$D"
 SHARED=$HOME/.cache/minimig-hz        # one ledger and one lock per worktree for all VMs
 STATE=$D/state.env LEDGER=$SHARED/ledger.tsv KEY=$D/id_ed25519 KH=$D/known_hosts
-BUDGET_EUR=${HZSIM_BUDGET_EUR:-95}
+BUDGET_EUR=${HZSIM_BUDGET_EUR:-115}
 IMAGE=ubuntu-26.04 LOCATION=fsn1 MAX_HOURS=8
 SLOTS=${HZSIM_SLOTS:-15}            # sims at once on the VM (ccx43 = 16 dedicated vCPUs)
 SELF=$(readlink -f "$0")

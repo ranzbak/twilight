@@ -46,3 +46,26 @@ int  rate_look(struct rate *r);                 // often: 1 when a new picture h
 void pointer_image(void);
 void pointer_at(int x, int y);
 void pointer_hide(void);
+
+// cop.c: lists for the Copper that reaches the registers above $DFF1FE (bit 4 of FMODE), and what they are compared with
+enum { COP_LIST = 8192, TONE = 64, SQUARE = 64, TEX = 512, PROBE = 16, PROBE_RGB = 0x005fff, POINT_X = 300, POINT_Y = 220, LEFT_X = 200, RIGHT_X = 376, SQUARE_Y = 200,
+	COP_ROOM = 640 * 360 * 2 + SQUARE * 128 + TEX };  // picture 112, the CPU's square, the texture
+void cop_begin(u16 *list, u32 plane0, u32 plane1, s32 bpr, u32 nothing);     // two bitplanes of 320 x 256, or none; nothing: 16 bytes of 0 in chip RAM for the sprites
+void cop_end(void);
+u32  table_get(int n);
+void cop_probe(void);                            // harmless on any chipset: colour PROBE of the table becomes PROBE_RGB, or nothing does
+u32  cop_shade(int n);
+void cop_table(void);                            // colours 240 to 255 become their cop_shade()
+u32  cop_hue(int y);
+void cop_bars(void);
+void tone_make(u8 *at);                          // TONE bytes
+void cop_tone(int ch, u32 at, int on);           // channel 4 to 15
+void tex_make(u8 *at);                           // TEX bytes
+void square_draw(u32 tex, u32 dst, s32 bpr, int by_list);
+int  square_same(u32 a, s32 abpr, u32 b, s32 bbpr);
+void cop_place(int x, int y);
+void cop_pointer(void);
+void cop_new_pointer(void);                      // 32 x 32
+void cop_rainbow_picture(const struct pic *p);
+void cop_picture(const struct pic *p, const char *what, const char *right, const char *more);
+void cop_boxes(const struct pic *p, int side);

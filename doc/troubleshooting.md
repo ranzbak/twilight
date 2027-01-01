@@ -130,7 +130,10 @@ and the missing 68000 timing break them.
 
 - **Controller log:** the OSD firmware prints its boot log (ROM loading,
   configuration, errors) on UART1 at 115200 baud, 8N1. The board's CP210x
-  USB serial chip has two ports; which one is UART1 is unverified.
+  USB serial chip has two ports; UART1 is the first (`..._if00-port0` in
+  `/dev/serial/by-id/`).
+- **Black, grey or white after a load, and the same file works another time:**
+  [dead-machine.md](dead-machine.md), before you load it again.
 - **Did it boot, without a screen:** `tools/vivado/ila_boot_probe.tcl` needs
   an image built with the debug ILA. See
   [build-program-test.md](build-program-test.md).

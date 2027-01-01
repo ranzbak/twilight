@@ -7,6 +7,7 @@
 #include <dos/dosextens.h>
 #include <workbench/startup.h>
 #include <intuition/intuition.h>
+#include <graphics/gfxbase.h>
 #include <graphics/modeid.h>
 #include <libraries/configvars.h>
 #include <devices/timer.h>
@@ -25,7 +26,7 @@ struct GfxBase *GfxBase;
 struct ExpansionBase *ExpansionBase;
 struct Device *TimerBase;
 static struct Library *P96Base;
-__attribute__((used)) static const char ver[] = "$VER: EagaTest 0.2 (31.12.2026)";
+__attribute__((used)) static const char ver[] = "$VER: EagaTest 0.3 (1.1.2027)";
 
 void *memset(void *d, int v, unsigned long n) { u8 *p = d; while (n--) { *p++ = v; __asm__ volatile(""); } return d; }
 void *memcpy(void *d, const void *s, unsigned long n) { u8 *p = d; const u8 *q = s; while (n--) { *p++ = *q++; __asm__ volatile(""); } return d; }
@@ -350,6 +351,145 @@ static void overs(int seconds)
 	hold(t);
 }
 
+/* ----------------------------------------------- the Copper above $DFF1FE (cop.c): lists of our own instead of AmigaOS's, which runs on beneath and is back at the end */
+static u8 *chip;                                /* two lists, the tone, 16 bytes of 0 */
+enum { CHIP = 2 * COP_LIST + TONE + 16 };
+static int cop_list, cop_on, tone_on = -1, table_kept;     /* the list that runs; a list of ours does; the channel that is ours */
+static u32 table_was[17];
+static void frames(int n) { while (n--) WaitTOF(); }
+static void cop_open(void)
+{
+	const struct BitMap *b = aga.scr->RastPort.BitMap;
+	cop_begin((u16 *)(chip + (cop_list ^ 1) * COP_LIST), (ULONG)b->Planes[0], (ULONG)b->Planes[1], b->BytesPerRow, (ULONG)chip + 2 * COP_LIST + TONE);
+}
+static void cop_run(void) { cop_end(); CacheClearU(); cop_list ^= 1; cop_on = 1; SAGA_L(0x080) = (ULONG)chip + cop_list * COP_LIST; frames(3); }     /* 3: the old list has ended, the new one has run */
+static u32 colour(int n)                        /* read in the middle of the picture, where neither AmigaOS's list nor ours writes, and nobody else meanwhile */
+{
+	u32 v;
+	for (;;) {
+		Disable();
+		const int y = SAGA_L(0x004) >> 8 & 0x7ff;
+		if (y >= 150 && y < 240) break;
+		Enable();
+	}
+	v = table_get(n);
+	Enable();
+	return v;
+}
+static void cop_back(void)
+{
+	if (cop_on) { SAGA_L(0x080) = (ULONG)GfxBase->copinit; cop_on = 0; frames(2); RethinkDisplay(); }     /* (ours has cleared bit 4 at its end, and AmigaOS's has its own FMODE) */
+	if (tone_on >= 0) { SAGA_W(0x296) = 1 << (tone_on - 4); SAGA_W(0x29c) = 1 << (tone_on - 4); tone_on = -1; }
+	if (table_kept) { for (int i = 0; i < 17; i++) SAGA_L(0x380) = (i < 16 ? 240 + i : PROBE) << 24 | table_was[i]; table_kept = 0; }     /* (by the CPU: this register needs no bit 4) */
+}
+static int opened(struct Node *n) { return n && ((struct Library *)n)->lib_OpenCnt; }
+static const char *free_channel(int *ch)        /* a channel of Natty's, 4 to 15, or why not */
+{
+	if ((SAGA_W(0x016) >> 1 & 0x7f) != 1) return "this core has no Natty, and no Arne";
+	Forbid();
+	const int used = opened(FindName(&SysBase->DeviceList, (STRPTR)"ahi.device")) || opened(FindName(&SysBase->LibList, (STRPTR)"arne.audio"));
+	Permit();
+	if (used) return "another program has AHI open, so Natty was left alone";
+	const int busy = SAGA_W(0x202) | SAGA_W(0x21c);
+	for (*ch = 15; *ch > 3; --*ch) if (!(busy >> (*ch - 4) & 1)) return 0;
+	return "all of Natty's channels are in use";
+}
+static int engine_idle(void)                    /* 0: still busy after a second */
+{
+	const ULONG t = eclock();
+	while (SAGA_W(0x002) & 0x4000 || (ours && SAGA_W(0x264) & 1)) if (eclock() - t > efreq) return 0;
+	return 1;
+}
+static void tone(int hold_for)
+{
+	int ch = 0;
+	const char *no = free_channel(&ch);
+	if (no) { skip("  A tone by Natty", no); return; }
+	const int bit = 1 << (ch - 4);
+	SAGA_W(0x29c) = bit; tone_on = ch;
+	note("Right: you hear one steady tone"); cop_open(); cop_bars(); cop_tone(ch, (ULONG)chip + 2 * COP_LIST, 1); cop_run();
+	const int on = SAGA_W(0x202) & bit && SAGA_W(0x21e) & bit;
+	hold(hold_for); next = 0;
+	note("Right: the tone has stopped"); cop_open(); cop_bars(); cop_tone(ch, 0, 0); cop_run();
+	const int off = !(SAGA_W(0x202) & bit);
+	SAY("  A tone by Natty, channel %ld: started %s, ", ch, (LONG)mark(on)); SAY("ended %s\n", (LONG)mark(off));
+	hold(hold_for);
+}
+static void squares(struct pic *p, int maggie, int hold_for)
+{
+	const u32 mine = (ULONG)room + pic_bytes(112), tex = mine + SQUARE * 128;
+	const u32 left = (ULONG)p->at + SQUARE_Y * p->bpr + 2 * LEFT_X, right = left + 2 * (RIGHT_X - LEFT_X);
+	if (!maggie) { skip("  Drawing by Honig", "this core has no Honig, and no Maggie"); return; }
+	if (!engine_idle()) { skip("  Drawing by Honig", "the 3D engine is busy"); return; }
+	cop_picture(p, "COPPER AND 3D ENGINE", "RIGHT: TWO EQUAL SQUARES", "LEFT: CPU. OTHER: COPPER");
+	for (int i = 0; i < SQUARE * 128; i += 4) *(volatile u32 *)(mine + i) = 0;
+	box(p, LEFT_X, SQUARE_Y, SQUARE, SQUARE, 0); box(p, RIGHT_X, SQUARE_Y, SQUARE, SQUARE, 0);
+	tex_make((u8 *)tex);
+	CacheClearU();
+	square_draw(tex, mine, 128, 0); square_draw(tex, left, p->bpr, 0);
+	int ok = engine_idle();
+	next = 0; show(0x0b02, p);
+	cop_open(); square_draw(tex, right, p->bpr, 1); cop_run();
+	ok &= engine_idle();
+	CacheClearU();
+	SAY("  Drawing by Honig: the engine's done flag %s, ", (LONG)mark(ok));
+	SAY("the picture in memory %s\n", (LONG)mark(square_same(mine, 128, right, p->bpr)));
+	hold(hold_for);
+}
+static void pointer_by_list(struct pic *p, int new, int hold_for)
+{
+	cop_picture(p, new ? "COPPER: THE NEW POINTER" : "COPPER: THE OLD POINTER", new ? "RIGHT: A GREEN FRAME IN THE BOX" : "RIGHT: A YELLOW FRAME IN THE BOX",
+		new ? "HALF RED INSIDE. A HOLE IN IT" : "CYAN CROSS. MAGENTA MIDDLE");
+	cop_boxes(p, new ? 32 : 16);
+	next = 0; show(0x0b02, p);
+	pointer_hide();                                 /* only the list brings it here */
+	if (!new) pointer_image();
+	cop_open(); if (new) cop_new_pointer(); else cop_pointer(); cop_place(POINT_X, POINT_Y); cop_run();
+	SAY(new ? "  The new pointer: shown, its place by the list %s\n" : "  The old pointer: shown, its place by the list %s\n", (LONG)mark(BACK_L(0x1d0) == ((POINT_X + 16) << 16 | (POINT_Y + 8))));
+	hold(hold_for);
+	cop_open(); cop_run(); pointer_hide();          /* (else the list brings it back) */
+}
+static void coppers(int maggie, int seconds)
+{
+	const char *no = 0;
+	struct pic p;
+	int bad = 0;
+	const int t = seconds * 50;
+	SAY("\nThe Copper above $DFF1FE (FMODE bit 4)\n", 0);
+	SetAPen(&aga.scr->RastPort, 0); RectFill(&aga.scr->RastPort, 0, 44, 319, 125);
+	next = 0; note("The Copper's new registers");
+	if (mem_size < COP_ROOM) no = few;
+	else if (!(chip = AllocMem(CHIP, MEMF_CHIP | MEMF_CLEAR))) no = "not enough chip RAM";
+	else if ((SAGA_W(0x07c) & 0xff) != 0xf8) no = "this chipset is not AGA";
+	else {
+		tone_make(chip + 2 * COP_LIST);
+		for (int i = 0; i < 17; i++) table_was[i] = colour(i < 16 ? 240 + i : PROBE);
+		cop_open(); cop_probe(); cop_run();
+		if (colour(PROBE) != PROBE_RGB) no = "this core's Copper does not reach there: an image older than i10a, or bit 4 does nothing";
+	}
+	if (no) { skip("The Copper", no); cop_back(); return; }
+	table_kept = 1;
+	cop_open(); cop_table(); cop_run();
+	for (int n = 240; n < 256; n++) bad += colour(n) != cop_shade(n);
+	SAY("  Colours of the chipset's table by $DFF380: %s\n", (LONG)mark(!bad));
+	note("Right: a smooth rainbow behind this"); cop_open(); cop_bars(); cop_run(); hold(t); next = 0;
+	if (!quit) { tone(t); next = 0; }
+	if (!quit && pic_make(&p, 111, room, mem_size)) {
+		note("WRONG: a test picture is missing here");
+		saga_palette(); cop_rainbow_picture(&p); show(0x0b01, &p); hold(t); next = 0;
+		SAY("  Colours of the unit's table by $DFF388: shown\n", 0);
+	}
+	cop_open(); cop_run();
+	if (!quit && pic_make(&p, 112, room, mem_size)) {
+		squares(&p, maggie, t);
+		if (!quit) pointer_by_list(&p, 0, t);
+		if (!quit) pointer_by_list(&p, 1, t);
+	}
+	next = 0;
+	give_back(); cop_back(); note("");
+	saga_palette();
+}
+
 /* ----------------------------------------------- */
 /* Our unit shows what is in the DDR3: the fast RAM boards $1399 / $11 with the serial numbers 3 and, smaller ones behind it, 5 to 7 (minimig_autoconfig.v;
    4 is SDRAM).  A Vampire has none of these: then nothing is known. */
@@ -367,7 +507,7 @@ static int can_show(ULONG at)
 }
 static const char *run(int nr, int what, int all, int seconds)
 {
-	enum { AUTO = 1, FLIP = 2, POINTER = 4, OVER = 8, TALL = 1280 * 512 };       /* TALL: the driver's raster is not known yet, but this is enough */
+	enum { AUTO = 1, FLIP = 2, POINTER = 4, OVER = 8, COPPER = 16, TALL = 1280 * 512 };       /* TALL: the driver's raster is not known yet, but this is enough */
 	u32 reg = 0, want = 0, got = 0;
 	if (nr && !pic_ok(nr)) return "No such picture: its number is size x 10 + format, 11 to 218 (EagaTest HELP).";
 	/* The core's number first: without it $DFF3FC is the mirror of FMODE, and a read there changes FMODE on some Amigas */
@@ -388,7 +528,7 @@ static const char *run(int nr, int what, int all, int seconds)
 	AddIntServer(INTB_VERTB, &vbl); serving = 1;
 
 	/* as much as the largest picture and the flip need, or less, but never less than the parts that cannot do without */
-	LONG least = what & (POINTER | OVER) ? pic_bytes(112) : 0, most = what & FLIP ? 2 * TALL : what & OVER ? TALL : least;
+	LONG least = what & COPPER ? COP_ROOM : what & (POINTER | OVER) ? pic_bytes(112) : 0, most = what & FLIP ? 2 * TALL : what & OVER ? TALL : least;
 	if (nr && least < (LONG)pic_bytes(nr)) least = pic_bytes(nr);
 	if (!nr && what & AUTO) most = pic_bytes(all ? 185 : 172);
 	if (most < least) most = least;
@@ -412,12 +552,14 @@ static const char *run(int nr, int what, int all, int seconds)
 	if (what & FLIP && !quit) flips(seconds < 5 ? 5 : seconds);
 	if (what & POINTER && !quit) pointers();
 	if (what & OVER && !quit) overs(seconds);
+	if (what & COPPER && !quit) coppers(board == 3 || board == 4 || board == 5 || board == 7 || board == 8, seconds < 4 ? 4 : seconds);
 	return 0;
 }
 static void cleanup(void)
 {
-	give_back();
+	give_back(); cop_back();
 	shut(&rtg); shut(&aga);
+	if (chip) FreeMem(chip, CHIP);
 	if (no_pointer) FreeVec(no_pointer);
 	if (mem) FreeMem(mem, mem_size + 64);
 	if (serving) RemIntServer(INTB_VERTB, &vbl);
@@ -428,13 +570,14 @@ static void cleanup(void)
 
 static const char help[] =
 	"EagaTest: test pictures through Apollo's screen registers (EAGA)\n"
-	"  EagaTest                all four parts below, one after the other\n"
+	"  EagaTest                all five parts below, one after the other\n"
 	"  EagaTest AUTO           30 pictures, two seconds each: every size, every format\n"
 	"  EagaTest AUTO ALL       every size in every format, 126 pictures\n"
 	"  EagaTest 112            one picture until a mouse button: size 11, format 2\n"
 	"  EagaTest FLIP           two buffers and a moving bar, in fast RAM and on the card\n"
 	"  EagaTest POINTER        the old pointer, in its boxes\n"
 	"  EagaTest OVER           over an AGA and an RTG screen, and back, in 9 steps\n"
+	"  EagaTest COPPER         the Copper's new registers: colours, a tone, the 3D engine, pointers\n"
 	"  SECONDS n               longer than two seconds each;  ANYWAY: without a screen unit too\n"
 	"Left button or Space: go on.  Right button, Esc or Ctrl-C: stop.  The table comes at the end.\n"
 	"Sizes: 1 320x200   2 320x240   3 320x256   4 640x400   5 640x480   6 640x512   7 960x540\n"
@@ -445,7 +588,7 @@ int go(void)
 {
 	struct Process *pr = (struct Process *)FindTask(NULL);
 	struct RDArgs *ra;
-	LONG arg[9] = { 0 };
+	LONG arg[10] = { 0 };
 	int rc = 20;
 	if (!pr->pr_CLI) { WaitPort(&pr->pr_MsgPort); struct Message *m = GetMsg(&pr->pr_MsgPort); Forbid(); ReplyMsg(m); return 0; }     /* a Shell program */
 	DOSBase = (struct DosLibrary *)OpenLibrary((STRPTR)"dos.library", 39);
@@ -453,14 +596,14 @@ int go(void)
 	GfxBase = (struct GfxBase *)OpenLibrary((STRPTR)"graphics.library", 39);
 	ExpansionBase = (struct ExpansionBase *)OpenLibrary((STRPTR)"expansion.library", 37);
 	if (DOSBase && IntuitionBase && GfxBase && ExpansionBase) {
-		if (!(ra = ReadArgs((STRPTR)"PICTURE/N,AUTO/S,ALL/S,FLIP/S,POINTER/S,OVER/S,SECONDS/K/N,ANYWAY/S,HELP/S", arg, NULL))) PrintFault(IoErr(), (STRPTR)"EagaTest");
-		else if (arg[8]) { PutStr((STRPTR)help); rc = 0; }
+		if (!(ra = ReadArgs((STRPTR)"PICTURE/N,AUTO/S,ALL/S,FLIP/S,POINTER/S,OVER/S,COPPER/S,SECONDS/K/N,ANYWAY/S,HELP/S", arg, NULL))) PrintFault(IoErr(), (STRPTR)"EagaTest");
+		else if (arg[9]) { PutStr((STRPTR)help); rc = 0; }
 		else {
 			const int nr = arg[0] ? *(LONG *)arg[0] : 0;
-			int what = (arg[1] || arg[2] ? 1 : 0) | (arg[3] ? 2 : 0) | (arg[4] ? 4 : 0) | (arg[5] ? 8 : 0), seconds = arg[6] ? *(LONG *)arg[6] : 2;
-			if (!what && !arg[0]) what = 15;
+			int what = (arg[1] || arg[2] ? 1 : 0) | (arg[3] ? 2 : 0) | (arg[4] ? 4 : 0) | (arg[5] ? 8 : 0) | (arg[6] ? 16 : 0), seconds = arg[7] ? *(LONG *)arg[7] : 2;
+			if (!what && !arg[0]) what = 31;
 			if (seconds < 2) seconds = 2;
-			forced = arg[7] != 0;
+			forced = arg[8] != 0;
 			const char *err = arg[0] && !nr ? "No such picture." : run(nr, what, arg[2] != 0, seconds);
 			cleanup();
 			PutStr((STRPTR)report);

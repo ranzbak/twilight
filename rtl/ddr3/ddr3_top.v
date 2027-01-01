@@ -49,7 +49,8 @@
 // is unlocked, and is released synchronously to clk100 four cycles later.
 // It is deliberately NOT a runtime-controllable reset: the cache backend ties
 // its CDC destination reset to 0, so resetting the island mid-request would
-// let a stale response through.  Power-on only.
+// let a stale response through.  Power-on and the board's hard reset only:
+// what was asked before it is never answered (minimig_virtual_top's ddr3_rst).
 //-----------------------------------------------------------------
 `timescale 1ns / 1ps
 
@@ -79,6 +80,7 @@ module ddr3_top
     // fast RAM is never released with a read path that does not work (the CPU
     // stalls on its first board-3 access instead of running on corrupt RAM).
     ,output [ 13:0]  cal_status
+    ,output [  2:0]  cal_again       // how often the calibration was started again (CAL_AGAIN)
 
     // Native 128-bit request port (clk100 domain)
     ,input           req_valid
@@ -88,6 +90,7 @@ module ddr3_top
     ,output          req_accept
     ,output          resp_valid
     ,output [127:0]  resp_rdata
+    ,output [  1:0]  req_go          // before a second read is sent behind one under way: ddr3_sched p0_go_o
 
     // RTG ports (ddr3_sched only, NEWCTRL = 1; findings/ddr3/step2-scheduler.md).
     // Not wired yet: tie the valids low.  Same clock as the port above.
@@ -179,7 +182,7 @@ assign pll_locked = pll_locked_w;
 //-----------------------------------------------------------------
 wire arst_w = (~reset_n) | (~pll_locked_w);
 
-(* ASYNC_REG = "TRUE" *) reg [3:0] rst_sync_q;
+(* ASYNC_REG = "TRUE" *) reg [3:0] rst_sync_q = 4'hF;
 
 always @(posedge clk100_w or posedge arst_w)
 if (arst_w)
@@ -189,6 +192,12 @@ else
 
 wire rst100_w = rst_sync_q[3];
 assign rst100 = rst100_w;
+
+// The reset of the controller, the PHY and (its RESET#, 100 ns or longer) the DRAM: released with rst100_w,
+// and again for 31 clocks (273 ns) before each new try of the calibration.  No asynchronous set, so it needs no constraint
+reg  [4:0] cal_rst_q;
+reg  core_rst_q = 1'b1;
+always @(posedge clk100_w) core_rst_q <= rst_sync_q[2] | (cal_rst_q != 5'd0);
 
 //-----------------------------------------------------------------
 // BIST
@@ -248,6 +257,8 @@ assign init_done = init_done_q;
 // CAL_LINE has a different word in every beat, so a wrong beat pairing or a
 // wrong rdlat reads shifted data and fails; only the true eye passes.  The
 // window must be CAL_MIN_W samples wide or the calibration fails (cal_status).
+// A failed one starts again, CAL_AGAIN times, from the reset of the DRAM, the
+// PHY and the controller (core_rst_q); only the PLL keeps running.
 // It deliberately does not use the BIST: that costs ~400 LUTs once it is
 // live, and production builds (no VIO) leave it out (parameter BIST).
 //-----------------------------------------------------------------
@@ -256,12 +267,14 @@ localparam [127:0] CAL_LINE = 128'h3C5A_96E1_0FD2_7B84_C3A5_691E_F02D_84B7;
 localparam [2:0] C_INIT = 3'd0, C_WR = 3'd1, C_WACK = 3'd2, C_SET = 3'd3, C_RD = 3'd4,
                  C_RACK = 3'd5, C_APPLY = 3'd6, C_DONE = 3'd7;
 localparam [5:0] CAL_P_FIRST = 6'd24, CAL_P_LAST = 6'd63;
+localparam [2:0] CAL_AGAIN = 3'd3;
 
 reg  [2:0] cal_st_q;
 reg        cal_cfg_q, cal_fail_q, bad_q, in_run_q;
 reg  [CAL_READS_LOG2-1:0] cal_n_q;
 reg  [5:0] cal_p_q, run_first_q, best_first_q;
 reg  [6:0] best_len_q;
+reg  [2:0] cal_try_q;
 wire       cal_busy_w = CLK114 && ((cal_st_q != C_DONE) || cal_cfg_q);  // incl. the final apply
 wire       cal_wr_w   = CLK114 && (cal_st_q == C_WR);
 wire       cal_rd_w   = CLK114 && (cal_st_q == C_RD);
@@ -287,12 +300,15 @@ begin
     run_first_q  <= CAL_P_FIRST;
     best_first_q <= 6'd0;
     best_len_q   <= 7'd0;
+    cal_try_q    <= 3'd0;
+    cal_rst_q    <= 5'd0;
 end
 else
 begin
     cal_cfg_q <= 1'b0;
+    if (cal_rst_q != 5'd0) cal_rst_q <= cal_rst_q - 5'd1;
     case (cal_st_q)
-    C_INIT:  if (init_done_w) cal_st_q <= C_WR;           // controller init complete
+    C_INIT:  if (init_done_w && cal_rst_q == 5'd0 && !core_rst_q) cal_st_q <= C_WR;   // controller init complete
     C_WR:    if (mem_accept_w) cal_st_q <= C_WACK;
     C_WACK:  if (mem_ack_w)    cal_st_q <= C_SET;
     C_SET:   begin                                          // rdlat/rdsel of cal_p_q into the PHY
@@ -325,7 +341,18 @@ begin
                      cal_st_q <= (cal_p_q == CAL_P_LAST) ? C_APPLY : C_SET;
                  end
              end
-    C_APPLY: begin                                          // the centre into the PHY
+    C_APPLY: if (best_len_q < CAL_MIN_W && cal_try_q != CAL_AGAIN)
+             begin
+                 cal_rst_q    <= 5'd31;
+                 cal_try_q    <= cal_try_q + 3'd1;
+                 cal_p_q      <= CAL_P_FIRST;
+                 in_run_q     <= 1'b0;
+                 best_first_q <= 6'd0;
+                 best_len_q   <= 7'd0;
+                 cal_st_q     <= C_INIT;
+             end
+             else
+             begin                                          // the centre into the PHY
                  cal_p_q    <= centre_w;
                  cal_cfg_q  <= (best_len_q >= CAL_MIN_W);
                  cal_fail_q <= (best_len_q <  CAL_MIN_W);
@@ -337,6 +364,7 @@ end
 
 assign cal_ok_w   = (cal_st_q == C_DONE) && !cal_fail_q && !cal_cfg_q;
 assign cal_status = {cal_st_q == C_DONE, cal_fail_q, best_first_q, best_last_w};
+assign cal_again  = cal_try_q;
 
 //-----------------------------------------------------------------
 // BIST (BIST = 1: the VIO bring-up builds and the island bench; production
@@ -463,7 +491,7 @@ ddr3_sched
 u_core
 (
      .clk_i(clk100_w)
-    ,.rst_i(rst100_w)
+    ,.rst_i(core_rst_q)
     ,.init_done_o(init_done_w)
 
     ,.p0_valid_i(core_rd_w || core_wr_w != 16'b0)
@@ -473,6 +501,7 @@ u_core
     ,.p0_accept_o(mem_accept_w)
     ,.p0_ack_o(mem_ack_w)
     ,.p0_rdata_o(mem_read_data_w)
+    ,.p0_go_o(req_go)
 
     ,.p1_valid_i(vid_req_valid && !bist_busy_w && !cal_busy_w)
     ,.p1_addr_i(vid_req_addr)
@@ -506,6 +535,7 @@ u_core
     ,.dfi_rddata_dnv_i(dfi_rddata_dnv_w)
 );
 end else begin : g_core
+assign req_go         = 2'b00;       // one request at a time
 assign vid_accept_w   = 1'b0;
 assign vid_resp_valid = 1'b0;
 assign rtg_accept_w   = 1'b0;
@@ -521,7 +551,7 @@ ddr3_core
 u_core
 (
      .clk_i(clk100_w)
-    ,.rst_i(rst100_w)
+    ,.rst_i(core_rst_q)
 
     ,.cfg_enable_i(1'b1)
     ,.cfg_stb_i(1'b0)
@@ -594,7 +624,7 @@ u_phy
     ,.clk_ddr_i(clk400_w)
     ,.clk_ddr90_i(clk400_90_w)
     ,.clk_ref_i(clk200_w)
-    ,.rst_i(rst100_w)
+    ,.rst_i(core_rst_q)
 
     ,.cfg_valid_i(phy_cfg_valid_m)
     ,.cfg_i(phy_cfg_m)

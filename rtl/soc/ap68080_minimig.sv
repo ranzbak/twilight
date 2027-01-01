@@ -51,6 +51,15 @@ module ap68080_minimig (
 	input  wire  [21:6] ext_addr,
 	// the screen unit (EAGA), used only with EAGA_COH defined as well: a mode is on.  While its registers name a picture outside of the card, ext_busy is high too
 	input  wire         ext_scr,
+	// CORE_MAP defined as well: only stores into the blocks that these units use are write-through.  That write went into the card; the picture's length
+	// in blocks of 64 KB, rounded up; ... is not that: it is being added up, is over 127, runs backwards, or the picture was not named by the CPU (rtl/eaga)
+	input  wire         ext_card,
+	input  wire   [6:0] scr_n,
+	input  wire         scr_all,
+	// NATTY_COH defined (a core with EXT_SOUND): a unit that asks before it reads these 64 bytes, a level until snd_ok
+	input  wire         snd_req,
+	input  wire  [31:6] snd_ln,
+	output wire         snd_ok,
 
 	// TG68K.vhd's m_* channel
 	output wire         mem_req,
@@ -58,6 +67,7 @@ module ap68080_minimig (
 	output wire         mem_instr,
 	output wire   [1:0] mem_size,
 	output wire         mem_line,
+	output wire   [3:0] mem_blk,        // with a line read, all ones: the 64 bytes in one request.  CORE_LONG_LINE defined as 1 (a core with LONG_LINE), else 0
 	output wire  [31:0] mem_addr,
 	output wire  [31:0] mem_wdata,
 	output wire   [2:0] mem_fc,
@@ -89,12 +99,27 @@ always_ff @(posedge clk) ipl_r <= ipl_n;
 // The core keeps its border in the image, through placing and routing too: then its own circuit can be taken out of the final
 // checkpoint and compared with the RTL (tools/vivado/core_netlist.tcl, the core's syn/netlist_regress.sh NET=).
 // PIPES: two instructions a clock; the core's own default is one.
+`ifndef NATTY_COH
+assign snd_ok = 1'b0;
+`endif
+`ifndef CORE_LONG_LINE
+assign mem_blk = 4'd0;
+`endif
 (* dont_touch = "yes" *) ap68080 #(
 `ifdef HONIG_COH
 	.EXT_WRITER   (1),
 `endif
 `ifdef EAGA_COH
 	.EXT_SCREEN   (1),
+`endif
+`ifdef CORE_MAP
+	.EXT_MAP      (1),
+`endif
+`ifdef NATTY_COH
+	.EXT_SOUND    (1),
+`endif
+`ifdef CORE_LONG_LINE
+	.LONG_LINE    (`CORE_LONG_LINE),
 `endif
 `ifdef AP080_FPU_BANK
 	.FPU_BANK     (`AP080_FPU_BANK),     // FPU registers 8 to 31 and three operands, for maggie.library (a core with T082)
@@ -108,6 +133,19 @@ always_ff @(posedge clk) ipl_r <= ipl_n;
 `endif
 `ifdef EAGA_COH
 	.ext_scr      (ext_scr),
+`endif
+`ifdef CORE_MAP
+	.ext_card     (ext_card),
+	.scr_n        (scr_n),
+	.scr_all      (scr_all),
+`endif
+`ifdef NATTY_COH
+	.snd_req      (snd_req),
+	.snd_ln       (snd_ln),
+	.snd_ok       (snd_ok),
+`endif
+`ifdef CORE_LONG_LINE
+	.mem_blk      (mem_blk),
 `endif
 `ifdef AP080_CHIP8M
 	.chip8m       (chip8m),

@@ -4,7 +4,7 @@
 // tree.  Every output is compared; ab.cpp looks at bad after every clock.  //
 // The taps (t_*) come from the reference copy, for the coverage.           //
 //--------------------------------------------------------------------------//
-module ab(
+module ab #(parameter EAGA = 1)(
 	input  logic        clk, clk7_en, cck, reset, aen, rd, hwr, lwr,
 	input  logic [15:0] data_in,
 	input  logic  [8:1] address_in,
@@ -33,6 +33,8 @@ module ab(
 	output logic [12:0] t_dmacon,
 	output logic        t_mod, t_diwena, t_ddfrun, t_hardena, t_softena, t_lof, t_longline, t_ersy, t_lace, t_cdang, t_illegal, t_skip,
 	output logic        t_beammatch, t_busblk, t_copen, t_bltbusy, t_bltdone, t_bltzero, t_first, t_last, t_enad, t_fci, t_firstpix,
+	output logic        t_third, t_left, t_far, t_write, t_saga,       // S09: the third word of a MOVE has its turn; a word for $DFF200 and above, written; bit 4 counts
+	output logic [15:0] t_to,
 	output logic        t_bscanodd, t_sprscan, t_strobe1, t_strobe2, t_vblend, t_eol
 );
 `define AGNUS_IN \
@@ -75,6 +77,17 @@ logic d4_line = 1'b0;
 always_ff @(posedge clk) if (clk7_en) d4_line <= !d4_wr && (d4_line || r.bl1.line && !r.bl1.blt_state[4]);
 assign g03_hit[3:2] = {2{r.bl1.store_result && d4_b != r.bl1.bltbhold}} & {d4_line, !d4_line};
 
+// L5 of G04 (WinUAE's rule, custom.cpp calcdiw): the upper bits of the vertical window are those of DIWHIGH as long as DIWHIGH was the last of the three registers
+// to be written; after DIWSTRT or DIWSTOP they are 0, and V8 of the stop is the opposite of V7
+logic        l5_on = 1'b1;                       // (nothing written yet: all zeros, in both copies)
+logic [15:0] l5_dh = '0;
+always_ff @(posedge clk) if (clk7_en) case ({r_ra, 1'b0})
+	9'h08E, 9'h090: l5_on <= 1'b0;
+	9'h1E4: if (ecs) begin l5_on <= 1'b1; l5_dh <= data_in; end
+	default: ;
+endcase
+wire  [10:8] l5_strt = l5_on ? l5_dh[2:0] : 3'd0, l5_stop = l5_on ? l5_dh[10:8] : {2'd0, ~r.bpd1.vdiwstop[7]};
+
 // D5, D6 (ECS, AGA): d5_want is set by DDFSTRT, cleared by DDFSTOP, and stays over the end of the line; d5_go is the fetch.  A start while a stopped fetch still
 // runs sets d5_want only, unless two colour clocks or more would be free between its first slot and that fetch: then it is a fetch of its own.  (One free colour clock comes only
 // from an odd line length or a moved beam; WinUAE 5.1 is nearer to "lost" there.)
@@ -106,6 +119,28 @@ always_ff @(posedge clk) if (clk7_en && r.hpos[0]) begin
 	if (d5_8th && d5_last) d5_last <= 1'b0; else if (d5_n[2:0] == 3'd7 && !d5_way[1]) d5_last <= 1'b1;
 end
 assign g03_hit[5:4] = {2{d5_open && r.hpos[0] && d5_ena != r.bpd1.softena}} & {!d5_twice, d5_twice};
+
+// ---- S09: FMODE bit 4 gives the Copper the registers to $7FE, and MOVEs of three words ---------------------------------------------------------
+// For the slots and the pointer the third word is one more first word of an instruction (FETCH1), so the reference takes it as that: only what the bus shows and where
+// it goes on is put in.  s09_to: where the word of this slot goes.  Above $1FE the register bus must rest, and far_we, far_a say it instead
+// s09_late: the CPU has written COPINS between the two slots of a long.  The new Copper then takes that address as it is (it counts up right after the first slot)
+logic        s09_on = 1'b0, s09_third = 1'b0, s09_left = 1'b0, s09_late = 1'b0;           // the bit counts; a third word is to come; it belongs to a MOVE left out by SKIP
+wire  [15:0] s09_ir = r.cp1.ir2;
+wire         s09_move  = r.cp1.copper_state == r.cp1.FETCH2 && !s09_ir[0];
+wire         s09_write = s09_third ? r.cp1.copper_state == r.cp1.FETCH1 && !s09_left : s09_move && !r.cp1.skip_flag;
+wire  [15:0] s09_to    = (s09_ir & (s09_on || s09_third ? 16'h7FFE : 16'h01FE)) + (s09_third && !s09_late ? 16'd2 : 16'd0);
+wire         s09_far   = s09_to > 16'h01FE;
+wire         s09_we    = s09_write && s09_far && r.cp1.dma_ack && s09_to < 16'h0800 && !(s09_late && s09_ir[15]);
+wire         n_fw;
+wire  [10:1] n_fa;
+always_ff @(posedge clk) if (clk7_en) begin
+	if (reset) s09_on <= 1'b0; else if ({r_ra, 1'b0} == 9'h1FC) s09_on <= EAGA != 0 && aga && (data_in & 16'h3FF0) == 16'h0010;
+	if (r.cp1.dma_ack) begin s09_third <= s09_move && !r.cp1.illegalreg && s09_on && s09_ir[15]; s09_left <= r.cp1.skip_flag; end
+	if (r.cp1.copper_state == r.cp1.RESET) s09_third <= 1'b0;
+	s09_late <= s09_third && (s09_late || r_ra == 8'h46);
+end
+wire         s09_bad = n_fw != s09_we || n_fw && (n_fa != s09_to[10:1] || n_ra != 8'hFF || !n_br || n_we);
+assign t_third = s09_third && r.cp1.copper_state == r.cp1.FETCH1, t_left = s09_left, t_far = s09_far, t_write = s09_write && r.cp1.dma_ack, t_saga = s09_on, t_to = s09_to;
 
 // G02 widens address_out to [22:1] and adds an option input.  The reference has no bits 22 and 21, so they are checked by a rule: a pointer gets them from
 // the word written to its high register, and when it steps, it steps by as much as its lower 20 bits do in the reference (always less than 1 MB).
@@ -171,14 +206,14 @@ assign bad_width = $bits(n.address_out) != $bits(n_ad);     // a port of another
 `ifndef G02_PORT
  `define G02_PORT
 `endif
-agnus n(`AGNUS_IN `G02_PORT, .data_out(n_do), .address_out(n_ad), .reg_address_out(n_ra), .cpu_custom(n_cc), .dbr(n_br), .dbwe(n_we), ._hsync(n_hs),
+agnus #(.EAGA(EAGA)) n(`AGNUS_IN `G02_PORT, .far_we(n_fw), .far_a(n_fa), .data_out(n_do), .address_out(n_ad), .reg_address_out(n_ra), .cpu_custom(n_cc), .dbr(n_br), .dbwe(n_we), ._hsync(n_hs),
 	.hsyncpol(n_hp), ._vsync(n_vs), .vsyncpol(n_vp), ._csync(n_cs), .blank(n_bl), .sol(n_sl), .sof(n_sf), .vbl_int(n_vi), .strhor_denise(n_sd),
 	.strhor_paula(n_sp), .htotal(n_ht), .harddis(n_hd), .varbeamen(n_vb), .int3(n_i3), .rtg_ena(n_rt), .hblank_out(n_hb));
 
 always_comb begin
 	ro = 128'({r_do, 2'b00, r_ad, r_ra, r_ht, r_cc, r_br, r_we, r_hs, r_hp, r_vs, r_vp, r_cs, r_bl, r_sl, r_sf, r_vi, r_sd, r_sp, r_hd, r_vb, r_i3, r_rt, r_hb});
 	no = 128'({n_do, 22'(n_ad), n_ra, n_ht, n_cc, n_br, n_we, n_hs, n_hp, n_vs, n_vp, n_cs, n_bl, n_sl, n_sf, n_vi, n_sd, n_sp, n_hd, n_vb, n_i3, n_rt, n_hb});
-	bad = hi_bad || {n_do, n_ad[20:1], n_ra, n_ht, no[18:0]} != {r_do, r_ad, r_ra, r_ht, ro[18:0]};
+	bad = hi_bad || s09_bad || {n_do, n_ad[20:1], n_ra, n_ht, no[18:0]} != {r_do, r_ad, r_ra, r_ht, ro[18:0]};
 end
 assign data_out = r_do, address_out = r_ad, reg_address_out = r_ra, dbr = r_br, dbwe = r_we, strhor_paula = r_sp, sof = r_sf, sol = r_sl;
 assign vbl_int = r_vi, int3 = r_i3;

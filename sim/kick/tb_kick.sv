@@ -11,11 +11,14 @@
 module tb_kick #(
 	parameter int AP080 = 0,
 	parameter int DDR3  = 0,
+	parameter int POST  = 0,                   // DDR3_POST
+	parameter int LINE64 = 0,                  // DDR3_LINE64
 	parameter int L2    = 1,                   // SDRAM_L2
 	parameter int WCOMB = 1,                   // SDRAM_WCOMB
 	parameter int CHIP8M = 0,                  // the core can have 8 MB of chip RAM (+chip8m switches it on)
 	parameter int HONIG = 0,                  // the span unit, the RTG blitter and the real DDR3 scheduler (with AP080, DDR3)
 	parameter int NATTY = 0,                  // the audio unit (with HONIG, and EAGA for its reader of the DDR3)
+	parameter int NCOH = 0,                   // NATTY_COH: Natty asks the data cache (with NATTY)
 	parameter int EAGA = 0                     // Apollo's screen (with HONIG)
 )(
 	input logic clk_114, clk_cpu, clk_28,      // rising edges aligned, as the MMCM's
@@ -30,6 +33,7 @@ wire  [1:0] ba, dqm;
 wire        we_n, cas_n, ras_n, cs_n;
 
 wire          d_accept, d_valid, d_init, d_req;
+wire    [1:0] d_go;
 wire  [15:0]  d_wr;
 wire  [31:0]  d_addr;
 wire  [127:0] d_wdata;
@@ -41,7 +45,7 @@ wire  [127:0] r_wdata, r_rdata;
 
 minimig_virtual_top #(
 	.havertg(HONIG), .HONIG(HONIG), .NATTY(NATTY), .EAGA(EAGA), .haveaudio(0), .havec2p(0), .havespirtc(0), .havei2c(0), .SD_ENGINE(0), .CHIP8M(CHIP8M),
-	.haveddr3(DDR3), .z3ram3_size_log2(DDR3 ? 27 : 24), .ddr3_extra_boards(DDR3 ? 3 : 0), .RTG_DDR3(DDR3), .DDR3_L2(0), .SDRAM_L2(L2), .SDRAM_WCOMB(WCOMB),
+	.haveddr3(DDR3), .z3ram3_size_log2(DDR3 ? 27 : 24), .ddr3_extra_boards(DDR3 ? 3 : 0), .RTG_DDR3(DDR3), .DDR3_L2(0), .DDR3_POST(POST), .DDR3_LINE64(LINE64), .SDRAM_L2(L2), .SDRAM_WCOMB(WCOMB),
 	.ap040_has_mmu(AP080 ? 0 : 1), .ap040_free_core(1), .ap040_faster(AP080 ? 0 : 1), .ap080(AP080), .cpu_clk_divide(AP080 ? 10 : 20)
 ) vt (
 	.CLK_IN(1'b0), .RESET_N(locked && !r_hard), .MENU_BUTTON(1'b1), .RESET_BUTTON_N(1'b1),
@@ -54,9 +58,9 @@ minimig_virtual_top #(
 	.RTC_INT_N(1'b1), .RTC_SPI_DATA0(1'b0), .RTC_CLKOUT(1'b0),
 	.SCL_I(1'b1), .SDA_I(1'b1), .I2C_INT(1'b0),
 	.SD_MISO(1'b1), .SD_ACK(1'b1), .SD_CDET_N(1'b1),
-	.DDR3_CLK_MEM(clk_114), .DDR3_INIT_DONE(d_init),
+	.DDR3_CLK_MEM(clk_114), .DDR3_INIT_DONE(d_init), .DDR3_CAL('0),
 	.DDR3_REQ_VALID(d_req), .DDR3_REQ_WR(d_wr), .DDR3_REQ_ADDR(d_addr), .DDR3_REQ_WDATA(d_wdata),
-	.DDR3_REQ_ACCEPT(d_accept), .DDR3_RESP_VALID(d_valid), .DDR3_RESP_RDATA(d_rdata),
+	.DDR3_REQ_ACCEPT(d_accept), .DDR3_REQ_GO(d_go), .DDR3_RESP_VALID(d_valid), .DDR3_RESP_RDATA(d_rdata),
 	.DDR3_VID_REQ_VALID(v_req), .DDR3_VID_REQ_ADDR(v_addr), .DDR3_VID_REQ_ACCEPT(v_accept), .DDR3_VID_RESP_VALID(v_valid),
 	.DDR3_RTG_REQ_VALID(r_req), .DDR3_RTG_REQ_WR(r_wr), .DDR3_RTG_REQ_ADDR(r_addr), .DDR3_RTG_REQ_WDATA(r_wdata),
 	.DDR3_RTG_REQ_ACCEPT(r_accept), .DDR3_RTG_RESP_VALID(r_valid), .DDR3_RTG_RESP_RD(r_rd), .DDR3_RTG_RESP_RDATA(r_rdata)
@@ -109,6 +113,7 @@ logic [127:0] d_next = 0, d_q = 0;
 logic         d_v = 0;
 assign d_valid = d_v, d_rdata = d_q, d_init = locked, v_accept = 1'b0, v_valid = 1'b0, r_accept = 1'b0, r_valid = 1'b0, r_rd = 1'b0, r_rdata = d_q;
 assign d_accept = d_req && d_cnt == 0;
+assign d_go = 2'b11;
 always_ff @(posedge clk_114) begin
 	d_v <= d_cnt == 1;
 	if (d_cnt == 1) d_q <= d_next;           // held until the next answer
@@ -127,9 +132,15 @@ wire  [31:0] f_wd;
 wire   [3:0] f_wm;
 logic [31:0] f_rd = 0;
 logic        f_rv = 0;
+// +dstall=<n>: the CPU's port is now and then not served for up to n clocks, as beside a busy screen and engines
+int          stall_n = 0, stall = 0;
+wire         sch_acc;
+initial void'($value$plusargs("dstall=%d", stall_n));
+assign d_accept = sch_acc && stall == 0;
+always_ff @(posedge clk_114) stall <= stall != 0 ? stall - 1 : stall_n != 0 && d_req && d_accept && $urandom_range(3) == 0 ? $urandom_range(stall_n) : 0;
 ddr3_sched sch (
 	.clk_i(clk_114), .rst_i(!locked), .init_done_o(d_init),
-	.p0_valid_i(d_req), .p0_wr_i(d_wr), .p0_addr_i(d_addr), .p0_wdata_i(d_wdata), .p0_accept_o(d_accept), .p0_ack_o(d_valid), .p0_rdata_o(d_rdata),
+	.p0_valid_i(d_req && stall == 0), .p0_wr_i(d_wr), .p0_addr_i(d_addr), .p0_wdata_i(d_wdata), .p0_accept_o(sch_acc), .p0_ack_o(d_valid), .p0_rdata_o(d_rdata), .p0_go_o(d_go),
 	.p1_valid_i(v_req), .p1_addr_i(v_addr), .p1_accept_o(v_accept), .p1_ack_o(v_valid),
 	.p2_valid_i(r_req), .p2_wr_i(r_wr), .p2_addr_i(r_addr), .p2_wdata_i(r_wdata), .p2_accept_o(r_accept), .p2_ack_o(r_valid), .p2_ack_rd_o(r_rd),
 	.rdata_o(r_rdata), .dfi_address_o(fa), .dfi_bank_o(fba), .dfi_cas_n_o(fcas_n), .dfi_cke_o(), .dfi_cs_n_o(fcs_n), .dfi_odt_o(),
@@ -158,6 +169,28 @@ always_ff @(posedge clk_114) if (locked) begin
 		rbeat <= rbeat + 2'd1; if (rbeat == 2'd3) rq_r <= rq_r + 6'd1;
 	end
 end
+end endgenerate
+
+`ifdef STORE_RULES                             // run.sh: AP080=1 DDR3=1 (TG68K has no such address without the DDR3)
+store_rules stores (.clk(clk_114), .on(d_init && vt.sdctl_rst), .nreset(vt.cpu_rst), .wr_idle(vt.ddr3_wr_idle),
+	.s_ack(vt.tg68k.x_ack_r && vt.tg68k.x_we && vt.tg68k.x_ddr), .s_size(vt.tg68k.x_size), .s_addr(vt.tg68k.ddraddr), .s_data(vt.tg68k.x_wdata),
+	.w_ack(d_req && d_accept && d_wr != 0), .w_be(d_wr), .w_addr(d_addr), .w_data(d_wdata));
+`endif
+
+generate if (HONIG != 0) begin : g_bltf       // the RTG blitter waits for the CPU's stores before its start, not for a pause in them
+int bf = 0, bf_max = 0;
+always @(posedge clk_114) begin
+	bf <= vt.g_blit2.myblit2.st == 3'd1 ? bf + 1 : 0;       // S_FENCE
+	if (bf > bf_max && vt.g_blit2.myblit2.st != 3'd1) begin bf_max <= bf; $display("the RTG blitter has waited %0d clocks for the CPU's stores", bf); end
+	if (bf == 1000) begin $display("KICK FAIL: the RTG blitter waits 1000 clocks for the CPU's stores"); $fatal(1); end
+end
+`ifdef STORE_RULES
+longint bf_t = 0;                              // ... and goes when they are in the controller
+always @(posedge clk_114) begin
+	if (vt.g_blit2.myblit2.st == 3'd0) bf_t <= stores.t;
+	if (bf != 0 && vt.g_blit2.myblit2.st != 3'd1) foreach (stores.at[i]) if (stores.at[i] < bf_t) begin $display("KICK FAIL: the RTG blitter goes before the store to %h is written", i); $fatal(1); end
+end
+`endif
 end endgenerate
 
 //--------------------------------------------------------------------------
@@ -201,11 +234,73 @@ always_ff @(posedge clk_28) if (vt.clk7_en) begin
 	end
 end
 
+// The chipset's buses in every cycle of clk7_en.  The data bus is an OR of all units: with the register bus at rest ($1FE) nobody may drive it, and beside a word that the
+// blitter or the disk writes nobody else.  At a word that the Copper has for $DFF200-7FE (S09) the register bus rests, so that no unit takes it for its own, and the word is the list's
+// (not when a hard reset has stopped the SDRAM within the Copper's fetch: Agnus follows a moment later)
+import "DPI-C" function int kick_chip(input int addr);         // the word that the SDRAM has there
+wire [15:0] cb_or  = vt.minimig.custom_data_out;
+wire        cb_far = vt.minimig.far_we;
+logic [1:0] cb_bad;
+int         n_far = 0;
+always_comb begin
+	cb_bad = 2'd0;
+	if (cb_far && (ra != 9'h1FE || !vt.minimig.dbr || vt.minimig.dbwe)) cb_bad = 2'd1;
+	if (vt.minimig.pl_cpu && !vt.minimig.dbr && ra != 9'h1FE) cb_bad = 2'd1;       // the CPU's to $DFF380
+	if (ra == 9'h1FE && cb_or != 16'd0) cb_bad = 2'd2;
+	if (vt.minimig.dbr && vt.minimig.dbwe && cb_or != (ra == 9'h008 ? vt.minimig.paula_data_out : vt.minimig.agnus_data_out)) cb_bad = 2'd3;
+end
+always @(posedge clk_28) if (vt.clk7_en && locked) begin
+	n_far <= n_far + 32'(cb_far);
+	if (cb_bad != 2'd0 || (cb_far && vt.sdctl_rst && 16'(kick_chip({8'd0, vt.minimig.ram_address_out, 1'b0})) != vt.minimig.custom_data_in)) begin
+		$display("KICK FAIL: %s: register $%h, bus %h: Agnus %h Paula %h Denise %h userio %h, in %h",
+			cb_bad == 0 ? "not the list's word" : cb_bad == 1 ? "a word above $1FF is not alone" :
+			cb_bad == 2 ? "somebody drives the data bus while no register is named" : "somebody drives the data bus beside a word for the chip RAM",
+			ra, cb_or, vt.minimig.agnus_data_out, vt.minimig.paula_data_out, vt.minimig.denise_data_out, vt.minimig.user_data_out, vt.minimig.custom_data_in);
+		$fatal(1);
+	end
+end
+final if (n_far != 0) $display("%0d words of the Copper's above $1FF", n_far);
+
+// critic: each of the Copper's words above $1FF is taken once, whole, by the unit that has the address, and before the next one comes
+generate if (NATTY != 0 && HONIG != 0 && EAGA != 0) begin : g_all
+int put [0:2], got [0:2], far [0:2]; int t = 0, dropped = 0, skipped = 0; logic [10:1] fa; logic [15:0] fd; int cls = 3; logic tq = 0;
+int ct = 0;
+wire tk0 = vt.g_blit2.g_honig.myhonig.u_regs.x_we, tk1 = vt.g_natty.mynatty.x_reg || vt.g_natty.mynatty.x_ch, tk2 = vt.myspr.x_go;
+function int class_of(logic [10:0] a); return a >= 11'h250 && a < 11'h290 ? 0 : a >= 11'h290 && a < 11'h2A0 || (a >= 11'h400 && a < 11'h500 && (a[3] || a[1])) ? 1 : a >= 11'h380 && a < 11'h3C0 ? 2 : 3; endfunction
+logic near = 0;
+always @(posedge clk_28) if (vt.clk7_en) begin near <= !vt.minimig.far_we; if (vt.minimig.far_we) begin fa <= vt.minimig.far_a; fd <= vt.minimig.custom_data_in; end end
+always @(posedge clk_114) if (locked) begin
+	tq <= vt.eaga_hn_tgl; t <= t + 1;
+	ct <= ct + 1; if (ct[23:0] == 0) $display("CRITIC Honig %0d of %0d, longest %0d; Natty %0d of %0d, %0d; pointers %0d of %0d, %0d; Honig with a job waiting %0d", got[0], put[0], far[0], got[1], put[1], far[1], got[2], put[2], far[2], skipped);
+	if (tk0 || tk1 || tk2) begin
+		automatic int c = tk0 ? 0 : tk1 ? 1 : 2;
+		if (32'(tk0) + 32'(tk1) + 32'(tk2) != 1 || cls != c) begin $display("KICK FAIL: critic: unit %b takes a word of class %0d ($%h)", {tk2, tk1, tk0}, cls, {fa, 1'b0}); $fatal(1); end
+		if ({vt.eaga_t_a, vt.eaga_t_d} != {fa[5:1], fd}) begin $display("KICK FAIL: critic: not the word"); $fatal(1); end
+		cls = 3; got[c]++; if (t > far[c]) far[c] = t;
+	end
+	if (vt.minimig.reset || !vt.tg68_rst_114 || !vt.g_natty.nt_reset_n) begin if (cls != 3) dropped++; cls = 3; end
+	else if (tq != vt.eaga_hn_tgl) begin
+		if (cls == 0) skipped++;                 // Honig with a job that waits: doc/honig.md, gaps between jobs
+		else if (cls != 3) begin $display("KICK FAIL: critic: a word for unit %0d is lost behind %0d clocks", cls, t); $fatal(1); end
+		cls = near ? 3 : class_of({fa, 1'b0}); t <= 1; if (cls != 3) put[cls]++;
+	end
+end
+final $display("CRITIC words: Honig %0d of %0d, longest %0d clocks; Natty %0d of %0d, %0d; the pointers' range %0d of %0d, %0d; %0d dropped by a reset, %0d of Honig's while a job waited", got[0], put[0], far[0], got[1], put[1], far[1], got[2], put[2], far[2], dropped, skipped);
+end endgenerate
+
 // The SDRAM controller's slot 1 opens a bank (ph1) while slot 2 still has one: never the same (sim/natty/port_tb.sv)
 always @(posedge clk_114) if (vt.sdram.sdram_state == vt.sdram.ph2 && vt.sdram.slot1_type != vt.sdram.IDLE && vt.sdram.slot1_type != vt.sdram.REFRESH &&
 		vt.sdram.slot2_type != vt.sdram.IDLE && vt.sdram.slot1_bank == vt.sdram.slot2_bank) begin
 	$display("KICK FAIL: the SDRAM's slot 1 (type %0d) opens bank %0d, which slot 2 (type %0d) has", vt.sdram.slot1_type, vt.sdram.slot1_bank, vt.sdram.slot2_type);
 	$fatal(1);
+end
+
+// The strobe for the CPU's data cache comes every second clock at most (doc/MEMORY.md section 4 of the core, T088): with two in clocks one behind the other
+// a line may stay in the cache that the unit has written.  In every leg with HONIG=1, the cache listening or not
+logic ext_q = 1'b0;
+always @(posedge clk_114) begin
+	ext_q <= vt.mg_ext_stb;
+	if (ext_q && vt.mg_ext_stb) begin $display("KICK FAIL: mg_ext_stb in two clocks running"); $fatal(1); end
 end
 
 //--------------------------------------------------------------------------
@@ -224,7 +319,7 @@ bit         sh_on = 1'b0;
 logic       sh_q = 1'b0, sh_gap = 1'b0, sh_any = 1'b0, sh_ena = 1'b0, sh_b = 1'b0;
 logic [4:0] sh_cur = '0;
 logic [7:0] sh_f = '1;
-initial sh_on = $test$plusargs("shots");
+initial sh_on = $test$plusargs("shots") || $test$plusargs("pix");
 always_ff @(posedge clk_114) if (sh_on) begin
 	sh_q <= vt.rtg_ena && vt.VGA_PIXEL && (vt.eaga_cur != 0 || !vt.rtg_blank_d2);     // (the driver's rtg_ext gives one strobe behind a row)
 	sh_b <= vt.rtg_blank; if (sh_b && !vt.rtg_blank) sh_gap <= 1'b1;        // (not _d2: the first strobe comes before that falls)
@@ -234,7 +329,6 @@ always_ff @(posedge clk_114) if (sh_on) begin
 	sh_cur <= vt.eaga_cur; sh_ena <= vt.rtg_ena;
 	if (sh_cur != vt.eaga_cur || sh_ena != vt.rtg_ena) kick_screen({27'd0, vt.eaga_cur}, vt.rtg_ena);
 end
-
 // +bus=1: a sum over the chipset's bus, its picture and the SDRAM's pins, every 2**20 clocks, to compare two builds clock for clock
 bit          bus = 1'b0;
 int          bus_n = 0;
@@ -252,9 +346,55 @@ end
 // what Natty gives to the mixer
 generate if (NATTY != 0) begin : g_nt
 logic [39:0] nt_o = 0;
+bit  fill = 1'b0;
+initial fill = $test$plusargs("fill");
 always @(posedge clk_114) begin
 	nt_o <= {vt.nt_left, vt.nt_right};
-	if (nt_o != {vt.nt_left, vt.nt_right}) $display("NATTY %0d %0d", $signed(vt.nt_left), $signed(vt.nt_right));
+	if (!fill && nt_o != {vt.nt_left, vt.nt_right}) $display("NATTY %0d %0d", $signed(vt.nt_left), $signed(vt.nt_right));
+end
+// nattyfill.c (+fill), steps 10 to 3F: each sample that a channel takes, but channel 15, is 16 times the number of its frame from the start on, modulo 2039, right
+// the negative of it
+int  f_n = 0, f_bad = 0, f_next[16], f_off[16];       // f_off: by how much the last one was wrong; only a change is printed
+logic [7:0] f_step = '0;
+wire [3:0] f_ch = vt.g_natty.mynatty.ch;
+always @(posedge clk_114) if (fill) begin
+	if (vt.g_natty.mynatty.t == 4'd10 && vt.g_natty.mynatty.step && f_ch != 4'd15 && f_step >= 8'h10 && f_step < 8'h40) begin
+		f_n <= f_n + 1;
+		f_next[f_ch] <= f_next[f_ch] == 2038 ? 0 : f_next[f_ch] + 1;
+		f_off[f_ch] <= 32'(vt.g_natty.mynatty.smp) - {16'(16 * f_next[f_ch]), -16'(16 * f_next[f_ch])};
+		if (vt.g_natty.mynatty.smp != {16'(16 * f_next[f_ch]), -16'(16 * f_next[f_ch])}) begin
+			f_bad <= f_bad + 1;
+			if (f_off[f_ch] != 32'(vt.g_natty.mynatty.smp) - {16'(16 * f_next[f_ch]), -16'(16 * f_next[f_ch])}) $display("FILL step %h channel %0d frame %0d: heard %h", f_step, f_ch, f_next[f_ch], vt.g_natty.mynatty.smp);
+		end
+	end
+	if (own && ra == 9'h180 && vt.clk7_en && f_step != vt.minimig.custom_data_in[7:0]) begin
+		if (f_n != 0) $display("FILL step %h samples %0d wrong %0d", f_step, f_n, f_bad);
+		f_step <= vt.minimig.custom_data_in[7:0]; f_n <= 0; f_bad <= 0;
+		for (int i = 0; i < 16; i++) begin f_next[i] <= 0; f_off[i] <= 0; end
+	end
+end
+// NATTY_COH, a line at every write of COLOR00: the clocks from Natty's question to the core's answer, from there until it may read, for a whole line of any
+// memory; the lines read without an answer because of the time limit (LIMIT); the samples that were late by a pass (LATE)
+if (NCOH != 0) begin : g_ask
+int  a_n = 0, a_sum = 0, a_max = 0, a_t = 0, f_max = 0, f_t = 0, l_n = 0, l_sum = 0, l_max = 0, l_t = 0, late = 0, over = 0, limit = 0;
+logic a_ok = 1'b0, go_q = 1'b0;
+wire  rd = vt.g_natty.mynatty.rd_req, free = vt.g_natty.mynatty_mem.free;
+always @(posedge clk_114) begin
+	a_ok <= vt.snd_ok; go_q <= free;
+	a_t  <= vt.snd_req && !vt.snd_ok ? a_t + 1 : 0;
+	f_t  <= vt.g_natty.mynatty_mem.out != 0 && !free ? f_t + 1 : 0;
+	l_t  <= rd ? l_t + 1 : 0;
+	if (vt.snd_ok && !a_ok) begin a_n <= a_n + 1; a_sum <= a_sum + a_t; if (a_t > a_max) a_max <= a_t; if (a_t > 750) over <= over + 1; end
+	if (f_t > f_max) f_max <= f_t;
+	if (!rd && l_t != 0) begin l_n <= l_n + 1; l_sum <= l_sum + l_t; if (l_t > l_max) l_max <= l_t; end
+	limit <= limit + 32'(free && !go_q && vt.g_natty.mynatty_mem.out != 2'd3);
+	late <= late + 32'(vt.g_natty.mynatty.late && vt.g_natty.mynatty.t == 4'd4);
+	if (own && ra == 9'h180 && vt.clk7_en && l_n + a_n != 0) begin
+		$display("ASK n %0d avg %0d max %0d over_750 %0d FENCE max %0d LINE n %0d avg %0d max %0d LIMIT %0d LATE %0d", a_n, a_sum / (a_n + 32'(a_n == 0)), a_max, over,
+			f_max, l_n, l_sum / (l_n + 32'(l_n == 0)), l_max, limit, late);
+		{a_n, a_sum, a_max, f_max, l_n, l_sum, l_max, late, over, limit} <= '0;
+	end
+end
 end
 end endgenerate
 

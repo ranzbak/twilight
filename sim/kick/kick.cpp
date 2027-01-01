@@ -226,12 +226,20 @@ static int own_end = 0; static u64 own_end_at = 0;   // the verdict: read what t
 static bool scr_look();
 static void see_start(), see();
 // eagatest.c: whole pictures of the screen unit as files, shot_<number>_<i>.ppm in +shots=<folder>
+static u32 pix_n = 0, pix_bad = 0, pix_got = 0; static bool pix_on = false;      // +pix=1, copper.c: every pixel between $C01 and $C00 has the colour of the note
 static std::vector<uint8_t> pic_now; static int pic_w = 0, pic_n = 0, shots = 0, shot_i = 0; static bool pic_skip = true;
+static bool ptr_colour(u32 rgb)                    // ... or the pointer's, half transparent: the mean of the two
+{
+	const u32 p = peek(0x460), b = peek(0x45C);
+	return p >> 24 == 1 ? rgb == ((p & b & 0xffffff) + ((p ^ b) >> 1 & 0x7f7f7f)) : rgb == p;
+}
 void kick_pix(int rgb, svBit row) {
 	if (row && !pic_w) pic_w = pic_n;                    // the first row's end
 	pic_n++;
+	if (pix_on) { pix_n++; if ((u32)rgb != peek(0x45C) && !ptr_colour(rgb) && !pix_bad++) pix_got = rgb; }
 	if (shots) { pic_now.push_back(rgb >> 16); pic_now.push_back(rgb >> 8); pic_now.push_back(rgb); }
 }
+int kick_chip(int a) { return peekw(a); }
 void kick_picture() {                                        // a new one begins
 	if (shots && !pic_skip && pic_n) {
 		const std::string f = arg("shots", ".") + "/shot_" + std::to_string(peek(0x458)) + "_" + std::to_string(shot_i++) + ".ppm";
@@ -250,8 +258,12 @@ static void own_color(int d) {
 	else if (d >> 8 == 0xA) { own_reset = d & 0xFF; own_at = cyc + 500 + rand() % 3000; }
 	else if (d == 0xB00) scr_look();
 	else if (d >> 8 == 0xC && !arg("shots", "").empty()) { shots = d & 0xFF; shot_i = 0; pic_skip = true; }      // eagatest.c; earegs.c has two of these colours for itself
-	else if (d == 0xC01) see_start();
-	else if (d == 0xC00) see();
+	else if (d == 0xC01) { see_start(); pix_on = num("pix", 0); pix_n = pix_bad = 0; }
+	else if (d == 0xC00) {
+		see();
+		if (pix_on) { say("%d pixels, %d not %06x", pix_n, pix_bad, peek(0x45C)); if (pix_n < 1000 || pix_bad) fail("test %02x: a colour, %06x and not %06x", peek(0x400), pix_got, peek(0x45C)); }
+		pix_on = false;
+	}
 	else if (!own_end) { say("test %02x", d); if (d > 0x10) { if (d != own_phase) own_seen += d < 0x19; own_phase = d; } }
 }
 // eaga.c: the picture in the note must be in DDR3 (1), or next to nothing of it (2; a store or two may have gone past the cache), 256 clocks after the last change of the screen's registers
@@ -269,7 +281,7 @@ static bool scr_look() {
 	if ((must & 3) == 1 ? old != 0 : old < n - n / 8) { fail("test %02x, picture %d: %s", peek(0x400), scr_done, (must & 3) == 1 ? "not in DDR3 as drawn" : "pushed for nothing"); return false; }
 	return true;
 }
-void kick_scr() { scr_at = cyc + 256; }
+void kick_scr() { scr_at = cyc + (peek(0x450) & 0x200 ? 60000 : 256); }       // (0x200: 0.53 ms, less than from the start of the blank to where EAGA takes the address)
 // earegs.c: between COLOR00 = $C01 and $C00 every line of a picture must hold the note's long word (0: no picture), the pointer be of its colour and where it says
 static u32 vid_n, vid_bad, vid_at, vid_got, ptr_n, ptr_rgb, ptr_row, ptr_clk; static bool ptr_two;
 static void see_start() { vid_n = vid_bad = ptr_n = 0; ptr_two = false; ptr_row = ptr_clk = ~0u; }

@@ -25,7 +25,6 @@ module cia_timerd
   reg    [23:0] tod;        // timer d
   reg    [23:0] alarm;      // alarm
   reg    [23:0] tod_latch;    // timer d latch
-  reg    count_del;        // delayed count signal for interrupt requesting
 
 // timer D output latch control
 //
@@ -100,7 +99,7 @@ always @(posedge clk)
     begin
       if (thi && !crb7 /* || tme*/) // stop counting
         count_ena <= 1'd0;
-      else if (tlo || (tcr && !data_in[7])) // write to LSB [or CR with bit 7=0 -- AMR] starts counting again
+      else if ((tlo && !crb7) || (tcr && !data_in[7])) // write to LSB (not the ALARM's) [or CR with bit 7=0 -- AMR] starts counting again
         count_ena <= 1'd1;
     end
   end
@@ -163,14 +162,24 @@ always @(posedge clk)
       crb7 <= data_in[7];
   end
 
-// delayed count enable signal
+// The interrupt comes when the counter BECOMES the ALARM, by a count or by a write to either of
+// them, and not while it stays so: a clock set to 0 again under an ALARM of 0 gives none
+// (vAmigaTS tod3 on an A500: rows 1 and 4 none, 2, 3, 5 and 6 one).
+// The 8520's carry from bit 11 to 12 is slow: between 0FFF and 1000 the counter is 0000 for a
+// moment, and an ALARM of 0000 gets its interrupt then (vAmigaTS todbug1 and 3 on an A500;
+// Pit-Fighter and Torvak the Warrior need it).  Only a count does that, not a write.
+wire   hi_eq = tod[23:12]==alarm[23:12];
+wire   match = hi_eq && tod[11:0]==alarm[11:0];
+reg    match_d;           // match in the previous clk7 cycle
+reg    carry_eq;          // the counter was the ALARM in the middle of the last count
 always @(posedge clk)
   if (clk7_en) begin
-    count_del <= count & count_ena;
+    match_d  <= match;
+    carry_eq <= count & count_ena & (&tod[11:0]) & (alarm[11:0]==12'd0) & hi_eq & ~(wr & ~crb7 & (tlo | tme | thi)); // such a write takes the count's place
   end
 
 // alarm interrupt request
-assign irq = (tod[23:0]==alarm[23:0] && count_del) ? 1'b1 : 1'b0;
+assign irq = (match && !match_d) || carry_eq;
 
 
 endmodule

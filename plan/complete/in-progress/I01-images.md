@@ -120,3 +120,78 @@ The SD card has the new firmware and HRTmon 2.39 since 10:55, EagaTest and Natty
 | `arne.audio` of SAGADriver 3.4 with AHI, a file in 16 bit stereo | clean sound, right pitch, no stop after minutes |
 | A MOD and an AHI player one after the other, and both together on other voices | each voice starts, none is lost |
 | A program on channels 4 to 15 (polling), two sounds at once | both heard |
+
+**i4c, for the board: i4a with the repair of Natty's INTREQ fault** (2026-12-31, core-complete 861f765b, core 6519121, ExtraNetDelay_high, i4a's switches): WNS +0.152, WHS +0.036, 50,103 LUTs, 14,945 slices (94.3 %), 1,239 control sets, 127.5 block RAM; md5 d056e047b9ec4d0a674307274402ab8b. Loaded 14:53 at Paul's word, before its processor check was through (52 of 728 runs right); boots: SD card, Kickstart, disk.
+
+**i5a, the first with H01: i4c with `CORE_MAP=1`** (2026-12-31, core-complete 3e41a5d8, core 1c05e8e, ExtraNetDelay_high): WNS +0.104, WHS +0.026, 15,370 slices (97.0 %), 1,243 control sets, 128 block RAM; no warning that i4c does not have; md5 d0c55fe9e0b9238d7ab3360e36244ee0. Its processor check is queued behind i4c's.
+
+**i4c's processor check is through** (2026-12-31 15:31): all 728 runs of 182 programs and 100 random programs on the image's netlist.  716 right; 12 wrong, all of `t_screen`, `t_scroff` and `t_extw`, 4 each: these expect the core's waiting time of 12 and the image has 17 (confirmed on the RTL at 15:47: all 12 runs right with 12, all 12 wrong with 17).  Paul on the board: the zoom effects of Roots 2.0 are right.
+
+**Ocean Machine (TBL, AGA) on i4c, 2026-12-31** (Paul): runs to the end; minor glitches in the sound during heavy effects.  Cause unknown, not looked into.  Listen again on the first image with G07 (Paula): if they are gone, it was the sample's last word (P1); glitches that come only with heavy effects point more to the player's interrupt coming late.
+Paul's description: the note hangs until the buffer is filled again.  That fits Paula repeating the demo's last buffer because the demo refilled it too late (CPU too busy, or the interrupt late); not Natty, which a demo of that age does not use and whose wait for the cache (`NATTY_COH`) is off in every image.  Compare on the image with H02 (faster memory).
+
+**i6a, i5a with part A of H02 (`DDR3_POST=1`)** (2026-12-31 17:21, core-complete 874c47a1, core 1c05e8e, ExtraNetDelay_high): WNS +0.007, WHS +0.035, 50,266 LUTs, 15,460 slices (97.5 %), 1,202 control sets, 128 block RAM; the critical warnings and undriven nets are those of i5a; md5 8db61c79e325f340286ce5afca7e9888.  Its core netlist differs from i5a's (same RTL, other optimisation), so it needs its own processor check: started 17:26 over three VMs (`netset3.sh`).  i5a's check was stopped after about 170 of 732 runs (only `t_map` and `t_screen` wrong, by design), because i5a is not loaded.  Goes on the board (Paul's yes) when this check and the critic of H02 A are through.
+
+**i6a is on the board since 2026-12-31 17:47**, on Paul's word ("push i6a to the board"), before its processor check and the critic of H02 A were through.  SD card, disk and Kickstart upload fine (log over `openaars-net`).  Before the load the network card had carried traffic on i4c (Paul's own test: `oanet0`, 192.168.70.2, 427 KB from the Amiga, 861 KB to it).
+
+**i6a does not boot** (Paul, 17:48: black screen).  Kickstart was uploaded, but the log has no IDE access of the Amiga after it; that was already visible in the log and was missed when the load was called good.  i4c loaded again at 17:48: IDE commands in the log, answers on the network.  Do not load i6a.  Cause open: `CORE_MAP=1` (H01, never on the board before), `DDR3_POST=1`, or the build (compare p9a, p9b); i5a on the board separates the first from the second.  H02's author and critic know.
+
+**i5a boots and is on the board since 2026-12-31 17:53** (disk accesses 18 s after the load, the network answers; `~/.cache/i01/loadnet.sh` judges a boot by the Amiga's IDE commands and goes back by itself).  So H01 is not what stops i6a.  Left: `DDR3_POST=1`, of which no real Kickstart had ever run in simulation (its author, 17:53), or that one build.  To separate them: Kickstart 3.1 with POST=1 in `sim/kick`, and i6b, i6a's source with AltSpreadLogic_high.  i6a's processor check was stopped after 45 or so runs (only `t_map` and `t_screen` wrong); i5a's goes on, without the 174 runs that had passed.
+
+**i5a's processor check is through** (2026-12-31 18:19): 732 runs of 183 programs and 100 random programs on its netlist; 724 right, 8 wrong (`t_map`, `t_screen`, 4 each) because the programs expect a waiting time of 12 and the image has 17: on the RTL both fail with 17 and pass with 12.  i5a is the new fallback image.
+
+**i7a, being built since 2026-12-31 18:25**: core-complete cccda840, core 1c05e8e, i5a's switches (`CORE_MAP=1`, no `DDR3_POST`), ExtraNetDelay_high; new against i5a: G06 (Denise), G07 (Paula, CIAs), A03 switched off.
+
+**i6a: what is excluded** (critic of H02 A, 2026-12-31 18:26): its core netlist is the same machine as i5a's, which boots (compared pin by pin, cc-h02crit a1f4af5a, `sim/ap080_port/crit/net/run.sh`, 4 minutes).  So the cause is outside the core: the logic around it as built, DDR3_POST on the real board, or physical.  Least slack in the DDR3 controller: 0.007 ns in i6a, 0.164 in i4c, 0.179 in i5a.  AP68080 `doc/TRAPS.md` B13 has the same picture for p2b and p2d (all checks fine, dead at every load, cause never found).  i6b decides between the build and the source.  Kickstart 3.2.2 with POST=1 runs in simulation up to scsi.device at 826 ms without a fault; its first disk access is due at 2.8 s.
+
+**i6b boots** (18:32, disk accesses 18 s after the load, network answers): i6a's source with AltSpreadLogic_high, WNS +0.137, WHS +0.034, md5 d28683d5342c278acfa885a7515a4abe.  So `DDR3_POST` and `CORE_MAP` are not what stopped i6a; its build was.  The slack in clk_ddr (0.007 ns in i6a) does not explain it: m3a had 0.002 and boots.  The same picture as p2b, p2d, p9a and p9b (all checks fine, dead at every load); i6a and i6b are the first pair of one source, one dead and one alive (p9b and p9c too, their files are gone).  The critic of H02 A compares the logic outside the core and the paths under timing exceptions of the two; bounded to about an hour.
+
+i6b in figures: 15,558 slices (98.2 %), 1,189 control sets, 128 block RAM; critical warnings as i6a.  Its processor check runs since 18:37 over three machines.
+
+**i6a does boot, sometimes** (18:50-18:56): i6a unchanged 2 of 2, i6a with `BITSTREAM.STARTUP.LCK_CYCLE 3` 3 of 3, loaded in turns.  So its failure at 17:46 was one of three loads, and neither "the source" nor "this build is dead" is right; the fault changes from load to load.  Suspect (critic of H02 A, not proven): the main MMCM has `STARTUP_WAIT("TRUE")`, but `LCK_CYCLE` is not set (COR0 lock wait = NoWait), so registers and block RAM start on an unsettled clock; UG473 warns that a table read then can lose its contents.  A rate over many loads must decide.  A boot counts as good only when the Amiga uses the disk; a failed one is loaded again before anything is concluded.
+
+**i7b is on the board since 2026-12-31 19:20** and boots: core-complete 371c8c53 (G06, G07, S09 step 1, A03 off), core 1c05e8e, `CORE_MAP=1`, no `DDR3_POST`, ExtraNetDelay_high; WNS +0.011, WHS +0.039, 15,455 slices (97.5 %), 1,203 control sets, 128 block RAM; one undriven net more than i5a (`snd_ln` in natty_mem, unused with NATTY_COH=0); bit file written again with LCK_CYCLE 3, md5 85e9f3fb649cb5a52a39458b826db20c.  The whole machine passes in simulation on this source.  Its processor check runs since 19:19; i6b's was stopped (73 right, only `t_map` and `t_screen` wrong).  i7a (without S09) is built for comparison only.
+
+**i8a and i8b, being built since 2026-12-31 19:21**: core-complete a75c8fe7, core 1c05e8e, i7b's switches and `DDR3_POST=1`; ExtraNetDelay_high and AltSpreadLogic_high.
+
+i7a (19:29): WNS 0.002; not loaded, i7b has all of it.
+
+**i8b is on the board since 2026-12-31 20:06**, boots at the first load, network answers: core-complete a75c8fe7, core 1c05e8e, i7b with `DDR3_POST=1`, AltSpreadLogic_high; WNS +0.040, WHS +0.046, 50,400 LUTs, 15,567 slices (98.2 %), 1,201 control sets, 128 block RAM; warnings and undriven nets as i7b; LCK_CYCLE 3 from the constraints (COR0 02003ee5); md5 440e844b38fecbfec8c7f990d527c86d.  Its processor check runs since 20:08; i7b's was stopped at 310 right of 732, only `t_map` and `t_screen` wrong.
+
+i8a (20:10, spare, not loaded): WNS +0.072, WHS +0.024, 15,387 slices (97.1 %); md5 a463b8c616d8a653c9a9b7bb10331499.
+
+**i8b's processor check is complete (2026-12-31 20:59)**: 724 of 732 right, `t_map` and `t_screen` (4 each) wrong as expected with `EXT_IDLE=17`, the 100 random programs right.  i8b is the fallback from here, i5a the one before.
+
+**i9a, being built since 20:56 on Paul's PC**: core-complete 70d3f57c (i8b's source, Natty's wait, B03, the mixers' clipping, one false alarm of the CIAs' clock), core 1c05e8e, i8b's switches, AltSpreadLogic_high.  **i9t** (VM 2, since 20:30): 850e58ee with core 12e3642 and `DDR3_LINE64=1`, for the timing of H02 part B only, not for the board.
+
+**i9a is on the board since 2026-12-31 21:46**, boots at the first load (disk 18 s after the load), network answers: WNS +0.050, WHS +0.036, 50,334 LUTs, 15,603 slices (98.4 %), 1,222 control sets, 128 block RAM; undriven nets as i8b; the whole machine passes in simulation on e33bf6c3 (everything but the mixers' clipping); COR0 02003ee5; md5 70c3a65e17f6ef2aabce4f0b2244fd8a.  Its processor check runs since 21:48.  i9b (second placement) was stopped, not needed.
+
+**i9t** (trial, not loaded): H02 part B meets timing, WNS +0.038, WHS +0.024, 50,259 LUTs, 15,507 slices (97.8 %).
+
+**i10a is on the board since 2026-12-31 22:52**, boots at the first load (disk 18 s after the load), network answers: superproject 488c11b1 (rtl/ and fw/ the same as c7c41691), core 12e3642, i9a's switches and `DDR3_LINE64=1`, AltSpreadLogic_high.  New: H02 part B (64-byte lines), S09 steps 2 to 4 (Natty, Honig and the pointers by the Copper).  WNS +0.092, WHS +0.036, 50,421 LUTs, 15,605 slices (98.5 %), 1,232 control sets, 128 block RAM; undriven nets as i8b; COR0 02003ee5; md5 81f2e19c33b526ad9be71ff10a37c7e0.  Whole machine in simulation on this source, POST=1 LINE64=1: Kickstart to the first disk access, honig plain, coh, eaga, map, mapc, earegs, copper, copper_chip8/0, cophonig, cophonigm, natty, natty cop pass.  Its processor check (with `LONG_LINE=1`) runs since 22:26; i9a's was stopped at 36 of 732, nothing unexpected.  Fallback: i8b.
+
+**i11t** (trial, 2026-12-31 23:10, not loaded): i10a's source with core cc-t089m eea977d (T089 and LONG_LINE) and `NATTY_COH=1`: WNS +0.087, WHS +0.015, 50,637 LUTs, 15,568 slices (98.2 %).  T089 fits; its critic's second look runs.
+
+**i10a's processor check is complete (2026-12-31 23:57)**: 724 of 732 right, `t_map` and `t_screen` (4 each) wrong as expected with `EXT_IDLE=17`, the 100 random programs right.  i10a is the fallback from here, i8b the one before.
+
+**i11a, being built since 23:57 on Paul's PC**: core-complete 3ea4b67c ($DFF3A0) with core cc-t089m 27b32bb (T089, LONG_LINE), i10a's switches and `NATTY_COH=1`; to be loaded only after T089's critic, the whole machine and Natty's fill and wait legs.
+
+**i11a is on the board since 2027-01-01 00:32**, boots at the first load (disk 18 s after the load), network answers: T089 (the sound unit's questions are answered while the CPU's cache is pushed), `NATTY_COH=1` (Natty plays from Fast RAM without a flush), `$DFF3A0`.  WNS +0.059 (after post-route physical optimization, -0.082 before), WHS +0.041, 50,588 LUTs, 15,596 slices (98.4 %), 128 block RAM; undriven nets as i10a less `snd_ln`, which is used now; COR0 02003ee5; md5 3e0bf0f3b5c7fee7d05b90a1bfd762b4.  The whole machine passed in simulation with this source and core.  Its processor check runs.
+
+**Known fault in i11a (2027-01-01 01:10)**: H01b in the task table, old lines in a part of one frame when the Copper makes a picture longer just while the CPU flips it and Natty asks for samples; no data lost, no hang.  i11a stays on the board.
+
+**i11a's processor check is complete (2027-01-01 01:38)**: 724 of 732 right, `t_map` and `t_screen` (4 each) wrong as expected with `EXT_IDLE=17`, the 100 random programs right.  i11a (with H01b known) is the fallback from here, i10a the one before.
+
+**i12t** (trial, 2027-01-01 02:05, built on Paul's PC, not for the board): core-complete edb80879 merged with cc-h02c f56564eb, core cc-h02c ace689c, i11a's switches and `STORE_B2B=1 DDR3_LINEW=1` (H02 8a and C; without H01b's repair): WNS +0.120, WHS +0.036, 50,676 LUTs (88 more than i11a), 15,632 slices (98.6 %), 1,234 control sets, 128 block RAM; undriven nets as i11a.
+
+**Masagin on i11a (Paul, 2027-01-01 02:55, `Masagin stats`, masagin11's program line by line comparable with its run on m3a, 2026-12-30)**: 30.8 pictures a second (27.1 on m3a, 27.6 on i4a); drawing 18.6 ms (20.6), to the card 8.6 (10.5), 3D engine 3.2 (3.7), flip 2.0 (2.1); sound to the end (474.4 s), no shape left out.  **64 bytes not in the cache: 474 and 410 ns to read (1294 and 1234 before H02), 1014 to write (1871); plain writes to the card 54.2 MB/s (37.6).**  That is 135 to 156 MB/s for reading, 145 was calculated.  The picture is there (HDMI), i11a runs.
+
+**Garden on i11a (Paul, 2027-01-01, `Garden stats`, 640x360, 3D engine, Natty)**: 49.5 pictures a second (49.3 on i4a; 50.1 is the screen's rate), 3896 pictures (3878), none over 1/20 s, the slowest 42.0 ms (43.1), city 46.0 a second (44.5); lists 4.7 ms (4.9), engine 3.9 (4.2), textures 7.3 s (8.1); sound to the end by Natty.
+
+**Ink on i11a (Paul, 2027-01-01)**: 23.5 pictures a second, 20.0 before (i4a), +17.5 %.
+
+**Mesh on i11a (Paul, 2027-01-01, `mesh hires stats`, 1280x720)**: 4,748 frames in 9,600 ticks = 24.7 a second; 21.2 on p7a (2026-12-28, 4,077 frames; other core changes lie between); pattern 11, the slowest, 13.4 (11.4), the best 44.9 (38.2); scene 27 ms, to the screen 8, show and clear 4.
+
+**Mesh at 640x480 on i11a (Paul, 2027-01-01, `mesh stats`)**: 6,791 frames in 9,599 ticks = 35.4 a second; 30.1 on p6a (2026-12-27); pattern 11 19.9 (16.7), patterns 0 and 1 at the cap of 50; scene 20 ms (25), to the screen 3 (4), show and clear 1 (2).
+
+**Intrinsic Gravity on i11a (Paul, 2027-01-01, `Intrinsic stats`, 640x360)**: 25.6 pictures a second; squares 45.0 (this program stops at 50 a second, the one of 2026-12-29 did not: 62.2), dots 22.7, lace 14.5, cubes 25.1, eye 21.1, triangles 41.9, rings 23.9, torus 30.9, sunflower 16.7, ribbons 15.3, wheel 38.3, stripes 15.4, posters 12.1, end card 17.7; drawing 28.2 ms, to the screen 8.8 (10.7), flip 1.9.

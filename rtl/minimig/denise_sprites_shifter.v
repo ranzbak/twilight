@@ -37,7 +37,7 @@ reg     [6:0] cnt = 7'd64; // pixels shifted out of it (64: empty)
 reg    [8:0] hstart;    // horizontal start value
 reg    armed;        // sprite "armed" signal
 reg    load;        // load shift register signal
-reg    load_del;
+reg     [7:0] dly;     // the last four clocks of output
 
 //--------------------------------------------------------------------------------------
 
@@ -69,11 +69,6 @@ always @(posedge clk)
 always @(posedge clk)
   if (clk7_en) begin
     load <= armed && (hpos[7:0] == hstart[7:0]) && (fmode[15] || (hpos[8] == hstart[8])) ? 1'b1 : 1'b0;
-  end
-
-always @(posedge clk)
-  if (clk7_en) begin
-    load_del <= load;
   end
 
 //--------------------------------------------------------------------------------------
@@ -109,9 +104,11 @@ always @(posedge clk)
 //--------------------------------------------------------------------------------------
 
 // sprite shift register: the loaded words stay put and a count picks the
-// pixel (a shift register needs a load multiplexer for each of its bits)
+// pixel (a shift register needs a load multiplexer for each of its bits).
+// They are taken one lores pixel before they are shown: a word that is written
+// in that pixel is too late for this sprite (Hybris; vAmigaTS manual6, G04 L3)
 always @(posedge clk)
-  if (clk7_en && load_del) // load new data
+  if (clk7_en && load) // load new data
   begin
     shadowa[63:0] <= datla[63:0];
     shadowb[63:0] <= datlb[63:0];
@@ -120,8 +117,10 @@ always @(posedge clk)
   else if (shift && !cnt[6])
     cnt <= cnt + 7'd1;
 
-// assign serialized output data
-assign sprdata[1:0] = cnt[6] ? 2'b00 : {shadowb[~cnt[5:0]], shadowa[~cnt[5:0]]};
+// serialized output data, one lores pixel later: the sprite before this one may still be shifting
+always @(posedge clk)
+  dly <= {dly[5:0], cnt[6] ? 2'b00 : {shadowb[~cnt[5:0]], shadowa[~cnt[5:0]]}};
+assign sprdata[1:0] = dly[7:6];
 
 //--------------------------------------------------------------------------------------
 

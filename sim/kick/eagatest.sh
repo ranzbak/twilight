@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
 # eagatest.sh [leg]...: amiga_sw/EagaTest's pictures, registers and flips on the whole machine (eagatest.c), every pixel compared with the PC's own (look.py).
-# Legs: 1 formats, over a P96 screen, the pointer; 2 flips; 4 sizes 1 to 10; 8 sizes 11 to 21; 16 the flip in the RTG driver's raster of 480 and of 360 lines (48: as
+# Legs: 1 formats, over a P96 screen, the pointer; 2 flips; 4 sizes 1 to 10; 8 sizes 11 to 21; 16 the flip in the RTG driver's raster of 480 and of 360 lines; 64 the
+# Copper's part; 192 without FMODE bit 4, where nothing may change (48: as
 # EagaTest 0.1 laid it out, not one of the usual legs: it must FAIL).  "look" before them: only compare the pictures that are there.
 # CORE080=<core with EXT_SCREEN>, or vm_lib/AP68080.  A machine without the m68k compiler (the VM) takes the ROM from vm_lib/: make it here first, `ROMONLY=1 ./eagatest.sh`.
 set -uo pipefail
 cd "$(dirname "$0")"
-A="AP080=1 DDR3=1 HONIG=1 COH=1 ECOH=1 ROM=eagatest"
+A="AP080=1 DDR3=1 HONIG=1 COH=1 ECOH=1 NATTY=1 ROM=eagatest"
 mkdir -p build/eagatest
 [ -z "${ROMONLY:-}" ] || { mkdir -p build/rom; ./run.sh $A BUILD=0 RUN=0; exit; }
 gcc -std=gnu11 -O2 ../../amiga_sw/EagaTest/host.c ../../amiga_sw/EagaTest/pic.c -o build/eagatest/host || exit 1
-declare -A N=([1]=16 [2]=16 [4]=10 [8]=11 [16]=12 [48]=12)
+declare -A N=([1]=16 [2]=16 [4]=10 [8]=11 [16]=12 [48]=12 [64]=4 [192]=0)
 only=; [ "${1:-}" != look ] || { only=1; shift; }
-[ $# -gt 0 ] || set -- 1 2 4 8 16
+[ $# -gt 0 ] || set -- 1 2 4 8 16 64 192
 if [ -z "$only" ]; then
 	./run.sh $A RUN=0 || exit 1
 	for l in "$@"; do

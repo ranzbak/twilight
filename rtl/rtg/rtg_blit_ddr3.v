@@ -19,7 +19,7 @@
 module rtg_blit_ddr3 #(
     parameter [3:0] BASE = 4'hF
 ) (
-    input              clk,   // no reset: the counters must follow what is in flight
+    input              clk,   // no CPU reset: the counters must follow what is in flight
     // rtg_blit's line port
     input              rd_req,
     input      [23:4]  rd_adr,
@@ -43,7 +43,8 @@ module rtg_blit_ddr3 #(
     output     [127:0] req_wdata,
     input              req_accept,
     input              resp_valid,
-    input      [127:0] resp_rdata
+    input      [127:0] resp_rdata,
+    input              mem_rst       // 1: the DDR3 controller is in reset and answers nothing it was asked before
 );
 reg        wpend = 1'b0;   // a write's ack still to come
 reg  [2:0] rout  = 3'd0;   // reads taken, data not back yet
@@ -84,6 +85,14 @@ always @(posedge clk) begin
     rcnt <= rcnt + {2'd0, rd_ack} - {2'd0, pop};
     if (wr_ack)               wpend <= 1'b1;
     else if (resp_valid)      wpend <= 1'b0;
+    if (mem_rst) begin
+        wp    <= 2'd0;
+        rp    <= 2'd0;
+        beat  <= 3'd0;
+        rout  <= 3'd0;
+        rcnt  <= 3'd0;
+        wpend <= 1'b0;
+    end
 end
 wire [127:0] line = rmem[rp];
 assign rd_valid = have;

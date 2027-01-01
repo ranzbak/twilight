@@ -38,6 +38,8 @@
 "CPU: MC68040%s%s"
 "Config size is %X (%X) - address is %X\n"
 "Configuration file size: %lu\r"
+"DDR3: %sread window %d (%d-%d), tries %d"
+"DDR3: WARNING: calibration FAILED, tries %d: no DDR3 memory"
 "DF%d: motor %s (%d)\n"
 "DF%d: track changed to %d\n"
 "Directory not found at %ld\r"

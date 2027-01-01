@@ -36,7 +36,7 @@ module paula_tb;
   // ---- Natty, its memory 40 clocks away
   logic n_we = 0, n_lng = 0; logic [10:1] n_a = 0; logic [31:0] n_d = 0; wire n_busy, irq, rd_req, blk_valid; wire [15:0] n_q; wire [31:4] rd_addr;
   logic f_we = 0; logic [2:0] f_idx = 0; logic [15:0] f_d = 0; wire signed [19:0] nl, nr;
-  natty dut (.clk(clk_114), .reset_n(!reset), .we(n_we), .lng(n_lng), .a(n_a), .d(n_d), .busy(n_busy), .q(n_q), .c_set(natty_set), .c_clr(natty_clr),
+  natty dut (.x_tgl(1'b0), .x_hit(2'b00), .x_a(7'd0), .x_d(16'd0), .x_hi(16'd0), .clk(clk_114), .reset_n(!reset), .we(n_we), .lng(n_lng), .a(n_a), .d(n_d), .busy(n_busy), .q(n_q), .c_set(natty_set), .c_clr(natty_clr),
     .c_new(natty_new), .c_req(natty_req), .c_end(natty_end), .inten(natty_inten), .irq, .rd_req, .rd_addr, .f_we, .f_idx, .f_d, .f_last(f_we && f_idx == 7),
     .left(nl), .right(nr));
   int mt = 0;

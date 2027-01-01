@@ -103,6 +103,10 @@ module minimig_openaars_top #(
   parameter AP080 = 0,
   // 1: the second-level cache (cpu_cache_new) in front of the DDR3 fast RAM
   parameter DDR3_L2 = 1,
+  // 1: the AP68080's stores to the DDR3 are answered at once and combined (H02 part A); needs DDR3_L2 = 0
+  parameter DDR3_POST = 0,
+  // 1: ... reads its 64-byte line with one request (H02 part B); needs DDR3_L2 = 0 and a core with LONG_LINE
+  parameter DDR3_LINE64 = 0,
   parameter SDRAM_L2 = 1,
   parameter SDRAM_WCOMB = 1,
   // 1: the Honig 3D span unit (minimig_virtual_top HONIG); needs AP080 and RTG_DDR3
@@ -236,11 +240,13 @@ wire         ddr3_rst100;
 wire         ddr3_init_done;
 wire         ddr3_pll_locked;
 wire [13:0]  ddr3_cal_status;    // ddr3_top.v: {done, fail, first, last}
+wire [2:0]   ddr3_cal_again;
 wire         ddr3_req_valid;
 wire [15:0]  ddr3_req_wr;
 wire [31:0]  ddr3_req_addr;
 wire [127:0] ddr3_req_wdata;
 wire         ddr3_req_accept;
+wire [  1:0] ddr3_req_go;
 wire         ddr3_resp_valid;
 wire [127:0] ddr3_resp_rdata;
 wire         ddr3_vid_req_valid, ddr3_vid_req_accept, ddr3_vid_resp_valid;
@@ -700,6 +706,8 @@ minimig_virtual_top
   .ap040_fast_ammx(AP040_FAST_AMMX),
   .ap080(AP080),
   .DDR3_L2(DDR3_L2),
+  .DDR3_POST(DDR3_POST),
+  .DDR3_LINE64(DDR3_LINE64),
   .SDRAM_L2(SDRAM_L2),
   .SDRAM_WCOMB(SDRAM_WCOMB),
   .HONIG(HONIG),
@@ -805,11 +813,13 @@ minimig_virtual_top
   // DDR3 fast RAM <-> island
   .DDR3_CLK_MEM(ddr3_clk100),
   .DDR3_INIT_DONE(ddr3_init_done),
+  .DDR3_CAL({ddr3_cal_again, ddr3_cal_status}),
   .DDR3_REQ_VALID(ddr3_req_valid),
   .DDR3_REQ_WR(ddr3_req_wr),
   .DDR3_REQ_ADDR(ddr3_req_addr),
   .DDR3_REQ_WDATA(ddr3_req_wdata),
   .DDR3_REQ_ACCEPT(ddr3_req_accept),
+  .DDR3_REQ_GO(ddr3_req_go),
   .DDR3_RESP_VALID(ddr3_resp_valid),
   .DDR3_RESP_RDATA(ddr3_resp_rdata),
   .DDR3_VID_REQ_VALID(ddr3_vid_req_valid),
@@ -864,6 +874,7 @@ ddr3_top #(.CLK114(DDR3_CLK114), .BIST(DDR3_BIST_VIO)) ddr3_island (
   .init_done(ddr3_init_done),
   .pll_locked(ddr3_pll_locked),
   .cal_status(ddr3_cal_status),
+  .cal_again(ddr3_cal_again),
 
   // External request port: the Zorro-III fast RAM cache backend
   .req_valid(ddr3_req_valid),
@@ -871,6 +882,7 @@ ddr3_top #(.CLK114(DDR3_CLK114), .BIST(DDR3_BIST_VIO)) ddr3_island (
   .req_addr(ddr3_req_addr),
   .req_wdata(ddr3_req_wdata),
   .req_accept(ddr3_req_accept),
+  .req_go(ddr3_req_go),
   .resp_valid(ddr3_resp_valid),
   .resp_rdata(ddr3_resp_rdata),
   // RTG ports (RTG_DDR3; tied off inside minimig_virtual_top otherwise)

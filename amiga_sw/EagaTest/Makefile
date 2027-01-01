@@ -9,9 +9,9 @@ all: EagaTest
 EagaTest: build/eagatest.elf
 	@! $(CROSS)objdump -r $< | grep R_68K_PC32 || { echo "$<: a jump that elf2hunk breaks"; false; }
 	$(TOOLS)/elf2hunk $< $@ > /dev/null
-build/eagatest.elf: amiga.c pic.c saga.c pic.h
+build/eagatest.elf: amiga.c pic.c saga.c cop.c pic.h
 	mkdir -p build
-	$(CROSS)gcc $(M68K) -Wl,--emit-relocs,-Ttext=0 amiga.c pic.c saga.c -o $@
+	$(CROSS)gcc $(M68K) -Wl,--emit-relocs,-Ttext=0 amiga.c pic.c saga.c cop.c -o $@
 test: # no drawing leaves its picture's memory
 	mkdir -p build
 	gcc -std=gnu11 -O2 -Wall -fsanitize=address,undefined host.c pic.c -o build/bounds

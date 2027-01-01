@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The whole Honig unit (rtl/honig/honig.v, plan/honig M06): register writes in, memory compared with tools/honig/model.c, on the real DDR3
 # controller with its model, the display, the blitter and the CPU of sim/rtg_ddr3.  Work: unit/gen.c, bench: unit/mg_mem.vh.
-#   ./run.sh                    random work in 4 legs, a program that drives the registers itself, and the scene of 2,000 triangles (JOBS=4: a minute)
+#   ./run.sh                    random work in 4 legs, with the Copper's words in 2, a program that drives the registers itself, and the scene of 2,000 triangles (JOBS=4: a minute)
 #   ./run.sh full               16 random legs
 #   ./run.sh speed              speed and clocks a job, four displays (doc/honig-memory.md)
 #   ./run.sh mutants            planted errors, at least one a block; each must be found
@@ -34,6 +34,7 @@ for i in $(seq 1 16); do
   L[r$i]="$d +mgseed=$i$([ $((i % 3)) = 0 ] || echo " +lazy")"; W[r$i]="rnd 400 $i"
 done
 L[x1]="$NO +mgseed=1 +lazy"; W[x1]="rnd 30 1"               # short: for SIM=iv
+for i in 1 2 3 4; do L[w$i]="$NO +mgseed=$i$([ $((i % 2)) = 0 ] || echo " +lazy")"; W[w$i]="wild 20 $i"; done      # the Copper writes too (S09)
 L[direct]=$D360; W[direct]="direct 360"                 # a program that drives the registers itself
 L[scene]=$D360; W[scene]="scene 2000 1"
 SPEED=""
@@ -72,8 +73,8 @@ case "$1" in
     while IFS= read -r m; do k=$((k + 1)); while [ $(jobs -rp | wc -l) -ge $JOBS ]; do wait -n; done; mutant $k "$m" & done < unit/mutants.txt > build/mutants.txt
     wait; cat build/mutants.txt
     [ $(grep -c '^mutant' build/mutants.txt) = $(wc -l < unit/mutants.txt) ]; exit ;;
-  "") set -- r1 r2 r3 r4 direct scene ;;
-  full) set -- $(printf 'r%d ' $(seq 1 16)) direct scene ;;
+  "") set -- r1 r2 r3 r4 w1 w2 direct scene ;;
+  full) set -- $(printf 'r%d ' $(seq 1 16)) w1 w2 w3 w4 direct scene ;;
   speed) set -- $SPEED ;;
 esac
 for l; do [ -n "${W[$l]+x}" ] || { echo "unknown leg $l"; exit 1; }; done

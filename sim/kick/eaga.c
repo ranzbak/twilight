@@ -4,15 +4,17 @@
 //   10 zeros, an unlisted mode, an address with no mode on: nothing pushed    11 the mode is the flip    12 long after it, stores still go through
 //   13 flips by address   14 off: copyback again   15 from a picture in the card to one in Fast RAM   16 the Copper flips
 //   17 interrupts come during the push    18 the 3D engine and the blitter at work during flips
+//   19 (PARAM bit 1: a core with EXT_MAP) a job, flips, and a picture that nobody shows stays in the cache
 //   4n for the clock (the log has the cycle of each): 40 1000 writes of 0 to $DFF1F4, 41 1000 to $DFF1F2, 42 100 times $DFF1C0-1FA cleared, 43 a read after one
 //   write of 0 to $DFF1F4 100 times, 44 the same with $DFF1F2 (first of all, so that a core without EXT_SCREEN
 //   does them too), 46 a flip with 64 KB of changed lines, 47 the end of it
+//   5n for the clock: the CPU works on 8 KB of Fast RAM, 50 alone, 52 with a picture on, 54 and 56 behind a job into Fast RAM, into the card; 58 the spans of all cases
 #define run run_honig
 #include "honig.c"
 #undef run
 enum { MODE = 0x0402, SIZE = 0x4000, CARD = RTG + 0x300000, ALL = 1, NONE = 2 };
 static u32 serial, seed, first;
-static u32 pic(int n) { return FAST + 0x400000 + 0x14000 * n; }
+static u32 pic(int n) { return FAST + 0x400000 + 0xb4000 * n; }      // (further apart than the mode is long: the core marks what the registers name)
 static void pause(int n) { while (n--) (void)W(6); }           // 32 clocks and more each
 static void lapse(void) { pause(1500); }                       // more than the 2**17 clocks until stores are copyback again
 // (first: what the picture's first long word is more than drawn)
@@ -20,13 +22,26 @@ static void note(u32 must, u32 a, u32 bytes) { LOW(0x454) = first; LOW(0x444) = 
 static void draw(u32 a, u32 bytes) { seed = seed * 0x9e3779b1 + 0x1234567; for (u32 i = 0; i < bytes; i += 4) put(a + i, seed + i * 0x10001); }
 static void drawn(u32 must, u32 a) { draw(a, SIZE); note(must, a, SIZE); }
 static void now(void) { pause(20); W(0x180) = 0xb00; pause(20); }
+static void taken(void) { pause(18000); }                        // a picture (20 ms) and a line: the raster has a new size, and eaga_all may fall
 static void off(void) { W(0x1f4) = 0; L(0x1ec) = 0; lapse(); }
 
 volatile u32 irqs, irq_a;
 __asm__(".globl blitirq\nblitirq: move.w #0x40,0xdff09c\n tst.w 0xdff002\n addq.l #1,irqs\n move.l %a0,-(%sp)\n move.l irq_a,%a0\n addq.l #1,(%a0)\n move.l (%sp)+,%a0\n rte");
 extern void blitirq(void);
 
-void run(void)
+static void work(u32 a)                         // 8 KB stored, 8 KB read, changed and stored, twice each
+{
+	for (int k = 0; k < 2; k++) {
+		for (u32 i = 0; i < 0x2000; i += 4) put(a + i, i);
+		__asm__ volatile("" ::: "memory");
+		for (u32 i = 0; i < 0x2000; i += 4) put(a + i, rd(a + i) + k);
+	}
+}
+
+#ifndef EAGA_RUN                                // (nattyco.c uses the functions above)
+#define EAGA_RUN run
+#endif
+void EAGA_RUN(void)
 {
 	stage(0); config();
 	__asm__ volatile("movec %0,%%dtt0" :: "d"(0x00ffc020));      // copyback everywhere, as SetPatch has it (honig_start.S leaves write-through)
@@ -76,7 +91,7 @@ void run(void)
 	stage(0x16);
 	for (int i = 0; i < 4; i++) {
 		volatile u16 *c = (u16 *)0x60000; const u32 p = pic(4 + (i & 1));
-		lapse(); drawn(ALL, p);                     // the CPU has named pic(3) a long time ago, and will name nothing
+		lapse(); drawn(i == 0 && (*(const u32 *)0xf80008 & 2) ? ALL | 0x200 : ALL, p);   // the CPU has named pic(3) a long time ago, and will name nothing.  (0x200: with EXT_MAP the first push begins with the Copper's store)
 		u32 y;
 		while ((y = L(4) >> 8 & 0x1ff) > 200) ;
 		y += 3;
@@ -112,6 +127,22 @@ void run(void)
 		blit_check();
 	}
 
+	if (*(const u32 *)0xf80008 & 2) {               // a core with EXT_MAP: what neither unit uses stays in the cache
+		stage(0x19);
+		off(); test_fill(0, FAST + AREA);
+		drawn(NONE, pic(4)); test_draw(0, FAST + AREA, FAST + TEX); now();
+		drawn(NONE, pic(6)); now(); idle(); same(expect[0], test_sum(FAST + AREA), FAST + AREA);
+		test_draw(0, FAST + AREA, FAST + TEX); idle();                 // (again: the marks go 1.2 ms after a job)
+		drawn(ALL, FAST + AREA); now();
+		lapse(); W(0x1f4) = MODE; L(0x1ec) = pic(0); taken();
+		for (int i = 0; i < 6; i++) {
+			drawn(ALL, pic(~i & 1)); L(0x1ec) = pic(~i & 1); pause(20);
+			drawn(NONE, pic(4)); L(0x1ec) = pic(i & 1); W(0x1f4) = MODE; pause(20);
+		}
+		lapse(); drawn(NONE, pic(4)); now();
+		drawn(ALL, pic(1)); now();
+	}
+
 	off();
 	W(0x1f4) = MODE; lapse();
 	draw(pic(0), 0x10000); note(ALL, pic(0), 0x10000);
@@ -120,5 +151,22 @@ void run(void)
 	L(0x1ec) = CARD; lapse();
 	stage(0x48); W(0x1f4) = MODE; (void)W(6);       // the same mode again, nothing to push
 	stage(0x49); pause(20);
+
+	// the CPU draws in Fast RAM that no unit uses
+	off(); (void)rd(FAST + TEX);
+	stage(0x50); work(pic(4));                      // no unit at work
+	stage(0x51); pause(20);
+	W(0x1f4) = MODE; L(0x1ec) = pic(0); if (*(const u32 *)0xf80008 & 2) taken(); else pause(200); L(0x1ec) = pic(1); pause(200);         // (with EXT_MAP everything goes through until the CPU flips)
+	stage(0x52); work(pic(4));                      // a picture in Fast RAM is on
+	stage(0x53); pause(20);
+	off(); test_draw(0, FAST + AREA, FAST + TEX); idle();
+	stage(0x54); work(pic(4));                      // behind a job into Fast RAM (within the 2**17 clocks)
+	stage(0x55); pause(20);
+	lapse(); test_draw(0, RTG + AREA, FAST + TEX); idle();
+	stage(0x56); work(pic(4));                      // ... into the card
+	stage(0x57); pause(20);
+	lapse();
+	stage(0x58); for (int n = 0; n < CASES; n++) test_draw(n, RTG + AREA, FAST + TEX);     // spans that the CPU works out
+	idle();
 	stage(0x70);
 }
