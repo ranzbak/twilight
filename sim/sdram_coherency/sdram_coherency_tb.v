@@ -249,8 +249,7 @@ end
 // What Turbo chip RAM is known to do (no image has it, minimig.v ties turbochipram to 0, and the chipset reaches no other memory that the CPU
 // has through this port, slowcells.v): the CPU's write waits in the write buffer while the chipset reads, and comes later (P2C LATE); without the
 // background load the line buffer keeps what the chipset has written over (C2P linebuf).  Counted apart; a value that never comes is an error.
-// F5 without write combining, as in the image, is another one, and real: a CPU reset right behind a write drops it (cpu_cache_new.v, sdr_write_req).
-integer known = 0, known5 = 0;
+integer known = 0;
 task expected;
   begin errors = errors - 1; known = known + 1; end
 endtask
@@ -658,10 +657,7 @@ task fast_tests;
       crst_now = 1'b0;
       cpu_unit(1'b0, 1'b0, a, 4'b1100, 32'd0, f_cu);
       f_chk = f_chk + 1; checks = checks + 1;
-      if (f_cu[31:16] !== v) begin
-        f_fail("F5 cpu reset    ", a, f_cu[31:16], v);
-        if (`WCOMB == 0 && f_cu[31:16] === 16'hxxxx) begin expected; known = known - 1; known5 = known5 + 1; end   // (the cell as it was)
-      end
+      if (f_cu[31:16] !== v) f_fail("F5 cpu reset    ", a, f_cu[31:16], v);
       // F6
       a = W_F + 22'h10000 + 64 * j;
       v = 16'h6600 + j;
@@ -1109,7 +1105,7 @@ initial begin
   $display("  snoop port, chipset writes        %0d checked, %0d FAILED", sn_chk, sn_err);
   if (sn_chk == 0) errors = errors + 1;
   $display("  port timeouts                     %0d", timeouts);
-  if (errors == 0 && timeouts == 0) $display("=== PASS (%0d expected failures of Turbo chip RAM, %0d writes lost at a CPU reset, F5) ===", known, known5);
+  if (errors == 0 && timeouts == 0) $display("=== PASS (%0d expected failures of Turbo chip RAM) ===", known);
   else                              $display("=== FAIL: %0d errors, %0d timeouts ===", errors, timeouts);
   $finish;
 end

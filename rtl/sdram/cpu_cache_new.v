@@ -77,7 +77,7 @@ module cpu_cache_new #(
   output reg            sdr_write_req, // sdram write request from cache
   input  wire           sdr_write_ack, // sdram write acknowledge to cache
   // combined line to sdram_ctrl (WCOMB): level request, one-clock ack when taken
-  input  wire           wc_rst,        // power-on reset only: cpu_cache rst flushes the line, never drops it
+  input  wire           wc_rst,        // power-on reset only: cpu_cache rst flushes the line and the write that waits, never drops them
   output reg            wc_req,
   output reg  [ AW-1:4] wc_adr,
   output wire [128-1:0] wc_dat,        // word k at [16k+15:16k]
@@ -355,7 +355,8 @@ module cpu_cache_new #(
       fill              <= #1 1'b0;
       fill_first        <= #1 1'b0;
       sdr_read_req      <= #1 1'b0;
-      sdr_write_req     <= #1 1'b0;
+      // the CPU has been told that this write is done: a CPU reset lets it go out (C03)
+      if (wc_rst || sdr_write_ack) sdr_write_req <= #1 1'b0;
       write_ena         <= #1 1'b0;
       cpu_cache_ack     <= #1 1'b0;
       cpu_sm_state      <= #1 CPU_SM_INIT;

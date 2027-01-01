@@ -246,7 +246,8 @@ way, so it does not come from the 8 MB, and nothing was changed for it; Paula's 
 **Late writes of the SDRAM port** (`sim/sdram_coherency`): only Turbo chip RAM can show them, which no image has. AGA with 0.5 MB of chip and 0.5 MB of slow RAM does not reach them either: `gary.v` selects slow RAM
 for DMA at $080000 there, but chip RAM as well, and in `minimig_sram_bridge.v` that wins, so the chipset reads the low 512 KB again (`slowcells.v`, every 4 KB of DMA addresses with every memory setting).
 Another failure there is no Turbo matter: without write combining, as in the image, a CPU reset right behind a write to SDRAM drops it (F5, older than G02, known since C01). `memtest` with the image's
-`L2=0 WC=0` did not lose a byte in 18 legs with resets.
+`L2=0 WC=0` did not lose a byte in 18 legs with resets; seed 77 with the
+SDRAM's Zorro III board did, and C03 has repaired it.
 
 **What the user must know** (in `amiga_sw/Chip8M/README.md` and the OSD help):
 - Fast RAM must be on `maximum`. With less, today's list has only the Zorro II board, which the option takes away: no Fast RAM, no RTG, no network card. So the firmware sends `maximum` while 8.0 MB is on (`ConfigMemory`); the user's own value stays in the configuration and comes back with any other size.

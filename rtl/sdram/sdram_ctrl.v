@@ -735,6 +735,8 @@ always @ (posedge sysclk) begin
         slot2_dr                  <= #1 1'b0;
         slot1_blt                 <= #1 1'b0;
         slot2_blt                 <= #1 1'b0;
+        writebuffer_hold          <= #1 1'b0; // a write that had its slot never comes now: the CPU could not write again (C03)
+        slot2_write               <= #1 1'b0; // (slot 1's goes in ph1)
         refreshcnt                <= #1 REFRESHSCHEDULE;
     end
     sdata_oe_n                  <= #1 16'hFFFF;
