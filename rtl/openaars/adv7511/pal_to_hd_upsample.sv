@@ -749,20 +749,25 @@ end
 // (today's weights, bit for bit).  RTG and the chipset at 31 kHz (the
 // sequencer's geometry, r_seq_o): y in lines of the picture (line 0 is
 // r_top_o lines after the restart's), dy = d from the sequencer, only its
-// r_h_o lines are shown, a 16-bit phase.  y is loaded at HD line 8,
-// once the sequencer is done (rows start at line VT_TOP).
+// r_h_o lines are shown, a 16-bit phase.  y of HD line 0 is loaded at the
+// start of line 1, once the sequencer is done, and y steps on from there,
+// twice in two of the lines: it holds from line 8 on (rows start at line
+// VT_TOP).
 // ---------------------------------------------------------------------------
 localparam int VT_TOP = 15;   // pal_to_ddr's PAL_VT_TOP: the window's first frame line
 logic [23:0]        r_tph = 24'd0;    // input-line fraction since the last toggle
-logic signed [35:0] r_y0  = 36'sd0;   // the chipset: y of HD line 0 if the restart were now
-logic signed [35:0] r_y0l = 36'sd0;   // ... at the restart
+logic [19:0]        r_y0  = 20'd0;    // r_tph a clock ago
+logic [19:0]        r_y0l = 20'd0;    // ... at the restart
+logic signed [35:0] w_yb;             // y of HD line 0
 logic signed [35:0] r_yn  = 36'sd0;   // y of the next HD line
 logic [25:0]        r_dy  = 26'd0;    // dy
-logic signed [35:0] r_y8  = 36'sd0;   // y of HD line 8 (the chipset: less its y0)
 logic [4:0]         r_ryg = 5'd0;     // clocks since a restart, to 31
 logic [3:0]         r_hdl  = 4'd0;     // HD lines since a restart, to 15
 logic [7:0]         r_vph = 8'd0;     // this HD line's phase (8 bits)
 logic [15:0]        r_vp16 = 16'd0;   // ... 16 bits
+logic               r_line_start = 1'b0;
+assign w_yb = r_seq_o ? r_sy :
+              $signed({32'((i_hz60 ? RATIO_YB60 : RATIO_YB50) - (30'sd1 <<< 20)) + $signed({12'd0, r_y0l}), 4'd0});
 `ifndef SYNTHESIS
 // this HD line's y, for sim/hdmi_upsample/tb_crt_frame only (a = r_yl[35:24])
 /* verilator lint_off UNUSEDSIGNAL */
@@ -771,9 +776,8 @@ logic [35:0]        r_yl  = 36'd0;
 `endif
 always_ff @(posedge clk_out) begin
   r_tph <= w_toggle ? 24'd0 : r_tph + RATIO_TPH;
-  r_y0  <= $signed({32'((i_hz60 ? RATIO_YB60 : RATIO_YB50) - (30'sd1 <<< 20)) + $signed({12'd0, r_tph[23:4]}), 4'd0});
+  r_y0  <= r_tph[23:4];
   r_dy  <= r_seq_o ? r_sd : {(i_hz60 ? RATIO_STEP60[21:0] : RATIO_STEP50[21:0]), 4'd0};
-  r_y8  <= (r_seq_o ? r_sy : 36'sd0) + $signed({7'd0, r_dy, 3'd0});
   if (r_ryg != 5'd31) r_ryg <= r_ryg + 5'd1;
   // The restart's first HD hsync falling edge belongs to line 0 -- except a
   // spurious one a few clocks after the restart (the generator restarts mid
@@ -784,8 +788,9 @@ always_ff @(posedge clk_out) begin
     r_hdl  <= 4'd0;
   end else if (hd_hsync_negedge && r_ryg == 5'd31) begin
     if (r_hdl != 4'd15) r_hdl <= r_hdl + 4'd1;
-    r_yn <= (r_hdl == 4'd7) ? r_y8 + (r_seq_o ? 36'sd0 : r_y0l) : r_yn + $signed({10'd0, r_dy});
-  end
+    r_yn <= (r_hdl == 4'd1) ? w_yb : r_yn + $signed({10'd0, r_dy});
+  end else if (r_line_start && r_hdl[3:1] == 3'd1)
+    r_yn <= r_yn + $signed({10'd0, r_dy});
 end
 assign o_vphase = r_vph;
 
@@ -806,7 +811,6 @@ logic [13:0]        r_ltq  = 14'd0;
 logic               r_cv   = 1'b0, r_nv = 1'b0;
 logic [13:0]        r_bcur = 14'd0, r_bnxt = 14'd0;   // this HD line's word 1 of a and a + 1
 logic               r_rowc = 1'b0, r_rown = 1'b0;     // ... shown
-logic               r_line_start = 1'b0;
 always_ff @(posedge clk_out) begin
   r_lc <= w_a + (r_seq_o ? r_top_o : 13'sd0);
   r_lti <= r_lc[5:0] + 6'(r_hd_clk_);
@@ -849,8 +853,8 @@ always_ff @(posedge clk_out) begin
   r_ve  <= $signed({1'b0, r_seq_o ? {r_vp16, 1'b1} : {r_vph, 1'b1, 8'd0}}) - 18'sd65536;
   r_vg  <= r_seq_o ? (i_area ? r_sga : r_sgs) :
            i_hz60  ? (i_area ? GY60A : GY60S) : (i_area ? GY50A : GY50S);
-  r_vm  <= r_ve * $signed({1'b0, r_vg});
-  r_vq  <= 22'((r_vm + 39'sd131072) >>> 18) + 22'sd16384;
+  r_vm  <= r_ve * $signed({1'b0, r_vg}) + 39'sd4295098368;   // + 1/2 (2^32) and the rounding (2^17), in the DSP
+  r_vq  <= 22'(r_vm >>> 18);
   r_lw1 <= r_vq[21] ? 16'd0 : (r_vq > 22'sd32768) ? 16'd32768 : r_vq[15:0];
 end
 assign o_lw1 = r_lw1;
@@ -948,8 +952,9 @@ end
 // until i0 / 2 moves once; that is ~150 pixels before the window.
 //   E0  lo (HPOS: held |HPOS| pixels at the line's start, or stepped twice)
 //   E1  read addresses, taps' validity, the overlaps
-//   E2  products (overlap x G)            the reads
-//   E3  rounded                           the windows
+//   E2  products (overlap x G): the low   the reads
+//       17 bits' and the rounding, 2^24
+//   E3  ... and the high bits'            the windows
 //   E4  w0, w2 clamped to 1               the taps (gamma), black outside
 //   E5  w2 <= 1 - w0                      outputs
 logic        w_hdfall, w_upd;
@@ -962,26 +967,27 @@ assign w_hoff = r_rtg_o ? i_hd_hoffset_rtg : i_hd_hoffset;
 logic signed [37:0] r_lo   = 38'sd0;
 logic [7:0]         r_hk   = 8'd0;    // pixels of HPOS left to apply
 logic               r_hdbl = 1'b0;    // ... by double steps (HPOS < 0)
+logic               r_hdb2 = 1'b0;    // the second of them, the clock after
 always_ff @(posedge clk_out) begin
   r_hd_clk_ <= i_hd_clk;
+  r_hdb2    <= w_upd && r_hk != 8'd0 && r_hdbl;
+  if (hd_hsync_negedge || r_hdb2 || (w_upd && (r_hk == 8'd0 || r_hdbl)))
+    r_lo <= (hd_hsync_negedge ? r_v : r_lo) + (hd_hsync_negedge ? 38'sd0 : $signed({12'd0, r_dx}));
   if (hd_hsync_negedge) begin
-    r_lo   <= r_v;
     r_hk   <= w_hoff[7] ? 8'(-w_hoff) : w_hoff;
     r_hdbl <= w_hoff[7];
-  end else if (w_upd) begin
-    if (r_hk != 8'd0) begin
-      r_hk <= r_hk - 8'd1;
-      if (r_hdbl) r_lo <= r_lo + $signed({11'd0, r_dx, 1'b0});
-    end else
-      r_lo <= r_lo + $signed({12'd0, r_dx});
-  end
+  end else if (w_upd && r_hk != 8'd0)
+    r_hk <= r_hk - 8'd1;
 end
 
 // E1
 logic signed [13:0] w_i0;
 logic signed [12:0] w_wd;
 logic signed [26:0] w_ov2;
+logic signed [14:0] w_e0, w_e1;   // i0 from the samples shown, [r_e0, r_e1)
 assign w_i0  = r_lo[37:24];
+assign w_e0  = w_i0 - r_e0;
+assign w_e1  = w_i0 - r_e1;
 assign w_wd  = w_i0[13:1];
 assign w_ov2 = $signed({3'd0, r_lo[23:0]}) + $signed({1'b0, r_bq}) - 27'sd33554432;
 logic [13:0]        r_acur = 14'd0, r_anxt = 14'd0;
@@ -992,9 +998,10 @@ logic [2:0]         r_tv1  = 3'd0, r_tv2  = 3'd0, r_tv3  = 3'd0;   // taps insid
 logic [24:0]        r_ov0  = 25'd0;
 logic [23:0]        r_ov2  = 24'd0;
 // E2, E3, E4
-(* use_dsp = "yes" *) logic [44:0] r_m0 = 45'd0;
-(* use_dsp = "yes" *) logic [43:0] r_m2 = 44'd0;
-logic [44:0]        r_p0  = 45'd0, r_p2 = 45'd0;
+(* use_dsp = "yes" *) logic [37:0] r_m0 = 38'd0, r_m2 = 38'd0;
+(* use_dsp = "yes" *) logic [27:0] r_p0 = 28'd0, r_p2 = 28'd0;   // bits 44:17 of the products
+logic [7:0]         r_ov0h = 8'd0;
+logic [6:0]         r_ov2h = 7'd0;
 logic [15:0]        r_w04 = 16'd0, r_w24 = 16'd0;
 logic [47:0]        r_dcur = 48'd0, r_dnxt = 48'd0;   // port B's words, line a / a + 1
 logic [47:0]        r_c0 = 48'd0, r_c1 = 48'd0, r_n0 = 48'd0, r_n1 = 48'd0;   // the windows
@@ -1024,20 +1031,22 @@ always_ff @(posedge clk_out) begin
     r_i0b1 <= w_i0[0];
     // the taps inside the samples shown, [r_e0, r_e1): the line's [0, W),
     // or the chipset's Edges CRT window
-    r_tv1  <= {w_i0 + 14'sd2 >= r_e0 && w_i0 + 14'sd2 < r_e1,
-               w_i0 + 14'sd1 >= r_e0 && w_i0 + 14'sd1 < r_e1,
-               w_i0          >= r_e0 && w_i0          < r_e1};
+    r_tv1  <= {(!w_e0[14] || &w_e0[13:1]) && w_e1[14] && !(&w_e1[13:1]),     // i0 + 2: w_e0 >= -2, w_e1 < -2
+               (!w_e0[14] || &w_e0[13:0]) && w_e1[14] && !(&w_e1[13:0]),     // i0 + 1
+                !w_e0[14]                 && w_e1[14]};
     r_ov0  <= 25'h1000000 - {1'b0, r_lo[23:0]};
     r_ov2  <= w_ov2[26] ? 24'd0 : w_ov2[23:0];
     // E2
-    r_m0   <= r_ov0 * r_g;
-    r_m2   <= r_ov2 * r_g;
+    r_m0   <= r_g * r_ov0[16:0] + 38'd16777216;
+    r_m2   <= r_g * r_ov2[16:0] + 38'd16777216;
+    r_ov0h <= r_ov0[24:17];
+    r_ov2h <= r_ov2[23:17];
     r_adv2 <= r_adv1;
     r_i0b2 <= r_i0b1;
     r_tv2  <= r_tv1;
     // E3
-    r_p0   <= r_m0 + 45'd16777216;
-    r_p2   <= {1'b0, r_m2} + 45'd16777216;
+    r_p0   <= r_g * r_ov0h + r_m0[37:17];
+    r_p2   <= r_g * r_ov2h + r_m2[37:17];
     if (r_adv2) begin
       r_c0 <= r_c1;
       r_n0 <= r_n1;
@@ -1047,8 +1056,8 @@ always_ff @(posedge clk_out) begin
     r_i0b3 <= r_i0b2;
     r_tv3  <= r_tv2;
     // E4
-    r_w04  <= (r_p0[44:25] >= 20'd32768) ? 16'd32768 : r_p0[40:25];
-    r_w24  <= (r_p2[44:25] >= 20'd32768) ? 16'd32768 : r_p2[40:25];
+    r_w04  <= (r_p0[27:8] >= 20'd32768) ? 16'd32768 : r_p0[23:8];
+    r_w24  <= (r_p2[27:8] >= 20'd32768) ? 16'd32768 : r_p2[23:8];
     r_cur4 <= taps(r_c0, r_c1, r_i0b3, r_tv3, r_rowc);
     r_nxt4 <= taps(r_n0, r_n1, r_i0b3, r_tv3, r_rown);
     // E5
