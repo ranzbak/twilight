@@ -819,6 +819,7 @@ wire [23:4] pic_addr;
 
 // RTG_DDR3: the scan-out FIFO is low, the blitter holds off (rtg_fetch_ddr3)
 wire        rtg_vid_low;
+wire [15:0] aud_fromram;      // here, above g_eaga: Vivado makes a net of its own in that block of a name used before its declaration, without a driver
 generate if (EAGA != 0 && !(RTG_DDR3 && havertg)) begin : g_eaga_error
     EAGA_needs_RTG_DDR3_and_havertg stop_here ();
 end else if (EAGA != 0) begin : g_eaga
@@ -1330,7 +1331,6 @@ wire [24:0] aud_addr;
 wire [15:0] aud_sample;
 
 wire aud_ramreq;
-wire [15:0] aud_fromram;
 wire aud_fill;
 wire aud_ena_host;
 wire aud_ena_cpu;
