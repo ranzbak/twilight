@@ -181,3 +181,5 @@ i8a (20:10, spare, not loaded): WNS +0.072, WHS +0.024, 15,387 slices (97.1 %); 
 **Known fault in i11a (2027-01-01 01:10)**: H01b in the task table, old lines in a part of one frame when the Copper makes a picture longer just while the CPU flips it and Natty asks for samples; no data lost, no hang.  i11a stays on the board.
 
 **i11a's processor check is complete (2027-01-01 01:38)**: 724 of 732 right, `t_map` and `t_screen` (4 each) wrong as expected with `EXT_IDLE=17`, the 100 random programs right.  i11a (with H01b known) is the fallback from here, i10a the one before.
+
+**i12t** (trial, 2027-01-01 02:05, built on Paul's PC, not for the board): core-complete edb80879 merged with cc-h02c f56564eb, core cc-h02c ace689c, i11a's switches and `STORE_B2B=1 DDR3_LINEW=1` (H02 8a and C; without H01b's repair): WNS +0.120, WHS +0.036, 50,676 LUTs (88 more than i11a), 15,632 slices (98.6 %), 1,234 control sets, 128 block RAM; undriven nets as i11a.
