@@ -19,6 +19,7 @@ for s in ${SEEDS:-1 2 3}; do
 		[ "$o" = +other ] && echo "          (the old module with another master: $(diff $(t $B/old.txt) $(t $B/old+other.txt) | grep -c '^[<>]') lines other than without)"; grep -h BOTH $B/new+other.txt
 	done; grep -h TIMING $B/old.txt $B/new.txt
 done
+[ -n "$QUICK" ] && exit $rc     # planted faults: these legs are enough
 for v in old new; do for s in 1 2; do echo "$v: $(timeout 100 $B/$v/Vi2cm_tb +cut +s=$s +ops=400 | grep "CUT\|TIMEOUT" | tail -1)"; done; done
 # both real masters at once: what goes to 7E must be the firmware's, in order, and all the rest the table
 for v in old new; do for s in 1 2 3 4; do
