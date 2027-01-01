@@ -4,7 +4,7 @@
 # the OSD CPU and the DDR3 controller have no slack for it.  These have.
 # The CPU (a wrong name gives a critical warning "expects at least one object").  The core alone, 8.815 ns:
 # nothing 27,997 LUTs +0.428 ns, these three 27,324 +0.192, with its FPU (g_fpu.fpif/fpu) 27,045 +0.012.
-set_property BLOCK_SYNTH.STRATEGY {AREA_OPTIMIZED} [get_cells -quiet openaars_virtual_top/tg68k/g_ap040.g_080.cpu/core/backend/g_units.units/ammx]
+set_property BLOCK_SYNTH.STRATEGY {AREA_OPTIMIZED} [get_cells -quiet {openaars_virtual_top/tg68k/g_ap040.g_080.cpu/core/backend/g_units.units/ammx openaars_virtual_top/tg68k/g_ap040.g_080.cpu/core/backend/g_units.units/g_am.ammx}]
 set_property BLOCK_SYNTH.STRATEGY {AREA_OPTIMIZED} [get_cells -quiet openaars_virtual_top/tg68k/g_ap040.g_080.cpu/core/backend/g_units.units/bf]
 set_property BLOCK_SYNTH.STRATEGY {AREA_OPTIMIZED} [get_cells -quiet openaars_virtual_top/tg68k/g_ap040.g_080.cpu/core/backend/g_units.units/md]
 set_property BLOCK_SYNTH.STRATEGY {AREA_OPTIMIZED} [get_cells -quiet openaars_virtual_top/g_blit2.myblit2]
