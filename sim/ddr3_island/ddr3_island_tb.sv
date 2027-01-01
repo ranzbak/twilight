@@ -43,8 +43,9 @@
 // T of the 18 DQ and DQS pads is a flip-flop's output that passes the OSERDESE2
 // without a clock (DATA_RATE_TQ = BUF), so on the board it reaches the pads when
 // the router lets it, and the models here have no delay at all.  x is the way
-// flip-flop -> T1 -> TQ -> pad less the way CLK -> OQ -> pad; measured in placed
-// images 0.6 to 4.3 ns.  The checks at the memory's pins print an ERROR when a
+// flip-flop -> T1 -> TQ -> pad less the way CLK -> OQ -> pad.  A pad switches off
+// 0.5 to 0.9 ns slower than on; slow corner, placed images: on 1.5 to 4.4 ns, off
+// 2.3 to 5.2; fast corner from 0.3 and 0.8.  The checks at the memory's pins print an ERROR when a
 // strobe starts high, is let go while high, has an edge without data and without
 // the mask, or when the FPGA drives while read data is under way.  The memory
 // model itself does not see an undriven strobe.
@@ -81,7 +82,9 @@
 //   +SWEEP_LOG2=<n>  BIST range for the sweep, log2 bytes (default 12 = 4 KB)
 //   +SWEEPONLY       stop after the sweep (exploration run)
 //   +TE_X=<ps>       the way of T (the pads' output enable), see above
-//   +TE_PADS=<file>  the same per pad: 18 numbers in ps, DQ0..DQ15, DQS0, DQS1
+//   +TE_OFF=<ps>     the same for switching off, if it is another
+//   +TE_PADS=<file>  the same per pad: 18 numbers in ps, DQ0..DQ15, DQS0, DQS1;
+//                    18 more: for switching off
 //   +TE_AFTER        these delays only after the calibration (1000 ps before)
 //   +SHORT           a quarter of the traffic, no check of the speed
 //   +MASKONLY        run ONLY the DM tests (12..15) over 4 KB and stop.  No
@@ -399,7 +402,7 @@ wire fpga_drv_dqs = (u_dut.u_phy.dqs_out_en_n_w[0] === 1'b0);
 // +TE_X: T on its own way to each pad: DQ0..DQ15, DQS0, DQS1
 integer te_arg, te_i, te_f;
 reg     te = 1'b0, te_after = 1'b0, te_was_init = 1'b0;
-real    te_x [0:17];
+real    te_x [0:17], te_xo [0:17];  // switching on, off
 string  te_file;
 localparam real TE_CK = 8.815;
 initial begin
@@ -408,6 +411,11 @@ initial begin
         te = 1'b1;
         for (te_i = 0; te_i < 18; te_i = te_i + 1) te_x[te_i] = te_arg / 1000.0;
     end
+    for (te_i = 0; te_i < 18; te_i = te_i + 1) te_xo[te_i] = te_x[te_i];
+    if ($value$plusargs("TE_OFF=%d", te_arg)) begin
+        te = 1'b1;
+        for (te_i = 0; te_i < 18; te_i = te_i + 1) te_xo[te_i] = te_arg / 1000.0;
+    end
     if ($value$plusargs("TE_PADS=%s", te_file)) begin
         te = 1'b1;
         te_f = $fopen(te_file, "r");
@@ -415,11 +423,15 @@ initial begin
         for (te_i = 0; te_i < 18; te_i = te_i + 1) begin
             if ($fscanf(te_f, "%d", te_arg) != 1) $fatal(1, "TE_PADS: 18 numbers wanted");
             te_x[te_i] = te_arg / 1000.0;
+            te_xo[te_i] = te_x[te_i];
         end
+        for (te_i = 0; te_i < 18 && $fscanf(te_f, "%d", te_arg) == 1; te_i = te_i + 1) te_xo[te_i] = te_arg / 1000.0;
+        if (te_i != 0 && te_i != 18) $fatal(1, "TE_PADS: 18 or 36 numbers wanted");
     end
     if ($test$plusargs("TE_AFTER")) te_after = 1'b1;
     if (te) begin
         $display("INFO: TE: x of DQS0 %.3f, DQS1 %.3f, DQ0 %.3f, DQ15 %.3f ns", te_x[16], te_x[17], te_x[0], te_x[15]);
+        $display("INFO: TE: switching off:  DQS0 %.3f, DQS1 %.3f, DQ0 %.3f, DQ15 %.3f ns", te_xo[16], te_xo[17], te_xo[0], te_xo[15]);
         if (te_after) $display("INFO: TE: these after the calibration only");
     end
 end
@@ -437,7 +449,7 @@ wire te_next = ~u_dut.u_phy.rst_i & ~u_dut.u_phy.wr_valid_q1;
 reg [17:0] te_q = {18{1'b1}};       // T at the pads
 genvar tg;
 generate for (tg = 0; tg < 18; tg = tg + 1) begin : g_te
-    always @(te_next) te_q[tg] <= #(TE_CK + ((te_after && init_done !== 1'b1) ? 1.0 : te_x[tg])) te_next;
+    always @(te_next) te_q[tg] <= #(TE_CK + ((te_after && init_done !== 1'b1) ? 1.0 : te_next ? te_xo[tg] : te_x[tg])) te_next;
 end endgenerate
 
 // FPGA -> memory

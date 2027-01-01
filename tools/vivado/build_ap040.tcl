@@ -868,27 +868,31 @@ try_report handshake_timing.rpt {
             -file $out/handshake_timing.rpt -append
     }
 }
-# T at the DDR3 pads (ddr3.xdc): its way from the flip-flop less the data's, per pad and corner.
-# image_080.sh fails the image without the line "T AT THE PADS OK".
+# T at the DDR3 pads (ddr3.xdc): its way from the flip-flop less the data's (CLK -> OQ -> pad), per
+# pad and corner, switching on and off.  image_080.sh fails the image without "T AT THE PADS OK".
 try_report ddr3_te.rpt {
     set te_ff [get_cells -hierarchical -filter {NAME =~ *ddr3_island/u_phy/dqs_out_en_n_q_reg* && IS_SEQUENTIAL}]
-    set te_os [get_cells -hierarchical -filter {NAME =~ *ddr3_island/u_phy/* && REF_NAME == OSERDESE2}]
-    set te_from(T) [get_pins -of_objects $te_ff -filter {REF_PIN_NAME == C}]
-    set te_from(D) [get_pins -of_objects $te_os -filter {REF_PIN_NAME == CLK}]
     set te_bad {}
     if {[llength $te_ff] != 18} { lappend te_bad "[llength $te_ff] flip-flops, not 18" }
     set fh [open $out/ddr3_te.rpt w]
-    puts $fh "# ns by which T reaches the pad later than the data; allowed -1.0 to 2.6 (the strobe's first edge is at 2.75)"
+    puts $fh "# ns by which T reaches the pad later than the data, switching on/off.  Allowed: on -1.0 to 2.6, off 0.0 to 2.6"
+    puts $fh "# (the strobe's first edge, and the one after its last, are at 2.75), off for DQ to 4.0"
     foreach {te_corner te_type} {Slow max Slow min Fast max Fast min} {
         set te_line "$te_corner/$te_type"
         foreach te_port [lsort -dictionary [get_ports {ddr3_dq[*] ddr3_dqs_p[*]}]] {
-            foreach te_what {T D} {
-                set te_d($te_what) [get_property DATAPATH_DELAY [get_timing_paths -corner $te_corner -delay_type $te_type \
-                    -from $te_from($te_what) -to $te_port -max_paths 1]]
+            regexp {(dqs?)_?p?\[(\d+)\]} $te_port -> te_s te_n
+            set te_os [get_cells -hierarchical -filter "NAME =~ *ddr3_island/u_phy/u_serdes_$te_s$te_n"]
+            set te_oq [get_pins $te_os/OQ]; set te_tq [get_pins $te_os/TQ]
+            set te_p(oq)  [get_timing_paths -corner $te_corner -delay_type $te_type -from [get_pins $te_os/CLK] -through $te_oq -to $te_port]
+            set te_p(on)  [get_timing_paths -corner $te_corner -delay_type $te_type -from $te_ff -fall_through $te_tq -to $te_port]
+            set te_p(off) [get_timing_paths -corner $te_corner -delay_type $te_type -from $te_ff -rise_through $te_tq -to $te_port]
+            foreach te_w {oq on off} { set te_d($te_w) [get_property DATAPATH_DELAY $te_p($te_w)] }
+            append te_line " $te_s$te_n"
+            foreach te_w {on off} te_lo {-1.0 0.0} te_hi [list 2.6 [expr {$te_s eq "dq" ? 4.0 : 2.6}]] {
+                set te_x [format %.2f [expr {$te_d($te_w) - $te_d(oq)}]]
+                append te_line [expr {$te_w eq "on" ? " " : "/"}] $te_x
+                if {$te_x < $te_lo || $te_x > $te_hi} { lappend te_bad "$te_corner/$te_type $te_s$te_n $te_w $te_x" }
             }
-            set te_x [format %.2f [expr {$te_d(T) - $te_d(D)}]]
-            append te_line " $te_port $te_x"
-            if {$te_x < -1.0 || $te_x > 2.6} { lappend te_bad "$te_corner/$te_type $te_port $te_x" }
         }
         puts $fh $te_line
     }
