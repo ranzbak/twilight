@@ -262,7 +262,9 @@ always @(posedge clk_28) if (vt.clk7_en && locked) begin
 end
 final if (n_far != 0) $display("%0d words of the Copper's above $1FF", n_far);
 
-// critic: each of the Copper's words above $1FF is taken once, whole, by the unit that has the address, and before the next one comes
+// critic: each of the Copper's words above $1FF is taken once, whole, by the unit that has the address, and before the next one comes.  Honig's may
+// wait for a job; then it has to be taken in the first clock in which the registers are free.  A unit forgets its word at its own reset only, and the
+// RESET instruction is none for Honig: a word that waits is taken behind it.  The pointers have none at all.  (FAULT=hxdrop, hxtwice)
 generate if (NATTY != 0 && HONIG != 0 && EAGA != 0) begin : g_all
 int put [0:2], got [0:2], far [0:2]; int t = 0, dropped = 0, skipped = 0; logic [10:1] fa; logic [15:0] fd; int cls = 3; logic tq = 0;
 int ct = 0;
@@ -279,12 +281,14 @@ always @(posedge clk_114) if (locked) begin
 		if ({vt.eaga_t_a, vt.eaga_t_d} != {fa[5:1], fd}) begin $display("KICK FAIL: critic: not the word"); $fatal(1); end
 		cls = 3; got[c]++; if (t > far[c]) far[c] = t;
 	end
-	if (vt.minimig.reset || !vt.tg68_rst_114 || !vt.g_natty.nt_reset_n) begin if (cls != 3) dropped++; cls = 3; end
-	else if (tq != vt.eaga_hn_tgl) begin
+	else if (cls == 0 && tq == vt.eaga_hn_tgl && !vt.g_blit2.g_honig.myhonig.u_regs.reg_we && !vt.g_blit2.g_honig.myhonig.u_regs.reg_busy) begin
+		$display("KICK FAIL: critic: Honig is free and has lost the word ($%h)", {fa, 1'b0}); $fatal(1); end
+	if (tq != vt.eaga_hn_tgl) begin
 		if (cls == 0) skipped++;                 // Honig with a job that waits: doc/honig.md, gaps between jobs
 		else if (cls != 3) begin $display("KICK FAIL: critic: a word for unit %0d is lost behind %0d clocks", cls, t); $fatal(1); end
 		cls = near ? 3 : class_of({fa, 1'b0}); t <= 1; if (cls != 3) put[cls]++;
 	end
+	if ((cls == 0 && !vt.tg68_rst_114) || (cls == 1 && !vt.g_natty.nt_reset_n)) begin dropped++; cls = 3; end
 end
 final $display("CRITIC words: Honig %0d of %0d, longest %0d clocks; Natty %0d of %0d, %0d; the pointers' range %0d of %0d, %0d; %0d dropped by a reset, %0d of Honig's while a job waited", got[0], put[0], far[0], got[1], put[1], far[1], got[2], put[2], far[2], dropped, skipped);
 end endgenerate

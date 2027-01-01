@@ -305,8 +305,9 @@ The programs' gain is the table in section 8, measured with a model, not with th
   `tb_h01real` case 10 (the picture's address comes behind an interrupt) fails, with `STORE_B2B=0` as well: not 8a's, for the owner of the map.
 - `sim/ap080_port` with `B2B=1`, 3 seeds: 53 legs that must pass do, 31 that must fail do.
 - Whole machine, `POST=1 LINE64=1 B2B=1`: `memtest.sh` (16 legs), `blitf`, `coh`, `eaga`, `earegs`, `map`, `mapc` pass.
-  `honig.sh plain` failed in test 03, "the blitter's busy bit is 1 behind the start of a job", at the job of one pixel.  Not an order that 8a changes: with and without it the start is at the unit after 1 clock, the read leaves 5 clocks behind it, and the pixel is in memory after 92.
-  The read's 7 MHz cycle ended at about 107 clocks without 8a and 120 with it, for the program came a few clocks earlier to a bus of rounds of 16; so the job was over when the bit was read.  With `LINE64=0` the same program meets another phase and passes with 8a.
+  `honig.sh plain` failed in test 03, "the blitter's busy bit is 1 behind the start of a job", at the job of one pixel.  Not an order that 8a changes: with and without it the start is at the unit 2 clocks after the store's request, busy is high one clock later, and the read leaves at 7 or 8; the job is over at 94.
+  The read's 7 MHz cycle ends at 80 clocks without 8a and at 112 with it (measured in the waves by the critic), for the program came a few clocks earlier to a bus of rounds of 16.  The bit is sampled 3 clocks before the end: at 77 it is still 1, at 109 it is 0.  With `LINE64=0` the same program meets another phase and passes with 8a.
+  Without 8a such a short job can be missed as well: of 371 reads behind jobs of 1, 2, 3 and 6 pixels, at different phases of the bus, 62 find the bit at 0, without 8a and with it (those that end 4 clocks or more behind the job).  `$DFF264` read straight behind the start always says busy.
   `honig.c` no longer asks that of one pixel (changed, not yet run: the test image needs a compiler that the rented machine does not have).
 
 **With T089 behind it** (core `cc-t089m`, merged on `cc-h02c`): `dw_bus` is high exactly while a store is on the bus, checked in `tb_biu` in every clock; `tb_extw` with sound, map and screen passes 60 programs, and 40 with resets and CINV.
@@ -341,6 +342,12 @@ No block RAM.  The data cache costs more than my 12 LUTs by hand.
 
 **A fault found on the way**, in `ddr3_fastram`, repaired: when a store waited behind the last block of a line, the next line got room all the same, and its first long word overwrote that store.
 The random programs did not see it at first, for they had no uncached store between two lines that leave; now they have (`rnd_store.py`), three legs then failed with the old RTL, and the planted fault `wover` puts it back.
+
+**A second one, found by the critic**, repaired: a fence waited for the end of a long push (CPUSHA), for `lw_on` never fell between two lines.  In his whole machine Natty's waited up to 1694 clocks (177 to 182 without step C) and the blitter's up to 1487 (147).
+Now no block of a line gets room while `wr_push` is up: with that at most 181 and 172 there.  `t_push.s` with `+fence +maxfence=250` in `sim/ap080_port` guards it (longest there, with a screen and an engine: 179 and 176), and the planted fault `wfair` takes it out.
+Without line writes the same program reaches 286 clocks once in 42,671 fences: three stages that each wait for a busy DDR3.  That was so before; the bound there is 300.
+The speeds above have not changed.  With a fence asked again and again, each a few clocks behind the last, four dirty blocks cost 64 clocks a line instead of 48, one block the same 25: the push goes on beside them.
+With `DDR3_LINEW=0` `ddr3_fastram` is still proven equal to the one before step C (844 cells).
 
 **Tests** (simulated)
 - Off: the bus unit, the data cache and `ddr3_fastram` are proven equal to the ones before, cell by cell (294 and 297, 576,511, 844 cells).  The whole core with the image's switches: 32 runs side by side with the one before, every output equal in each of 117 million clocks.  `ap040_ram_seq` and `TG68K` have no switch of their own there: covered by the legs of the port bench without `LINEW`.

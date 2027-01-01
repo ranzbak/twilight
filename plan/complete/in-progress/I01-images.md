@@ -195,3 +195,22 @@ i8a (20:10, spare, not loaded): WNS +0.072, WHS +0.024, 15,387 slices (97.1 %); 
 **Mesh at 640x480 on i11a (Paul, 2027-01-01, `mesh stats`)**: 6,791 frames in 9,599 ticks = 35.4 a second; 30.1 on p6a (2026-12-27); pattern 11 19.9 (16.7), patterns 0 and 1 at the cap of 50; scene 20 ms (25), to the screen 3 (4), show and clear 1 (2).
 
 **Intrinsic Gravity on i11a (Paul, 2027-01-01, `Intrinsic stats`, 640x360)**: 25.6 pictures a second; squares 45.0 (this program stops at 50 a second, the one of 2026-12-29 did not: 62.2), dots 22.7, lace 14.5, cubes 25.1, eye 21.1, triangles 41.9, rings 23.9, torus 30.9, sunflower 16.7, ribbons 15.3, wheel 38.3, stripes 15.4, posters 12.1, end card 17.7; drawing 28.2 ms, to the screen 8.8 (10.7), flip 1.9.
+
+**i12a, queued 2027-01-01 04:10 on Paul's PC**: built from the Twilight tree (cc-r01 00467f26 = core-complete + cc-h02c in the cleaned-up tree), core cc-h02m 366d0aa (T089, H01b's repair, stores back to back, line write), i11a's switches and `STORE_B2B=1 DDR3_LINEW=1`.  Loaded only when: timing met, the critic of the line write says merge, the whole machine passes (running on VM 1).  If the line write is not ready: the same with `DDR3_LINEW=0`.
+
+**i11r, 2027-01-01 04:16**: i11a built again on Paul's PC from the cleaned-up Twilight tree (cc-r01 fae05167, core 27b32bb): the bitstream is the
+same as i11a's in every byte after the header (3,825,740 bytes, `bitcmp.py`).  So the tree of the `twilight` repository makes the image on the board.
+
+**i12a is a timing trial only (04:20), not for the board**: the critic of H02 step C found no wrong data, but the fence of Natty and the blitter
+starves beside long pushes (up to 1694 clocks, 182 without step C).  Repair: no room for a next line while the fence asks (`wr_push`), branch cc-h02c.
+Also found: an older fault in the core, in i11a too by its code: a CPUSHP/CINVP of one page can go on in another page when the blitter or Honig writes into
+a clean cached line at that moment; clean lines then stay valid, no data is lost (by reading, test under way).  Repair: branch cc-h02m.  Both go into i12b.
+
+**i12a, finished 04:59**: WNS +0.009, WHS +0.036, 15,586 slices.  Not for the board (see above).
+
+**i12b, ON THE BOARD since 2027-01-01 06:05** (built on Paul's PC in 57 minutes from the Twilight tree): superproject tree 9fd1b5a2 (cc-r01 00467f26 and the fence
+repair of H02 step C, fixed copy 9c1a861e), core cc-h02m fee67d4 (H01b and the push of a page that went on in another one), i11a's switches and `DDR3_LINEW=1 STORE_B2B=1`.
+WNS +0.075, WHS +0.038, 50,803 LUTs (i11a 50,588), 15,606 slices (98.5 %), 42,631 flip-flops, 128 block RAMs.  Boots 18 s after the load, 260 pings of 260.
+File `~/.cache/ap080-images/i12b_9fd1b5a2+fee67d4_LINEW_B2B.bit`, md5 6d6f150a2ff6b1d4d527da288f806481.  Whole machine before the load: all legs pass (Kickstart to the first
+disk access, 12 legs of Honig, Natty with 397,705 samples, 0 wrong).  Processor check on its netlist running since 06:06.  The image to go back to: i11a.
+New in the build log, no fault: two undriven nets `sl_iport0` in Xilinx's own debug blocks (ila_fastram, vio_ddr3); they show when Vivado makes these blocks new.

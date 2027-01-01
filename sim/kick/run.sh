@@ -154,6 +154,8 @@ hxall)   plant TOP -e "s/(eaga_all | mg_cop)/(eaga_all)/" ;;
 hxname)  plant TOP -e "s/mg_cop | (eaga_all ?/(eaga_all ?/" ;;
 hxend)   plant TOP -e "s/mg_x_we || (mg_cop \&\& mg_busy)/mg_x_we/" ;;
 hxstay)  plant TOP -e "s/(mg_cop \&\& mg_busy)/mg_cop/" ;;
+hxdrop)  MOD=$R/rtl/honig/honig_regs.v; plant MOD -e "s/x_new ? x_hit : x_due \&\& !x_we/x_new \&\& x_hit/" ;;                       # a word does not wait for a job
+hxtwice) MOD=$R/rtl/honig/honig_regs.v; plant MOD -e "s/x_due \&\& !x_we)/x_due)/" ;;                                                     # a word is taken again and again
 # the pointers' (copper.c)
 pxhit)   plant TOP -e "s/\.x_hit(eaga_pt_hit)/.x_hit(1'b0)/" ;;
 pxa)     plant TOP -e "s/\(\.x_hit(eaga_pt_hit), \.x_a(\)eaga_t_a/\1{eaga_t_a[5:2], 1'b0}/" ;;
