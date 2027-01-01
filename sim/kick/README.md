@@ -36,7 +36,7 @@ On the simulation VM (`tools/cloud/hzsim.sh run`, which leaves out `lib/AP68040*
 | `EAGA=0\|1` | Apollo's screen is built in, with its registers; with `HONIG=1`. `ECOH=1` has it too |
 | `ECOH=0\|1` | the same cache knows of the screen unit too (`EAGA_COH`); with `COH=1` and a core with the parameter `EXT_SCREEN` |
 | `CMAP=0\|1` | ... and only the blocks that these units use are write-through (`CORE_MAP`); a core with the parameter `EXT_MAP`. `eaga.c` then has step 19 as well: what neither unit uses stays in the cache |
-| `ROM=<path>\|memtest\|blitf\|chip8m\|honig\|honig_coh\|natty\|nattyco\|nattyfill\|eaga\|eagatest\|earegs\|copper\|cophonig\|copnatty\|cophcrit`, `TAG=<name>` | the ROM, or one of the tests below; the name of the log, `build/kick/<TAG>.log` |
+| `ROM=<path>\|memtest\|blitf\|chip8m\|honig\|honig_coh\|natty\|nattyco\|nattyfill\|eaga\|eagatest\|earegs\|copper\|cophonig\|copnatty\|cophcrit\|slots`, `TAG=<name>` | the ROM, or one of the tests below; the name of the log, `build/kick/<TAG>.log` |
 | `FAULT=<name>` | a fault planted in a copy of the RTL (below) |
 | `BUILD=0`, `RUN=0`, `THREADS=n` | skip the build or the run; Verilator threads (1 is the fastest) |
 | `+stop=<n>` | pass at milestone n (8); 9 goes on to the boot screen, with `+w_ms=6000` |
@@ -278,3 +278,18 @@ and on channel 0 with Paula's DMACON and INTREQ. `./natty.sh` compares what goes
 
 Both ROMs need the m68k compiler, so on a machine without it: first `./run.sh AP080=1 DDR3=1 NATTY=1 ROM=nattyco BUILD=0 RUN=0` here, then take `vm_lib/nattyco.rom` along.
 Then the interrupts of channels 4 to 15 (vector 20, level 4) beside Paula's level 4: this part needs a core with the input `ipl_v20`.
+
+## What is free in slot 1 of the SDRAM controller
+
+`slots.c` shows six kinds of screen, each with work for the blitter, the Copper, Paula and the CPU; `slots.sv` records what slot 1 does in every round; `slots_fit.c` says how much was free and which of
+Apollo's picture sizes could be fetched in it. Results: `plan/complete/in-progress/S08-chip-ram-pictures.md`. About 20 minutes a run. Needs verilator 5, ghdl and the m68k compiler of `amiga_sw/HonigFlag/Makefile`.
+
+```sh
+cd sim/kick
+A="AP080=1 DDR3=1 CHIP8M=1 L2=0 ROM=slots +w_total=4000"
+EXTRA=slots.sv ./run.sh $A TAG=m2 +fast=3 +slots=build/m2.slots                                # 2 MB of chip RAM; +turbo=2: Turbo Kickstart
+EXTRA=slots.sv ./run.sh $A TAG=m8 BUILD=0 +chip8m=1 +param=9 +slots=build/m8.slots             # 8 MB, the planes above 2 MB
+gcc -O2 -o build/slots_fit slots_fit.c
+build/slots_fit build/m2.slots 0             # every step
+build/slots_fit build/m2.slots 135 h         # the 21 sizes in step 135 (hires, 8 planes, blitter, Copper, Paula, CPU)
+```
