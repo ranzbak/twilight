@@ -20,7 +20,8 @@ module tb_kick #(
 	parameter int HONIG = 0,                  // the span unit, the RTG blitter and the real DDR3 scheduler (with AP080, DDR3)
 	parameter int NATTY = 0,                  // the audio unit (with HONIG, and EAGA for its reader of the DDR3)
 	parameter int NCOH = 0,                   // NATTY_COH: Natty asks the data cache (with NATTY)
-	parameter int EAGA = 0                     // Apollo's screen (with HONIG)
+	parameter int EAGA = 0,                    // Apollo's screen (with HONIG)
+	parameter int ECHIP = 0                    // EAGA_CHIP: its pictures in chip RAM too (with NATTY)
 )(
 	input logic clk_114, clk_cpu, clk_28,      // rising edges aligned, as the MMCM's
 	input logic locked,
@@ -45,7 +46,7 @@ wire  [31:0]  v_addr, r_addr;
 wire  [127:0] r_wdata, r_rdata;
 
 minimig_virtual_top #(
-	.havertg(HONIG), .HONIG(HONIG), .NATTY(NATTY), .EAGA(EAGA), .haveaudio(0), .havec2p(0), .havespirtc(0), .havei2c(0), .SD_ENGINE(0), .CHIP8M(CHIP8M),
+	.havertg(HONIG), .HONIG(HONIG), .NATTY(NATTY), .EAGA(EAGA), .EAGA_CHIP(ECHIP), .haveaudio(0), .havec2p(0), .havespirtc(0), .havei2c(0), .SD_ENGINE(0), .CHIP8M(CHIP8M),
 	.haveddr3(DDR3), .z3ram3_size_log2(DDR3 ? 27 : 24), .ddr3_extra_boards(DDR3 ? 3 : 0), .RTG_DDR3(DDR3), .DDR3_L2(0), .DDR3_POST(POST), .DDR3_LINE64(LINE64), .DDR3_LINEW(LINEW), .SDRAM_L2(L2), .SDRAM_WCOMB(WCOMB),
 	.ap040_has_mmu(AP080 ? 0 : 1), .ap040_free_core(1), .ap040_faster(AP080 ? 0 : 1), .ap080(AP080), .cpu_clk_divide(AP080 ? 10 : 20)
 ) vt (
@@ -260,6 +261,20 @@ always @(posedge clk_28) if (vt.clk7_en && locked) begin
 		$fatal(1);
 	end
 end
+// The CPU's words on the register bus: a register's own address, or a mirror of it, but for two lists: $DFF380/382 (S09) and, while the screen unit has a picture, the overlay windows' (X01, pip.c)
+function logic overlay(logic [15:0] a); return a inside {[16'hF3B0:16'hF3C2], [16'hF3D0:16'hF3E2], 16'hF37C, 16'hF37E, 16'hF38C, 16'hF38E}; endfunction
+logic [2:0] scr_q = 0;
+logic       nowatch = $test$plusargs("nowatch");
+wire        cpu28 = vt.minimig.sel_reg && !vt.minimig.dbr && (vt.minimig.cpu_rd || vt.minimig.cpu_hwr || vt.minimig.cpu_lwr);
+wire        kept  = EAGA != 0 && &scr_q && overlay({ca[15:1], 1'b0});
+always @(posedge clk_28) begin      // (+nowatch: pip.c has to find it)
+	scr_q <= {scr_q[1:0], EAGA != 0 && vt.eaga_scr};
+	if (vt.clk7_en && locked && !nowatch && cpu28 && !vt.minimig.pl_cpu && (&scr_q || !(|scr_q)) &&      // (not in the clocks where it changes)
+	    ra != (kept ? 9'h1FE : {ca[8:1], 1'b0})) begin
+		$display("KICK FAIL: the CPU's word for $%h is at register $%h, a picture %s", {8'd0, ca, 1'b0}, ra, scr_q[0] ? "on" : "off");
+		$fatal(1);
+	end
+end
 final if (n_far != 0) $display("%0d words of the Copper's above $1FF", n_far);
 
 // critic: each of the Copper's words above $1FF is taken once, whole, by the unit that has the address, and before the next one comes.  Honig's may
@@ -403,6 +418,14 @@ always @(posedge clk_114) begin
 end
 end
 end endgenerate
+
+// critpic.c: pixels for which the picture's FIFO had nothing, since the last write of COLOR00
+int dry_q = 0;
+always @(posedge clk_114) if (fill_on && EAGA != 0 && own && ra == 9'h180 && vt.clk7_en && g_dry.n != dry_q) begin $display("DRY %0d", g_dry.n - dry_q); dry_q <= g_dry.n; end
+bit fill_on = 1'b0;
+initial fill_on = $test$plusargs("fill");
+generate if (EAGA != 0) begin : g_dry int n = 0;
+	always @(posedge clk_114) if (vt.g_eaga.mypixel.unpack.reset_n && vt.g_eaga.mypixel.unpack.st == vt.g_eaga.mypixel.unpack.RUN && vt.g_eaga.mypixel.unpack.shift && !vt.g_eaga.mypixel.unpack.ready) n <= n + 1; end else begin : g_dry wire [31:0] n = 0; end endgenerate
 
 // earegs.c: each line of 16 bytes that the scan-out asks for, and the pointer's pixels: row, clocks after the blank, colour (bit 24: half transparent)
 import "DPI-C" function void kick_vid(input int addr);

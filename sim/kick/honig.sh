@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# honig.sh [plain|blitf|blitfteeth|coh|teeth|cohteeth|eaga|eagateeth|earegs|earegsteeth|copper|copperteeth|cophonig|cophonigteeth|cophcrit|map|mapteeth]...: the span unit in the whole machine (honig.c, README.md).  JOBS_T legs at a time (default 4); ONLY=<pattern>: the legs whose name has it.
+# honig.sh [plain|blitf|blitfteeth|coh|teeth|cohteeth|eaga|eagateeth|earegs|earegsteeth|copper|copperteeth|cophonig|cophonigteeth|cophcrit|pip|pipteeth|map|mapteeth]...: the span unit in the whole machine (honig.c, README.md).  JOBS_T legs at a time (default 4); ONLY=<pattern>: the legs whose name has it.
 # coh legs need a core with EXT_WRITER: CORE080=<folder> in the environment, or lib/AP68080.
 # eaga legs: the CPU's cache and a picture for the screen unit (eaga.c); earegs legs: that unit's registers, pointer and resets (earegs.c); a core with EXT_SCREEN.  map legs: honig.c and eaga.c, a core with EXT_MAP.  Logs: build/kick/mg_*.log.
 # KICK=<run.sh arguments> in the environment: for every leg, also of natty.sh.  The image: KICK="POST=1 COH=1 ECOH=1 CMAP=1 NATTY=1"
@@ -60,6 +60,14 @@ copperteeth)
 	c cpl "test 50"; c cbit4 "test 51|no instruction"; c crest "not alone|test 51"; c cmirror "test 53"; c cnext "test 53"; c cread "test 53"
 	c pxhit "test 38"; c pxa "test 38"
 	leg x_cecs "test 60" HONIG=1 COH=1 ECOH=1 NATTY=1 ROM=copper FAULT=cecs +chip=8 +fmode=0 & free ;;
+pip) leg pip PASS HONIG=1 COH=1 ECOH=1 NATTY=1 ROM=pip & free
+	leg pip_chip8 PASS HONIG=1 COH=1 ECOH=1 NATTY=1 ROM=pip +chip=8 +fmode=0 & free ;;      # ECS
+pipteeth)
+	p() { leg x_$1 "$2" HONIG=1 COH=1 ECOH=1 NATTY=1 ROM=pip FAULT=$1 ${NOWATCH:++nowatch} & free; }
+	# (the bench looks at each word of the CPU's and is mostly the first to see it; NOWATCH=1 leaves the finding to pip.c)
+	t() { if [ -n "${NOWATCH:-}" ]; then p $1 "test $2"; else p $1 "is at register .$3"; fi; }
+	[ -n "${NOWATCH:-}" ] || t fkey - 1e0      # (registers that nothing shows: only the watch can find it)
+	t fnone 81 1d0; t fgate 80 1fe; t fwide 82 1fe; t fpal 82 18c; t fwr 82 17c; t fpage 82 1fe; t fscr 81 1d0 ;;
 cophonig)
 	leg cophonig  PASS HONIG=1 COH=1 ECOH=1 NATTY=1 ROM=cophonig & free
 	leg cophonigm PASS HONIG=1 COH=1 ECOH=1 CMAP=1 NATTY=1 ROM=cophonig & free ;;

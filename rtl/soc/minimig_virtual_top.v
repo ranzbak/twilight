@@ -103,6 +103,9 @@ module minimig_virtual_top #(
     parameter CHIPSET_LUTRAM = 0,
     // 1: the audio unit Natty (rtl/natty, doc/natty.md), compatible with Apollo's Arne.  Needs HONIG (the CPU's register port).
     parameter NATTY = 0,
+    // 1: EAGA shows a program's picture from chip RAM too (plan/complete/in-progress/S08-chip-ram-pictures.md).  Needs EAGA and
+    // NATTY, whose way to the SDRAM's sound port it shares.
+    parameter EAGA_CHIP = 0,
     parameter cpu_clk_divide = 30,
     parameter integer sdram_clk_lead_x10 = 1215, // amiga_clk_xilinx.v
     // 1: an aligned longword to chip RAM is one chipset cycle, as on the AGA
@@ -810,9 +813,13 @@ wire        nt_sd_req;
 wire [25:0] nt_sd_addr;
 wire        nt_x_req, nt_x_accept, nt_x_valid;
 wire [27:4] nt_x_addr;
+// EAGA_CHIP: EAGA's picture in chip RAM, by natty_mem
+wire        pic_req, pic_fill;
+wire [23:4] pic_addr;
 
 // RTG_DDR3: the scan-out FIFO is low, the blitter holds off (rtg_fetch_ddr3)
 wire        rtg_vid_low;
+wire [15:0] aud_fromram;      // here, above g_eaga: Vivado makes a net of its own in that block of a name used before its declaration, without a driver
 generate if (EAGA != 0 && !(RTG_DDR3 && havertg)) begin : g_eaga_error
     EAGA_needs_RTG_DDR3_and_havertg stop_here ();
 end else if (EAGA != 0) begin : g_eaga
@@ -846,7 +853,7 @@ always @(posedge CLK_114) begin
 end
 // every pixel is a step here; the old path's 8-bit pixels were halves of a word, the first one half way
 wire e_adv = rtg_pixel | (rtg_half & rtg_ena & !rtg_blank & rtg_pixelctr == {1'b0,rtg_pw[3:1]});
-eaga_pixel #(.SIZE_LOG2(z3ram3_size_log2), .EXTRA(ddr3_extra_boards)) mypixel
+eaga_pixel #(.SIZE_LOG2(z3ram3_size_log2), .EXTRA(ddr3_extra_boards), .CHIP(EAGA_CHIP)) mypixel
 (
     .clk(CLK_114),
     .reset_n(rtg_frame_n),
@@ -878,6 +885,12 @@ eaga_pixel #(.SIZE_LOG2(z3ram3_size_log2), .EXTRA(ddr3_extra_boards)) mypixel
     .aux_addr(nt_x_addr),
     .aux_accept(nt_x_accept),
     .aux_valid(nt_x_valid),
+    .chip8m(chip8m),
+    .prog_hi(eaga_base[23:21]),
+    .c_req(pic_req),
+    .c_addr(pic_addr),
+    .c_fill(pic_fill),
+    .c_d(aud_fromram),
     .adv(e_adv),
     .line_end(rtg_line_end),
     .rgb(eaga_rgb),
@@ -989,6 +1002,8 @@ end
 if (EAGA == 0) begin : g_noeaga
 assign nt_x_accept = 1'b0;
 assign nt_x_valid  = 1'b0;
+assign pic_req     = 1'b0;
+assign pic_addr    = 20'd0;
 assign eaga_rgb   = 24'd0;
 assign eaga_black = 1'b0;
 assign eaga_start = 23'd0;
@@ -1316,7 +1331,6 @@ wire [24:0] aud_addr;
 wire [15:0] aud_sample;
 
 wire aud_ramreq;
-wire [15:0] aud_fromram;
 wire aud_fill;
 wire aud_ena_host;
 wire aud_ena_cpu;
@@ -2325,6 +2339,7 @@ minimig #(
     .eaga_pt_hit  (eaga_pt_hit      ),
     .ddr3_cal     (ddr3_cal_q       ),
     .rtg_crtc_on  (crtc_on          ), // RTG on by its own raster: the OSD's status bit too
+    .eaga_scr     (eaga_scr         ), // EAGA: the overlay windows' registers are kept from the chipset
     .ext_int2     (crtc_irq         ), // the RTG raster's vertical blank (R9)
     .ext_int6     (aud_int          ),
     .ram_64meg    (ram_64meg        ),
@@ -2475,6 +2490,9 @@ cfide #(
     .tick_in(aud_tick)
 );
 
+generate if (EAGA_CHIP != 0 && (EAGA == 0 || NATTY == 0)) begin : g_eaga_chip_error
+    EAGA_CHIP_needs_EAGA_and_NATTY stop_here ();
+end endgenerate
 generate if (NATTY == 0) begin : g_audiomix
 AudioMix myaudiomix
 (
@@ -2500,6 +2518,7 @@ assign nt_sd_req   = 1'b0;
 assign nt_sd_addr  = 26'd0;
 assign nt_x_req    = 1'b0;
 assign nt_x_addr   = 24'd0;
+assign pic_fill    = 1'b0;
 assign snd_req     = 1'b0;
 assign snd_ln      = 26'd0;
 assign wr_push     = 1'b0;
@@ -2539,9 +2558,10 @@ natty mynatty (
 // clock: under stores without a pause these two may miss each other for ever (sim/natty/post.sh)
 reg          nt_gone = 1'b0;
 always @(posedge CLK_114) nt_gone <= !snd_req && !snd_ok && (nt_gone || !tg68_ddr_wr_pend);
-natty_mem #(.DDR3(EAGA), .SIZE_LOG2(z3ram3_size_log2), .EXTRA(ddr3_extra_boards), .COH(NT_COH)) mynatty_mem (
+natty_mem #(.DDR3(EAGA), .SIZE_LOG2(z3ram3_size_log2), .EXTRA(ddr3_extra_boards), .COH(NT_COH), .PIC(EAGA_CHIP)) mynatty_mem (
     .clk(CLK_114), .reset_n(nt_reset_n), .chip8m(chip8m), .rd_req(rd_req), .rd_addr(rd_addr), .f_we(f_we), .f_idx(f_idx), .f_d(f_d), .f_last(f_last),
     .cd_req(cd_ramreq), .cd_addr(cd_ramaddr), .cd_fill(cd_fill),
+    .pic_req(pic_req), .pic_addr(pic_addr), .pic_fill(pic_fill),
     .aud_req(aud_ramreq), .aud_addr(aud_ramaddr), .aud_fill(aud_fill), .aud_d(aud_fromram),
     .sd_req(nt_sd_req), .sd_addr(nt_sd_addr), .sd_fill(rtg_fill), .sd_d(rtg_fromram), .sd_base(sd_base), .sd_ena(sd_ena),
     .x_req(nt_x_req), .x_addr(nt_x_addr), .x_accept(nt_x_accept), .x_valid(nt_x_valid), .x_data(DDR3_RTG_RESP_RDATA),

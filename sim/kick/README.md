@@ -34,9 +34,10 @@ On the simulation VM (`tools/cloud/hzsim.sh run`, which leaves out `lib/AP68040*
 | `NCOH=0\|1` | Natty asks the data cache, `NATTY_COH` (with `NATTY=1`, a core with `EXT_SOUND`) |
 | `COH=0\|1` | the unit's writes go to the core's data cache (`HONIG_COH`); needs a core with the parameter `EXT_WRITER`, `CORE080=<folder>` |
 | `EAGA=0\|1` | Apollo's screen is built in, with its registers; with `HONIG=1`. `ECOH=1` has it too |
+| `ECHIP=0\|1` | ... and shows pictures in chip RAM too (`EAGA_CHIP`); with `NATTY=1` |
 | `ECOH=0\|1` | the same cache knows of the screen unit too (`EAGA_COH`); with `COH=1` and a core with the parameter `EXT_SCREEN` |
 | `CMAP=0\|1` | ... and only the blocks that these units use are write-through (`CORE_MAP`); a core with the parameter `EXT_MAP`. `eaga.c` then has step 19 as well: what neither unit uses stays in the cache |
-| `ROM=<path>\|memtest\|blitf\|chip8m\|honig\|honig_coh\|natty\|nattyco\|nattyfill\|eaga\|eagatest\|earegs\|copper\|cophonig\|copnatty\|cophcrit`, `TAG=<name>` | the ROM, or one of the tests below; the name of the log, `build/kick/<TAG>.log` |
+| `ROM=<path>\|memtest\|blitf\|chip8m\|honig\|honig_coh\|natty\|nattyco\|nattyfill\|eaga\|eagatest\|earegs\|copper\|cophonig\|copnatty\|cophcrit\|slots\|pip`, `TAG=<name>` | the ROM, or one of the tests below; the name of the log, `build/kick/<TAG>.log` |
 | `FAULT=<name>` | a fault planted in a copy of the RTL (below) |
 | `BUILD=0`, `RUN=0`, `THREADS=n` | skip the build or the run; Verilator threads (1 is the fastest) |
 | `+stop=<n>` | pass at milestone n (8); 9 goes on to the boot screen, with `+w_ms=6000` |
@@ -172,6 +173,15 @@ read back one by one, and the mirrors around that address. Without AGA (`+chip=8
 CORE080=<core with EXT_SCREEN> bash sim/kick/honig.sh copper copperteeth
 ```
 
+`pip.c`: the registers of Apollo's overlay windows, which we do not have (X01). Over a P96 screen or in a mode they must not reach the chipset registers that they mirror: lines of a field, colours, words and longs across the edges, the registers we do answer beside them, the Copper.
+`NOWATCH=1`: the planted faults once more, without the bench's own watch below. The proof that nothing changes without such a screen: `sim/eaga/fence_same.sh`.
+
+```
+CORE080=<core with EXT_SCREEN> bash sim/kick/honig.sh pip pipteeth
+```
+
+In every run each word that the CPU has for the chipset must be at its own register, or at none if it is one of those (`+nowatch`: not looked at).
+
 In every run, whatever the ROM, the bench looks at the chipset's buses in each cycle: with the register bus at rest (`$1FE`) no unit may drive the data bus; beside a word that the blitter or the disk writes
 no other unit may; at a word of the Copper's above `$1FF` the register bus must be at rest, and the word be the one in chip RAM; at a word of the CPU's to `$DFF380` it must be at rest too. A unit that answers in somebody else's cycle stops the run (`FAULT=cbus`).
 
@@ -199,7 +209,12 @@ CORE080=<core with EXT_MAP> bash sim/kick/honig.sh cophonig cophonigteeth
 ```
 CORE080=<core with EXT_SCREEN> bash sim/kick/eagatest.sh        # seven legs at a time, over an hour; one leg: eagatest.sh 2; the Copper's part: eagatest.sh 64 192
 bash sim/kick/eagatest.sh look                                  # only compare the pictures that are there
+ECHIP=1 CORE080=<the same> bash sim/kick/eagatest.sh 256 768 1024 1536 2048     # S08: pictures in chip RAM
 ```
+
+The legs 256, 1024 and 2048, and 768 and 1536 with 8 MB (`chips()`): 8, 16 and 24 bit and a negative step, one also beside the chipset's display, a Copper list and the blitter; each picture is written in the middle of the one before and the very next one must be right, from chip RAM to
+chip RAM and to Fast RAM and back; a reset of the keyboard's and one of the board's in the middle; 1280x1024, for which the SDRAM is too slow: that one must be wrong and the next one right; over the end of chip RAM: the rows before it must be
+right, behind them stands what the SDRAM has there; a program's own address over a P96 screen. With 8 MB pictures go over the joins of the SDRAM's banks.
 
 ## Milestones, in order, with the times of AP080=0
 
@@ -294,3 +309,18 @@ and on channel 0 with Paula's DMACON and INTREQ. `./natty.sh` compares what goes
 
 Both ROMs need the m68k compiler, so on a machine without it: first `./run.sh AP080=1 DDR3=1 NATTY=1 ROM=nattyco BUILD=0 RUN=0` here, then take `vm_lib/nattyco.rom` along.
 Then the interrupts of channels 4 to 15 (vector 20, level 4) beside Paula's level 4: this part needs a core with the input `ipl_v20`.
+
+## What is free in slot 1 of the SDRAM controller
+
+`slots.c` shows six kinds of screen, each with work for the blitter, the Copper, Paula and the CPU; `slots.sv` records what slot 1 does in every round; `slots_fit.c` says how much was free and which of
+Apollo's picture sizes could be fetched in it. Results: `plan/complete/in-progress/S08-chip-ram-pictures.md`. About 20 minutes a run. Needs verilator 5, ghdl and the m68k compiler of `amiga_sw/HonigFlag/Makefile`.
+
+```sh
+cd sim/kick
+A="AP080=1 DDR3=1 CHIP8M=1 L2=0 ROM=slots +w_total=4000"
+EXTRA=slots.sv ./run.sh $A TAG=m2 +fast=3 +slots=build/m2.slots                                # 2 MB of chip RAM; +turbo=2: Turbo Kickstart
+EXTRA=slots.sv ./run.sh $A TAG=m8 BUILD=0 +chip8m=1 +param=9 +slots=build/m8.slots             # 8 MB, the planes above 2 MB
+gcc -O2 -o build/slots_fit slots_fit.c
+build/slots_fit build/m2.slots 0             # every step
+build/slots_fit build/m2.slots 135 h         # the 21 sizes in step 135 (hires, 8 planes, blitter, Copper, Paula, CPU)
+```

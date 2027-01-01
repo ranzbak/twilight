@@ -2,6 +2,7 @@
 // COLOR00 is the display, as in honig.c; $Cnn: kick.cpp writes the next nn whole pictures to files that have the number in $458 (tb_kick.sv catches the pixels where the
 // scaler takes them).  +param= bits: 1 registers, formats, the way over a P96 screen and back, the pointer   2 the flips   4 sizes 1 to 10   8 sizes 11 to 21
 // 64 the Copper above $DFF1FE: EagaTest's own lists (cop.c), and what it checks; 128 with it: a machine whose Copper has no bit 4 must be refused
+// 256, 1024, 2048 pictures in chip RAM (run.sh ECHIP=1); 512 with one of them: of 8 MB (+chip8m=1)
 // 16 the flip as RiVA does it, YUV in the driver's raster, of 480 and of 360 lines   32 with it: laid out as EagaTest 0.1 did, for 360 lines: the pictures of 480 are wrong then
 #include "../../amiga_sw/EagaTest/pic.h"
 #define W(r)  (*(volatile u16 *)(0xdff000 + (r)))
@@ -60,13 +61,16 @@ static void show(int nr, u32 at)
 	if (r.top < size[nr / 10].lines - 3 || r.top >= size[nr / 10].lines) bad(size[nr / 10].lines - 1, r.top, 0xdff204);
 	if (r.frames < b - 1 || r.frames > b + 1) bad(b, r.frames, 0xdff204);
 }
-static void p96(u32 at)                          // a screen as minimig.card sets it up (sim/eaga/show_tb.sv): 320 x 40 in 16 bit, 800 bytes a row, no size of Apollo's
+// a screen as minimig.card sets it up (sim/eaga/show_tb.sv): 320 x 40 in 16 bit, 800 bytes a row, no size of Apollo's.  Clocks a pixel: 2, or 8 for a picture in chip RAM,
+// for 2 would be 91 MB/s and the SDRAM gives 57
+static void p96_at(u32 at, int clocks)
 {
-	static const u16 set[][2] = { {0x04, 1}, {0x06, 1}, {0x08, 800}, {0x0a, 320}, {0x0c, 0xfff}, {0x68, 799}, {0x6a, 159}, {0x6c, 8}, {0x6e, 40}, {0x70, 47}, {0x72, 7}, {0x74, 1}, {0x76, 3} };
+	const u16 set[][2] = { {0x04, clocks - 1}, {0x06, 1}, {0x08, 800}, {0x0a, 320}, {0x0c, 0xfff}, {0x68, 400 * clocks - 1}, {0x6a, 80 * clocks - 1}, {0x6c, 8}, {0x6e, 40}, {0x70, 47}, {0x72, 7}, {0x74, 1}, {0x76, 3} };
 	DRV(0x78) = 0;
 	for (u32 i = 0; i < sizeof set / sizeof *set; i++) DRV(set[i][0]) = set[i][1];
 	DRV(0x00) = at >> 16 & 0xff; DRV(0x02) = at; DRV(0x7a) = 1; DRV(0x78) = 1;
 }
+static void p96(u32 at) { p96_at(at, 2); }
 static void p96_640(int lines, u32 at)           // 640 x 480 or 360 in 16 bit, 1280 bytes a row: minimig.card's SetCrtc with the times of Picasso96Settings, 4 clocks a pixel
 {
 	const int total = lines == 480 ? 4 * 1096 : 4 * 1512, last = lines == 480 ? 518 - 2 : 376 - 2, sync = lines == 480 ? 12 : 3;
@@ -134,6 +138,114 @@ static void coppers(u32 mem)
 	}
 	clist(); crun(); pointer_hide();
 	W(0x96) = 0x0080;
+}
+
+// ---- pictures in chip RAM (EAGA_CHIP, S08), in the middle of other things
+enum { PIC8 = 0x1e1006, PIC16 = 0xa0000, PICV = 0x120000, ROWS = 128 };       // 320x256x8, not on a line; 640x400x16; 640x480x8 and others
+static void to_chip(u32 to, u32 from, u32 bytes) { for (u32 i = 0; i < bytes; i += 4) LOW(to + i) = LOW(from + i); }
+static void chip_pic(int nr, u32 at, u32 mem) { struct pic p; draw(&p, nr, mem); to_chip(at, mem, pic_bytes(nr)); }
+static void next(int nr, u32 at, u32 number)     // written in the middle of the picture that is on: the very next one is it
+{
+	struct pic p;
+	stage(0x600 | nr);
+	pic_make(&p, nr, (u8 *)at, pic_bytes(nr));
+	while (saga_line() > 100) ;
+	while (saga_line() < 200) ;
+	saga_show(pic_mode(nr), &p); shoot(number + 1000 * (number < 7000000 ? ++LOW(0x474) : 0));      // (each has a file of its own)
+}
+static void chips(u32 mem, u32 card)
+{
+	static const struct saga none = { 0, 0, 0, 0 };
+	const u32 up = PARAM & 512 ? 0x400000 : 0, top = up ? 0x800000 : 0x200000;      // (8 MB: the big ones above 2 MB)
+	struct pic p;
+	struct saga was;
+	if (LOW(0x470) >> 8 != 0x533038) LOW(0x474) = 0;
+	saga_palette();
+	stage(0x60); chip_pic(31, PIC8, mem);
+	pic_make(&p, 31, (u8 *)PIC8, pic_bytes(31)); saga_show(0x0301, &p); blank(12);
+	if (PARAM & 256) {
+		next(31, PIC8, 31);
+		const int n = LOW(0x470) == 0x53303801 ? 4 : LOW(0x470) == 0x53303804 ? 0 : 1;   // a reset in the middle of such a picture: the keyboard's, the board's
+		if (n) { while (saga_line() > 100) ; while (saga_line() < 150) ; LOW(0x470) = 0x53303800 + n; W(0x180) = 0xa00 + n; for (;;) ; }
+		stage(0x61); chip_pic(51, PICV + up, mem); next(51, PICV + up, 51);
+		stage(0x62); chip_pic(42, PIC16 + up, mem); next(42, PIC16 + up, 42);
+		// the chipset with a display, a list and the blitter beside it
+		stage(0x63);
+		LOW(CNONE) = LOW(CNONE + 4) = LOW(CNONE + 8) = LOW(CNONE + 12) = 0;
+		cop_begin((u16 *)CLIST, PIC16, PICV, 40, CNONE); cop_bars(); cop_end(); __asm__ volatile("nop\n cpusha %%dc\n nop" ::: "memory"); L(0x80) = CLIST; W(0x96) = 0x83c0; blank(2);
+		L(0x40) = 0x0e000000; L(0x50) = L(0x4c) = L(0x48) = PIC16; L(0x60) = L(0x64) = 0; W(0x58) = 0;          // reads, 1024 rows of 64 words
+		next(42, PIC16 + up, 42);
+		if (!(W(2) & 0x4000)) bad(0x4000, W(2), 0xdff002);          // (it was there all the time)
+		W(0x96) = 0x03c0;
+	}
+	if (PARAM & 1024) {
+		// other formats and steps; Fast RAM between two of them
+		stage(0x64); chip_pic(34, PICV + up, mem); next(34, PICV + up, 34);
+		draw(&p, 11, mem); next(11, mem, 11); next(34, PICV + up, 34);
+		stage(0x65); draw(&p, 38, mem); to_chip(PICV + up, mem, pic_bytes(38)); next(38, PICV + up, 38);
+		// over the end: the rows before it are right, behind it is what the SDRAM has there.  8 MB: and over the joins of its banks
+		stage(0x66); draw(&p, 31, mem);
+		if (up) for (u32 at = 0x1f6000; at < 0x600000; at += 0x200000) { to_chip(at, mem, pic_bytes(31)); next(31, at, 31); }
+		to_chip(top - ROWS * 320, mem, ROWS * 320); next(31, top - ROWS * 320, 7000000 + 1000 * ROWS + 31); next(31, PIC8, 31);
+		// a program's own address in the driver's raster, and the driver's again
+		stage(0x67); saga_put(&none); blank(12); counted(card, 0); p96_at(card, 8); blank(3); shoot(3000000);
+		saga_get(&was); counted(PICV, 0x5a5a5a5a); L(0x1ec) = PICV; blank(3); shoot(3000002); saga_put(&was); blank(3); shoot(3000003);
+		DRV(0x78) = 0; blank(3);
+	}
+	if (PARAM & 2048) {                              // more than the SDRAM can give: not right, and the next one is
+		stage(0x68); chip_pic(181, PIC16 + up, mem); next(181, PIC16 + up, 6000181); next(31, PIC8, 31); next(181, PIC16 + up, 6000181); draw(&p, 11, mem); next(11, mem, 11);
+	}
+}
+
+// ---- the critic's (+param=4096, with 512 of 8 MB; bits 13 to 15: only part 1 to 7, 10 10 6 6 6 6 4 pictures): what S08's own legs leave out.  4096 alone: every format at odd places, the CPU's stores without a flip, a storm of modes, the CPU's RESET
+static void __attribute__((noinline)) cpu_reset(void)            // called with the stack in chip RAM
+{
+	__asm__ volatile("nop\n reset\n move.w #2000,%%d0\n1: dbra %%d0,1b\n move.b #3,0xbfe201\n move.b #2,0xbfe001\n nop" ::: "d0", "cc");
+	config(); W(0x1dc) = 0x20;
+}
+static void crits(u32 mem, u32 card)
+{
+	const u32 up = PARAM & 512 ? 0x400000 : 0, at = PICV + up;
+	const int part = PARAM >> 13 & 7;
+	static const struct { u16 nr; u16 off; } f[] = { {31, 1}, {31, 15}, {41, 7}, {42, 2}, {42, 14}, {33, 6}, {34, 1}, {34, 15}, {35, 2}, {35, 14}, {36, 4}, {36, 12}, {37, 10}, {38, 6}, {162, 8}, {96, 0}, {85, 6}, {151, 3}, {141, 13} };
+	struct pic p;
+	u32 r = 0x1234567;
+	LOW(0x474) = 0;
+	saga_palette();
+	draw(&p, 11, mem); saga_show(0x0101, &p); blank(12);
+	for (u32 i = 0; i < sizeof f / sizeof *f; i++) { if (part && part != (i < 10 ? 1 : 2)) continue; stage(0x80 + i); chip_pic(f[i].nr, at + f[i].off, mem); next(f[i].nr, at + f[i].off, f[i].nr); }
+	if (!part || part == 2) {
+	stage(0xa0);                                    // no flip, no push: the stores, and nothing on the bus behind them
+	for (u32 i = 0; i < pic_bytes(42); i += 4) LOW(at + i) = 0x12345678;
+	draw(&p, 42, mem); pic_make(&p, 42, (u8 *)at, pic_bytes(42)); saga_show(0x0402, &p); blank(3);
+	while (saga_line() < 300) ;
+	LOW(0x458) = 42 + 1000 * ++LOW(0x474);
+	to_chip(at, mem, pic_bytes(42));
+	for (volatile int i = 0; i < 1; i++) ;
+	blank(1); shoot(LOW(0x458));
+	}
+	for (int k = 0; k < 8; k++) {                   // a storm: any mode, any address, at any time
+		static const u16 m[] = { 0, 0x0301, 0x0402, 0x0501, 0x0b02, 0x0d01, 0x1201, 0x0305, 0x0006, 0x0404 };
+		static const u32 a[] = { 0, PICV + 0x1234, 0x1ff800, 0x7ff001, FAST + 0x400000, FAST + 0x433333, 0x200000, 0xc00000, RTG + 0x300000, 0x9000000 };
+		if (part && part != 3 + k / 2) { r += 77; continue; }
+		stage(0xb0 + k);
+		for (int i = 0; i < 150; i++) {
+			r = r * 0x9e3779b1 + 0x1234567;
+			if (r >> 30 == 0) W(0x1f4) = m[(r >> 8 & 0xff) % 10]; else if (r >> 30 == 1) L(0x1ec) = a[(r >> 8 & 0xff) % 10]; else if (r >> 30 == 2) { W(0x1e6) = r >> 8; } else { W(0x1f4) = m[(r >> 8 & 0xff) % 10]; L(0x1ec) = a[(r >> 16 & 0xff) % 10]; }
+			for (u32 n = k & 1 ? r >> 4 & 0x3ff : r >> 4 & 0xf; n; n--) (void)W(6);
+		}
+		const int nr = k & 2 ? 31 : 42;
+		chip_pic(nr, at, mem); pic_make(&p, nr, (u8 *)at, pic_bytes(nr)); saga_show(pic_mode(nr), &p); blank(12);
+		next(nr, at, nr); draw(&p, 11, mem); next(11, mem, 11); next(nr, at, nr);
+	}
+	for (int k = 0; k < 4; k++) {                   // the CPU's RESET instruction in the middle of such a picture
+		if (part && part != 7) break;
+		stage(0xc0 + k);
+		while (saga_line() > 100) ;
+		while (saga_line() < 120 + 31 * k) ;
+		__asm__ volatile("move.l %%sp,%%a2\n lea 0x4000,%%sp\n jsr (%0)\n move.l %%a2,%%sp" :: "a"(cpu_reset) : "d0", "d1", "a0", "a1", "a2", "cc", "memory");
+		blank(3); saga_palette(); pic_make(&p, 42, (u8 *)at, pic_bytes(42)); chip_pic(42, at, mem); saga_show(0x0402, &p); blank(12); next(42, at, 42);
+	}
 }
 
 void run(void)
@@ -212,6 +324,8 @@ __attribute__((used)) void tests(void)
 		if (r.top < lines || r.top >= lines + 128) bad(lines, r.top, 0xdff204);
 		shot(); saga_put(&none); DRV(0x78) = 0; blank(3);
 	}
+	if (PARAM & (256 | 1024 | 2048)) chips(mem, card);
+	if (PARAM & 4096) crits(mem, card);
 	if (PARAM & 64) coppers(mem);
 	if (PARAM & 4) for (int s = 1; s <= 10; s++) show(10 * s + 2, mem);
 	if (PARAM & 8) for (int s = 11; s <= SIZES; s++) show(10 * s + 2, mem);

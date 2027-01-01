@@ -58,7 +58,7 @@ The second condition is mine: moving a hidden P96 screen must not end a program'
 
 - With a P96 screen `$DFE1F4` reads size 0 with its format, `$DFE1EC` the true address of its picture.
 - **Limits, accepted:** a player that ends with `$0002` on a P96 screen that stays open leaves its last address shown until the driver's next panning (the same on Apollo's card). RiVA closes its screen at once. A player that sets a size but never writes `$DFF1E6`, as RiVA does with `$0106` and `$0306`, gets the modulo the program before it left.
-- **Also accepted (S05):** a program's format of size 0 over a P96 screen may not have more bytes a pixel than that screen: the driver's row length is what is read, so the right part of each row would be missing. An address outside the card and the DDR3 boards (chip RAM, the SDRAM board) leaves the P96 screen or the chipset's picture on until S08.
+- **Also accepted (S05):** a program's format of size 0 over a P96 screen may not have more bytes a pixel than that screen: the driver's row length is what is read, so the right part of each row would be missing. An address outside the card and the DDR3 boards (chip RAM, the SDRAM board) leaves the P96 screen or the chipset's picture on. With `EAGA_CHIP=1` (S08) chip RAM is shown like any other place.
 - **More limits (critic of S05), accepted:**
   - An address stays valid after its program has ended, as in Apollo's register: programs may switch the mode off and on again without writing it, and `StaticCube` writes the old one back after the mode. So a mode written alone over AGA later shows that memory; of the 65,536 values of `$DFF1F4` 231 are valid modes with a size.
   - `$0001` to `$0006` and the other formats alone at `$DFF1F4` change the format of a P96 screen until the driver's next panning. RiVA needs it so.
@@ -125,7 +125,7 @@ HDMI: **the scaler needs no change.** 8 of the 21 rasters ran through its RTL, f
 
 ## 4. Memory
 
-- **Any DDR3 address**, translated once a picture with `honig_mem`'s decode. Chip RAM and SDRAM boards: S08, the last part; until then such an address leaves the picture of the chipset or of P96 on the screen. `AllocMem(MEMF_ANY)`, what the samples use, gives DDR3 first.
+- **Any DDR3 address**, translated once a picture with `honig_mem`'s decode. Chip RAM: S08, the switch `EAGA_CHIP` (`in-progress/S08-chip-ram-pictures.md`); without it, and for the SDRAM boards always, such an address leaves the picture of the chipset or of P96 on the screen. `AllocMem(MEMF_ANY)`, what the samples use, gives DDR3 first.
 - **The CPU's cache.** Fast RAM is copyback, so a drawing may still be in the cache. **Only a store of the CPU can start a push** (`ap68080_dcache.sv` 662-683). S04: a store of a valid mode to `$DFF1F4`, or to `$DFF1EC-1EF` while a mode or a P96 screen is on, pushes all changed lines and turns write-through on;
   EAGA then holds it with `ext_busy`, taken from the mode and address **written**, not the ones shown, for as long as they name a picture outside the card. Clearing the registers pushes nothing. Over a P96 screen a size 0 with a valid format counts too (RiVA's `$0006`). An address in the card's memory pushes nothing if the store carries its top byte;
   a mode does, the core does not know the address: with a picture in the card and the same mode written every picture that is one walk through the cache and 1.2 ms of write-through each time.
@@ -168,7 +168,7 @@ HDMI: **the scaler needs no change.** 8 of the 21 rasters ran through its RTL, f
 | Core: push at `$DFF1EC`/`$DFF1F4` | a compare with the value | - | +10 E (5 to 20) | +10 |
 | **Needed (S02 to S05)** | | | **+471 (336 to 791)** | **+456** |
 | New pointer (S07) | shares position and counters with the sprite; +0.5 block RAM | - | **+143 built**: sprite 89, port and place 14, colour register 40 | +66 |
-| Chip RAM and SDRAM boards (S08) | the SDRAM port and `rtg_fetch_sdram.v` again | - | +110 Y, E (80 to 160) | +100 E |
+| Chip RAM (S08, `EAGA_CHIP`) | the SDRAM's sound port by `natty_mem`, 16-bit words in `eaga_fetch` | - | +51 Y | +37 Y |
 | Old raster through BEAMCON0, `VideoStream` for RTG (S09) | goes | in the top | -25 E (-40 to -10) | ? |
 | **All** | | | **+666 (456 to 1,091)** | **+631** |
 
@@ -190,9 +190,10 @@ to `$DFF1F4` and a read of `$DFF006` behind it 20,768 instead of 20,576, 2 clock
 | clears `$DFF000-1FE`, on AGA or over a P96 screen | size 0, address 0: nothing changes |
 | fills it with `$FFFF`, or a Copper list runs into junk | not a listed mode: counts as 0 |
 | writes a valid mode by accident (231 of 65,536) | still nothing: the address must also lie in a fast RAM board or the card. A CPU store of such a value costs one push (up to 1.5 ms) |
-| writes both by accident | **a wrong picture until the next write or reset.** A machine without fast RAM cannot get there (until S08). No further condition closes it: Apollo's programs neither set FMODE bit 4 nor read `$DFE1F4` first |
+| writes both by accident | **a wrong picture until the next write or reset.** A machine without fast RAM cannot get there (with `EAGA_CHIP=1` it can: every address below the end of chip RAM is a picture). No further condition closes it: Apollo's programs neither set FMODE bit 4 nor read `$DFE1F4` first |
 | uses mirrors of chipset registers at just our addresses above `$DFF200`, `$DFE1xx` or `$DFD000` | the access is ours. I know of none |
 | writes COLOR00 or COLOR01 of an AGA machine through the mirror `$DFF380/382` (S09) | the long there is `$00RRGGBB` with the number on top, for the chipset's table, as on Apollo's card. Reads there, every other mirror (`$DFF384`, `$DFF580`, `$DF1380`), ECS and OCS are as before. I know of no program that does it. By 16 or 32 bits only: Apollo's page has it as a 32-bit port, so what a write of a byte does is undefined. A colour set there does not show in HRTmon's copy of the registers |
+| uses the mirrors `$DFF37C/37E`, `$DFF38C/38E`, `$DFF3B0-3C2` or `$DFF3D0-3E2` **while a mode or a P96 screen is on** (X01) | nothing happens: they are the registers of Apollo's overlay windows, and a program for those would else switch the chipset to 60 Hz. Without such a screen they are mirrors as before |
 | Kickstart 1.3 to 3.2 at start-up | no ROM names our registers by address; loops are for the bench to show |
 
 ## 7. What would break this, and what I could not find out
@@ -200,7 +201,7 @@ to `$DFF1F4` and a read of `$DFF006` behind it 20,768 instead of 20,576, 2 clock
 - Bitplanes, sprites or Copper colours **over** a chunky picture: not shown. Whether Apollo mixes them is in no document I found. If it does: a task of its own.
 - A program that counts on 60 blanks a second runs 17 % slower.
 - Apollo's Copper above `$1FF` and its 32-bit move (FMODE bit 4, S09): of those addresses `$DFF380`, `$DFF388`, the pointers' `$DFF390-396` and `$DFF3A2-3AC`, Honig's `$DFF250-28F` and Natty's `$DFF296-29C` and `$DFF400-4FF` take the word, any other is passed over without harm. `$DFF000-1FE` works, by 16 and 32 bits.
-- `$DFF380/384`, PIP, zoom, scanlines, other reads at `$DFE0xx`/`$DFE1xx`: X01.
+- `$DFF384`, PIP, zoom, scanlines, other reads at `$DFE0xx`/`$DFE1xx`: not built, X01 says why.
 - Unknown: when exactly Apollo takes `$DFF1EC`; its YUV matrix; `$0E`. A V4 owner's probe can answer these (I02 of Honig).
 - Not checked: Vivado (the slices are 93 % full); 13 rasters; any raster in step with the chipset, 313 lines above all (first test of S03).
 
@@ -217,7 +218,7 @@ Each is behind `EAGA`, leaves a working image and passes the gate of section 6. 
 | **S05** Registers | port, tap, read-back, palette, who is shown, `$DFF204`, old pointer | the writes of `StaticCube`, `AsmSample`, `ZBuffer_v2`, driver 0.8, `vampiregfx.card` and RiVA (with its end), in turn and mixed: every row of section 2; **each alias by read and by write**; half an address; byte writes; CPU and Copper at once; `sim/rtg_sprite`; HONIG tests unchanged | +360 (`eaga_regs`, `honig_port`, `rtg_sprite`, palette) |
 | **S06** Board | Apollo's 10 samples, `vampiregfx.card` 1.56 and RiVA-0.55-apollo, unmodified; a test program: sizes x formats, read-back, flips | Paul looks. P96 modes, Mesh, Garden as before. **Old software:** AGA: Nexus 7, The Cure, Banshee, Super Stardust; OCS: Desert Dream, Turrican II, Lemmings, Pinball Dreams | no RTL |
 | **S07** New pointer, **built** | `$DFF390/394`, `$DFD000`, `$DFF3A8/3AA`; the last image written is shown | `sim/eaga/run.sh new`: edges, half transparent, an incomplete image | +150 (`rtg_sprite`), +0.5 block RAM |
-| **S08** Chip RAM, last | the SDRAM port again, for all chip RAM there is | `sim/rtg_vram`, `sim/sdram_coherency`; 640x360x16 with 8 bitplanes and the blitter | after C01 **and G02**; +160 (`sdram_ctrl`, fetch); SDRAM path not worse, else drop it |
+| **S08** Chip RAM, last | slot 1 behind everybody else, by the sound port, for all chip RAM there is | `sim/eaga/chip_same.sh`, `chip_port.sh`, `sim/kick/eagatest.sh 256 768 1024 1536 2048` | after C01 **and G02**; +51 (fetch, `natty_mem`); `sdram_ctrl` and Agnus unchanged |
 | **S09** Clean-up | the `NOCRTC` path goes | all RTG benches | 0 or less |
 
 After S04: H01/T086. Then X01.
