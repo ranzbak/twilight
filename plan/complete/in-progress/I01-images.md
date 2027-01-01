@@ -167,3 +167,17 @@ i8a (20:10, spare, not loaded): WNS +0.072, WHS +0.024, 15,387 slices (97.1 %); 
 **i9a is on the board since 2026-12-31 21:46**, boots at the first load (disk 18 s after the load), network answers: WNS +0.050, WHS +0.036, 50,334 LUTs, 15,603 slices (98.4 %), 1,222 control sets, 128 block RAM; undriven nets as i8b; the whole machine passes in simulation on e33bf6c3 (everything but the mixers' clipping); COR0 02003ee5; md5 70c3a65e17f6ef2aabce4f0b2244fd8a.  Its processor check runs since 21:48.  i9b (second placement) was stopped, not needed.
 
 **i9t** (trial, not loaded): H02 part B meets timing, WNS +0.038, WHS +0.024, 50,259 LUTs, 15,507 slices (97.8 %).
+
+**i10a is on the board since 2026-12-31 22:52**, boots at the first load (disk 18 s after the load), network answers: superproject 488c11b1 (rtl/ and fw/ the same as c7c41691), core 12e3642, i9a's switches and `DDR3_LINE64=1`, AltSpreadLogic_high.  New: H02 part B (64-byte lines), S09 steps 2 to 4 (Natty, Honig and the pointers by the Copper).  WNS +0.092, WHS +0.036, 50,421 LUTs, 15,605 slices (98.5 %), 1,232 control sets, 128 block RAM; undriven nets as i8b; COR0 02003ee5; md5 81f2e19c33b526ad9be71ff10a37c7e0.  Whole machine in simulation on this source, POST=1 LINE64=1: Kickstart to the first disk access, honig plain, coh, eaga, map, mapc, earegs, copper, copper_chip8/0, cophonig, cophonigm, natty, natty cop pass.  Its processor check (with `LONG_LINE=1`) runs since 22:26; i9a's was stopped at 36 of 732, nothing unexpected.  Fallback: i8b.
+
+**i11t** (trial, 2026-12-31 23:10, not loaded): i10a's source with core cc-t089m eea977d (T089 and LONG_LINE) and `NATTY_COH=1`: WNS +0.087, WHS +0.015, 50,637 LUTs, 15,568 slices (98.2 %).  T089 fits; its critic's second look runs.
+
+**i10a's processor check is complete (2026-12-31 23:57)**: 724 of 732 right, `t_map` and `t_screen` (4 each) wrong as expected with `EXT_IDLE=17`, the 100 random programs right.  i10a is the fallback from here, i8b the one before.
+
+**i11a, being built since 23:57 on Paul's PC**: core-complete 3ea4b67c ($DFF3A0) with core cc-t089m 27b32bb (T089, LONG_LINE), i10a's switches and `NATTY_COH=1`; to be loaded only after T089's critic, the whole machine and Natty's fill and wait legs.
+
+**i11a is on the board since 2027-01-01 00:32**, boots at the first load (disk 18 s after the load), network answers: T089 (the sound unit's questions are answered while the CPU's cache is pushed), `NATTY_COH=1` (Natty plays from Fast RAM without a flush), `$DFF3A0`.  WNS +0.059 (after post-route physical optimization, -0.082 before), WHS +0.041, 50,588 LUTs, 15,596 slices (98.4 %), 128 block RAM; undriven nets as i10a less `snd_ln`, which is used now; COR0 02003ee5; md5 3e0bf0f3b5c7fee7d05b90a1bfd762b4.  The whole machine passed in simulation with this source and core.  Its processor check runs.
+
+**Known fault in i11a (2027-01-01 01:10)**: H01b in the task table, old lines in a part of one frame when the Copper makes a picture longer just while the CPU flips it and Natty asks for samples; no data lost, no hang.  i11a stays on the board.
+
+**i11a's processor check is complete (2027-01-01 01:38)**: 724 of 732 right, `t_map` and `t_screen` (4 each) wrong as expected with `EXT_IDLE=17`, the 100 random programs right.  i11a (with H01b known) is the fallback from here, i10a the one before.

@@ -39,6 +39,9 @@
 // In Apollo's sizes the driver's writes choose nothing: neither its place nor, over the new pointer,
 // its image; and a program that only writes the place moves the driver's image.
 //
+// The Copper (S09) writes $DFF390-396, $3A2-3A6 and $3A8-3AC too, as the CPU does: one place in the image and one
+// colour's number for both, a word of either's at a time, the CPU's first.
+//
 // Alignment: the colour register takes the picture from "stage 0" (the
 // FIFO word VideoStream.vhd holds, rtg_r/g/b) in the HiColor modes and from
 // akiko's CLUT register, one clock later, in the CLUT modes.  Stage 0 moves
@@ -73,6 +76,11 @@ module rtg_sprite #(
     input             np_win,
     input      [10:1] np_a,
     input      [15:0] np_d,
+    // the Copper's words (rtl/eaga/eaga_tap.v): x_tgl changes with each, x_hit: one for $DFF380-3BF, at x_a.  They stand for 64 clocks at least
+    input             x_tgl,
+    input             x_hit,
+    input      [5:1]  x_a,
+    input      [15:0] x_d,
     // the RTG pixel stream
     input             pix_adv,  // stage 0 advances after this clock (VGA_PIXEL, in the CLUT modes a clock before it)
     input             blank,    // rtg_blank
@@ -100,6 +108,23 @@ always @(posedge clk) begin
     d_r      <= d;
 end
 
+// The Copper's word goes in when the CPU writes neither the old pointer nor on the new one's port, so one of them was last
+reg        x_seen = 1'b0, x_due = 1'b0;           // (always 0 without EAGA)
+wire       x_go  = x_due && !np_we && !reg_we_r && !col_we_r && !pimg_we_r;
+always @(posedge clk)
+    if (EAGA != 0) begin
+        x_seen <= x_tgl;
+        x_due  <= x_tgl != x_seen ? x_hit : x_due && !x_go;
+    end
+wire        x_col = x_go && x_a[5:3] == 3'b100 && x_a[2:1] != 2'd0;      // ($DFF3A0 is no register)
+wire        o_we  = col_we_r || x_col;            // the old pointer's colours
+wire [2:1]  o_a   = x_col ? x_a[2:1] : a_r[2:1];
+wire [15:0] o_d   = x_col ? x_d : d_r;
+wire        n_win = np_win && !x_go;              // the new pointer's port
+wire        n_reg = x_go || (np_we && !np_win);
+wire [5:1]  n_a   = x_go ? x_a : np_a[5:1];
+wire [15:0] n_d   = x_go ? x_d : np_d;
+
 reg [11:0] x, y;
 reg        ena = 1'b0, zoom = 1'b0;
 reg [23:0] c1, c2, c3;
@@ -108,13 +133,13 @@ reg [11:0] ax, ay;
 reg        ap = 1'b0, offx = 1'b0, offy = 1'b0;
 // np: the new one is; pa: Apollo's place was written after the driver's
 reg        np = 1'b0, pa = 1'b0, app_d = 1'b0;
-wire       np_img = np_we && (np_win || np_a[5:2] == 4'b0101);
+wire       np_img = (np_we && np_win) || (n_reg && n_a[5:2] == 4'b0101);
 always @(posedge clk)
     if (EAGA != 0) begin
         app_d <= app;
         if (!reset_n || (reg_we_r && !app) || img_we_r || np_img) ap <= 1'b0;
-        else if (col_we_r || pimg_we_r)       ap <= 1'b1;
-        if (!reset_n || (img_we_r && !app) || col_we_r || pimg_we_r || (app_d && !app)) np <= 1'b0;
+        else if (o_we || pimg_we_r)           ap <= 1'b1;
+        if (!reset_n || (img_we_r && !app) || o_we || pimg_we_r || (app_d && !app)) np <= 1'b0;
         else if (np_img)          np <= 1'b1;
         if (!reset_n || (reg_we_r && !app) || (app_d && !app)) pa <= 1'b0;
         else if (pos_we)          pa <= 1'b1;
@@ -123,7 +148,7 @@ always @(posedge clk)
     end
 wire        as  = np ? pa || app : ap || (pa && app);              // the place is Apollo's
 wire        hid = (offx || offy) && (pa || (np && app));
-wire [23:0] cd = col_we_r ? {{2{d_r[11:8]}}, {2{d_r[7:4]}}, {2{d_r[3:0]}}} : {d_r[7:0], d_r};
+wire [23:0] cd = o_we ? {{2{o_d[11:8]}}, {2{o_d[7:4]}}, {2{o_d[3:0]}}} : {d_r[7:0], d_r};
 always @(posedge clk) begin
     if (!reset_n)
         ena <= 1'b0;
@@ -135,12 +160,12 @@ always @(posedge clk) begin
             4'h3: zoom       <= d_r[0];
             default: ;
         endcase
-    if (reset_n && ((reg_we_r && a_r[4:1] == 4'h4) || (col_we_r && a_r[2:1] == 2'd1))) c1[23:16] <= cd[23:16];
-    if (reset_n && ((reg_we_r && a_r[4:1] == 4'h5) || (col_we_r && a_r[2:1] == 2'd1))) c1[15:0]  <= cd[15:0];
-    if (reset_n && ((reg_we_r && a_r[4:1] == 4'h6) || (col_we_r && a_r[2:1] == 2'd2))) c2[23:16] <= cd[23:16];
-    if (reset_n && ((reg_we_r && a_r[4:1] == 4'h7) || (col_we_r && a_r[2:1] == 2'd2))) c2[15:0]  <= cd[15:0];
-    if (reset_n && ((reg_we_r && a_r[4:1] == 4'h8) || (col_we_r && a_r[2:1] == 2'd3))) c3[23:16] <= cd[23:16];
-    if (reset_n && ((reg_we_r && a_r[4:1] == 4'h9) || (col_we_r && a_r[2:1] == 2'd3))) c3[15:0]  <= cd[15:0];
+    if (reset_n && ((reg_we_r && a_r[4:1] == 4'h4) || (o_we && o_a == 2'd1))) c1[23:16] <= cd[23:16];
+    if (reset_n && ((reg_we_r && a_r[4:1] == 4'h5) || (o_we && o_a == 2'd1))) c1[15:0]  <= cd[15:0];
+    if (reset_n && ((reg_we_r && a_r[4:1] == 4'h6) || (o_we && o_a == 2'd2))) c2[23:16] <= cd[23:16];
+    if (reset_n && ((reg_we_r && a_r[4:1] == 4'h7) || (o_we && o_a == 2'd2))) c2[15:0]  <= cd[15:0];
+    if (reset_n && ((reg_we_r && a_r[4:1] == 4'h8) || (o_we && o_a == 2'd3))) c3[23:16] <= cd[23:16];
+    if (reset_n && ((reg_we_r && a_r[4:1] == 4'h9) || (o_we && o_a == 2'd3))) c3[15:0]  <= cd[15:0];
 end
 
 // The image: one 32 x 16 RAM per word of a row, so a row reads in one clock.
@@ -220,16 +245,15 @@ generate if (EAGA != 0) begin : g_new
     // Image and palette: 256 words of four pixels {solid, colour}, 256 of {-, B, G, R}, nine bits each
     reg  [8:0]  iptr = 9'd0;
     reg  [7:0]  pidx = 8'd0;
-    wire        reg_w = np_we && !np_win;
-    wire        w_r   = reg_w && np_a[5:1] == 5'h15, w_gb = reg_w && np_a[5:1] == 5'h16;
-    wire        hi    = np_win ? np_a[2] : iptr[0];
-    wire [8:0]  wa    = np_img ? {1'b0, np_win ? np_a[10:3] : iptr[8:1]} : {1'b1, pidx};
-    wire [3:0]  wbe   = {np_img && hi && np_a[1], (np_img && hi && !np_a[1]) || w_gb, (np_img && !hi && np_a[1]) || w_gb, (np_img && !hi && !np_a[1]) || w_r};
-    wire [8:0]  wodd  = {np_d[7], np_d[15:8]};
-    wire [8:0]  weven = {np_d[7], np_img ? np_d[15:8] : np_d[7:0]};
+    wire        w_r   = n_reg && n_a == 5'h15, w_gb = n_reg && n_a == 5'h16;
+    wire        hi    = n_win ? np_a[2] : iptr[0];
+    wire [8:0]  wa    = np_img ? {1'b0, n_win ? np_a[10:3] : iptr[8:1]} : {1'b1, pidx};
+    wire [3:0]  wbe   = {np_img && hi && n_a[1], (np_img && hi && !n_a[1]) || w_gb, (np_img && !hi && n_a[1]) || w_gb, (np_img && !hi && !n_a[1]) || w_r};
+    wire [8:0]  wodd  = {n_d[7], n_d[15:8]};
+    wire [8:0]  weven = {n_d[7], np_img ? n_d[15:8] : n_d[7:0]};
     always @(posedge clk) begin
-        iptr <= (reg_w && np_a[5:1] == 5'h08 ? np_d[8:0] : iptr) + {8'd0, reg_w && np_a[5:1] == 5'h0B};
-        if (reg_w && np_a[5:1] == 5'h14) pidx <= np_d[7:0];
+        iptr <= (n_reg && n_a == 5'h08 ? n_d[8:0] : iptr) + {8'd0, n_reg && n_a == 5'h0B};
+        if (n_reg && n_a == 5'h14) pidx <= n_d[7:0];
     end
     (* ram_style = "block" *) reg [35:0] mem [0:511];
     integer i;

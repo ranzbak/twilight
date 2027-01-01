@@ -39,15 +39,17 @@ static void see_size1(u32 v, int colour, int x, int y)                          
 static void old_place(int x, int y) { W(0x1d0) = x + 16; W(0x1d2) = y + 8; }
 static void old_pointer(int colour) { for (int i = 0; i < 16; i++) L(0x800 + 4 * i) = 0xffff0000; W(0x3a2) = colour; W(0x3a4) = 0; W(0x3a6) = 0; }
 // ApolloShowPointer: 256 colours, then the image in one go: rows 2 to 9 of colour 0x42 from column 3 on, the rest transparent; or straight to where older cores had it
+static u32 np_long(int i, int solid)
+{
+	const int row = i >> 4, col = (i & 15) * 2;
+	const u16 p = 0x4200 | (solid ? 0xff : 0), l = row < 2 || row > 9 || col < 3 || col > 12 ? 0x00ff : p, r = row < 2 || row > 9 || col + 1 < 3 || col > 12 ? 0x00ff : p;
+	return (u32)l << 16 | r;
+}
 static void new_pointer(u32 colour, int solid, int window)
 {
 	for (int i = 0; i < 256; i++) { W(0x3a8) = i; L(0x3aa) = i == 0x42 ? colour : 0x555555; }
 	W(0x390) = 0;
-	for (int i = 0; i < 512; i++) {
-		const int row = i >> 4, col = (i & 15) * 2;
-		const u16 p = 0x4200 | (solid ? 0xff : 0), l = row < 2 || row > 9 || col < 3 || col > 12 ? 0x00ff : p, r = row < 2 || row > 9 || col + 1 < 3 || col > 12 ? 0x00ff : p;
-		if (window) ((volatile u32 *)0xdfd000)[i] = (u32)l << 16 | r; else L(0x394) = (u32)l << 16 | r;
-	}
+	for (int i = 0; i < 512; i++) if (window) ((volatile u32 *)0xdfd000)[i] = np_long(i, solid); else L(0x394) = np_long(i, solid);
 }
 enum { HALF = 1 << 24 };
 static void reads(u32 a, u32 want) { same(want, a & 2 ? *(volatile u16 *)a : a == 0xdfe1f4 ? *(volatile u16 *)a : LOW(a), a); }

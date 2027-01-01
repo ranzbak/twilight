@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The Copper above $DFF1FF (S09, plan/complete/S09-design.md) changes nothing when it is off.  yosys and ghdl.
-#   ./cop_same.sh [commit]    against that commit (2e0c831b, core-complete, the last without it); later merges need a base of their own: this tree without the S09 commits, in BASEDIR=<folder> with rtl/.. of it where there is no git
+#   ./cop_same.sh                  against this tree without S09, made out of git's history (mkbase)
+#   ./cop_same.sh base <folder>    (its whole path) only makes that; then BASEDIR=<folder> ./cop_same.sh where there is no git
 # 1  EAGA = 0: agnus_copper is the commit's, every register and output (yosys equiv).  agnus.v only has lines more.  minimig.v, minimig_virtual_top.v and TG68K.vhd by themselves,
 #    their instances left as they are, have the commit's netlist: the new switch is 0 and the new pins are tied to 0 or go nowhere (../natty/netcmp.py)
 #    What is in akiko, eaga_tap and denise: ./regs.sh same (EAGA = 0) and ./regs.sh quiet (EAGA = 1, bit 4 off; denise with pl_we at 0, as EAGA = 0 has it)
@@ -8,13 +9,25 @@
 # 3  EAGA = 1: each word of a MOVE goes to the address that it was fetched with, or to the next one, on the register bus or by far_we and far_a, never by both, and far_we comes with a cycle
 #    of the Copper's own only (by induction)
 # 4  No word for Honig: with far_we at 0 eaga_tap never says hn_hit, and with x_hit at 0 honig_regs takes nothing (both by induction) and is the commit's, every register and output (yosys equiv).
-#    The same for Natty: nt_hit, and natty.v with x_hit at 0.
+#    The same for Natty: nt_hit, and natty.v with x_hit at 0.  And for the pointers: pt_hit, and rtg_sprite with EAGA = 1.
 #    So mg_cop stays 0 in minimig_virtual_top.v, which 1 compares without it (hn_off.sed)
 # Then a fault in each must show.
 cd "$(dirname "$0")"; B=build/cop; mkdir -p $B
 S=$HOME/.cache/simslot.sh; [ ! -x "$S" ] || [ -n "$INSLOT" ] || INSLOT=1 exec "$S" "$PWD/${0##*/}" "$@"
-BASE=${1:-2e0c831b}; R=../../rtl; rc=0
-base() { if [ -n "$BASEDIR" ]; then cat "$BASEDIR/$1"; else git show "$BASE:$1"; fi; }
+R=../../rtl; rc=0
+# S09 went in by 371c8c53 (step 1) and, behind ff1e02e8, by steps 2 to 4 up to 30767f5e.  So: ff1e02e8 with step 1's merge taken back, and on it what has come since 30767f5e, by whomever.
+# A later change to S09's own lines is a conflict here: then the last commit moves on to that change.
+mkbase() { # folder
+  local f r t=$B/mk; mkdir -p $t
+  for f in akiko/akiko.vhd honig/honig_regs.v minimig/agnus.v minimig/agnus_copper.v minimig/minimig.v natty/natty.v rtg/rtg_sprite.v soc/TG68K.vhd soc/minimig_virtual_top.v; do
+    git show ff1e02e8:rtl/$f > $t/a && git show 371c8c53:rtl/$f > $t/b && git show 371c8c53^1:rtl/$f > $t/c && git show 30767f5e:rtl/$f > $t/s09 || exit 2
+    git merge-file -p -q $t/a $t/b $t/c > $t/o; r=$?       # a conflict in two files: S09's pins (they go) beside ddr3_cal (it stays)
+    [ $r = 0 ] || { [ $r = 1 ] && grep -q ddr3_cal $t/o && sed -i '/^<<<<<<< /,/^>>>>>>> /{/ddr3_cal/!d}' $t/o; } || { echo "FAIL:  no base for $f"; exit 2; }
+    mkdir -p "$1/rtl/${f%/*}"; git merge-file -p -q $t/o $t/s09 $R/$f > "$1/rtl/$f" || { echo "FAIL:  no base for $f: S09's lines have changed since 30767f5e"; exit 2; }
+  done; }
+[ "$1" != base ] || { mkbase "${2:?folder}"; exit; }
+[ -n "$BASEDIR" ] || { BASEDIR=$B/base; mkbase $BASEDIR; }
+base() { cat "$BASEDIR/$1"; }
 say() { if [ "$1" = 0 ]; then echo "same:  $2"; else echo "FAIL:  $2"; rc=1; fi; }
 hit() { if [ $2 != 0 ] && grep -q "$4" $3; then echo "found: $1"; else echo "MISSED $1"; rc=1; fi; }      # name, result, log, what it must say
 mkdir -p $B/old $B/new; base rtl/minimig/agnus_copper.v > $B/old/agnus_copper.v
@@ -107,6 +120,14 @@ natty_off() { # natty.v, eaga_tap.v.  The RAM's pins become the module's
   yosys -p "read_verilog -sv $B/old/natty.v; blackbox natty_ram; prep -top natty; expose -evert c:ram_*; opt -full; rename natty gold; design -stash g
     read_verilog -sv $1; blackbox natty_ram; prep -top natty; delete -port natty/i:x_hit; cd natty; connect -set x_hit 2'b00; connect -set x_due 1'b0; cd ..; expose -evert c:ram_*; opt -full; opt_clean -purge; rename natty gate; design -stash n
     design -copy-from g -as gold gold; design -copy-from n -as gate gate; equiv_make gold gate eq; hierarchy -top eq; opt -full; equiv_simple -undef; equiv_induct -undef; equiv_status -assert" > $B/nregs.log 2>&1; }
+base rtl/rtg/rtg_sprite.v | sed '0,/^    input      \[15:0\] np_d,$/s//&\ninput x_tgl, input [5:1] x_a, input [15:0] x_d,/' > $B/old/rtg_sprite.v
+sprite_off() { # rtg_sprite.v, eaga_tap.v
+  yosys -p "read_verilog -sv $1; chparam -set EAGA 1 rtg_sprite; prep -flatten -top rtg_sprite; delete t:\$mem*; opt_clean; sat -tempinduct -seq 1 -maxsteps 8 -set x_hit 0 -prove x_due 0 -verify" > $B/sdue.log 2>&1 &&
+  yosys -p "read_verilog -sv $2; prep -top eaga_tap; opt_clean; sat -tempinduct -maxsteps 8 -set far_we 0 -prove pt_hit 0 -verify" > $B/shit.log 2>&1 &&
+  yosys -p "read_verilog -sv $B/old/rtg_sprite.v; chparam -set EAGA 1 rtg_sprite; prep -flatten -top rtg_sprite; opt -full; memory_map; opt -full; rename rtg_sprite gold; design -stash g
+    read_verilog -sv $1; chparam -set EAGA 1 rtg_sprite; prep -flatten -top rtg_sprite; delete -port rtg_sprite/i:x_hit; cd rtg_sprite; connect -set x_hit 1'b0; connect -set x_due 1'b0; cd ..; opt -full; memory_map; opt -full; opt_clean -purge; rename rtg_sprite gate; design -stash n
+    design -copy-from g -as gold gold; design -copy-from n -as gate gate; equiv_make gold gate eq; hierarchy -top eq; opt -full; equiv_simple -undef; equiv_induct -undef; equiv_status -assert" > $B/sregs.log 2>&1; }
+sprite_off $R/rtg/rtg_sprite.v $R/eaga/eaga_tap.v; say $? "rtg_sprite without a word of the Copper's: $(grep -o 'Found [0-9]* .equiv cells' $B/sregs.log | tail -1)"
 natty_off $R/natty/natty.v $R/eaga/eaga_tap.v; say $? "natty without a word of the Copper's: $(grep -o 'Found [0-9]* .equiv cells' $B/nregs.log | tail -1)"
 honig_off $R/honig/honig_regs.v $R/eaga/eaga_tap.v; say $? "honig_regs without a word of the Copper's: $(grep -o 'Found [0-9]* .equiv cells' $B/hregs.log | tail -1)"
 
@@ -125,6 +146,11 @@ noff() { sed "$2" $R/natty/natty.v > $B/h.v; sed "$3" $R/eaga/eaga_tap.v > $B/t.
 noff "natty, x_hit not looked at" "s/(x_new ? x_hit\[0\] ||/(x_new ? 1'b1 ||/"
 noff "natty, the CPU's register" "s/g_a   = x_reg ?/g_a   = x_new ?/"
 noff "eaga_tap, the register bus, for Natty" "" "s/{2{far_we}} \& //"
+soff() { sed "$2" $R/rtg/rtg_sprite.v > $B/h.v; sed "$3" $R/eaga/eaga_tap.v > $B/t.v; cmp -s $B/h.v $R/rtg/rtg_sprite.v && cmp -s $B/t.v $R/eaga/eaga_tap.v && { echo "MISSED $1: changes nothing"; rc=1; return; }
+  rm -f $B/{sdue,shit,sregs}.log; sprite_off $B/h.v $B/t.v; local r=$?; cat $B/{sdue,shit,sregs}.log 2>/dev/null > $B/soff.log; hit "$1" $r $B/soff.log "proof did fail\|unproven .equiv cells in 'equiv_status"; }
+soff "rtg_sprite, x_hit not looked at" "s/x_seen ? x_hit/x_seen ? 1'b1/"
+soff "rtg_sprite, the CPU's word" "s/o_d   = x_col ?/o_d   = x_tgl ?/"
+soff "eaga_tap, the register bus, for the pointers" "" "s/pt_hit <= far_we \&\& /pt_hit <= /"
 fault soc minimig_virtual_top "s/\.eaga_pal(eaga_pal),/.eaga_pal(rtg_dat),/"
 fault minimig minimig "s/^agnus #(\.EAGA(EAGA)) AGNUS1/agnus #(.EAGA(1)) AGNUS1/"
 fault minimig minimig "s/^assign eaga_pal     = 32'd0;/assign eaga_pal = custom_data_in;/"

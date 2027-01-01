@@ -228,10 +228,15 @@ static void see_start(), see();
 // eagatest.c: whole pictures of the screen unit as files, shot_<number>_<i>.ppm in +shots=<folder>
 static u32 pix_n = 0, pix_bad = 0, pix_got = 0; static bool pix_on = false;      // +pix=1, copper.c: every pixel between $C01 and $C00 has the colour of the note
 static std::vector<uint8_t> pic_now; static int pic_w = 0, pic_n = 0, shots = 0, shot_i = 0; static bool pic_skip = true;
+static bool ptr_colour(u32 rgb)                    // ... or the pointer's, half transparent: the mean of the two
+{
+	const u32 p = peek(0x460), b = peek(0x45C);
+	return p >> 24 == 1 ? rgb == ((p & b & 0xffffff) + ((p ^ b) >> 1 & 0x7f7f7f)) : rgb == p;
+}
 void kick_pix(int rgb, svBit row) {
 	if (row && !pic_w) pic_w = pic_n;                    // the first row's end
 	pic_n++;
-	if (pix_on) { pix_n++; if ((u32)rgb != peek(0x45C) && !pix_bad++) pix_got = rgb; }
+	if (pix_on) { pix_n++; if ((u32)rgb != peek(0x45C) && !ptr_colour(rgb) && !pix_bad++) pix_got = rgb; }
 	if (shots) { pic_now.push_back(rgb >> 16); pic_now.push_back(rgb >> 8); pic_now.push_back(rgb); }
 }
 int kick_chip(int a) { return peekw(a); }

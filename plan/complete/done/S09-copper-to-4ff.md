@@ -94,3 +94,39 @@ Size (as above): `natty` 445 to 453, tap 30 to 34: **+12 LUTs, +6 flip-flops** (
 - The random legs with the Copper (9 to 12) keep to PER 59 and more, the documented minimum: below it a sample behind a start may be a pass late, in the file before step 2's repair too.
 - Honig: no fault in the RTL. Rules added to `doc/honig.md`: gaps between a list's jobs (`WaitBlit()`), slow stores after a word of the Copper's beside a picture in Fast RAM, half an address, the target by the Copper with the start by the CPU.
   Proposal for the second, not built, in `S09-design.md`, section 4.
+
+## Built, step 4 (2026-12-31): the pointers by the Copper
+
+`eaga_tap.v` (`pt_hit`, beside Honig's `hn_tgl`), `rtg_sprite.v` (`x_*`: the Copper's word goes in when the CPU writes no pointer in that clock, 2 clocks later at most). Switch: `EAGA`.
+The rules for programs are in `../eaga.md`, section 2a. A write of the CPU's to the old pointer's image waits for nothing but holds the Copper's back: in the same clock neither pointer would be shown.
+Size (as above): `rtg_sprite` 225 to 251, tap 34 to 35: **+27 LUTs, +3 flip-flops** (the design said 44 and 2). No block RAM.
+
+| What | Bench |
+|---|---|
+| Switch off: the same netlist; no word for the pointers (bit 4 off): the same `rtg_sprite.v` (proofs) | `sim/eaga/cop_same.sh`, `regs.sh same`, `never`, `quiet` |
+| The tap's words beside a model | `sim/eaga/regs.sh table` (2 faults more) |
+| Image, colours and the pointer shown beside a model: the Copper alone, beside a CPU without a pause, and one word of each at every distance | `sim/eaga/regs.sh ptr`, `pal`, `random` (9 faults) |
+| The whole machine: both pointers by a list, seen in the picture | `sim/kick`, `copper.c` stages 38 to 3a (2 faults) |
+
+## Done (2026-12-31)
+
+All four steps are merged after their critics and on the board in image i10a, which boots. No test of the Copper's new registers has run on the board yet.
+
+| | LUTs (yosys) | Flip-flops |
+|---|---|---|
+| Step 1: the Copper, `$DFF388`, `$DFF380` | 65 + 22 | 23 + 16 |
+| Step 2: Natty | 12 | 6 |
+| Step 3: Honig | 39 | 5 |
+| Step 4: the pointers | 27, with the last repair 34 | 3 |
+| **Together** | **172** (design: 250) | **53** |
+
+yosys counts about 48 more in `natty` since the repair of the CPU's wait (`26eeda49`, 18 by itself); most of that is the mapper's. In Vivado i10a has 87 LUTs more than i9a (50,421 against 50,334) with steps 2 to 4 **and** H02's part B;
+15,605 slices (98.5 %), WNS +0.092.
+
+Last repairs, not in i10a:
+- A word of the Copper's to `$DFF3A0`, which is no register, brought the old pointer back (fault `q3a0`).
+- `sim/eaga/cop_same.sh` makes the tree without S09 itself, out of git's history; `./cop_same.sh base <folder>` makes only that, for a machine without git.
+
+Late samples with PER below 59 were seen up to PER 37, with the Copper and without.
+
+Open, only on Paul's word: write-through that ends by itself after a word of the Copper's for Honig (`../S09-design.md`, section 4).  Not built: `EagaTest` with colour bars out of the Copper, the board test named above.

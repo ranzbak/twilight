@@ -2,7 +2,8 @@
 // the chipset's buses beside the blitter and the CPU, which tb_kick.sv watches in every cycle of every run.
 //   1n $DFF388: 256 colours by the Copper, 11 with the CPU writing every other one at the same time; a picture of one number (0 is no picture for the bench) must have the colour in every pixel
 //   2n registers below $200 by moves of 16 and 32 bits: 20 INTENA and INTREQ, 21 the screen unit's address, 22 the Copper's own pointer and a jump, 23 behind a SKIP
-//   3n every address from $200 to $7FC but $388, $38A, Honig's $250 to $28E (cophonig.c) and Natty's $290 to $29E (copnatty.c), the blitter at work and the CPU reading and writing registers and chip RAM: none of the registers that can be read changes, nor a colour
+//   3n every address from $200 to $7FC but $388, $38A, Honig's $250 to $28E (cophonig.c) and Natty's $290 to $29E (copnatty.c), the blitter at work and the CPU reading and writing registers and chip RAM: none of the registers that can be read changes, nor a colour (the pointers take theirs, and are not shown)
+//   38 Apollo's new pointer by the Copper, its colours, image and place, the CPU writing the driver's image and colours at the same time; 39 the old one's colours, 3a the new one half transparent by words
 //   50 $DFF380, the chipset's own colours: 256 by the Copper, by one long and by two words, whatever BPLCON2 and 3 say, 51 by the CPU, bit 4 off and on, 52 every other one by each of them at the same time,
 //   53 the mirrors of the colour registers next to it are what they were, and $DFF380 is read as COLOR00
 //   60 a machine without AGA (+chip=8, +chip=0): bit 4 does nothing, and $DFF380 is COLOR00, which the bench sees
@@ -21,6 +22,7 @@ static int busy(void) { if (W(0x1e) & COPER) return 0; if (++turns > 100000) bad
 static void finish(void) { while (busy()) ; W(0x96) = 0x0080; W(0x9c) = COPER; }
 static u32 shade(u32 seed, u32 i) { return (seed + i * 0x9e3779b1) >> 7 & 0xffffff; }
 static void colour(u32 n, u32 rgb) { picture(SCREEN, n * 0x01010101); LOW(0x45c) = rgb; see(n * 0x01010101); }
+static void seen(int colour, int x, int y) { look(0x55555555, colour, y, 2 * x + 1, 2000, 1500); }      // the pointer: 2 clocks a pixel, and the palette's
 static void bank(int n, int loct) { W(0x106) = n << 13 | loct << 9; }
 static u32 table(int n)                         // an entry of Denise's table, by RDRAM
 {
@@ -90,6 +92,21 @@ void run(void)
 		snap(is); for (int i = 0; i < SNAP; i++) same(was[i], is[i], i);
 	}
 	colour(0x55, shade(2, 0x55)); colour(0xaa, shade(2, 0xaa));
+
+	stage(0x38);
+	picture(SCREEN, 0x55555555); LOW(0x45c) = shade(2, 0x55); drv(0x184, 0);
+	at(LIST); w32(0x1d0, (9 + 16) << 16 | (11 + 8)); for (int i = 0; i < 256; i++) { w16(0x3a8, i); w32(0x3aa, i == 0x42 ? 0x12c0ef : 0x555555); }
+	w16(0x390, 0); for (int i = 0; i < 512; i++) w32(0x394, np_long(i, 1)); done(); go();
+	for (int i = 0; busy(); i++) { drv(0x300 + (i & 127) * 2, i); drv(0x188 + (i % 6) * 2, i); W(0x800 + (i & 31) * 2) = i; }
+	finish(); at(LIST); w32(0x1d0, (9 + 16) << 16 | (11 + 8)); w16(0x394, np_long(0, 1) >> 16); done(); go(); finish();      // (the CPU's image and registers may have been the last)
+	seen(0x12c0ef, 9 + 3, 11 + 2);
+	stage(0x39);
+	for (int i = 0; i < 16; i++) L(0x800 + 4 * i) = 0xffff0000;
+	at(LIST); w32(0x3a4, 0); w16(0x3a2, 0x0f0); w16(0x1d0, 20 + 16); done(); go(); finish(); seen(0x00ff00, 20, 11);
+	stage(0x3a);
+	at(LIST); w16(0x3a8, 0x42); w16(0x3aa, 0xfe); w16(0x3ac, 0x0481); w16(0x390, 0); for (int i = 0; i < 512; i++) { w16(0x394, np_long(i, 0) >> 16); w16(0x396, np_long(i, 0)); }
+	done(); go(); finish(); seen(HALF | 0xfe0481, 20 + 3, 11 + 2);
+	at(LIST); w16(0x1d0, 16383); done(); go(); finish(); see(0x55555555);
 
 	stage(0x50);
 	at(LIST); for (int i = 0; i < 256; i++) w32(0x380, (u32)i << 24 | shade(3, i)); done(); other_bank(); go(); finish();
