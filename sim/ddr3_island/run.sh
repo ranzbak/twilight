@@ -24,6 +24,9 @@
 #   ./run.sh 4000 -- BWONLY           # step 2: only the bandwidth legs (after calibration)
 #   SCHEDMUTANT=1 ./run.sh 4000 -- BWONLY   # ddr3_sched row-hit check broken: MUST fail
 #   OLDCTRL=1 ./run.sh 4000 -- QUICK  # the vendored ddr3_core instead of ddr3_sched
+#   ./run.sh 4000 -- BWONLY SHORT TE_X=3600     # T late at the pads
+#   PHY=<file> ./run.sh ...           # another PHY
+#   KEEP=1 ./run.sh ...               # the last elaboration again, other plusargs
 # Any "ERROR" line in a log (Micron model timing checks, ddr3_sched asserts)
 # fails the run.
 #
@@ -40,6 +43,8 @@ VIVADO_PATH=${VIVADO_PATH:-/opt/Xilinx/Vivado/2023.2}
 R=${R:-../..}   # R=<abs tree>: run a copy of this directory (parallel legs)
 LIB=$R/lib/core_ddr3_controller
 
+PHY=$(readlink -f "${PHY:-$LIB/src_v/phy/xc7/ddr3_dfi_phy.v}")
+
 PRJ=project.prj
 : > $PRJ
 # SystemVerilog
@@ -47,7 +52,7 @@ echo "sv work \"$(readlink -f $LIB/src_v/ddr3_dfi_seq.sv)\"" >> $PRJ
 echo "sv work \"$(readlink -f $LIB/src_v/ddr3_core.sv)\""    >> $PRJ
 echo "sv work \"$(readlink -f ./ddr3_island_tb.sv)\""        >> $PRJ
 # Verilog-2001
-echo "verilog work \"$(readlink -f $LIB/src_v/phy/xc7/ddr3_dfi_phy.v)\"" >> $PRJ
+echo "verilog work \"$PHY\"" >> $PRJ
 echo "verilog work \"$(readlink -f $LIB/tb/ddr3_core_xc7/ddr3.v)\""      >> $PRJ
 echo "verilog work \"$(readlink -f $R/rtl/ddr3/ddr3_pll.v)\""            >> $PRJ
 echo "verilog work \"$(readlink -f $R/rtl/ddr3/ddr3_bist.v)\""           >> $PRJ
@@ -70,12 +75,14 @@ done
 DBG="-O3"
 [ "${XSIM_DEBUG:-0}" = "1" ] && DBG="-debug typical"
 
+if [ "${KEEP:-0}" != 1 ]; then
 # The Micron model includes 2048Mb_ddr3_parameters.vh from its own directory.
 "$VIVADO_PATH/bin/xelab" -prj $PRJ -i "$LIB/tb/ddr3_core_xc7" \
     $DBG -relax ${MUTANT:+-d DDR3_CAL_MUTANT} ${OLDCLK:+-d OLDCLK} -d DDR3_SCHED_ASSERT \
     ${SCHEDMUTANT:+-d DDR3_SCHED_MUTANT} ${OLDCTRL:+-d OLDCTRL} \
     -L secureip -L unisims_ver -L unimacro_ver \
     ddr3_island_tb glbl -s island_sim
+fi
 
 HERE=$(pwd)
 PIDS=()

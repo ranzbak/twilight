@@ -38,6 +38,17 @@
 // through the calibration: it MUST report "calibration failed" and keep
 // init_done low (a negative control, it passes when that happens).
 //
+// THE WAY OF T (+TE_X=<ps>)
+// -------------------------
+// T of the 18 DQ and DQS pads is a flip-flop's output that passes the OSERDESE2
+// without a clock (DATA_RATE_TQ = BUF), so on the board it reaches the pads when
+// the router lets it, and the models here have no delay at all.  x is the way
+// flip-flop -> T1 -> TQ -> pad less the way CLK -> OQ -> pad; measured in placed
+// images 0.6 to 4.3 ns.  The checks at the memory's pins print an ERROR when a
+// strobe starts high, is let go while high, has an edge without data and without
+// the mask, or when the FPGA drives while read data is under way.  The memory
+// model itself does not see an undriven strobe.
+//
 // Tests
 //   1  PLL locks
 //   2  controller init completes (CLK114: after the read calibration passed)
@@ -69,6 +80,10 @@
 //   +CALDBG          print the calibration's write and the first read of every point
 //   +SWEEP_LOG2=<n>  BIST range for the sweep, log2 bytes (default 12 = 4 KB)
 //   +SWEEPONLY       stop after the sweep (exploration run)
+//   +TE_X=<ps>       the way of T (the pads' output enable), see above
+//   +TE_PADS=<file>  the same per pad: 18 numbers in ps, DQ0..DQ15, DQS0, DQS1
+//   +TE_AFTER        these delays only after the calibration (1000 ps before)
+//   +SHORT           a quarter of the traffic, no check of the speed
 //   +MASKONLY        run ONLY the DM tests (12..15) over 4 KB and stop.  No
 //                    80-point alignment grid, so it finishes in a couple of
 //                    minutes; this is what produces xsim_run_masked.log.
@@ -91,6 +106,7 @@ integer sweep_log2 = 12;
 integer calstuck = 0;
 integer caldbg = 0;
 integer bwonly = 0;
+integer bwshort = 0;
 
 initial
 begin
@@ -109,6 +125,8 @@ begin
         caldbg = 1;
     if ($test$plusargs("BWONLY"))
         bwonly = 1;
+    if ($test$plusargs("SHORT"))
+        bwshort = 1;
     $display("INFO: DQS_SKEW_PS = %0d ps, quick = %0d", $rtoi(skew_ns * 1000.0), quick);
 end
 
@@ -378,16 +396,119 @@ localparam real WR_FLIGHT_NS = 0.010;
 wire fpga_drv_dq  = (u_dut.u_phy.dq_out_en_n_w[0]  === 1'b0);
 wire fpga_drv_dqs = (u_dut.u_phy.dqs_out_en_n_w[0] === 1'b0);
 
+// +TE_X: T on its own way to each pad: DQ0..DQ15, DQS0, DQS1
+integer te_arg, te_i, te_f;
+reg     te = 1'b0, te_after = 1'b0, te_was_init = 1'b0;
+real    te_x [0:17];
+string  te_file;
+localparam real TE_CK = 8.815;
+initial begin
+    for (te_i = 0; te_i < 18; te_i = te_i + 1) te_x[te_i] = 0.0;
+    if ($value$plusargs("TE_X=%d", te_arg)) begin
+        te = 1'b1;
+        for (te_i = 0; te_i < 18; te_i = te_i + 1) te_x[te_i] = te_arg / 1000.0;
+    end
+    if ($value$plusargs("TE_PADS=%s", te_file)) begin
+        te = 1'b1;
+        te_f = $fopen(te_file, "r");
+        if (te_f == 0) $fatal(1, "TE_PADS: no file");
+        for (te_i = 0; te_i < 18; te_i = te_i + 1) begin
+            if ($fscanf(te_f, "%d", te_arg) != 1) $fatal(1, "TE_PADS: 18 numbers wanted");
+            te_x[te_i] = te_arg / 1000.0;
+        end
+    end
+    if ($test$plusargs("TE_AFTER")) te_after = 1'b1;
+    if (te) begin
+        $display("INFO: TE: x of DQS0 %.3f, DQS1 %.3f, DQ0 %.3f, DQ15 %.3f ns", te_x[16], te_x[17], te_x[0], te_x[15]);
+        if (te_after) $display("INFO: TE: these after the calibration only");
+    end
+end
+// a second initialisation = the calibration did not pass the first time: enough for a run with TE_X
+always @(posedge u_dut.init_done_w) if (te) begin
+    if (te_was_init) begin
+        $display("FAIL: the first try of the calibration did not pass");
+        $display("DDR3 ISLAND TB: %0d passed, %0d failed", pass_cnt, fail_cnt + 1);
+        $finish;
+    end
+    te_was_init = 1'b1;
+end
+// D of the PHY's flip-flop dqs_out_en_n_q: a clock ahead of it, so x may be negative
+wire te_next = ~u_dut.u_phy.rst_i & ~u_dut.u_phy.wr_valid_q1;
+reg [17:0] te_q = {18{1'b1}};       // T at the pads
+genvar tg;
+generate for (tg = 0; tg < 18; tg = tg + 1) begin : g_te
+    always @(te_next) te_q[tg] <= #(TE_CK + ((te_after && init_done !== 1'b1) ? 1.0 : te_x[tg])) te_next;
+end endgenerate
+
 // FPGA -> memory
 reg [15:0] mem_dq_drv    = 16'bz;
 reg [ 1:0] mem_dqs_p_drv =  2'bz;
 reg [ 1:0] mem_dqs_n_drv =  2'bz;
 reg [ 1:0] mem_dm_drv    =  2'b0;
 
-always @(ddr3_dq    or fpga_drv_dq)  mem_dq_drv    <= #(WR_FLIGHT_NS) (fpga_drv_dq  ? ddr3_dq    : 16'bz);
-always @(ddr3_dqs_p or fpga_drv_dqs) mem_dqs_p_drv <= #(WR_FLIGHT_NS) (fpga_drv_dqs ? ddr3_dqs_p :  2'bz);
-always @(ddr3_dqs_n or fpga_drv_dqs) mem_dqs_n_drv <= #(WR_FLIGHT_NS) (fpga_drv_dqs ? ddr3_dqs_n :  2'bz);
+always @(ddr3_dq    or fpga_drv_dq)  if (!te) mem_dq_drv    <= #(WR_FLIGHT_NS) (fpga_drv_dq  ? ddr3_dq    : 16'bz);
+always @(ddr3_dqs_p or fpga_drv_dqs) if (!te) mem_dqs_p_drv <= #(WR_FLIGHT_NS) (fpga_drv_dqs ? ddr3_dqs_p :  2'bz);
+always @(ddr3_dqs_n or fpga_drv_dqs) if (!te) mem_dqs_n_drv <= #(WR_FLIGHT_NS) (fpga_drv_dqs ? ddr3_dqs_n :  2'bz);
 always @(ddr3_dm)                    mem_dm_drv    <= #(WR_FLIGHT_NS) ddr3_dm;
+
+// +TE_X: the same three, gated by the delayed T
+generate for (tg = 0; tg < 16; tg = tg + 1) begin : g_tedq
+    always @(u_dut.u_phy.dq_out_w[tg] or te_q[tg]) if (te) mem_dq_drv[tg] <= #(WR_FLIGHT_NS) te_q[tg] ? 1'bz : u_dut.u_phy.dq_out_w[tg];
+end
+for (tg = 0; tg < 2; tg = tg + 1) begin : g_teqs
+    always @(u_dut.u_phy.dqs_out_w[tg] or te_q[16+tg]) if (te) begin
+        mem_dqs_p_drv[tg] <= #(WR_FLIGHT_NS) te_q[16+tg] ? 1'bz :  u_dut.u_phy.dqs_out_w[tg];
+        mem_dqs_n_drv[tg] <= #(WR_FLIGHT_NS) te_q[16+tg] ? 1'bz : ~u_dut.u_phy.dqs_out_w[tg];
+    end
+end endgenerate
+// where x = 0 is: the first data bit must leave the SERDES a clock after wr_valid_q1 rises, as te_next assumes
+real    te_t0 = 0.0;
+reg     te_seen = 1'b0;
+always @(posedge u_dut.u_phy.wr_valid_q1) if (te_t0 == 0.0) te_t0 = $realtime;
+always @(u_dut.u_phy.dq_out_w) if (te && !te_seen && te_t0 != 0.0 && u_dut.u_phy.dq_out_w !== 16'h0) begin
+    te_seen = 1'b1;
+    $display("INFO: TE: the first data bit leaves %.3f ns from x = 0 (must be about 0)", $realtime - te_t0 - TE_CK);
+end
+
+// what the memory's pins must see
+reg     te_dv = 1'b0;               // the two beats at the pads are data
+reg     te_rd = 1'b0;               // read data at the FPGA's pads
+always @(u_dut.u_phy.wr_valid_q1) te_dv <= #(TE_CK) u_dut.u_phy.wr_valid_q1;
+always @(u_ram.dqs_out_en_dly)    te_rd <= #(skew_ns) |u_ram.dqs_out_en_dly;
+integer te_errs = 0, te_edges = 0;
+task te_err(input [511:0] what, input integer l);
+begin
+    te_errs = te_errs + 1;
+    if (te_errs <= 20) $display("ERROR: TE: lane %0d %0s at %0t", l, what, $time);
+end
+endtask
+real te_pre [0:1];                  // the shortest pre- and postamble, ns
+real te_post [0:1];
+generate for (tg = 0; tg < 2; tg = tg + 1) begin : g_tec
+    reg  was = 1'bz;
+    reg  first = 1'b0;
+    real t_low = 0.0;
+    initial begin te_pre[tg] = 1000.0; te_post[tg] = 1000.0; end
+    always @(mem_dqs_p_drv[tg]) if (te) begin
+        if (init_done === 1'b1 || !te_after) begin
+            if (was === 1'bz && mem_dqs_p_drv[tg] === 1'b1) te_err("the strobe starts high", tg);
+            if (was === 1'b1 && mem_dqs_p_drv[tg] === 1'bz) te_err("the strobe is let go while high", tg);
+            if (was === 1'b0 && mem_dqs_p_drv[tg] === 1'bz && !first && $realtime - t_low < te_post[tg]) te_post[tg] = $realtime - t_low;
+            if (was === 1'b0 && mem_dqs_p_drv[tg] === 1'b1 && first && $realtime - t_low < te_pre[tg]) te_pre[tg] = $realtime - t_low;
+            if (was !== 1'bz && mem_dqs_p_drv[tg] !== 1'bz) begin
+                te_edges = te_edges + 1;
+                if (!te_dv && mem_dm[tg] !== 1'b1) te_err("has a strobe edge without data and without the mask", tg);
+            end
+        end
+        if (mem_dqs_p_drv[tg] === 1'b0) t_low = $realtime;
+        first = (was === 1'bz);
+        was   = mem_dqs_p_drv[tg];
+    end
+end endgenerate
+always @(te_q or te_rd or u_ram.dqs_out_en_dly)
+    if (te && te_q !== {18{1'b1}} && (te_rd === 1'b1 || (|u_ram.dqs_out_en_dly) === 1'b1)) te_err("both sides drive", 0);
+final if (te) $display("INFO: TE: %0d errors at the pins, %0d strobe edges; shortest preamble %.2f %.2f ns, postamble %.2f %.2f ns",
+                       te_errs, te_edges, te_pre[0], te_pre[1], te_post[0], te_post[1]);
 
 assign mem_dq    = mem_dq_drv;
 assign mem_dqs_p = mem_dqs_p_drv;
@@ -746,7 +867,7 @@ task bw_tests;
     reg [127:0] d;
     reg [31:0]  lf;
     begin
-        seq_n = 2048; rnd_n = 1024;
+        seq_n = bwshort ? 512 : 2048; rnd_n = bwshort ? 256 : 1024;
         bw_errs = 0;
 `ifndef OLDCTRL
         bw_prog = cyc;          // the BIST's traffic before this never touched the ports
@@ -767,7 +888,7 @@ task bw_tests;
         vid_run(seq_n, 32'h0040_0000, 8'h11, t0, t1);
         $display("BW: seq read    %0d lines %0d clocks %6.1f MB/s", seq_n, t1 - t0, mbs(seq_n, t1 - t0));
         check("BW sequential stream reads: data", bw_errs == e0);
-        check("BW sequential stream reads >= 400 MB/s", mbs(seq_n, t1 - t0) >= 400.0);
+        check("BW sequential stream reads >= 400 MB/s", bwshort || mbs(seq_n, t1 - t0) >= 400.0);
 
         // ---- random lines in 16 MB: writes, then reads in another order ----
         lf = 32'h1234_5678;
@@ -923,7 +1044,7 @@ begin
 
     // ---- 2. Controller init ------------------------------------------
     timeout = 0;
-    while ((init_done !== 1'b1) && (timeout < 100000)) begin #100; timeout = timeout + 1; end
+    while ((init_done !== 1'b1) && !(cal_done === 1'b1 && cal_fail === 1'b1) && (timeout < 100000)) begin #100; timeout = timeout + 1; end
     check("controller init_done", init_done === 1'b1);
     $display("INFO: init_done at %0t", $time);
 
