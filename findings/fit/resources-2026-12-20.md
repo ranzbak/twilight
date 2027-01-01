@@ -35,3 +35,34 @@ Reports: ~/build_vm/s2_v5/deep/{util_hier14,control_sets,control_sets_hier}.rpt.
 3. The two second-level CPU caches (2.1k LUT) behind a 68040 with its own caches: measure what they buy.
 4. Agnus beam counter 857 LUT: many compare registers, check for duplicates.
 5. Small ROMs in LUTs (keymap 259) -> inferred BRAM (vendor-neutral).
+
+## The Agnus beam counter's LUTs (2027-01-01, image i14u): mostly a name, no saving there
+In i14u 745 LUTs are named `AGNUS1/bc1`. 579 of them have only the optimiser's name (`agnus_beamcount_LUTn`), and many of the
+other 166 are named after other blocks' signals (intena, adkcon, CPU1, slot1_addr). So candidate 4 above is off: do not expect
+~700 LUTs from a rewrite of the counter.
+
+Whose are the 579? An estimate from the placement: each goes to the block with the most cells in the same slice (417 cells), or
+in the slices around it (162).
+- By chip: Agnus 321, Denise 73, Paula 42, outside the three 143. Tried on named cells in the same slices this is right for 79% (552 of 700).
+- By block it is right for only 54% (379 of 700), so these are an indication, not figures to plan with:
+  - blitter (`bl1`) 91
+  - the beam counter itself 81
+  - sprite DMA (`spr1`) 79
+  - copper (`cp1`) 35
+  - CPU core 29
+  - bitplane DMA (`bpd1`) 26
+  - Denise bitplanes (`bplm0`) 24
+  - Denise HAM (`ham0`) 19
+  - Paula audio (`ad1`) 19
+  - Paula floppy (`pf1`) 18
+  - `USERIO1` 18
+  - Denise sprites (`sprm0`) 17
+  - disk DMA (`dsk1`) 14, `amiga_clk` 14, `hostcpu` 10
+  - all others together 85, each below 10
+
+## Rewrites measured alone in Vivado (2027-01-01, default synthesis, each block by itself; an image can differ)
+| block | LUTs before -> after | registers before -> after |
+|---|---|---|
+| RAM sequencer, SDRAM | 329 -> 151 | 169 -> 111 |
+| RAM sequencer, DDR3 | 335 -> 162 | 179 -> 122 |
+| firmware's I2C master (before 90333278, which adds ~8 LUTs by yosys) | 258 -> 76 | 204 -> 73 |
