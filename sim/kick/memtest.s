@@ -87,6 +87,9 @@ start:	move.w	#$2700,sr
 	ifd	BLITF
 	include	"blitf.s"
 	endif
+	ifd	WBANK
+	include	"wbank.s"
+	endif
 	cmp.l	#$4D454D54,(MAGIC).w
 	beq	warm
 	clr.l	(PHASE).w

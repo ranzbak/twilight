@@ -541,6 +541,9 @@ reg wb_reservertg;
 reg wb_slot1ok;
 reg wb_slot2ok;
 reg rtg_slot2ok;
+// The bank of the write checks: the waiting write's, and while none waits that of the address at the CPU's port, which is there a clock before its request.
+// A write first seen in ph1 or ph9 was judged by the bank of the write before (C02, sim/sdram_bank).  With WCOMB the write buffer holds bank 0 only.
+wire [1:0] wb_bank = writebuffer_req || WCOMB != 0 ? writebufferAddr[24:23] : cpuAddr_r[24:23];
 // The scan-out's bank against slot 1's at ph9 itself, not a clock before: the
 // last fill word of the previous burst (ph8) advances rtgAddr, and when that
 // crosses into the other bank (the R4 stripe, or a 2 MB boundary) a stale
@@ -563,10 +566,10 @@ always @(posedge sysclk) begin
     cpu_slot2ok <= !refresh_pending && !cpu_drbank && (|cpuAddr_r[24:23] // Reserve bank 0 for slot 1
         && (slot1_type == IDLE || slot1_bank != cpuAddr_r[24:23])) ? 1'b1 : 1'b0;
 
-    wb_reservertg <= rtgce && writebufferAddr[24:23]==rtgAddr[24:23] ? 1'b1 : 1'b0;
-    wb_slot1ok <= !zatn && (slot2_type == IDLE || slot2_bank != writebufferAddr[24:23]) ? 1'b1 : 1'b0;
-    wb_slot2ok <= !refresh_pending && (|writebufferAddr[24:23] // Reserve bank 0 for slot 1
-        && (slot1_type == IDLE || slot1_bank != writebufferAddr[24:23])) ? 1'b1 : 1'b0;
+    wb_reservertg <= rtgce && wb_bank==rtgAddr[24:23] ? 1'b1 : 1'b0;
+    wb_slot1ok <= !zatn && (slot2_type == IDLE || slot2_bank != wb_bank) ? 1'b1 : 1'b0;
+    wb_slot2ok <= !refresh_pending && (|wb_bank // Reserve bank 0 for slot 1
+        && (slot1_type == IDLE || slot1_bank != wb_bank)) ? 1'b1 : 1'b0;
 
     dr_reservertg <= rtgce && dr_adr[24:23]==rtgAddr[24:23] ? 1'b1 : 1'b0;
     dr_slot1ok <= !zatn && (slot2_type == IDLE || slot2_bank != dr_adr[24:23]) ? 1'b1 : 1'b0;
