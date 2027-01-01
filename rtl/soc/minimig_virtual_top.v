@@ -2309,6 +2309,7 @@ minimig #(
     .eaga_pt_hit  (eaga_pt_hit      ),
     .ddr3_cal     (ddr3_cal_q       ),
     .rtg_crtc_on  (crtc_on          ), // RTG on by its own raster: the OSD's status bit too
+    .eaga_scr     (eaga_scr         ), // EAGA: the overlay windows' registers are kept from the chipset
     .ext_int2     (crtc_irq         ), // the RTG raster's vertical blank (R9)
     .ext_int6     (aud_int          ),
     .ram_64meg    (ram_64meg        ),
