@@ -19,7 +19,8 @@ module tb_kick #(
 	parameter int HONIG = 0,                  // the span unit, the RTG blitter and the real DDR3 scheduler (with AP080, DDR3)
 	parameter int NATTY = 0,                  // the audio unit (with HONIG, and EAGA for its reader of the DDR3)
 	parameter int NCOH = 0,                   // NATTY_COH: Natty asks the data cache (with NATTY)
-	parameter int EAGA = 0                     // Apollo's screen (with HONIG)
+	parameter int EAGA = 0,                    // Apollo's screen (with HONIG)
+	parameter int ECHIP = 0                    // EAGA_CHIP: its pictures in chip RAM too (with NATTY)
 )(
 	input logic clk_114, clk_cpu, clk_28,      // rising edges aligned, as the MMCM's
 	input logic locked,
@@ -44,7 +45,7 @@ wire  [31:0]  v_addr, r_addr;
 wire  [127:0] r_wdata, r_rdata;
 
 minimig_virtual_top #(
-	.havertg(HONIG), .HONIG(HONIG), .NATTY(NATTY), .EAGA(EAGA), .haveaudio(0), .havec2p(0), .havespirtc(0), .havei2c(0), .SD_ENGINE(0), .CHIP8M(CHIP8M),
+	.havertg(HONIG), .HONIG(HONIG), .NATTY(NATTY), .EAGA(EAGA), .EAGA_CHIP(ECHIP), .haveaudio(0), .havec2p(0), .havespirtc(0), .havei2c(0), .SD_ENGINE(0), .CHIP8M(CHIP8M),
 	.haveddr3(DDR3), .z3ram3_size_log2(DDR3 ? 27 : 24), .ddr3_extra_boards(DDR3 ? 3 : 0), .RTG_DDR3(DDR3), .DDR3_L2(0), .DDR3_POST(POST), .DDR3_LINE64(LINE64), .SDRAM_L2(L2), .SDRAM_WCOMB(WCOMB),
 	.ap040_has_mmu(AP080 ? 0 : 1), .ap040_free_core(1), .ap040_faster(AP080 ? 0 : 1), .ap080(AP080), .cpu_clk_divide(AP080 ? 10 : 20)
 ) vt (

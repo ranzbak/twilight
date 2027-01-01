@@ -119,6 +119,8 @@ module minimig_openaars_top #(
   parameter CHIP8M = 0,
   // 1: the audio unit Natty (doc/natty.md); needs HONIG, and EAGA for samples in the DDR3
   parameter NATTY = 0,
+  // 1: EAGA shows pictures from chip RAM too (minimig_virtual_top EAGA_CHIP); needs EAGA and NATTY
+  parameter EAGA_CHIP = 0,
   // AP68040 island clock divider: 30 = clk_114/3 (stage D3),
   // 40 = clk_114/4 (pre-D3 rate, D3 architecture otherwise intact),
   // 20 = clk_114/2 = 56.72 MHz (the faster core, AP040_FASTER = 1),
@@ -715,6 +717,7 @@ minimig_virtual_top
   .EAGA(EAGA),
   .CHIP8M(CHIP8M),
   .NATTY(NATTY),
+  .EAGA_CHIP(EAGA_CHIP),
   .cpu_clk_divide(CPU_CLK_DIVIDE),
   .sdram_clk_lead_x10(SDRAM_CLK_LEAD_X10),
   .chip32(CHIP32),

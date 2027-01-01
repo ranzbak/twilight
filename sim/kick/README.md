@@ -34,6 +34,7 @@ On the simulation VM (`tools/cloud/hzsim.sh run`, which leaves out `lib/AP68040*
 | `NCOH=0\|1` | Natty asks the data cache, `NATTY_COH` (with `NATTY=1`, a core with `EXT_SOUND`) |
 | `COH=0\|1` | the unit's writes go to the core's data cache (`HONIG_COH`); needs a core with the parameter `EXT_WRITER`, `CORE080=<folder>` |
 | `EAGA=0\|1` | Apollo's screen is built in, with its registers; with `HONIG=1`. `ECOH=1` has it too |
+| `ECHIP=0\|1` | ... and shows pictures in chip RAM too (`EAGA_CHIP`); with `NATTY=1` |
 | `ECOH=0\|1` | the same cache knows of the screen unit too (`EAGA_COH`); with `COH=1` and a core with the parameter `EXT_SCREEN` |
 | `CMAP=0\|1` | ... and only the blocks that these units use are write-through (`CORE_MAP`); a core with the parameter `EXT_MAP`. `eaga.c` then has step 19 as well: what neither unit uses stays in the cache |
 | `ROM=<path>\|memtest\|blitf\|chip8m\|honig\|honig_coh\|natty\|nattyco\|nattyfill\|eaga\|eagatest\|earegs\|copper\|cophonig\|copnatty\|cophcrit\|slots`, `TAG=<name>` | the ROM, or one of the tests below; the name of the log, `build/kick/<TAG>.log` |
@@ -183,7 +184,12 @@ CORE080=<core with EXT_MAP> bash sim/kick/honig.sh cophonig cophonigteeth
 ```
 CORE080=<core with EXT_SCREEN> bash sim/kick/eagatest.sh        # seven legs at a time, over an hour; one leg: eagatest.sh 2; the Copper's part: eagatest.sh 64 192
 bash sim/kick/eagatest.sh look                                  # only compare the pictures that are there
+ECHIP=1 CORE080=<the same> bash sim/kick/eagatest.sh 256 768 1024 1536 2048     # S08: pictures in chip RAM
 ```
+
+The legs 256, 1024 and 2048, and 768 and 1536 with 8 MB (`chips()`): 8, 16 and 24 bit and a negative step, one also beside the chipset's display, a Copper list and the blitter; each picture is written in the middle of the one before and the very next one must be right, from chip RAM to
+chip RAM and to Fast RAM and back; a reset of the keyboard's and one of the board's in the middle; 1280x1024, for which the SDRAM is too slow: that one must be wrong and the next one right; over the end of chip RAM: the rows before it must be
+right, behind them stands what the SDRAM has there; a program's own address over a P96 screen. With 8 MB pictures go over the joins of the SDRAM's banks.
 
 ## Milestones, in order, with the times of AP080=0
 

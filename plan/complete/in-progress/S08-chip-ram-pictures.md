@@ -1,6 +1,6 @@
 # S08 EAGA: chip ram pictures
 
-What, test and gate: `plan/complete/eaga.md` section 7, row S08.  **First step (measure and design, no RTL): done 2027-01-01, branch cc-s08.  Waits for a decision: build it or drop it.**
+What, test and gate: `plan/complete/eaga.md` section 7, row S08.  **Built 2027-01-01 on branch cc-s08, behind `EAGA_CHIP`, default 0: see Result.  Sections 1 to 5 are the first step, measure and design.**
 
 **Correction (G02, 2026-12-30):** the plan to fetch through "the SDRAM port again" is slot 2 of `sdram_ctrl`, and slot 2 must never use a bank the chipset uses (bank 0; with 8 MB chip RAM bank 1 as well).
 Pictures in chip RAM must be fetched in slot 1, behind the chipset.
@@ -9,7 +9,7 @@ Pictures in chip RAM must be fetched in slot 1, behind the chipset.
 
 - **Room: enough.** Slot 1 always has at least 48 % of its rounds free, 3.4 of 7.1 million a second, whatever the chipset does: Agnus uses at most every second round. 640x360 in 16 bits needs 1.44 million at our 50 Hz.
 - **It fits** up to 640x400 in 16 bits with a large reserve; up to 848x480 in 16 bits and 1024x768 in 8 bits in every load measured.
-- **Cheap: about 80 LUTs** (yosys, a trial version: 79), 37 flip-flops, no block RAM. No change in `sdram_ctrl`, none in Agnus.
+- **Cheap: 51 LUTs** as built (yosys; the trial version: 79), 37 flip-flops, no block RAM. No change in `sdram_ctrl`, none in Agnus.
 - **Use: little but real.** Of the programs on this PC that show SAGA pictures, two and a game engine put them in chip RAM. On our machine they run with nothing to see.
 - **Advice: build it, small and last in line;** drop it if the image does not fit or misses its timing.
 
@@ -134,7 +134,54 @@ DDR3 and back; recordings of `slots.sv` with and without the picture: Agnus's an
 
 ## Progress
 
-- 2027-01-01: bench files `sim/kick/slots.c`, `slots.sv`, `slots_fit.c` (README there), measured on VM 1; design above. No RTL.
-- The four logs of the 8 MB runs end in "KICK FAIL: 0 resets, not 8": PARAM bit 2, which then chose the memory above 2 MB, is memtest's "with resets" for the bench. The recordings are complete (last step $70). It is bit 3 now.
+- 2027-01-01: bench files `sim/kick/slots.c`, `slots.sv`, `slots_fit.c` (README there), measured on VM 1; design above.
+- The four logs of the 8 MB runs end in "KICK FAIL: 0 resets, not 8": PARAM bit 2, which then chose the memory above 2 MB, is memtest's "with resets" for the bench. The recordings are complete (last step $70). It is bit 3 now. Repeated 2027-01-01 with `EAGA_CHIP=1` and the board's switches (6 screens in two runs, Turbo Kickstart off and on): all four KICK PASS.
+- 2027-01-01: accepted ("build it as you designed it", switch off by default) and built.
 
 ## Result
+
+**Built as designed, behind `EAGA_CHIP` (default 0; `EAGA_CHIP=1` for `build_ap040.tcl`, `ECHIP=1` for `sim/kick/run.sh`; needs `EAGA` and `NATTY`).** `eaga_fetch.v`, `eaga_pixel.v` and `natty_mem.v` have the new lines;
+`eaga_prog.v` none: `in_card` says "in chip RAM" too. `sdram_ctrl.v` and Agnus are as they were. Two things are other than in the trial version: `low` stays 0 for such a picture (else Honig and the RTG blitter would wait for an SDRAM that they do not use), and the
+address is taken as the Amiga sees it, so above 2 MB in bank 1, and behind the end of chip RAM what the SDRAM has for that address.
+
+**`EAGA_CHIP=0` is the netlist of before** (`sim/eaga/chip_same.sh`, yosys): `eaga_pixel` with all under it and `natty_mem` proven equal, every register and output, whatever the new inputs are (19,382 and 291 points); `minimig_virtual_top` around them by `whole.sh` with the board's parameters
+(3,368 points, and 3,093 with `NATTY=0`), nothing unproven.
+
+**`EAGA_CHIP=1` without a picture in chip RAM** changes nothing either:
+- `natty_mem`, the only way to the SDRAM, is proven the same as before as long as no picture asks.
+- The whole machine with the programs of `slots.c`, 60 million clocks, built with 0 and with 1: what slot 1 did in all 3.75 million rounds is the same, letter for letter, and so are the program's times to the clock.
+
+**With a picture that asks without an end** (`sim/eaga/chip_port.sh`): two real `sdram_ctrl` side by side, one with the picture, one without, same traffic in the same clocks.
+- Chipset, refresh and CPU: the same slots, addresses, data and answers in every clock, also with 8 MB of chip RAM.
+- Sound (CD and Natty): never more than **one** line of the picture before a line that waits.
+- The OSD's CPU: nothing, but for one case that CD sound has today as well: if it asks in the very clock before slot 1 is given away (one in 16), the port has the slot already and it waits **one** round, 140 ns. Changing that would mean a change in `sdram_ctrl.v`.
+- 13 planted faults, among them the picture before the CPU, before the refresh, before the OSD's CPU and before the sounds: all found.
+
+**Size** (yosys, `chip_same.sh size`):
+
+| Block | before | `EAGA_CHIP=0` | `EAGA_CHIP=1` | |
+|---|---:|---:|---:|---:|
+| `eaga_pixel` with the fetch | 329 | 319 | 365 | +36 |
+| `natty_mem` | 137 | 137 | 152 | +15 |
+| together | | | | **+51 LUTs, +37 flip-flops, 0 block RAM, 0 DSP** |
+
+(The ten LUTs between "before" and 0 are the tool's choice; the two are proven equal.)
+
+**Pictures from chip RAM in the whole machine** (`ECHIP=1 ./eagatest.sh 256 768 1024 1536 2048` in `sim/kick`, the board's switches, 2 and 8 MB, every pixel compared with the PC's own):
+- 640x480x8, 320x256x8 and 640x400x16: right, the last one also beside a chipset display, a Copper list and the blitter. 8 MB: the two big ones above 2 MB.
+- The keyboard's reset and the board's reset in the middle of a picture: right again after both.
+- 24 bit, a step backwards, chip RAM to Fast RAM and back from one picture to the next, a program's address over a P96 screen and back: right.
+- Over the end of chip RAM at 2 and at 8 MB: every row before the end right, the machine runs on. 8 MB: three pictures over the joins at 2, 4 and 6 MB right.
+- 1280x1024, more than the SDRAM gives: wrong, and the very next picture (from chip RAM, from Fast RAM) right.
+
+**Good to know**
+- A program that writes the mode before the address has, until the address is there, a picture from `$000000` for up to one picture; before, the chipset's screen stayed. The registers are Apollo's and the address is 0 after a reset, so a card should do the same (not checked on one).
+- **A bug of S08's own, found by the whole machine and repaired:** `in_card` looked at bits 23 to 21 of `base`, and while the driver's picture is on those are the driver's. With 2 MB of chip RAM a program's address over a P96 screen was then not taken. They come from the
+  program's address now (`prog_hi`); `sim/eaga/run.sh decode` has the case, and `MUT=progadr` puts the bug back.
+- Over a P96 screen the driver's raster sets the pace: 320x40 at 2 clocks a pixel asks 91 MB/s and ran dry, as it must; the leg shows that picture at 8 clocks a pixel.
+- More than the SDRAM gives: the picture is broken as section 4 says and nothing waits for it. Programs are not stopped from it.
+- `sim/eaga/run.sh` could not be built since B03 (the pin `mem_rst`); its cut of `minimig_virtual_top.v` and three benches know it again.
+
+**Found on the way, not S08's and not touched:** in `sdram_ctrl.v` with `WCOMB=0`, as on the board, `wb_slot2ok` is for one clock still about the address of the write before. A write of the CPU to another bank that reaches the write buffer in that clock (one in 16)
+can open a bank in slot 2 that slot 1 has open; the vendor's model reports it, without a picture too. `rtg_slot2bank_ok` beside it was made for the same fault. Seen in the bench with writes to bank 0 after writes to bank 1. On the board the CPU reaches chip RAM, slow RAM and
+Kickstart over the chip bus and most Fast RAM is in the DDR3, so what is left are writes that change between Zorro II RAM and the SDRAM's Zorro III board (not followed up).

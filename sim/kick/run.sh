@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# run.sh [AP080=0|1] [ROM=<path>|memtest|blitf|chipspd|chip8m|honig|natty|nattyco|nattyfill|eaga|eagatest|earegs|copper|cophonig|copnatty|cophcrit|copall|slots] [DDR3=0|1] [HONIG=0|1 [EAGA=0|1] [COH=0|1 [ECOH=0|1: with EAGA [CMAP=0|1]]] [NATTY=0|1: with EAGA [NCOH=0|1]]] [POST=0|1: DDR3_POST] [LINE64=0|1: DDR3_LINE64] [L2=0|1: SDRAM_L2] [WC=0|1: SDRAM_WCOMB] [CHIP8M=0|1] [THREADS=n] [BUILD=0|1] [RUN=0|1] [TAG=name] [+plusarg...]
+# run.sh [AP080=0|1] [ROM=<path>|memtest|blitf|chipspd|chip8m|honig|natty|nattyco|nattyfill|eaga|eagatest|earegs|copper|cophonig|copnatty|cophcrit|copall|slots] [DDR3=0|1] [HONIG=0|1 [EAGA=0|1] [COH=0|1 [ECOH=0|1: with EAGA [CMAP=0|1]]] [NATTY=0|1: with EAGA [NCOH=0|1] [ECHIP=0|1: EAGA_CHIP]]] [POST=0|1: DDR3_POST] [LINE64=0|1: DDR3_LINE64] [L2=0|1: SDRAM_L2] [WC=0|1: SDRAM_WCOMB] [CHIP8M=0|1] [THREADS=n] [BUILD=0|1] [RUN=0|1] [TAG=name] [+plusarg...]
 # Kickstart from reset to the first disk access; the last lines say KICK PASS or KICK FAIL (README.md).
 # Log: build/kick/<TAG>.log. In the environment: JOBS=n compile jobs (3), CORE080=<folder> another AP68080 (COH=1 needs one with EXT_WRITER, ECOH=1 one with EXT_SCREEN, CMAP=1 one with EXT_MAP, NCOH=1 one with EXT_SOUND),
 # EXTRA=<files> more sources (sim/agnus_uae/tap.sv).
 set -euo pipefail
 cd "$(dirname "$0")"
 R=$(cd ../.. && pwd)
-AP080=0 DDR3=0 POST=${POST:-0} LINE64=${LINE64:-0} L2=${L2:-1} WC=${WC:-1} THREADS=1 BUILD=1 RUN=1 TAG=run HONIG=0 EAGA=0 COH=0 ECOH=0 CMAP=0 NATTY=0 NCOH=0 CHIP8M=0
+AP080=0 DDR3=0 POST=${POST:-0} LINE64=${LINE64:-0} L2=${L2:-1} WC=${WC:-1} THREADS=1 BUILD=1 RUN=1 TAG=run HONIG=0 EAGA=0 COH=0 ECOH=0 CMAP=0 NATTY=0 NCOH=0 CHIP8M=0 ECHIP=0
 ROM=/home/paul/work/amiga/sdcard/kickstart/Kickstart-v3.1-rev-40.68-1993-Commodore-A1200.rom
 [ -f "$ROM" ] || ROM=$R/vm_rom/$(basename "$ROM")      # on the VM
 plant() { # <variable with a file's name> <sed arguments>: that file, edited, in a copy
@@ -18,13 +18,13 @@ plant() { # <variable with a file's name> <sed arguments>: that file, edited, in
 lib() { [ -d "$R/lib/$1/rtl" ] && echo "$R/lib/$1" || echo "$R/vm_lib/$1"; }
 PLUS=() FAULT=
 for a in "$@"; do case $a in
-	AP080=[01]|DDR3=[01]|POST=[01]|LINE64=[01]|HONIG=[01]|COH=[01]|ECOH=[01]|CMAP=[01]|EAGA=[01]|NATTY=[01]|NCOH=[01]|L2=[01]|WC=[01]|CHIP8M=[01]|THREADS=[0-9]*|BUILD=[01]|RUN=[01]|TAG=*|ROM=*|FAULT=*) declare "$a" ;;
+	AP080=[01]|DDR3=[01]|POST=[01]|LINE64=[01]|HONIG=[01]|COH=[01]|ECOH=[01]|CMAP=[01]|EAGA=[01]|NATTY=[01]|NCOH=[01]|L2=[01]|WC=[01]|CHIP8M=[01]|ECHIP=[01]|THREADS=[0-9]*|BUILD=[01]|RUN=[01]|TAG=*|ROM=*|FAULT=*) declare "$a" ;;
 	+*) PLUS+=("$a") ;;
 	*) echo "run.sh: unknown argument $a"; exit 2 ;;
 esac; done
 [ $ECOH$NATTY = 00 ] || EAGA=1
 [ $AP080$DDR3 = 11 ] || POST=0 LINE64=0
-B=build/ap080_${AP080}_ddr3_${DDR3}_t${THREADS}$([ $POST = 0 ] || echo _post)$([ $LINE64 = 0 ] || echo _l64)$([ $L2 = 1 ] || echo _l2off)$([ $WC = 1 ] || echo _wcoff)$([ $HONIG = 0 ] || echo _mg)$([ $COH = 0 ] || echo _coh)$([ $EAGA = 0 ] || echo _eaga)$([ $ECOH = 0 ] || echo _ecoh)$([ $CMAP = 0 ] || echo _map)$([ $NATTY = 0 ] || echo _nt)$([ $NCOH = 0 ] || echo _nc)$([ $CHIP8M = 0 ] || echo _c8)${FAULT:+_$FAULT}
+B=build/ap080_${AP080}_ddr3_${DDR3}_t${THREADS}$([ $POST = 0 ] || echo _post)$([ $LINE64 = 0 ] || echo _l64)$([ $L2 = 1 ] || echo _l2off)$([ $WC = 1 ] || echo _wcoff)$([ $HONIG = 0 ] || echo _mg)$([ $COH = 0 ] || echo _coh)$([ $EAGA = 0 ] || echo _eaga)$([ $ECOH = 0 ] || echo _ecoh)$([ $CMAP = 0 ] || echo _map)$([ $NATTY = 0 ] || echo _nt)$([ $NCOH = 0 ] || echo _nc)$([ $CHIP8M = 0 ] || echo _c8)$([ $ECHIP = 0 ] || echo _ec)${FAULT:+_$FAULT}
 mkdir -p "$B"
 if [ "$ROM" = memtest ] || [ "$ROM" = blitf ] || [ "$ROM" = chipspd ] || [ "$ROM" = chip8m ]; then
 	S=$ROM D=
@@ -179,7 +179,7 @@ sed -E 's/^(\s+out)=mem/\1<=mem/' "$R/rtl/minimig/paula_floppy_fifo.v" > "$B/pau
 [ "$(cat "$B/agnus_copper.v" "$B/paula_floppy_fifo.v" | grep -cE '^\s+(copjmp[12]|strobe[12]?|out) ?<= ?')" = 10 ] || { echo "run.sh: the edit of agnus_copper.v or paula_floppy_fifo.v failed"; exit 1; }
 verilator --cc --exe --build -j "${JOBS:-3}" --threads "$THREADS" -O3 --x-assign fast --x-initial fast --no-timing \
 	-Wno-fatal -Werror-PINMISSING -Werror-IMPLICIT -Wno-lint -Wno-style -Wno-MULTIDRIVEN -Wno-STMTDLY -Wno-TIMESCALEMOD \
-	--top-module tb_kick -GAP080="$AP080" -GDDR3="$DDR3" -GPOST="$POST" -GLINE64="$LINE64" -GL2="$L2" -GWCOMB="$WC" -GCHIP8M="$CHIP8M" -GHONIG="$HONIG" -GEAGA="$EAGA" -GNATTY="$NATTY" -GNCOH="$NCOH" $([ $HONIG = 0 ] || echo +define+XILINX_SIMULATOR) $([ $COH = 0 ] || echo +define+HONIG_COH) $([ $ECOH = 0 ] || echo +define+EAGA_COH) $([ $CMAP = 0 ] || echo +define+CORE_MAP) $([ $NCOH = 0 ] || echo +define+NATTY_COH) $([ $LINE64 = 0 ] || echo +define+CORE_LONG_LINE=1) $(grep -qsw chip8m "$C/rtl/ap68080.sv" && echo +define+AP080_CHIP8M || true) $(grep -qs ipl_v20 "$C/rtl/ap68080.sv" && echo +define+AP080_V20 || true) --Mdir "$B/obj" -o kick -CFLAGS "-DAP080=$AP080" \
+	--top-module tb_kick -GAP080="$AP080" -GDDR3="$DDR3" -GPOST="$POST" -GLINE64="$LINE64" -GL2="$L2" -GWCOMB="$WC" -GCHIP8M="$CHIP8M" -GHONIG="$HONIG" -GEAGA="$EAGA" -GNATTY="$NATTY" -GNCOH="$NCOH" -GECHIP="$ECHIP" $([ $HONIG = 0 ] || echo +define+XILINX_SIMULATOR) $([ $COH = 0 ] || echo +define+HONIG_COH) $([ $ECOH = 0 ] || echo +define+EAGA_COH) $([ $CMAP = 0 ] || echo +define+CORE_MAP) $([ $NCOH = 0 ] || echo +define+NATTY_COH) $([ $LINE64 = 0 ] || echo +define+CORE_LONG_LINE=1) $(grep -qsw chip8m "$C/rtl/ap68080.sv" && echo +define+AP080_CHIP8M || true) $(grep -qs ipl_v20 "$C/rtl/ap68080.sv" && echo +define+AP080_V20 || true) --Mdir "$B/obj" -o kick -CFLAGS "-DAP080=$AP080" \
 	-MAKEFLAGS "OPT_FAST='-O2 -march=native' OPT_SLOW=-O1 OPT_GLOBAL=-O2" \
 	-I"$C/rtl" -I"$C/rtl/fpu" -I"$C/rtl/gen" -I"$R/rtl/soc" -I"$R/fpga/openaars" \
 	kick.vlt -y "$R/rtl/minimig" -y "$R/rtl/sdram" -y "$R/rtl/rtg" -y "$R/rtl/fifo" -y "$R/rtl/io" -y "$R/rtl/clock" -y "$R/rtl/ddr3" -y "$R/rtl/honig" -y "$R/rtl/natty" -y "$R/rtl/eaga" \

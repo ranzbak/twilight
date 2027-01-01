@@ -69,7 +69,7 @@ grep -q "chip8m," build/nm_old.v && { echo "FAIL:  $MEMBASE has the 8 MB in natt
 mem8() { # natty_mem.v, value of chip8m
   sed 's/module natty_mem/module nm_new/' $1 > build/nm_new.v
   printf 'module gold (%s); nm_old #(.DDR3(1), .SIZE_LOG2(27), .EXTRA(3)) u (.aud_addr(aud_addr[22:0]), .*); assign aud_addr[23] = 1'"'b0"'; endmodule
-module gate (%s); nm_new #(.DDR3(1), .SIZE_LOG2(27), .EXTRA(3)) u (.chip8m(%s), .hurry(1), .snd_ok(1), .wr_took(0), .wr_sent(0), .snd_req(), .snd_ln(), .wr_push(), .*); endmodule\n' "$P8" "$P8" "$2" > build/nm_top.sv
+module gate (%s); nm_new #(.DDR3(1), .SIZE_LOG2(27), .EXTRA(3)) u (.chip8m(%s), .hurry(1), .snd_ok(1), .wr_took(0), .wr_sent(0), .snd_req(), .snd_ln(), .wr_push(), .pic_req(0), .pic_addr(0), .pic_fill(), .*); endmodule\n' "$P8" "$P8" "$2" > build/nm_top.sv
   yosys -p "read_verilog -sv build/nm_old.v build/nm_new.v build/nm_top.sv; hierarchy; proc; flatten; opt_clean; equiv_make gold gate eq; hierarchy -top eq; equiv_simple; equiv_induct; equiv_status -assert" > build/mem8.log 2>&1; }
 mem8 $R/natty/natty_mem.v "1'b0"; say $? "natty_mem, chip8m = 0: $(grep -o 'Found [0-9]* .equiv cells' build/mem8.log | tail -1)"
 # ... and a fault in each must show: compared and different, not a file that does not compile.  First a pin or a switch of Natty that is not off

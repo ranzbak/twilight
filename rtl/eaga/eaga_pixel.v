@@ -7,7 +7,9 @@
 //             whatever bits 31:24 are.  One board a
 //             picture: what runs on past a board's end shows the DDR3 behind it,
 //             past the card's end the card's start (as rtl/rtg did).
-//             Not in the DDR3: nothing is read and black is 1.
+//             CHIP = 1: in chip RAM too (in_card says so, S08).  What runs on past its
+//             end shows what the SDRAM has there.
+//             Elsewhere: nothing is read and black is 1.
 //   fmt       Apollo's: 1 8 bit, 2 R5G6B5, 3 1R5G5B5, 4 R8G8B8, 5 A8R8G8B8, 6 YUV;
 //             others black
 //   dense     a pixel every clock.  With 32 bit that is as much as the DDR3 gives at
@@ -19,14 +21,16 @@
 //             0: the bytes to skip after a row, signed (Apollo's modulo)
 //   split     (driver) from this row on the picture is at sbase in the card; $FFF off
 //   twice     each row is shown two times
-//   reset_n   low for at least five clocks, once a picture
+//   reset_n   low for at least five clocks, once a picture; 20 after or before a picture in chip RAM
 //   adv       once a pixel; the next pixel's colour is in rgb two clocks later
 //   line_end  once after each shown row, 20 clocks or more before the next
 //   aux_*     a second reader on the same port, for Natty (eaga_fetch)
+//   c_*       chip RAM, by natty_mem (eaga_fetch)
 `default_nettype none
 module eaga_pixel #(
   parameter SIZE_LOG2 = 27,        // as honig_mem: z3ram3_size_log2, ddr3_extra_boards
-  parameter EXTRA     = 3
+  parameter EXTRA     = 3,
+  parameter CHIP      = 0          // 1: pictures in chip RAM
 ) (
   input  wire         clk,
   input  wire         reset_n,
@@ -60,6 +64,12 @@ module eaga_pixel #(
   input  wire [27:4]  aux_addr,
   output wire         aux_accept,
   output wire         aux_valid,
+  input  wire         chip8m,      // $200000-$7FFFFF is chip RAM
+  input  wire [23:21] prog_hi,     // of the program's address, whose picture base may not be yet: for in_card
+  output wire         c_req,
+  output wire [23:4]  c_addr,
+  input  wire         c_fill,
+  input  wire [15:0]  c_d,
   // display
   input  wire         adv,
   input  wire         line_end,
@@ -83,12 +93,13 @@ module eaga_pixel #(
     end
   end endgenerate
   assign      in_board = hit != 4'd0;
-  assign      in_card  = !in_board && card_ena && base[31:30] == 2'b01 && base[26:24] == 3'b000;
+  wire        in_chip  = CHIP != 0 && {base[31:24], prog_hi[23]} == 9'd0 && (chip8m || prog_hi[22:21] == 2'd0);
+  assign      in_card  = (!in_board && card_ena && base[31:30] == 2'b01 && base[26:24] == 3'b000) || in_chip;
 
   // In 32 bit the picture is taken one byte on, at its red: then a pixel is
   // three bytes in every true colour format.
   wire        f32 = fmt == 3'd5;
-  reg         f32_r, show = 1'b0, card;
+  reg         f32_r, show = 1'b0, card, chip;
   reg  [3:0]  top;
   reg  [23:0] low24;
   wire        board = in_board && !in_drv;
@@ -98,6 +109,7 @@ module eaga_pixel #(
       top  <= hit[0] ? hi[0] : hit[1] ? hi[1] : hit[2] ? hi[2] : hi[3];     // (the card: eaga_fetch)
       low24 <= {base[23:1], base[0] | f32_r};
       card <= !board;
+      chip <= in_chip && !in_drv;
       show <= (in_board || in_card || in_drv) && fmt != 3'd0 && fmt != 3'd7 && !(f32 && dense);
     end
     black <= !show;
@@ -118,11 +130,12 @@ module eaga_pixel #(
     .width(width), .unit(unit), .step_own(step_own), .step_in(step), .twice(twice),
     .ln_addr(ln_addr), .ln_bytes(ln_bytes), .ln_valid(ln_valid), .ln_next(ln_next)
   );
-  eaga_fetch fetch (
+  eaga_fetch #(.CHIP(CHIP)) fetch (
     .clk(clk), .reset_n(reset_n), .stream(stream), .fmt32(f32_r), .show(show), .card(card),
     .ln_addr(ln_addr), .ln_bytes(ln_bytes), .ln_valid(ln_valid), .ln_next(ln_next),
     .vreq(vreq), .vaddr(vaddr), .vaccept(vaccept), .vvalid(vvalid), .vdata(vdata), .mem_rst(mem_rst),
     .aux_req(aux_req), .aux_addr(aux_addr), .aux_accept(aux_accept), .aux_valid(aux_valid),
+    .chip(chip), .c_req(c_req), .c_addr(c_addr), .c_fill(c_fill), .c_d(c_d),
     .we(we), .waddr(waddr), .wd(wd), .wline(wline), .line_free(line_free), .low(low)
   );
   eaga_unpack unpack (
