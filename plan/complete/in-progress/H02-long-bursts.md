@@ -281,6 +281,9 @@ Calculated from step 1's measurements, not simulated with the RTL: B alone Masag
 
 **Not done:** no board run, no timing; Natty's `fill` and `wait` (`sim/kick/natty.sh`, with `POST` and `LINE64` in the environment) need a core with T089 and wait for its last form; Masagin, Garden and RiVA with B are calculated, not simulated.  6235551b (the blitter's fence) was simulated together with B only; alone it has the netlist proof.
 
+**Board** (Paul, 2027-01-01, image i11a: A and B, without 8a and C; in brackets the image before, at 113.44 MHz): a line of 64 bytes that is not in the cache takes 474 and 410 ns to read, 54 and 47 clocks (1294 and 1234 ns, 147 and 140 clocks), and
+1014 ns to write, 115 clocks (1871 ns, 212 clocks).  Plain writes to the card 54.2 MB/s (37.6).  Masagin 30.8 pictures a second (27.6), Ink 23.5 (20.0), Garden 49.5 (49.3, the screen's limit).
+
 ## Step 8a: stores one behind the other, built, 2026-12-31 (branch `cc-h02` here, `cc-h02d` in the core, from 12e3642)
 
 `STORE_B2B=1` (off by default, no DDR3 switch needed): what it does and its paths are in [H02-contract.md](../H02-contract.md), section 8.
