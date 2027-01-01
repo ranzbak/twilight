@@ -171,6 +171,54 @@ else
 //-----------------------------------------------------------------
 // DDR Clock
 //-----------------------------------------------------------------
+// The clock leaves through a SERDES like the strobe, so the router has no part
+// in its way to the pad: as ~clk_i through a LUT and the fabric it took 6.2 to
+// 6.7 ns from the PLL (slow corner), the strobe's way is 5.0, and the strobe was
+// 2.9 to 3.3 ns ahead of the clock (the memory allows 2.2 = a quarter of a clock).
+// It rises 3.31 ns after the clock edge: the strobe (2.76) 0.55 ns before it,
+// the commands 3.3 ns before and 5.5 ns after it.  The pattern is constant.
+wire ck_w;
+
+OSERDESE2
+#(
+     .SERDES_MODE("MASTER")
+    ,.DATA_WIDTH(8)
+    ,.TRISTATE_WIDTH(1)
+    ,.DATA_RATE_OQ("DDR")
+    ,.DATA_RATE_TQ("BUF")
+)
+u_serdes_ck
+(
+   .CLK(clk_ddr_i)
+  ,.CLKDIV(clk_i)
+  ,.D1(0)
+  ,.D2(0)
+  ,.D3(0)
+  ,.D4(1)
+  ,.D5(1)
+  ,.D6(1)
+  ,.D7(1)
+  ,.D8(0)
+  ,.OCE(1)
+  ,.RST(rst_i)
+  ,.SHIFTIN1(0)
+  ,.SHIFTIN2(0)
+  ,.T1(0)
+  ,.T2(0)
+  ,.T3(0)
+  ,.T4(0)
+  ,.TBYTEIN(0)
+  ,.TCE(0)
+
+  ,.OQ(ck_w)
+  ,.OFB()
+  ,.SHIFTOUT1()
+  ,.SHIFTOUT2()
+  ,.TBYTEOUT()
+  ,.TFB()
+  ,.TQ()
+);
+
 // Differential clock output
 OBUFDS
 #(
@@ -178,7 +226,7 @@ OBUFDS
 )
 u_pad_ck
 (
-     .I(~clk_i)
+     .I(ck_w)
     ,.O(ddr3_ck_p_o)
     ,.OB(ddr3_ck_n_o)
 );

@@ -86,6 +86,7 @@
 //   +TE_PADS=<file>  the same per pad: 18 numbers in ps, DQ0..DQ15, DQS0, DQS1;
 //                    18 more: for switching off
 //   +TE_AFTER        these delays only after the calibration (1000 ps before)
+//   +CK_X=<ps>       the clock later (or earlier, < 0) at the memory's pins
 //   +SHORT           a quarter of the traffic, no check of the speed
 //   +MASKONLY        run ONLY the DM tests (12..15) over 4 KB and stop.  No
 //                    80-point alignment grid, so it finishes in a couple of
@@ -543,11 +544,40 @@ assign ddr3_dqs_n = fpga_dqs_n_drv;
 //-----------------------------------------------------------------
 // Micron DDR3 model
 //-----------------------------------------------------------------
+// +CK_X: a clock that runs steadily, so "earlier" is a period less that much later
+integer ck_arg;
+real    ck_x = 0.0;
+reg     mem_ck_p = 1'b0, mem_ck_n = 1'b1, ck_told = 1'b0;
+initial if ($value$plusargs("CK_X=%d", ck_arg)) begin
+    ck_x = ck_arg / 1000.0;
+    $display("INFO: CK %.3f ns later at the memory", ck_x);
+    if (ck_x < 0.0) ck_x = ck_x + TE_CK;
+end
+always @(ddr3_ck_p) mem_ck_p <= #(ck_x) ddr3_ck_p;
+always @(ddr3_ck_n) mem_ck_n <= #(ck_x) ddr3_ck_n;
+// where the clock, the strobe and the commands are at the memory's pins
+real    ck_t = 0.0, ck_cmd = 0.0, ck_lead = 0.0, ck_su = 1000.0, ck_h = 1000.0;
+always @(posedge mem_ck_p) begin
+    ck_t = $realtime;
+    if (init_done === 1'b1 && ck_t - ck_cmd < ck_su) ck_su = ck_t - ck_cmd;
+end
+always @(ddr3_ras_n or ddr3_cas_n or ddr3_we_n or ddr3_ba or ddr3_addr) begin
+    ck_cmd = $realtime;
+    if (init_done === 1'b1 && ck_cmd - ck_t < ck_h) ck_h = ck_cmd - ck_t;
+end
+always @(posedge mem_dqs_p_drv[0]) if (init_done === 1'b1 && !ck_told && mem_dqs_p_drv[0] === 1'b1) begin
+    ck_told = 1'b1;
+    ck_lead = ck_t + TE_CK - $realtime;
+    if (ck_lead > TE_CK / 2) ck_lead = ck_lead - TE_CK;
+    $display("INFO: CK: the strobe rises %.3f ns before it (2.2 allowed, and as much after it)", ck_lead);
+end
+final $display("INFO: CK: commands at least %.3f ns before and %.3f ns after it", ck_su, ck_h);
+
 ddr3 u_ram
 (
      .rst_n(ddr3_reset_n)
-    ,.ck(ddr3_ck_p)
-    ,.ck_n(ddr3_ck_n)
+    ,.ck(mem_ck_p)
+    ,.ck_n(mem_ck_n)
     ,.cke(ddr3_cke)
     ,.cs_n(ddr3_cs_n)
     ,.ras_n(ddr3_ras_n)
