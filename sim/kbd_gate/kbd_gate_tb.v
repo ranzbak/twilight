@@ -7,7 +7,10 @@ module kbd_gate_tb;
   reg clk = 0, clk7_en = 1, reset = 1, dis = 0;
   reg sa = 0, sb = 0; reg [7:0] ca = 0, cb = 0;
   wire pa, pb;
-  kbd_release_gate dut(.clk(clk), .clk7_en(clk7_en), .reset(reset), .disabled(dis),
+`ifndef CHIPSET_LUTRAM
+ `define CHIPSET_LUTRAM 0
+`endif
+  kbd_release_gate #(.CHIPSET_LUTRAM(`CHIPSET_LUTRAM)) dut(.clk(clk), .clk7_en(clk7_en), .reset(reset), .disabled(dis),
                        .strobe_a(sa), .code_a(ca), .strobe_b(sb), .code_b(cb),
                        .pass_a(pa), .pass_b(pb), .clr(1'b0), .clr_idx(7'd0), .down_o());
   always #5 clk = ~clk;
@@ -29,7 +32,7 @@ module kbd_gate_tb;
   endtask
   localparam LAMIGA = 8'h66, LALT = 8'h64, KEY_A = 8'h20, CURSOR_UP = 8'h4c, RETURN = 8'h44;
   initial begin
-    repeat (3) @(negedge clk); reset = 0;
+    repeat (130) @(negedge clk); reset = 0;
     // OSD closed: everything passes
     ev_a(KEY_A, 1, "closed press");
     ev_a(KEY_A | 8'h80, 1, "closed release");
@@ -52,7 +55,7 @@ module kbd_gate_tb;
     // reset clears the table
     ev_a(LAMIGA, 0, "press while open");
     @(negedge clk); dis = 0; ev_a(LAMIGA, 1, "press closed");
-    @(negedge clk); reset = 1; @(negedge clk); reset = 0; dis = 1;
+    @(negedge clk); reset = 1; repeat (130) @(negedge clk); reset = 0; dis = 1;
     ev_a(LAMIGA | 8'h80, 0, "release after reset blocked");
     if (errs == 0) $display("KBD_GATE PASS"); else $display("KBD_GATE FAIL (%0d)", errs);
     $finish;

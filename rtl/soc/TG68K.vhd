@@ -532,6 +532,9 @@ entity TG68K is
 		-- 1: a line of 64 bytes is read with one request (the core's mem_blk),
 		-- a long word a clock (ap040_ram_seq line64; ddr3_fastram LINE64)
 		ddr_line64       : integer := 0;
+		-- 1: the dirty blocks of a line leave the core in one job (its mem_lreq;
+		-- ddr3_fastram LINEW), when they are for the DDR3
+		ddr_linew        : integer := 0;
 		-- 1: with the AGA chipset, an aligned longword to chip RAM -- or a
 		-- longword READ of the Kickstart ROM with Turbo kick off -- is ONE 7 MHz
 		-- chipset cycle carrying both words, as on the A1200/A4000's 32-bit chip
@@ -619,6 +622,11 @@ entity TG68K is
 		ddr_line_req    : out    std_logic;
 		ddr_wr_pend     : out    std_logic;                      -- ddr_post: an answered store that ddr3_fastram's wr_idle does not know yet
 		ddr_line_blk    : out    std_logic_vector(3 downto 0);   -- ddr_line64: /= 0 the 64 bytes round that line, in that order
+		-- ddr_linew: a line's dirty blocks (ddr3_fastram's lw_*); a long word is on ddr_wadr and ddr_wdat with ddr_lw_v
+		ddr_lw_req      : out    std_logic;
+		ddr_lw_v        : out    std_logic;
+		ddr_lw_room     : in     std_logic                     := '0';
+		ddr_lw_on       : in     std_logic                     := '0';
 		ddr_line_ack    : in     std_logic                     := '0';
 		ddr_line_rdat   : in     std_logic_vector(127 downto 0) := (others => '0');
 		-- the DDR3 island's init-done flag: before it an access is held
@@ -1008,6 +1016,10 @@ ARCHITECTURE logic OF TG68K IS
 	SIGNAL x_instr    : std_logic;
 	SIGNAL x_size     : std_logic_vector(1 downto 0);
 	SIGNAL m_blk      : std_logic_vector(3 downto 0) := "0000"; -- the AP68080's, with a line read: all 64 bytes
+	SIGNAL m_lreq     : std_logic := '0';               -- the AP68080's line write: a level, never with m_req
+	SIGNAL m_wv       : std_logic := '0';               -- ... a long word of it
+	SIGNAL lw_no      : std_logic := '0';               -- ... not for the DDR3
+	SIGNAL rd_idle    : std_logic;                      -- the DDR3's sequencer has nothing
 	SIGNAL x_line     : std_logic;                      -- a line read the DDR3 may burst
 	SIGNAL x_addr     : std_logic_vector(31 downto 0);
 	SIGNAL x_wdata    : std_logic_vector(31 downto 0);
@@ -1333,6 +1345,10 @@ ARCHITECTURE logic OF TG68K IS
 			mem_addr     : out std_logic_vector(31 downto 0);
 			mem_wdata    : out std_logic_vector(31 downto 0);
 			mem_fc       : out std_logic_vector(2 downto 0);
+			mem_lreq     : out std_logic;
+			mem_wv       : out std_logic;
+			mem_lroom    : in  std_logic;
+			mem_lno      : in  std_logic;
 			mem_ack      : in  std_logic;
 			mem_burst    : in  std_logic;
 			mem_rdata    : in  std_logic_vector(31 downto 0);
@@ -1757,7 +1773,10 @@ BEGIN
 				burst  => rd_burst,
 				l_req  => ddr_line_req,
 				l_ack  => ddr_line_ack,
-				l_rdat => ddr_line_rdat
+				l_rdat => ddr_line_rdat,
+				lw     => m_wv,
+				u_lw   => ddr_lw_v,
+				idle   => rd_idle
 			);
 	END GENERATE;
 
@@ -1772,6 +1791,8 @@ BEGIN
 		rd_wpend <= '0';
 		rd_rdata <= (OTHERS => '0');
 		ddr_line_req <= '0';
+		ddr_lw_v <= '0';
+		rd_idle  <= '0';
 		rd_burst <= '0';
 	END GENERATE;
 
@@ -1901,6 +1922,20 @@ BEGIN
 		END IF;
 	END PROCESS;
 
+	-- A line write.  m_addr's decode is the router's, but no sequencer and no
+	-- chipset cycle sees a request: x_req is low.  Anything but the DDR3 says no
+	-- before a long word has come, and the core stores them one by one.
+	PROCESS(clk)
+	BEGIN
+		IF rising_edge(clk) THEN
+			ddr_lw_req <= '0';
+			lw_no      <= '0';
+			IF ddr_linew /= 0 THEN
+				ddr_lw_req <= m_lreq AND x_ddr AND ddr_ready AND rd_idle;
+				lw_no      <= m_lreq AND NOT x_ddr AND NOT lw_no;
+			END IF;
+		END IF;
+	END PROCESS;
 	ddr_wr_pend <= rd_wpend;
 	ddr_line_blk <= m_blk;                              -- (no walker beside the core that has it)
 	x_done <= rs_ack OR rd_ack OR ak_done OR c32_done OR mg_done;
@@ -2399,7 +2434,8 @@ BEGIN
 		BEGIN
 			-- ddr_post: the last store is out of the sequencer, which the reset clears
 			-- (ddr3_fastram, behind it, keeps what it has over a reset of the CPU)
-			rst_ack <= c_rst_ack AND NOT rd_wpend;
+			-- (ddr_linew: and the last block of a line has room no longer, it is with the controller)
+			rst_ack <= c_rst_ack AND NOT rd_wpend AND NOT ddr_lw_on;
 			cpu : COMPONENT ap68080_minimig
 				PORT MAP(
 					clk          => clk_cpu,
@@ -2437,6 +2473,10 @@ BEGIN
 					mem_addr     => m_addr,
 					mem_wdata    => m_wdata,
 					mem_fc       => m_fc,
+					mem_lreq     => m_lreq,
+					mem_wv       => m_wv,
+					mem_lroom    => ddr_lw_room,
+					mem_lno      => lw_no,
 					mem_ack      => pc_ack,
 					mem_burst    => x_burst_r,
 					mem_rdata    => pc_rdata,
@@ -2927,6 +2967,9 @@ BEGIN
 		SEVERITY failure;
 	ASSERT ddr_line64 = 0 OR (ap080 /= 0 AND ddr_burst /= 0)
 		REPORT "TG68K: ddr_line64 needs ap080 and ddr_burst"
+		SEVERITY failure;
+	ASSERT ddr_linew = 0 OR ap080 /= 0
+		REPORT "TG68K: ddr_linew needs ap080"
 		SEVERITY failure;
 	ASSERT ap080 = 0 OR (ap040_free_core /= 0 AND ap040_faster = 0)
 		REPORT "TG68K: ap080 = 1 needs ap040_free_core = 1 and ap040_faster = 0"

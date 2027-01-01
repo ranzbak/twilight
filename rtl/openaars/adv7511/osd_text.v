@@ -37,8 +37,10 @@
 //                                    txt_cfg to the live ones at the next
 //                                    i_frame.  2-FF synchroniser on the
 //                                    toggle only; the staging values must
-//                                    be static from the toggle to that frame
-//                                    pulse (the firmware writes them first)
+//                                    be static from the toggle to 16 clocks
+//                                    after that frame pulse (the firmware
+//                                    writes them first).  The palette is
+//                                    copied an entry a clock, in the blanking
 //   A cell or glyph rewritten while it is displayed shows one wrong pixel
 //   for one frame (accepted, plan 7.3); palette and window never tear.
 //
@@ -102,7 +104,7 @@
 //   +7  font RAM output register
 //   +8  the glyph bit
 //   +9  palette index: bit ? attr[3:0] : attr[7:4]
-//   +10 palette entry (16:1 mux)
+//   +10 palette entry (LUT RAM)
 //   +11 effective mode (2 outside the window), colour + video sum
 //   +12 o_r/g/b
 //
@@ -169,10 +171,10 @@ localparam [11:0] XEND = H_ACT - LEADV;    // xi on the raster: [4096-LEAD, 4096
 localparam [11:0] XWRAP = 12'd0 - LEADV;
 
 // ---- staging palette (wclk) -----------------------------------------------------------------
-reg [1:0] stg_m [0:15];
-reg [7:0] stg_r [0:15];
-reg [7:0] stg_g [0:15];
-reg [7:0] stg_b [0:15];
+(* ram_style = "distributed" *) reg [1:0] stg_m [0:15];
+(* ram_style = "distributed" *) reg [7:0] stg_r [0:15];
+(* ram_style = "distributed" *) reg [7:0] stg_g [0:15];
+(* ram_style = "distributed" *) reg [7:0] stg_b [0:15];
 integer i;
 initial for (i = 0; i < 16; i = i + 1) begin
   stg_m[i] = 2'd0; stg_r[i] = 8'd0; stg_g[i] = 8'd0; stg_b[i] = 8'd0;
@@ -190,20 +192,19 @@ end
 (* ASYNC_REG = "TRUE" *) reg [1:0] s_commit = 2'b00;
 reg        r_ack    = 1'b0;
 reg [39:0] live_cfg = 40'd0;          // enable 0 until the first commit
-reg [1:0]  live_m [0:15];
-reg [23:0] live_c [0:15];             // {r, g, b}
-initial for (i = 0; i < 16; i = i + 1) begin
-  live_m[i] = 2'd2; live_c[i] = 24'd0;
-end
+(* ram_style = "distributed" *) reg [25:0] live [0:15];    // {mode, r, g, b}
+initial for (i = 0; i < 16; i = i + 1) live[i] = {2'd2, 24'd0};
+reg [4:0]  r_copy   = 5'd16;          // the entry to copy, 16: none
 always @(posedge clk) begin
   s_commit <= {s_commit[0], txt_commit};
+  if (!r_copy[4]) begin
+    live[r_copy[3:0]] <= {stg_m[r_copy[3:0]], stg_r[r_copy[3:0]], stg_g[r_copy[3:0]], stg_b[r_copy[3:0]]};
+    r_copy <= r_copy + 5'd1;
+  end
   if (i_frame && (s_commit[1] != r_ack)) begin
     r_ack    <= s_commit[1];
     live_cfg <= txt_cfg;
-    for (i = 0; i < 16; i = i + 1) begin
-      live_m[i] <= stg_m[i];
-      live_c[i] <= {stg_r[i], stg_g[i], stg_b[i]};
-    end
+    r_copy   <= 5'd0;
   end
 end
 
@@ -356,8 +357,7 @@ always @(posedge clk) begin
   idx9  <= bit8 ? attr[ADLY][3:0] : attr[ADLY][7:4];
   win9  <= win8;
   // +10: palette entry
-  pm10  <= live_m[idx9];
-  pc10  <= live_c[idx9];
+  {pm10, pc10} <= live[idx9];
   win10 <= win9;
   // +11: the effective mode (2 outside the window)
   me11 <= win10 ? pm10 : 2'd2;

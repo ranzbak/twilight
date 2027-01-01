@@ -3,6 +3,7 @@
 # since G04 L3 and L4, those take the sprite's words one lores pixel earlier here (tb.v: spres_o) and
 # only the odd sprite's attach bit counts.
 #   ./run.sh [seed]
+#   CHIPSET_LUTRAM=1 ./run.sh    with the registers in LUT RAM (F01)
 #   MUT=1 ./run.sh    a pixel count that starts one late: MUST fail
 set -e
 cd "$(dirname "$0")"; mkdir -p build
@@ -11,6 +12,7 @@ for f in $F; do
   git show bda2bf99:rtl/minimig/$f.v | sed -E 's/\b(denise_(sprites_shifter|bitplane_shifter|sprites|bitplanes))\b/o_\1/' > build/o_$f.v
   cp $R/$f.v build/$f.v
 done
+[ "${CHIPSET_LUTRAM:-0}" = 0 ] || sed -i 's/CHIPSET_LUTRAM = 0/CHIPSET_LUTRAM = 1/' build/denise_*.v
 sed -i -e 's/load_del <= load;/load_del <= load; hela <= datla; helb <= datlb;/' -e 's/^reg    load_del;/&\nreg [63:0] hela, helb;/' \
   -e 's/shifta\[63:0\] <= datla/shifta[63:0] <= hela/; s/shiftb\[63:0\] <= datlb/shiftb[63:0] <= helb/' build/o_denise_sprites_shifter.v
 sed -i 's/ || (!aga \&\& attach[0246])//' build/o_denise_sprites.v

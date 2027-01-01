@@ -12,9 +12,11 @@ for mode in ${*:-normal mutant}; do
     grep -q 'allowed = !dis;' $B/amiga_keyboard_mut.v || { echo "mutant not applied"; exit 2; }
     src=$B/amiga_keyboard_mut.v; want=FAIL
   fi
-  iverilog -g2012 -o $B/tb_$mode.vvp $HERE/kbd_gate_tb.v $src 2>&1 | grep -v -i 'warning' || true
+  for s in 0 1; do     # CHIPSET_LUTRAM
+  iverilog -g2012 -DCHIPSET_LUTRAM=$s -o $B/tb_$mode.vvp $HERE/kbd_gate_tb.v $src 2>&1 | grep -v -i 'warning' || true
   out=$(vvp -n $B/tb_$mode.vvp | grep -E 'KBD_GATE (PASS|FAIL)')
-  echo "$mode: $out (want $want)"
+  echo "$mode, CHIPSET_LUTRAM=$s: $out (want $want)"
   echo "$out" | grep -q "$want" || rc=1
+  done
 done
 exit $rc

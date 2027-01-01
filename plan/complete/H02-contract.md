@@ -1,6 +1,6 @@
 # H02 step 2: the contract for whole lines between the core and the DDR3
 
-2026-12-31, design only: no RTL in the trees.  Core main 1c05e8e (with the map, H01), superproject a7f83091.  The gains of step 1 are in `in-progress/H02-long-bursts.md`.
+2026-12-31, design only: no RTL in the trees.  Core main 1c05e8e (with the map, H01), superproject a7f83091.  The gains of step 1 are in `done/H02-long-bursts.md`.
 
 **Recommendation.**  Build A, then B, then C (section 5): about 220 LUTs together, no block RAM.  Leave the gather register out for now, and the SDRAM for good.  (C since then: section 8, which replaces what sections 1, 4 and 5 say of it.)
 A is new: the wrapper answers a store at once, and the front end collects stores into 16 bytes.  It costs about 15 LUTs, changes nothing in the core and gives about half of what the gather register was meant to give.
@@ -130,7 +130,7 @@ An image after A alone is useful: it shows the gain on the board with next to no
 2. The gather register: may it wait until A to C have run on the board?  It would give Gravity another 11 % and Masagin 2 to 3 fps for 121 LUTs.
 
 ## 6. Step A as built
-Switch `DDR3_POST=1` in `tools/vivado/build_ap040.tcl` (needs `AP080=1`, `DDR3_L2=0`); without it the netlist is today's.  The core is unchanged.  Results and tests: `in-progress/H02-long-bursts.md`.
+Switch `DDR3_POST=1` in `tools/vivado/build_ap040.tcl` (needs `AP080=1`, `DDR3_L2=0`); without it the netlist is today's.  The core is unchanged.  Results and tests: `done/H02-long-bursts.md`.
 
 - **Simpler than the sketch.**  The sequencer (`ap040_ram_seq`, `post`) raises its answer when it latches a store, one state earlier than any answer today; the way from there to the core is the one that was there.  The sketch's answer past `cpu_ph` is not needed: 8.1 clocks a store either way.
 - **The front end** (`ddr3_fastram`, `POST`) puts every store into the combine buffer of the card's window (`wc_*`): out before any read, any store to another 16 bytes, or after 15 clocks without one.
@@ -166,7 +166,7 @@ Switch `DDR3_POST=1` in `tools/vivado/build_ap040.tcl` (needs `AP080=1`, `DDR3_L
 **B, the path I fear.**  In the state that waits for a line the 32 data bits need no enable at all: they may load every clock, and the DDR3's answer then only steers the beat counter and one flag, five or six flip-flops in place of 32 enables.  `x_rdata_r` takes the data a clock later, from registers.
 
 ## 7. Step B as built
-Switch `DDR3_LINE64=1` in `tools/vivado/build_ap040.tcl` (needs `AP080=1`, `DDR3_L2=0` and a core with `LONG_LINE`), independent of `DDR3_POST`.  Without it the netlist and the core are today's.  Results and tests: `in-progress/H02-long-bursts.md`.
+Switch `DDR3_LINE64=1` in `tools/vivado/build_ap040.tcl` (needs `AP080=1`, `DDR3_L2=0` and a core with `LONG_LINE`), independent of `DDR3_POST`.  Without it the netlist and the core are today's.  Results and tests: `done/H02-long-bursts.md`.
 
 - **Core:** parameter `LONG_LINE`, port `mem_blk`, all of it in `ap68080_biu.sv`: a flag "whole line" and one "this beat is the last", both registers.  The data cache is not touched; it takes 16 beats as it took four times four.
 - **Sequencer** (`ap040_ram_seq`, `line64`): the two states of a line are used again, so no state is new.  The DDR3's answer steers the address of the long word (2 bits), a beat counter, a block counter and one flag.
@@ -191,7 +191,7 @@ Switch `DDR3_LINE64=1` in `tools/vivado/build_ap040.tcl` (needs `AP080=1`, `DDR3
 - A03: merged.  A line is on its way longer in one piece, but Natty's question goes to the core, which knows of the line from before the first request, as today.
 - `cc-t089` (core): `ap68080_dcache.sv` is not in B.  Both change `tb/unit/tb_extw.sv`: B only adds the parameter `LONG` there.
 
-## 8. Step C: design and measurements (2026-12-31, nothing built)
+## 8. Step C: design and measurements (2026-12-31; 8a and C are built, 8b is not)
 
 **Result.** C is worth its space: behind A+B it gives Gravity +7 and +2 %, Ink +8 and +7 %, for about 85 LUTs.  But two small things found on the way give more for each LUT and should come first:
 | | LUTs / FF (by hand) | Where |
@@ -265,6 +265,37 @@ Expected clocks: those of the sketch or up to 6 more, for the reading starts beh
 
 No new path meets `wr_mode_q` or the scheduler's accept.  None has been timed.
 
+### Step C as built (2027-01-01)
+Core: parameter `LINE_WB` (branch `cc-h02c`), default 0.  Here: `DDR3_LINEW=1` in the environment of `tools/vivado/build_ap040.tcl`; needs `AP080=1`, `DDR3_L2=0` and that core; independent of A, B and 8a.
+**It has a request of its own, and that is where it differs from the text above** ("ask first, then read" reused `mem_req` and `mem_ack`):
+| Signal | Meaning |
+|---|---|
+| `mem_lreq` (core) | a level, never together with `mem_req`; `mem_addr` lies in the line.  It falls in the clock behind the last `mem_lroom` |
+| `mem_lroom` (memory) | a pulse: there is room for 16 bytes.  Five clocks apart or more |
+| `mem_lno` (memory) | a pulse in place of the first `mem_lroom`: not done, nothing is written.  The core then writes this line long word by long word |
+| `mem_wv` (core) | a long word is on `mem_addr` and `mem_wdata`: four for each `mem_lroom`, one a clock, seven clocks behind it |
+
+Why: `mem_req` drives the routers of SDRAM, chip RAM and registers, and `mem_ack` comes back through all of them.  A line write now meets none of that, and the refusal is a signal instead of a rule about `mem_burst`.
+- **Core.**  `K_WR` hands the whole way to the bus unit (`dw_ln`).  Each `mem_lroom` sends four addresses down the load pipe; the bus unit takes the long words from it.  No buffer.  `dw_busy` and `dw_bus` stay high until the last `mem_wv`, for a push is one store of the bus unit.
+- **`TG68K`** takes `m_addr`'s decode as it is: the DDR3, else `mem_lno`.  The long words pass through the address and data registers of `ap040_ram_seq`, which must be idle.
+- **`ddr3_fastram`** collects a block in the combine buffer that part A has.  At most two blocks are promised (`lw_n`): one there, one on its way to the controller.  The first is promised only when both places are empty, so a CPU store that waits there is written first and never mixes with the line.
+- **Fences.**  `lw_on` (a promise is open) holds `wr_idle` and `wr_sent` low, so Honig, the RTG card, the sound and the screen see an open line as a store under way.  `rst_ack` waits for it too.
+- **A fence goes first.**  While `wr_push` is up (Natty or the blitter waits) no further block gets room.  Without that a long push (CPUSHA) kept `lw_on` up to its end, and the fence with it.
+  No lock: a block that has room arrives and leaves whatever `wr_push` does, so `lw_on` falls and `wr_sent` comes.  The push does not starve: between two fences `wr_push` is low for a clock or more, and that gives room for the next block.
+- **Reset of the CPU in the middle:** promises are cleared, a half collected block is dropped, a whole one is written.  The board's reset clears all of it with the controller.
+- **An interrupt** ends a push behind the way, not behind 16 bytes.
+- **Bus error:** a line write has none; a memory that could give one must refuse.
+
+**Paths that got deeper** (the trial image i12t met every clock with them: WNS +0.120)
+| From | To |
+|---|---|
+| `ddr3_fastram_i/{bstate,wc_v,lw_n}` | `lw_room`, a register; from there without another register to the core: `kl`, `krun`, `kd` in the data cache (which make the next read address) and `mem_lreq`: the one to look at first |
+| `wr_push` (a register of `natty_mem`, or the blitter's `blt_past` and `st`) | `lw_room`; new with "a fence goes first", so not in i12t |
+| `x_ddr` (decode of `mem_addr`) | `ddr_lw_req`, `lw_no`: registers behind the same decode as today's request |
+| `biu/ld` | the enables of `mem_addr`(5:2) and `mem_wdata` |
+| `m_wv` | the enable of the sequencer's address and data registers, and through `lw_v` that of the front end's `wadr`, `wdat` |
+| `ddr3_fastram_i/lw_n` | `wb_new`, `wr_idle`, `wr_sent` and the choice in `B_IDLE`: one input more |
+
 ### 8a: stores one behind the other
 `dw_rdy` also in `B_DONE` of a store, and the bus unit takes the next store there.  `mem_req` is then low for 2 clocks, not 3.  In the wrapper that saves two, for its decode looks at every other clock.
 - **Condition:** only if the last store had no bus error (`!err`, a register), or a store would leave before the error is reported.
@@ -272,11 +303,17 @@ No new path meets `wr_mode_q` or the scheduler's accept.  None has been timed.
 - It helps stores to the card, written-through stores and pushes, and needs no DDR3 switch.  The core's behaviour changes for every memory, so it wants a parameter and the core's full tests.
 - Tried as a sketch in `sim/ap080_port` (A+B, with and without 8b): the port's own programs in DDR3, SDRAM and chip RAM, and random stores and reads (3 seeds, two kinds) end right, no port rule broken.  The core's own tests, bus errors among them, have not run with it.  8a and 8b together: 98 (112) clocks at one dirty block, 191 (214) at four.
 
+**8a as built** (core branch `cc-h02d`): parameter `STORE_B2B` of `ap68080` and its bus unit, default 0; in the image `STORE_B2B=1` in the environment of `tools/vivado/build_ap040.tcl` (needs `AP080=1` and a core that has it, no DDR3 switch).
+Results and tests: `done/H02-long-bursts.md`.
+- One line decides (`dw_rdy`), one makes the clock in which a store ends count as an idle one.  A store is still one request of its own, in program order; nothing is put together, whatever its kind.
+- Behind a store with a bus error the next one leaves as today, a clock later.
+- **Paths.**  `biu/{st,wr,err}` go to `dw_rdy` through one LUT where `st` alone went, and from there, as today, to the store buffer's pop, the data cache's push (`K_WR`) and the store the bus unit takes in.  `dw_v` now also decides in the last clock of a store what `mem_req`'s state does next.  Not timed.
+
 ### 8b: hold a lone write
 `wr_mode_d`: "no read is queued" becomes "no read is queued, and the oldest write has waited 8 clocks or more than two writes are here".  The victim's write then no longer runs in front of the read that waits for it.
 **It is in front of `wr_mode_q`,** the register whose paths were tight: the wait must end in one flag of its own, so that the term grows by one input.
 
 ### What I would do
-1. 8a now, on its own branch of the core: 5 LUTs, more than C for Gravity and for every copy to the card.
-2. C in its cheapest form when T089 has its final core, if the image of A+B leaves the slices.  Behind 8a it still gives 6 to 7 % on Gravity's heavy scene and on Ink.
+1. 8a now, on its own branch of the core: more than C for Gravity and for every copy to the card.  **Built** (above).
+2. C in its cheapest form when T089 has its final core, if the image of A+B leaves the slices.  **Built** (above).  Behind 8a it still gives 6 to 7 % on Gravity's heavy scene and on Ink.
 3. 8b only with a timing run that shows room at `wr_mode_q`.

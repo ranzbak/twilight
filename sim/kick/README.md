@@ -49,6 +49,8 @@ On the simulation VM (`tools/cloud/hzsim.sh run`, which leaves out `lib/AP68040*
 | `+slow=0..3` | the OSD's slow RAM setting (0) |
 | `POST=0\|1` | the CPU's stores to the DDR3 are answered at once and combined (`DDR3_POST`, `plan/complete/H02-contract.md`), also from the environment. In every run with `AP080=1 DDR3=1`, `../ap080_port/store_rules.sv` watches that no store is lost or overlooked; `FAULT=postidle` |
 | `LINE64=0\|1` | the CPU reads a line of 64 bytes from the DDR3 with one request (`DDR3_LINE64`), also from the environment; the core must have `LONG_LINE` |
+| `LINEW=0\|1` | the dirty blocks of a line go to the DDR3 in one job (`DDR3_LINEW`), also from the environment; the core must have `LINE_WB` |
+| `B2B=0\|1` | the core takes the next store while it ends one (`STORE_B2B`), also from the environment; the core must have it |
 | `L2=0\|1`, `WC=0\|1` | the SDRAM controller's `WAYS` and `WCOMB` (1, 1; the image has 0, 0) |
 | `CHIP8M=0\|1`, `+chip8m=0..2` | the core can have 8 MB of chip RAM; the OSD's setting: 0 off, 1 on, 2 on from the memory test's OSD reset (12) on |
 | `+chipmem=0..3` | the OSD's chip RAM: 0.5, 1, 1.5 or 2 MB (3) |
@@ -147,8 +149,9 @@ It does not look at the pixels: `sim/eaga/run.sh show` does.
 
 ## The Copper above $1FF and the chipset's buses
 
-`copall.c` (the critic's, `./run.sh AP080=1 DDR3=1 HONIG=1 COH=1 ECOH=1 CMAP=1 NATTY=1 ROM=copall +w_total=3000`): Natty, Honig, the pointers and both colour tables in one list, back to back in any order;
+`copall.c` (the critic's, `./run.sh AP080=1 DDR3=1 HONIG=1 COH=1 ECOH=1 CMAP=1 NATTY=1 ROM=copall +fast=3 +slow=3 +turbo=3 +w_total=3000`): Natty, Honig, the pointers and both colour tables in one list, back to back in any order;
 `+param=35`: rubbish by CPU and Copper at all their doors, and the RESET instruction in it. `tb_kick.sv` counts each word at the unit that has to take it (`CRITIC`) in every leg with the three units.
+A word for Honig may wait for a job, also over a RESET instruction, which does not reset Honig. Faults: `hxdrop` (a word does not wait), `hxtwice` (it is taken again).
 
 `copper.c`: Copper lists with bit 4 of FMODE on (`plan/complete/S09-design.md`): the RTG palette by the Copper, alone and with the CPU writing it at the same time (every pixel of a picture must have the
 colour), moves of 32 bits to registers of the chipset, every other address up to `$7FC` beside the blitter and the CPU, Apollo's new and old pointer (image, colours, place), and the bit off; the chipset's own colours at `$380` by the Copper and by the CPU,

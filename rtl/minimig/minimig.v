@@ -166,6 +166,8 @@ module minimig #(
   parameter NET_A2065 = 1'b0,
   // 1: the OSD can switch on 8 MB of chip RAM (plan/complete/chip8m.md)
   parameter [0:0] CHIP8M = 1'b0,
+  // 1: Denise's data registers and the keyboard's table in LUT RAM: fewer LUTs and flip-flops on a device that has it (Artix-7)
+  parameter CHIPSET_LUTRAM = 0,
   // the Copper's writes to EAGA's registers (rtl/eaga/eaga_tap.v), the eaga_* ports
   parameter EAGA = 1'b0,
   // Which CPU core the SoC around this instance is built with, for the OSD to
@@ -939,7 +941,7 @@ assign cpu_speed = 1'b0;
  */
 
 //instantiate Denise
-denise DENISE1
+denise #(.CHIPSET_LUTRAM(CHIPSET_LUTRAM)) DENISE1
 (
   .clk(clk),
   .clk7_en(clk7_en),
@@ -994,7 +996,7 @@ wire       key_strobe;
 wire [7:0] key_data;
 wire       keyack;
 
-amiga_keyboard kbd
+amiga_keyboard #(.CHIPSET_LUTRAM(CHIPSET_LUTRAM)) kbd
 (
   .clk       ( clk ),
   .clk7_en   ( clk7_en ),

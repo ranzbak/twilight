@@ -23,7 +23,7 @@
 // a seperate module.
 
 
-module denise_bitplanes
+module denise_bitplanes #(parameter CHIPSET_LUTRAM = 0)   // 1: in LUT RAM (denise_word)
 (
   input   clk,             // system bus clock
   input   clk7_en,
@@ -223,6 +223,27 @@ always @(posedge clk)
       bpl8dat <= {data_in,chip48_fmode};
   end
 
+// CHIPSET_LUTRAM = 1: the same words for the shifters' denise_words, which take the place of bpl1dat to bpl8dat
+wire   [8:1] bpl_wr;
+wire   [1:0] part;
+wire  [15:0] part_dat;
+genvar p;
+generate if (CHIPSET_LUTRAM != 0) begin : g_ram
+  for (p = 1; p <= 8; p = p + 1) begin : g_wr
+    assign bpl_wr[p] = reg_address_in[8:1] == BPL1DAT[8:1] + p - 1;
+  end
+  denise_word_bus word_bus
+  (
+    .clk(clk),
+    .clk7_en(clk7_en),
+    .data_in({data_in,chip48_fmode}),
+    .part(part),
+    .data_out(part_dat)
+  );
+end else begin : g_noram
+  assign bpl_wr = 8'd0, part = 2'd0, part_dat = 16'd0;
+end endgenerate
+
 //generate load signal when plane 1 is written
 always @(posedge clk)
   if (clk7_en) begin
@@ -240,7 +261,7 @@ always @(posedge clk)
   else if (bpl_shift && !bpl_cnt[6]) bpl_cnt <= bpl_cnt + 7'd1;
 
 //instantiate bitplane 1 parallel to serial converters, this plane is loaded directly from bus
-denise_bitplane_shifter bplshft1
+denise_bitplane_shifter #(.CHIPSET_LUTRAM(CHIPSET_LUTRAM)) bplshft1
 (
   .clk(clk),
   .clk7_en(clk7_en),
@@ -253,12 +274,15 @@ denise_bitplane_shifter bplshft1
   .aga(aga),
   .cnt(bpl_cnt),
   .data_in(bpl1dat),
+  .wr(bpl_wr[1]),
+  .part(part),
+  .part_dat(part_dat),
   .scroll(pf1h_del),
   .out(bpldata[1])
 );
 
 //instantiate bitplane 2 to 6 parallel to serial converters, (loaded from buffer registers)
-denise_bitplane_shifter bplshft2
+denise_bitplane_shifter #(.CHIPSET_LUTRAM(CHIPSET_LUTRAM)) bplshft2
 (
   .clk(clk),
   .clk7_en(clk7_en),
@@ -271,11 +295,14 @@ denise_bitplane_shifter bplshft2
   .aga(aga),
   .cnt(bpl_cnt),
   .data_in(bpl2dat),
+  .wr(bpl_wr[2]),
+  .part(part),
+  .part_dat(part_dat),
   .scroll(pf2h_del),
   .out(bpldata[2])
 );
 
-denise_bitplane_shifter bplshft3
+denise_bitplane_shifter #(.CHIPSET_LUTRAM(CHIPSET_LUTRAM)) bplshft3
 (
   .clk(clk),
   .clk7_en(clk7_en),
@@ -288,11 +315,14 @@ denise_bitplane_shifter bplshft3
   .aga(aga),
   .cnt(bpl_cnt),
   .data_in(bpl3dat),
+  .wr(bpl_wr[3]),
+  .part(part),
+  .part_dat(part_dat),
   .scroll(pf1h_del),
   .out(bpldata[3])
 );
 
-denise_bitplane_shifter bplshft4
+denise_bitplane_shifter #(.CHIPSET_LUTRAM(CHIPSET_LUTRAM)) bplshft4
 (
   .clk(clk),
   .clk7_en(clk7_en),
@@ -305,11 +335,14 @@ denise_bitplane_shifter bplshft4
   .aga(aga),
   .cnt(bpl_cnt),
   .data_in(bpl4dat),
+  .wr(bpl_wr[4]),
+  .part(part),
+  .part_dat(part_dat),
   .scroll(pf2h_del),
   .out(bpldata[4])
 );
 
-denise_bitplane_shifter bplshft5
+denise_bitplane_shifter #(.CHIPSET_LUTRAM(CHIPSET_LUTRAM)) bplshft5
 (
   .clk(clk),
   .clk7_en(clk7_en),
@@ -322,11 +355,14 @@ denise_bitplane_shifter bplshft5
   .aga(aga),
   .cnt(bpl_cnt),
   .data_in(bpl5dat),
+  .wr(bpl_wr[5]),
+  .part(part),
+  .part_dat(part_dat),
   .scroll(pf1h_del),
   .out(bpldata[5])
 );
 
-denise_bitplane_shifter bplshft6
+denise_bitplane_shifter #(.CHIPSET_LUTRAM(CHIPSET_LUTRAM)) bplshft6
 (
   .clk(clk),
   .clk7_en(clk7_en),
@@ -339,11 +375,14 @@ denise_bitplane_shifter bplshft6
   .aga(aga),
   .cnt(bpl_cnt),
   .data_in(bpl6dat),
+  .wr(bpl_wr[6]),
+  .part(part),
+  .part_dat(part_dat),
   .scroll(pf2h_del),
   .out(bpldata[6])
 );
 
-denise_bitplane_shifter bplshft7
+denise_bitplane_shifter #(.CHIPSET_LUTRAM(CHIPSET_LUTRAM)) bplshft7
 (
   .clk(clk),
   .clk7_en(clk7_en),
@@ -356,11 +395,14 @@ denise_bitplane_shifter bplshft7
   .aga(aga),
   .cnt(bpl_cnt),
   .data_in(bpl7dat),
+  .wr(bpl_wr[7]),
+  .part(part),
+  .part_dat(part_dat),
   .scroll(pf1h_del),
   .out(bpldata[7])
 );
 
-denise_bitplane_shifter bplshft8
+denise_bitplane_shifter #(.CHIPSET_LUTRAM(CHIPSET_LUTRAM)) bplshft8
 (
   .clk(clk),
   .clk7_en(clk7_en),
@@ -373,6 +415,9 @@ denise_bitplane_shifter bplshft8
   .aga(aga),
   .cnt(bpl_cnt),
   .data_in(bpl8dat),
+  .wr(bpl_wr[8]),
+  .part(part),
+  .part_dat(part_dat),
   .scroll(pf2h_del),
   .out(bpldata[8])
 );

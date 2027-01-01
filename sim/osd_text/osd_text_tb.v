@@ -322,4 +322,16 @@ always @(posedge clk) begin
   end
 end
 
+// what formal.sh assumes of the raster: no line of the picture from 12 clocks
+// before a frame pulse to 20 after it, and no second pulse in that time
+integer since_pic = 0, since_frame = 99;
+always @(posedge clk) begin
+  since_pic   <= (dut.ny < 12'd720) ? 0 : since_pic + 1;
+  since_frame <= l_frame ? 0 : since_frame + 1;
+  if ((l_frame && (since_pic < 12 || since_frame < 20)) || (since_frame < 20 && dut.ny < 12'd720)) begin
+    errs = errs + 1;
+    if (errs < 10) $display("FAIL: a line of the picture, or a second pulse, at a frame pulse");
+  end
+end
+
 endmodule

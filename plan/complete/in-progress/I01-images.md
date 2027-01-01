@@ -205,3 +205,19 @@ same as i11a's in every byte after the header (3,825,740 bytes, `bitcmp.py`).  S
 starves beside long pushes (up to 1694 clocks, 182 without step C).  Repair: no room for a next line while the fence asks (`wr_push`), branch cc-h02c.
 Also found: an older fault in the core, in i11a too by its code: a CPUSHP/CINVP of one page can go on in another page when the blitter or Honig writes into
 a clean cached line at that moment; clean lines then stay valid, no data is lost (by reading, test under way).  Repair: branch cc-h02m.  Both go into i12b.
+
+**i12a, finished 04:59**: WNS +0.009, WHS +0.036, 15,586 slices.  Not for the board (see above).
+
+**i12b, ON THE BOARD since 2027-01-01 06:05** (built on Paul's PC in 57 minutes from the Twilight tree): superproject tree 9fd1b5a2 (cc-r01 00467f26 and the fence
+repair of H02 step C, fixed copy 9c1a861e), core cc-h02m fee67d4 (H01b and the push of a page that went on in another one), i11a's switches and `DDR3_LINEW=1 STORE_B2B=1`.
+WNS +0.075, WHS +0.038, 50,803 LUTs (i11a 50,588), 15,606 slices (98.5 %), 42,631 flip-flops, 128 block RAMs.  Boots 18 s after the load, 260 pings of 260.
+File `~/.cache/ap080-images/i12b_9fd1b5a2+fee67d4_LINEW_B2B.bit`, md5 6d6f150a2ff6b1d4d527da288f806481.  Whole machine before the load: all legs pass (Kickstart to the first
+disk access, 12 legs of Honig, Natty with 397,705 samples, 0 wrong).  Processor check on its netlist running since 06:06.  The image to go back to: i11a.
+New in the build log, no fault: two undriven nets `sl_iport0` in Xilinx's own debug blocks (ila_fastram, vio_ddr3); they show when Vivado makes these blocks new.
+
+**i13t** (trial, 2027-01-01 06:45, not for the board): i12b's sources and F01's four changes (b3fa3cfe).  WNS +0.091, WHS +0.015, 50,280 LUTs, 15,311 slices (96.6 %),
+38,221 flip-flops, 1,137 control sets (i12b 1,243), 128 block RAMs.  The next image gets F01 with `CHIPSET_LUTRAM=1`.
+
+**i12b's processor check, complete 07:07**: 732 programs on its netlist, 724 pass, 8 expected (`t_map`, `t_screen`, four modes each: they need EXT_IDLE=0); 100 of 100 random programs in lock step.
+cophcrit with the map (CMAP=1) was stopped by a new check of the core ("a line with dirty blocks is dropped"): the mix that `doc/honig.md` calls not safe (the Copper gives the target,
+the CPU starts the job), the same in the cores 1c05e8e, 27b32bb and ace689c; in the legs of correct programs the check never fires.
