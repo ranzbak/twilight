@@ -344,7 +344,7 @@ No block RAM.  The data cache costs more than my 12 LUTs by hand.
 The random programs did not see it at first, for they had no uncached store between two lines that leave; now they have (`rnd_store.py`), three legs then failed with the old RTL, and the planted fault `wover` puts it back.
 
 **A second one, found by the critic**, repaired: a fence waited for the end of a long push (CPUSHA), for `lw_on` never fell between two lines.  In his whole machine Natty's waited up to 1694 clocks (177 to 182 without step C) and the blitter's up to 1487 (147).
-Now no block of a line gets room while `wr_push` is up: with that at most 181 and 172 there.  `t_push.s` with `+fence +maxfence=250` in `sim/ap080_port` guards it (longest there, with a screen and an engine: 179 and 176), and the planted fault `wfair` takes it out.
+Now no block of a line gets room while `wr_push` is up: with that at most 181 and 172 there.  `t_push.s` with `+fence +maxfence=250` in `sim/ap080_port` guards it (longest there, with a screen and an engine: 179 and 176), and the planted fault `wfair` takes it out: 2570 clocks.  Without a screen and an engine that fault does not show (42 clocks).
 Without line writes the same program reaches 286 clocks once in 42,671 fences: three stages that each wait for a busy DDR3.  That was so before; the bound there is 300.
 The speeds above have not changed.  With a fence asked again and again, each a few clocks behind the last, four dirty blocks cost 64 clocks a line instead of 48, one block the same 25: the push goes on beside them.
 With `DDR3_LINEW=0` `ddr3_fastram` is still proven equal to the one before step C (844 cells).
