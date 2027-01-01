@@ -599,8 +599,8 @@ puts "build_ap040.tcl: SDRAM clock phase [expr {$sdph / 10.0}] deg"
 set ddr3_l2  [expr {[info exists ::env(DDR3_L2)] && $::env(DDR3_L2) eq "0" ? 0 : 1}]
 # DDR3_POST=1: the AP68080's stores to the DDR3 are answered at once and combined (plan/complete/H02-contract.md, part A)
 set ddr3_post [expr {[info exists ::env(DDR3_POST)] && $::env(DDR3_POST) eq "1"}]
-if {$ddr3_post && (!$ap080 || $ddr3_l2)} { error "build_ap040.tcl: DDR3_POST=1 needs AP080=1 and DDR3_L2=0" }
-if {$ddr3_line64 && (!$ap080 || $ddr3_l2)} { error "build_ap040.tcl: DDR3_LINE64=1 needs AP080=1 and DDR3_L2=0" }
+if {$ddr3_post && $ddr3_l2} { error "build_ap040.tcl: DDR3_POST=1 needs DDR3_L2=0" }
+if {$ddr3_line64 && $ddr3_l2} { error "build_ap040.tcl: DDR3_LINE64=1 needs DDR3_L2=0" }
 # SDRAM_L2=0: the same for the SDRAM (its line buffer and write combining stay)
 set sdram_l2 [expr {[info exists ::env(SDRAM_L2)] && $::env(SDRAM_L2) eq "0" ? 0 : 1}]
 # SDRAM_WCOMB=0: no write combining there either
