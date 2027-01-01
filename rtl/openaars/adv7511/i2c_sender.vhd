@@ -5,105 +5,38 @@
 --
 -- Changed to adv7511 init by emu.(AN-1720)
 --
+-- Write only: after each reset the table goes out once, each entry as START,
+-- three bytes, STOP.  Acknowledges are not looked at, as before; a low SCL
+-- (clock stretching) and another master on the bus are waited for.  An entry cut
+-- off by a reset is sent again and the table goes on from there.
+-- Bench: sim/i2c_sender/run.sh (the bytes of the sender this replaced).
 ----------------------------------------------------------------------------------
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
-
--- library work;
-
 entity i2c_sender is
   port(
     clk       : in  std_logic;
     rst       : in  std_logic;
-    resend    : in  std_logic;
-    read_regs : in  std_logic;
-    out_valid : out std_logic;
-    out_addr  : out std_logic_vector(7 downto 0);
-    out_value : out std_logic_vector(7 downto 0);
     scl_i     : in  std_logic;
-    scl_t     : out std_logic;
-    scl_o     : out std_logic;
+    scl_t     : out std_logic; -- 0: pull SCL low
     sda_i     : in  std_logic;
-    sda_t     : out std_logic;
-    sda_o     : out std_logic;
-    dv_int    : in  std_logic
+    sda_t     : out std_logic  -- 0: pull SDA low
   );
 end i2c_sender;
 
 architecture behave_i2c_sender of i2c_sender is
   attribute ASYNC_REG : string;
 
-  -- this value gives nearly 200ms cycles before the first register is written
-  signal address   : std_logic_vector(7 downto 0)  := (others => '0');
-  signal reg_value : std_logic_vector(23 downto 0) := (others => '0');
-
-  -- Command
-  signal cmd_read           : std_logic;
-  signal cmd_ready          : std_logic;
-  signal cmd_start          : std_logic;
-  signal cmd_stop           : std_logic;
-  signal cmd_valid          : std_logic;
-  signal cmd_write          : std_logic;
-  signal cmd_write_multiple : std_logic;
-
-  -- Write data
-  signal data_in       : std_logic_vector(7 downto 0) := (others => '0');
-  signal data_in_valid : std_logic;
-  signal data_in_ready : std_logic;
-  signal data_in_last  : std_logic                    := '0';
-
-  -- Read data
-  signal data_out       : std_logic_vector(7 downto 0);
-  signal data_out_valid : std_logic;
-  signal data_out_ready : std_logic;
-  signal data_out_last  : std_logic;
-
-  -- Status
-  signal r_busy : std_logic;
-
-  -- ADV7511 interrupt
-  signal dv_int_sync   : std_logic_vector(2 downto 0);
-  attribute ASYNC_REG of dv_int_sync : signal is "TRUE";
-  signal dv_int_enable : std_logic;
-
-  -- Tristate
-  -- signal scl_i : std_logic;
-  -- signal scl_o : std_logic;
-  -- signal scl_t : std_logic;
-  -- signal sda_i : std_logic;
-  -- signal sda_o : std_logic;
-  -- signal sda_t : std_logic;
-
-  -- State machine states
-  type State_type is (
-    -- Write loop
-    START,
-    FIRST_BYTE,
-    SECOND_BYTE,
-    STOP,
-    WAIT_RETRANS,
-    -- Read loop
-    START_RD,
-    FIRST_BYTE_RD,
-    START_2_RD,
-    SECOND_BYTE_RD,
-    STOP_RD
-  );
-  signal send_state_r : State_type := START;
-
-  constant bit_0 : std_logic := '0';
-
-  -- constant i2c_wr_addr : std_logic_vector(7 downto 0) := x"72";
-
-  -- prescale = Fclk / (FI2Cclk * 4)
-  constant i2c_prescale : std_logic_vector(15 downto 0) := std_logic_vector(to_unsigned(200, 16));
+  -- a quarter of a bit: Fclk / (FI2Cclk * 4)
+  constant C_quarter : natural := 200;
 
   type T_writereg is record
     addr, reg, val : std_logic_vector(7 downto 0);
   end record;
-  type T_init_sequence is array (0 to 73) of T_writereg;
+  constant C_entries : natural := 69;
+  type T_init_sequence is array (0 to 127) of T_writereg;
   constant C_init_sequence : T_init_sequence := (
     -----------------------------------
     -- ADV7511 Video out main register
@@ -148,9 +81,7 @@ architecture behave_i2c_sender of i2c_sender is
     -- remain active until each active interrupt register is cleared"
     -- (ADV7511 Programming Guide, 4.11, doc/ADV7511_Programming_Guide.pdf).
     -- This wrote 0x00, which clears nothing: after the first hot-plug event
-    -- the flag stayed set, dv_int stayed active, and the change detector in
-    -- this file never saw another edge -- so the display never came back by
-    -- itself and needed the firmware's manual re-init (LSHIFT + keypad '.').
+    -- the flag stayed set and dv_int stayed active.
     (addr => x"72", reg => x"96", val => x"c0"), -- Clear HPD + Monitor Sense flags
     (addr => x"72", reg => x"fa", val => x"00"), -- Nbr of times to search for good phase
     -- Set the video clock delay
@@ -205,216 +136,76 @@ architecture behave_i2c_sender of i2c_sender is
     (addr => x"20", reg => x"08", val => x"00"), -- Non intereger mode 45C5 +- 48Khz
     (addr => x"20", reg => x"09", val => x"00"), --
     (addr => x"20", reg => x"0a", val => x"08"), -- Slave mode, 16 bits
-    -- Fill the rest of the array with 'FF'
-    others => (addr => x"ff", reg => x"ff", val => x"ff") -- 25 FFFF end of sequence
+    others => (addr => x"ff", reg => x"ff", val => x"ff") -- not sent
   );
+
+  signal entry  : unsigned(6 downto 0) := (others => '0');
+  signal slot   : unsigned(4 downto 0) := (others => '0'); -- 0 START, 1..27 three bytes with their acknowledges, 28 STOP
+  signal phase  : unsigned(1 downto 0) := (others => '0'); -- quarter of the slot
+  signal div    : unsigned(7 downto 0) := (others => '0');
+  signal run    : std_logic := '1';
+  signal scl    : std_logic := '1';
+  signal sda    : std_logic := '1';
+  signal scl_s  : std_logic_vector(1 downto 0) := "11";
+  signal sda_s  : std_logic_vector(2 downto 0) := "111";
+  attribute ASYNC_REG of scl_s : signal is "TRUE";
+  attribute ASYNC_REG of sda_s : signal is "TRUE";
+  signal active : std_logic := '0';                        -- between a START and a STOP on the bus
 
 begin
 
-  my_i2c_master : entity work.i2c_master
-    port map(
-      clk                => clk,
-      rst                => rst,
-      -- Host interface
-      --cmd_address => std_logic_vector(i2c_wr_addr(7 downto 1)),
-      cmd_address        => reg_value(23 downto 17),
-      cmd_start          => cmd_start,
-      cmd_read           => cmd_read,
-      cmd_write          => cmd_write,
-      cmd_write_multiple => cmd_write_multiple,
-      cmd_stop           => cmd_stop,
-      cmd_valid          => cmd_valid,
-      cmd_ready          => cmd_ready,
-      data_in            => data_in,
-      data_in_valid      => data_in_valid,
-      data_in_ready      => data_in_ready,
-      data_in_last       => data_in_last,
-      data_out           => data_out,
-      data_out_valid     => data_out_valid,
-      data_out_ready     => data_out_ready,
-      data_out_last      => data_out_last,
-      -- I2C interface
-      scl_i              => scl_i,
-      scl_o              => scl_o,
-      scl_t              => scl_t,
-      sda_i              => sda_i,
-      sda_o              => sda_o,
-      sda_t              => sda_t,
-      -- Status
-      busy               => r_busy,
-      bus_control        => open,
-      bus_active         => open,
-      missed_ack         => open,
-      -- Configuration
-      prescale           => i2c_prescale,
-      stop_on_idle       => bit_0
-    );
+  scl_t <= scl;
+  sda_t <= sda;
 
-  registers : process(clk)
+  process(clk)
+    variable w    : T_writereg;
+    variable bits : std_logic_vector(0 to 31);
   begin
     if rising_edge(clk) then
-      reg_value <= C_init_sequence(to_integer(unsigned(address))).addr & C_init_sequence(to_integer(unsigned(address))).reg & C_init_sequence(to_integer(unsigned(address))).val;
-    end if;
-  end process;
-
-  int_sync : process(clk)
-  begin
-    if rising_edge(clk) then
-      -- Synchronize the inturrupt signal
-      dv_int_sync <= dv_int_sync(1) & dv_int_sync(0) & dv_int;
-
-      -- Create enable on change
-      dv_int_enable <= '0';
-      if (dv_int_sync(2) /= dv_int_sync(1)) then
-        dv_int_enable <= '1';
+      scl_s <= scl_s(0) & scl_i;
+      sda_s <= sda_s(1 downto 0) & sda_i;
+      if scl_s(1) = '1' and sda_s(2) /= sda_s(1) then
+        active <= sda_s(2);
       end if;
-    end if;
-  end process;
 
-  -- Transmit registers state machine
-  statemachine : process(clk)
-  begin
-    if rising_edge(clk) then
-      if (rst = '1') then
-        send_state_r <= START;
-        data_in_valid <= '0';
-        data_in_last <= '0';
-        cmd_start <= '0';
-        cmd_valid <= '0';
-        cmd_stop <= '0';
-        cmd_read <= '0';
-        cmd_write <= '0';
-        cmd_write_multiple <= '0';
+      w    := C_init_sequence(to_integer(entry));
+      bits := '1' & w.addr & '1' & w.reg & '1' & w.val & "11111";
+      sda  <= bits(to_integer(slot));
+      scl  <= phase(1) xor phase(0);
+      if slot = 0 then
+        sda <= not phase(1);
+        scl <= not (phase(1) and phase(0));
+      elsif slot = 28 then
+        sda <= phase(1);
+        scl <= phase(1) or phase(0);
+      end if;
+
+      if rst = '1' or run = '0' then
+        run    <= rst;
+        sda    <= '1';
+        scl    <= '1';
+        slot   <= (others => '0');
+        phase  <= (others => '0');
+        div    <= (others => '0');
+        active <= '0';
+      elsif (scl = '1' and scl_s(1) = '0') or (slot = 0 and phase = 0 and active = '1') then
+        null;                                              -- somebody else holds the clock or the bus
+      elsif div /= C_quarter - 1 then
+        div <= div + 1;
       else
-        case send_state_r is
-          -- WRITE SEQUENCE
-          -- Send start and address
-          when START =>
-
-            -- ffff is end of initialization sequence
-            if (reg_value = X"ffffff") then
-              send_state_r <= WAIT_RETRANS;
-            else
-              cmd_valid          <= '1';
-              -- cmd_write <= '1';
-              cmd_write_multiple <= '1';
-              data_in_last       <= '0';
-              data_in_valid      <= '1';
-              data_in            <= reg_value(15 downto 8);
-              if (data_in_ready = '1') then
-                send_state_r <= FIRST_BYTE;
-              end if;
+        div   <= (others => '0');
+        phase <= phase + 1;
+        if phase = 3 then
+          slot <= slot + 1;
+          if slot = 28 then
+            slot  <= (others => '0');
+            entry <= entry + 1;
+            if entry = C_entries - 1 then
+              entry <= (others => '0');
+              run   <= '0';
             end if;
-          -- Send first data byte (register)
-          when FIRST_BYTE =>
-            data_in       <= reg_value(7 downto 0);
-            data_in_valid <= '1';
-            cmd_valid     <= '1';
-            data_in_last  <= '1';
-            cmd_stop      <= '1';
-            if (data_in_ready = '1') then
-              cmd_valid  <= '0';
-              send_state_r <= SECOND_BYTE;
-            end if;
-
-          -- Send second data byte (content)
-          when SECOND_BYTE =>
-            cmd_valid          <= '1';
-            data_in_valid      <= '1';
-            cmd_write_multiple <= '0';
-            cmd_stop           <= '1';
-            if (cmd_ready = '1') then
-              cmd_valid  <= '0';
-              send_state_r <= STOP;
-            end if;
-
-          -- Send stop
-          when STOP =>
-            data_in_valid <= '0';
-            data_in_last  <= '0';
-            cmd_stop      <= '0';
-            address       <= std_logic_vector(unsigned(address) + 1);
-            send_state_r    <= START;
-
-          -- wait for retransfer signal
-          when WAIT_RETRANS =>
-            cmd_valid          <= '0';
-            cmd_write          <= '0';
-            cmd_write_multiple <= '0';
-            cmd_stop           <= '0';
-            address            <= (others => '0');
-            if (resend = '1' or dv_int_enable = '1') then
-              send_state_r <= START;
-            end if;
-            if (read_regs = '1') then
-              send_state_r <= START_RD;
-            end if;
-
-          -- READ SEQUENCE
-
-          -- Send START and write register address
-          when START_RD =>
-            -- ffff is end of initialization sequence
-            if (address = X"ff") then
-              send_state_r <= WAIT_RETRANS;
-            else
-              cmd_valid     <= '1';
-              cmd_write     <= '1';
-              data_in_valid <= '1';
-              data_in       <= address;
-              if (data_in_ready = '1') then
-                cmd_valid  <= '0';
-                send_state_r <= FIRST_BYTE_RD;
-              end if;
-            end if;
-          -- Send start and write register address again
-          when FIRST_BYTE_RD =>
-            data_in_valid <= '1';
-            cmd_start     <= '1';
-            cmd_write     <= '1';
-            data_in       <= address;
-            cmd_valid     <= '1';
-            if (data_in_ready = '1') then
-              cmd_valid  <= '0';
-              send_state_r <= START_2_RD;
-            end if;
-          -- Read byte
-          when START_2_RD =>
-            cmd_valid      <= '1';
-            cmd_read       <= '1';
-            data_out_ready <= '1';
-            cmd_start      <= '0';
-            cmd_write      <= '0';
-            if (data_out_valid = '1') then
-              data_out_ready <= '0';
-              cmd_valid      <= '0';
-              send_state_r     <= SECOND_BYTE_RD;
-              -- Valid output
-              out_valid      <= '1';
-              out_addr       <= address;
-              out_value      <= data_out;
-            end if;
-          -- Send Stop
-          when SECOND_BYTE_RD =>
-            cmd_valid     <= '1';
-            cmd_stop      <= '1';
-            cmd_read      <= '0';
-            cmd_write     <= '0';
-            cmd_start     <= '0';
-            data_in       <= (others => '0');
-            data_in_valid <= '0';
-            if (cmd_ready = '1') then
-              cmd_valid  <= '0';
-              send_state_r <= STOP_RD;
-            end if;
-          -- Return to begin of loop
-          when STOP_RD =>
-            cmd_read       <= '0';
-            cmd_stop       <= '0';
-            data_out_ready <= '0';
-            address        <= std_logic_vector(unsigned(address) + 1);
-            send_state_r     <= START_RD;
-        end case;
+          end if;
+        end if;
       end if;
     end if;
   end process;
