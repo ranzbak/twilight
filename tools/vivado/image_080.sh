@@ -37,6 +37,7 @@ D=$(ls -t "$R"/impl_1/*_postroute_physopt.dcp "$R"/impl_1/*_routed.dcp 2>/dev/nu
 	grep -q "^CORE NETLIST DONE" "$O/core_netlist.log" || { echo "image_080.sh: no netlist of the core (core_netlist.log)"; rc=1; }; }
 [ "${KEEP_BIT:-0}" = 1 ] || rm -f "$O"/*.bit "$O"/*.ltx "$R"/impl_1/*.bit
 grep -q "^=== ALL DONE ===" "$O/build.log" || { rc=1; grep -E "^ERROR|^error|build_ap040.tcl:.*(left undriven|WARNING)" "$O/build.log" "$O"/synth_1.log | head -20 || true; }
+grep -q "^T AT THE PADS OK" "$O/ddr3_te.rpt" 2>/dev/null || { echo "image_080.sh: the DDR3 pads' output enable: $(grep "^T AT" "$O/ddr3_te.rpt" 2>/dev/null || echo "no ddr3_te.rpt")"; rc=1; }
 n=$(grep -cE "g_units.units/(ammx|g_am.ammx|bf|md) .*AREA_OPTIMIZED" "$O/synth_1.log" || true)   # the CPU units of area_blocks.xdc
 [ "$n" = 3 ] || { echo "image_080.sh: $n of 3 CPU units synthesised for area: names in area_blocks.xdc?"; rc=1; }
 [ -f "$O/timing_summary.rpt" ] && grep -A 8 "WNS(ns)" "$O/timing_summary.rpt" | sed -n 1,3p || true

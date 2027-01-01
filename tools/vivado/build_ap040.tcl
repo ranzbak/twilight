@@ -868,6 +868,33 @@ try_report handshake_timing.rpt {
             -file $out/handshake_timing.rpt -append
     }
 }
+# T at the DDR3 pads (ddr3.xdc): its way from the flip-flop less the data's, per pad and corner.
+# image_080.sh fails the image without the line "T AT THE PADS OK".
+try_report ddr3_te.rpt {
+    set te_ff [get_cells -hierarchical -filter {NAME =~ *ddr3_island/u_phy/dqs_out_en_n_q_reg* && IS_SEQUENTIAL}]
+    set te_os [get_cells -hierarchical -filter {NAME =~ *ddr3_island/u_phy/* && REF_NAME == OSERDESE2}]
+    set te_from(T) [get_pins -of_objects $te_ff -filter {REF_PIN_NAME == C}]
+    set te_from(D) [get_pins -of_objects $te_os -filter {REF_PIN_NAME == CLK}]
+    set te_bad {}
+    if {[llength $te_ff] != 18} { lappend te_bad "[llength $te_ff] flip-flops, not 18" }
+    set fh [open $out/ddr3_te.rpt w]
+    puts $fh "# ns by which T reaches the pad later than the data; allowed -1.0 to 2.6 (the strobe's first edge is at 2.75)"
+    foreach {te_corner te_type} {Slow max Slow min Fast max Fast min} {
+        set te_line "$te_corner/$te_type"
+        foreach te_port [lsort -dictionary [get_ports {ddr3_dq[*] ddr3_dqs_p[*]}]] {
+            foreach te_what {T D} {
+                set te_d($te_what) [get_property DATAPATH_DELAY [get_timing_paths -corner $te_corner -delay_type $te_type \
+                    -from $te_from($te_what) -to $te_port -max_paths 1]]
+            }
+            set te_x [format %.2f [expr {$te_d(T) - $te_d(D)}]]
+            append te_line " $te_port $te_x"
+            if {$te_x < -1.0 || $te_x > 2.6} { lappend te_bad "$te_corner/$te_type $te_port $te_x" }
+        }
+        puts $fh $te_line
+    }
+    puts $fh [expr {[llength $te_bad] ? "T AT THE PADS FAILS: [join $te_bad {, }]" : "T AT THE PADS OK"}]
+    close $fh
+}
 try_report failing.rpt {
     report_timing -setup -hold -max_paths 100 -nworst 1 -slack_lesser_than 0 \
         -file $out/failing.rpt
