@@ -37,8 +37,10 @@
 //   b  SET_ADDR   device address in [7:1], for the next START
 //   c  SET_SCL_L  divider, a quarter of a bit less one in clocks (its high byte, command d, is ignored)
 //   f  RESET      bus recovery: nine clocks with SDA released, then STOP.  A slave left in the middle of a byte
-//                 (two masters on the ADV7511's bus) holds SDA low until it is clocked out of it
+//                 (two masters on the ADV7511's bus) holds SDA low until it is clocked out of it.
+//                 Commands that still wait are dropped
 //   others: nothing
+// A command written into a full queue is dropped.
 //
 // Acknowledges are not looked at.  A slave that holds SCL low is waited for, and so is another master.
 // Bench: sim/i2c_recovery/run.sh
@@ -92,6 +94,8 @@ wire [3:0] cmd = fifo[rp][11:8];
 wire [7:0] dat = fifo[rp][7:0];
 reg        req_d = 1'b0;
 wire       strobe = i2c_select && req && !req_d;
+wire       flush = d[11:8] == CMD_RESET;               // takes the place of all that waits behind the command being done
+wire [2:0] slot  = flush ? rp + {2'd0, !empty} : wp;   // (in a full queue wp is the free place: what goes there is lost)
 
 // what is left of the command, done from left to right; each of them is made of slots of four quarters
 reg        act = 1'b0, st_start = 1'b0, st_addr = 1'b0, st_byte = 1'b0, st_stop = 1'b0;
@@ -115,9 +119,9 @@ always @(posedge clk) begin
     if (interrupt_select && !wr) interrupt <= 1'b0;
 
     if (strobe && wr) begin
-        fifo[wp] <= d[11:0];
-        wp       <= wp_next;
-        if (d[11:8] == CMD_RESET) active <= 1'b0;      // a stuck slave can hide our STOP: do not wait for it
+        fifo[slot] <= d[11:0];
+        if (flush || !full) wp <= slot + 3'd1;
+        if (flush) active <= 1'b0;                     // a stuck slave can hide our STOP: do not wait for it
     end
     if (strobe && !wr && addr[3:2] == 2'b00) have <= 1'b0;
     if (i2c_select && req && !wr)
