@@ -16,7 +16,8 @@
 // +honig: t_honig.s; the unit's real registers, and custom registers with  //
 // Agnus' decode (bits 8-1, a read is a write of $FFFF).                    //
 // +eaga: t_eaga.s (TG68K.vhd eaga = 1), with rtl/eaga/eaga_prog.v.         //
-// POST, LINE64: ddr3_fastram's (with TG68K.vhd ddr_post, ddr_line64).  +scan: a screen of      //
+// POST, LINE64, LINEW: ddr3_fastram's (with TG68K.vhd ddr_post, ddr_line64, ddr_linew).  //
+// +minlw=<n>: at least n blocks written with LINEW.  +scan: a screen of  //
 // 1280x720x32 reads the DDR3; +eng: a unit that reads and writes there at  //
 // random, +engfull: reads without a pause; +maxwait=<n>: the screen's       //
 // longest wait for the scheduler.  +resets=<n>: n resets of the CPU at any time, as the machine    //
@@ -27,7 +28,7 @@
 // A write to $F110 prints the clocks since the last one (t_rate.s).        //
 //--------------------------------------------------------------------------//
 `timescale 1ns/1ps
-module tb_ap080_port #(parameter int POST = 0, parameter int LINE64 = 0);
+module tb_ap080_port #(parameter int POST = 0, parameter int LINE64 = 0, parameter int LINEW = 0);
 logic clk = 0; always #4 clk = ~clk;
 wire  reset;
 logic sysrst = 0, nrst_in = 0; initial begin repeat (20) @(posedge clk); sysrst = 1; end
@@ -52,6 +53,7 @@ wire [15:0] dr2 = as ? 16'hBEEF : chip[ca + 1];
 logic ram_req, ram_we, ram_ir, ram_ack = 0; logic [24:0] ram_wadr; logic [3:0] ram_bs; logic [31:0] ram_wdat, ram_rdat = 0;
 logic ddr_req, ddr_we, ddr_ir, ddr_ack; logic [26:0] ddr_wadr; logic [3:0] ddr_bs; logic [31:0] ddr_wdat, ddr_rdat; logic wr_pend;
 logic l_req, l_ack16, l_beat; logic [127:0] l_rdat; logic [3:0] l_blk; wire [1:0] l_go; wire l_ack = LINE64 != 0 ? l_beat : l_ack16;
+wire lw_req, lw_v, lw_room, lw_on;
 int rw8 = 0;
 logic [31:0] dbg_pc;
 
@@ -60,7 +62,7 @@ bit honig; initial honig = $test$plusargs("honig") != 0;
 logic mg_we, mg_long, mg_reg_busy, mg_busy, mg_job; logic [5:1] mg_a; logic [31:0] mg_d; logic [15:0] mg_q;
 int mg_t = 0, mg_n = 0, nmir = 0, nmg = 0, mg_last = 0, mg_min = 1000, cyc = 0;
 wire mg_taken = mg_job && mg_t == 0;
-honig_regs regs (.clk, .reset_n(reset), .reg_we(mg_we), .reg_long(mg_long), .reg_a(mg_a), .reg_d(mg_d), .reg_busy(mg_reg_busy), .reg_q(mg_q),
+honig_regs regs (.x_tgl(1'b0), .x_hit(1'b0), .x_a(5'd0), .x_d(16'd0), .x_we(), .clk, .reset_n(reset), .reg_we(mg_we), .reg_long(mg_long), .reg_a(mg_a), .reg_d(mg_d), .reg_busy(mg_reg_busy), .reg_q(mg_q),
 	.busy(mg_busy), .bad_addr(1'b0), .bad_clr(), .job(mg_job), .job_tex(), .job_new(), .job_cont(), .job_len(), .job_taken(mg_taken),
 	.rd_a(4'd0), .rd_q(), .span_busy(mg_t != 0));
 always @(posedge clk) begin
@@ -111,7 +113,7 @@ endtask
 TG68K dut (
 	.clk, .clk_cpu(clk), .reset, .clkena_in(ena28), .IPL(3'b111), .dtack, .vpa(1'b1), .ein(1'b1),
 	.data_read(dr), .data_read2(dr2), .ena7RDreg(ena7RD), .ena7WRreg(ena7WR),
-	.ram_rdat, .ram_ack, .ram_hit(1'b0), .ddr_rdat, .ddr_ack, .ddr_hit(1'b0), .ddr_line_ack(l_ack), .ddr_line_rdat(l_rdat), .ddr_ready(memrdy), .ddr_wr_pend(wr_pend),
+	.ram_rdat, .ram_ack, .ram_hit(1'b0), .ddr_rdat, .ddr_ack, .ddr_hit(1'b0), .ddr_line_ack(l_ack), .ddr_line_rdat(l_rdat), .ddr_ready(memrdy), .ddr_wr_pend(wr_pend), .ddr_lw_req(lw_req), .ddr_lw_v(lw_v), .ddr_lw_room(lw_room), .ddr_lw_on(lw_on),
 	.ziiram_active(1'b0), .ziiiram_active(1'b0), .ziiiram2_active(1'b0), .ziiiram3_active(1'b1), .z3ram_rtg(1'b0), .chip8m,
 	.z3ram3_base(8'h50), .z3ram2_base(8'h00), .z3ram3x_base(24'h5E5C58), .ziiiram3x_active(3'd7), .snoop_stb(1'b0), .snoop_addr(32'd0),
 	.eth_en(1'b1), .frometh(16'd0), .ethready(1'b0), .slow_config(2'b00), .aga(aga[0]), .turbochipram(turbo[0]), .turbokick(1'b0),
@@ -129,15 +131,15 @@ TG68K dut (
 ap68080_reset #(.LIMIT(17)) rst (.clk, .ram_ok(memrdy && !hard && !cut), .nreset_in(nrst_in), .nreset(reset), .rst_req, .rst_ack, .hurry());
 
 int   nmid = 0; bit   hard = 0, cut = 0, hard_on; initial hard_on = $test$plusargs("hard") != 0;
-//                                        // the board's reset: the front end's too, not the scheduler's
+//                                        // the board's reset: the front end's and the scheduler's too
 
 // ---- the DDR3: the real front end and scheduler, and a memory whose reads come 9 clocks after dfi_rddata_en (sim/kick/tb_kick.sv: g_sched)
 wire         req_v, req_acc, rsp_v, init, fr_idle; wire [15:0] req_wr; wire [31:0] req_a; wire [127:0] req_d, rsp_d;
 assign       wr_idle = fr_idle && !wr_pend;           // as in minimig_virtual_top.v
 /* verilator lint_off PINMISSING */
-ddr3_fastram #(.SYNC(1), .RTG_WIN(4'hF), .L2(0), .POST(POST), .LINE64(LINE64)) fr (.sysclk(clk), .reset_in(sysrst && !hard), .cache_rst(reset), .cacheline_clr(1'b0), .cpu_cache_ctrl(4'd0), .ddr_ready(memrdy),
+ddr3_fastram #(.SYNC(1), .RTG_WIN(4'hF), .L2(0), .POST(POST), .LINE64(LINE64), .LINEW(LINEW)) fr (.sysclk(clk), .reset_in(sysrst && !hard), .cache_rst(reset), .cacheline_clr(1'b0), .cpu_cache_ctrl(4'd0), .ddr_ready(memrdy),
 	.wr_idle(fr_idle), .rtg_wr(p2_v && p2_acc && p2_wr != 0), .cpu_req(ddr_req), .cpu_we(ddr_we), .cpu_ir(ddr_ir), .cpu_wadr(ddr_wadr), .cpu_bs(ddr_bs), .cpu_wdat(ddr_wdat), .cpu_rdat(ddr_rdat),
-	.cpu_ack(ddr_ack), .cpu_hit(), .line_req(l_req), .line_ack(l_ack16), .line_rdat(l_rdat), .line_all(l_blk[0]), .line_go(l_go), .line_beat(l_beat), .clk_mem(clk), .init_done(init),
+	.cpu_ack(ddr_ack), .cpu_hit(), .line_req(l_req), .line_ack(l_ack16), .line_rdat(l_rdat), .line_all(l_blk[0]), .line_go(l_go), .line_beat(l_beat), .lw_req, .lw_v, .lw_room, .lw_on, .clk_mem(clk), .init_done(init),
 	.req_valid(req_v), .req_wr(req_wr), .req_addr(req_a), .req_wdata(req_d), .req_accept(req_acc), .resp_valid(rsp_v), .resp_rdata(rsp_d));
 /* verilator lint_on PINMISSING */
 bit   scan, eng, engfull; int maxwait = 0; initial begin scan = $test$plusargs("scan") != 0; eng = $test$plusargs("eng") != 0; engfull = $test$plusargs("engfull") != 0; void'($value$plusargs("maxwait=%d", maxwait)); end
@@ -147,7 +149,7 @@ wire [14:0] fa; wire [2:0] fba; wire cas_n, cs_n, ras_n, we_n, wd_en, rd_en; wir
 // in ap040_ram_seq when the core is ready for a reset, for it goes through all its cache first
 bit   stall_on; initial stall_on = $test$plusargs("stall") != 0; int stall = 0; wire req_vs = req_v && stall == 0, sch_acc; assign req_acc = sch_acc && stall == 0;
 always @(posedge clk) stall <= stall != 0 ? stall - 1 : stall_on && req_v && req_acc && rnd(63) == 0 ? rnd(4095) : 0;
-ddr3_sched #(.DDR_MHZ(1)) sch (.clk_i(clk), .rst_i(!sysrst), .init_done_o(init),
+ddr3_sched #(.DDR_MHZ(1)) sch (.clk_i(clk), .rst_i(!sysrst || hard), .init_done_o(init),
 	.p0_valid_i(req_vs), .p0_wr_i(req_wr), .p0_addr_i(req_a), .p0_wdata_i(req_d), .p0_accept_o(sch_acc), .p0_ack_o(rsp_v), .p0_rdata_o(rsp_d), .p0_go_o(l_go),
 	.p1_valid_i(p1_v), .p1_addr_i(p1_a), .p1_accept_o(p1_acc), .p1_ack_o(p1_ack),
 	.p2_valid_i(p2_v), .p2_wr_i(p2_wr), .p2_addr_i(p2_a), .p2_wdata_i({4{p2_a}}), .p2_accept_o(p2_acc), .p2_ack_o(), .p2_ack_rd_o(), .rdata_o(),
@@ -166,6 +168,7 @@ always @(posedge clk) begin
 	end
 	en_d <= {en_d[7:0], rd_en}; rd_valid <= en_d[8];
 	if (en_d[8]) begin rd <= rqd[rq_r][32 * rb +: 32]; rb <= rb + 1; if (rb == 3) rq_r <= rq_r + 1; end
+	if (hard) begin en_d <= 0; rd_valid <= 0; wb <= 0; rb <= 0; wq_r <= wq_w; rq_r <= rq_w; end        // the controller forgets them too
 	if (p2_acc || !p2_v) begin p2_v <= eng && init && (engfull || rnd(3) != 0); p2_wr <= !engfull && rnd(1) != 0 ? 16'hFFFF : 16'h0; p2_a <= 32'h00800000 + 32'(16 * rnd(4095)); end
 end
 int  w1 = 0, maxw = 0, lvl = 128, fly = 0, hc = 0, minl = 128, nmark = 0, mark0 = 0, nrd = 0, nwr = 0;
@@ -183,7 +186,7 @@ always @(posedge clk) begin
 	end
 end
 final if (scan) $display("the screen's FIFO: lowest %0d of 128, longest wait %0d clocks", minl, maxw);
-store_rules stores (.clk, .on(memrdy && !hard), .nreset(reset), .wr_idle, .s_ack(dut.x_req && dut.x_ack_r && dut.x_we && dut.x_ddr), .s_size(dut.x_size), .s_addr(dut.ddraddr), .s_data(dut.x_wdata),
+store_rules stores (.clk, .on(memrdy && !hard), .nreset(reset), .wr_idle, .s_ack((dut.x_req && dut.x_ack_r && dut.x_we && dut.x_ddr) || dut.m_wv), .s_size(dut.m_wv ? 2'd2 : dut.x_size), .s_addr(dut.ddraddr), .s_data(dut.x_wdata),
 	.w_ack(req_v && req_acc && req_wr != 0), .w_be(req_wr), .w_addr(req_a), .w_data(req_d));
 // Natty's wait for the stores before its question (natty_mem.v, NATTY_COH), asked again and again: a clock with took, then one with sent.  +nopend: took
 // does not know of the store in ap040_ram_seq
@@ -199,6 +202,19 @@ endcase
 int  nheld = 0; bit held_q = 0;                   // resets that the store in the sequencer held up: 0 would mean that nothing tests that
 always @(posedge clk) begin held_q <= dut.g_ap040_g_080_cpu.rst_ack && wr_pend; if (dut.g_ap040_g_080_cpu.rst_ack && wr_pend && !held_q) nheld++; end
 final if (resets != 0) $display("%0d of %0d resets held up", nheld, resets);
+
+// LINEW: what the parts rely on.  A long word comes only for room, into a block that is not complete, and while no store or read of the CPU is on its way
+int nlw = 0, nref = 0, nwt = 0, minlw = 0; initial void'($value$plusargs("minlw=%d", minlw));
+always @(posedge clk) if (reset) begin
+	if (lw_room) nlw++;
+	if (dut.lw_no) nref++;
+	if (dut.m_wv && (ddr_req || wr_pend || dut.x_req)) complain("a line write beside a request");
+	if (lw_v && !lw_on) complain("a long word of a line without room");
+	if (fr.lw_word && (fr.lw_full || (fr.wc_v && fr.wc_la != fr.writebufferAddr[27:4]))) complain("a long word of a line into a block that is not gone");
+	if (lw_v && fr.writebuffer_req) complain("a long word of a line over a store that waits");
+	if (lw_on && fr.writebuffer_req) nwt++;
+end
+final if (LINEW != 0) $display("%0d blocks written with their line, %0d lines refused, %0d clocks with a store waiting behind one", nlw, nref, nwt);
 
 int result = 0, nline = 0, nram = 0, nchip = 0, nc32 = 0, nhi = 0, errors = 0;
 function automatic void wrote(logic [21:0] a, logic [15:0] d);    // a word of chip RAM was written
@@ -302,7 +318,8 @@ initial begin
 	if (eaga) eaga_end();
 	if (timeout == 0) $display("time limit");
 	if (nline < minline) $display("ERROR only %0d DDR3 line reads", nline);
-	if (result == 1 && errors == 0 && nline >= minline) $display("AP080 PORT: PASS"); else $display("AP080 PORT: FAIL");
+	if (nlw < minlw) $display("ERROR only %0d blocks written with their line", nlw);
+	if (result == 1 && errors == 0 && nline >= minline && nlw >= minlw) $display("AP080 PORT: PASS"); else $display("AP080 PORT: FAIL");
 	$finish;
 end
 endmodule

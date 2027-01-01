@@ -105,7 +105,13 @@ ENTITY ap040_ram_seq IS
 		burst    : OUT std_logic;
 		l_req    : OUT std_logic;
 		l_ack    : IN  std_logic := '0';
-		l_rdat   : IN  std_logic_vector(127 downto 0) := (OTHERS => '0')
+		l_rdat   : IN  std_logic_vector(127 downto 0) := (OTHERS => '0');
+		-- ddr3_fastram LINEW, never with req: a long word of a line that goes out
+		-- is on addr and wdata (a pulse; one may come every clock).  It stands on
+		-- u_wadr, u_bs and u_wdat a clock later, with u_lw.  Only while idle is high
+		lw       : IN  std_logic := '0';
+		u_lw     : OUT std_logic;
+		idle     : OUT std_logic
 	);
 END ap040_ram_seq;
 
@@ -126,6 +132,7 @@ ARCHITECTURE rtl OF ap040_ram_seq IS
 	SIGNAL wpend_r : std_logic;
 	SIGNAL armed  : std_logic;                  -- this unit's fields are out
 	SIGNAL l_req_r : std_logic;
+	SIGNAL lw_r   : std_logic := '0';
 	SIGNAL bidx   : unsigned(1 downto 0);       -- line burst: A3:A2 of the beat out
 	SIGNAL bcnt   : unsigned(1 downto 0);       -- line burst: beats taken
 
@@ -238,6 +245,7 @@ BEGIN
 			IF req = '0' AND st /= RS_LBEAT THEN
 				done_r <= '0';
 			END IF;
+			lw_r <= lw;
 
 			-- take this unit's bytes, MSB first, into the left-aligned read
 			-- buffer.  A long word of a line (pos and p0 are 0, ncov is 4) is
@@ -256,7 +264,7 @@ BEGIN
 
 				WHEN RS_IDLE =>
 					u_req_r <= '0';
-					IF req = '1' AND done_r = '0' THEN
+					IF (req = '1' AND done_r = '0') OR lw = '1' THEN      -- (lw: only the fields count)
 						a_v    := unsigned(addr);
 						w_v    := left_align(wdata, size);
 						cur    <= a_v;
@@ -293,8 +301,8 @@ BEGIN
 						u_bs_r   <= bs_v;
 						u_wdat_r <= wd_v;
 						armed  <= '1';
-						st     <= RS_LAUNCH;
-						IF post /= 0 AND we = '1' THEN
+						IF lw = '0' THEN st <= RS_LAUNCH; END IF;
+						IF post /= 0 AND we = '1' AND lw = '0' THEN
 							done_r  <= '1';
 							wpend_r <= '1';
 						END IF;
@@ -427,6 +435,8 @@ BEGIN
 
 	u_req  <= u_req_r;
 	l_req  <= l_req_r;
+	u_lw   <= lw_r;
+	idle   <= '1' WHEN st = RS_IDLE ELSE '0';
 	burst  <= '1' WHEN st = RS_LBEAT OR (line64 /= 0 AND st = RS_LREQ) ELSE '0';
 	u_we   <= u_we_r;
 	u_ir   <= u_ir_r;
