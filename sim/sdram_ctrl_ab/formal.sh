@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Proof with yosys that sdram_ctrl and an earlier version (REF, as in run.sh) are the same machine: every register and output
-# equal for every input, by induction.  ./formal.sh [WAYS WCOMB BLIT], default 0 0 0 (the image).  FILE=<other new version>
+# equal for every input, by induction.  ./formal.sh [WAYS WCOMB BLIT], default 0 0 0 (the image).  FILE=<other new version>, CREF=<the earlier cpu_cache_new.v>
 #   ./formal.sh all       the six parameter sets that can be built, three at a time
 #   ./formal.sh mutants   planted errors in the write data; every proof must fail
 set -eo pipefail
@@ -32,7 +32,8 @@ bank0() { sed -E 's/^(    input .*)chipAddr,/\1chipAddr_i,/; s/^(    input .*)\[
 pins < "${FILE:-$R/sdram_ctrl.v}" | bank0 > build/${T}_new.v
 grep -q 'chipAddr_i\[22:1\]' build/${T}_new.v
 for v in old new; do
-	yosys -q -l build/${T}_$v.log -p "read_verilog -sv build/${T}_$v.v $R/cpu_enable_cadence.v $R/cpu_cache_new.v
+	C=$R/cpu_cache_new.v; [ $v = new ] || C=${CREF:-$C}
+	yosys -q -l build/${T}_$v.log -p "read_verilog -sv build/${T}_$v.v $R/cpu_enable_cadence.v $C
 		read_verilog -sv -lib -DSOC_SIM $R/dpram_256x32.v $R/dpram_be_1024x32.v
 		chparam -set WAYS $Y -set WCOMB $W -set BLIT $B sdram_ctrl; hierarchy -top sdram_ctrl; proc; flatten; memory_map; opt_clean
 		rename sdram_ctrl $v; write_rtlil build/${T}_$v.il" > /dev/null

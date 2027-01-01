@@ -1499,9 +1499,11 @@ BEGIN
 	-- configured first and land on the bottom of the ZIII free space.  Board 3
 	-- wins if the OS ever does place it inside one of these ranges, so that an
 	-- address can never select two backends at once.
-	sel_z3ram     <= '1' WHEN (x_addr(31 downto 30) = "01") and x_addr(26 downto 24) = "000" AND z3ram_ena = '1' AND sel_z3ram3 = '0' ELSE '0';
+	-- All of A31-A24 count: with fewer the RTG card also answered at $58000000, the first address behind the Fast RAM,
+	-- and a program that ran away upwards painted the screen (sim/ap080_port, leg board).
+	sel_z3ram     <= '1' WHEN x_addr(31 downto 24) = X"40" AND z3ram_ena = '1' AND sel_z3ram3 = '0' ELSE '0';
 	-- (rtg_ddr3: board 2 is the SDRAM Zorro III board, 16 MB, where the OS put it)
-	sel_z3ram2    <= '1' WHEN rtg_ddr = '0' AND (x_addr(31 downto 30) = "01") and x_addr(25) = '1' AND z3ram2_ena = '1' AND sel_z3ram3 = '0' ELSE
+	sel_z3ram2    <= '1' WHEN rtg_ddr = '0' AND x_addr(31 downto 25) = "0100001" AND z3ram2_ena = '1' AND sel_z3ram3 = '0' ELSE
 	                 '1' WHEN rtg_ddr = '1' AND sel_32 = '1' AND x_addr(31 downto 24) = z3ram2_base AND z3ram2_ena = '1' AND sel_z3ram3 = '0' ELSE '0';
 	sel_z2ram     <= '1' WHEN (x_addr(31 downto 24) = X"00") AND ((x_addr(23 downto 21) = "001") OR (x_addr(23 downto 21) = "010") OR (x_addr(23 downto 21) = "011") OR (x_addr(23 downto 21) = "100")) AND z2ram_ena = '1' ELSE '0';
 	--sel_eth         <= '1' WHEN (x_addr(31 downto 24) = eth_base) AND eth_cfgd='1' ELSE '0';

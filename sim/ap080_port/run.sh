@@ -14,6 +14,9 @@
 #            code on the SDRAM and on the 7 MHz bus:              must PASS
 #   eaga     t_eaga: the EAGA screen's registers (eaga = 1), both
 #            ways; eagahon: t_honig with eaga = 1 as well:        must PASS
+#   board    (also alone: LEGS=board) t_board: the image's memory map, a
+#            store where no board is reaches none:                must PASS
+#   mut_bd   the card at every 128 MB, as it was until 2027-01-01: MUST FAIL
 #   mut_eg   Akiko not told whose address it gets:                MUST FAIL
 #   hi32, hi16, hi_sd   t_chip8m: $200000-$7FFFFF as chip RAM (chip8m), code
 #            on the chipset bus and on the SDRAM:                 must PASS
@@ -60,7 +63,7 @@ cd "$(dirname "$0")"
 R=$(cd ../.. && pwd) C=$R/lib/AP68080
 VASM=${VASM:-/opt/vbcc/bin/vasmm68k_mot}
 mkdir -p build
-for t in "$C/tb/asm/t_skel.s" asm/t_port.s asm/t_honig.s asm/t_eaga.s asm/t_chip8m.s asm/t_c8code.s; do
+for t in "$C/tb/asm/t_skel.s" asm/t_port.s asm/t_honig.s asm/t_eaga.s asm/t_chip8m.s asm/t_c8code.s asm/t_board.s; do
 	b=build/$(basename "$t" .s)
 	"$VASM" -quiet -Fbin -m68040 -no-opt -L "$b.lst" -o "$b.bin" "$t"
 	python3 "$C/tb/bin2hex.py" "$b.bin" "$b.hex"
@@ -94,6 +97,18 @@ leg() { # leg, build, must, plusargs
 most() { [[ $COH == *CHIP8M* ]] && echo $1 || echo 0; }      # a core without the port: no limit (17,295, 33,389 and 2,774 with it; tied to 0 28,307, 55,405, ..)
 rc=0
 W=$R/rtl/soc/ap68080_minimig.sv
+if [ "${LEGS:-all}" = all ] || [ "$LEGS" = board ]; then
+	g="-grtg_ddr3=1 -gz3ram3_size_log2=27 -gddr3_extra_boards=3"
+	synth "$R/rtl/soc/TG68K.vhd" build/tg68k_bd.v "$g"; build bd build/tg68k_bd.v "$W"
+	for t in 0 1; do leg board$t bd PASS +prog=build/t_board.hex +board +turbo=$t; done
+	if [ "${MUT:-1}" = 1 ]; then
+		sed -E "s/^(\tsel_z3ram  .*)x_addr\(31 downto 24\) = X\"40\"/\1x_addr(31 downto 30) = \"01\" AND x_addr(26 downto 24) = \"000\"/" "$R/rtl/soc/TG68K.vhd" > build/TG68K_bd.vhd
+		cmp -s "$R/rtl/soc/TG68K.vhd" build/TG68K_bd.vhd && { echo "mut_bd: the edit found nothing"; exit 1; }
+		synth build/TG68K_bd.vhd build/tg68k_xbd.v "$g"; build xbd build/tg68k_xbd.v "$W"
+		leg mut_bd xbd FAIL +prog=build/t_board.hex +board +turbo=1 +timeout=3000000
+	fi
+	[ "${LEGS:-all}" = all ] || { [ $rc = 0 ] && echo "=== AP080 PORT BENCH OK" || echo "=== AP080 PORT BENCH FAILED"; exit $rc; }
+fi
 if [ "${LEGS:-all}" = all ] || [ "$LEGS" = post ]; then
 	SEEDS=${SEEDS:-3}
 	"$VASM" -quiet -Fbin -m68040 -no-opt -o build/t_rate.bin asm/t_rate.s; python3 "$C/tb/bin2hex.py" build/t_rate.bin build/t_rate.hex

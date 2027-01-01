@@ -66,7 +66,7 @@ initial begin
     if (n % 64 == 0) begin chip_on = rnd(2); rtg_on = rnd(2); host_on = rnd(2); aud_on = rnd(2); gall = rnd(2); cen = $test$plusargs("nocen") || rnd(4) != 0; end
     while (!cpu_n) @(posedge clk);
     l = rnd(3) ? hot : rnd(P); if (rnd(8) == 0) hot = rnd(P); o = rnd(16); sz = rnd(3); k = 1 << sz; if (sz == 2 && o > 12 || sz == 1 && o > 14) o = 0;
-    @(posedge clk); if (!$test$plusargs("noclr") && rnd(50) == 0 && !req) begin if (`WY) repeat (16) @(posedge clk); clr <= #1000 1; repeat (3) @(posedge clk); clr <= #1000 0; end
+    @(posedge clk); if (!$test$plusargs("noclr") && rnd(50) == 0 && !req) begin if (`WY) repeat (rnd(16)) @(posedge clk); clr <= #1000 1; repeat (3) @(posedge clk); clr <= #1000 0; end
     if (cpu_n) begin
       ci <= #1000 $test$plusargs("noci") ? 0 : rnd(4) == 0; we <= #1000 rnd(2); ir <= #1000 rnd(4) == 0; size <= #1000 sz; addr <= #1000 la(l) | o; wd <= #1000 $random; req <= #1000 1; hard0 = nrst; t = 0; #2000;
       @(posedge clk); while (!ack && nrst == hard0 && t < 4000) begin @(posedge clk); t = t + 1; end
