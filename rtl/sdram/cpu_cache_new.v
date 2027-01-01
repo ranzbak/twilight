@@ -297,10 +297,14 @@ module cpu_cache_new #(
       cc_en  <= #1 1'b0;
       cc_fr  <= #1 1'b0;
       cc_clr <= #1 1'b0;
-    end else if (!cpu_req) begin
-      cc_en  <= #1 cpu_cache_enable && WAYS != 0;
-      cc_fr  <= #1 cpu_cache_freeze;
-      cc_clr <= #1 cpu_cache_clear;
+    end else begin
+      if (!cpu_req) begin
+        cc_en  <= #1 cpu_cache_enable && WAYS != 0;
+        cc_fr  <= #1 cpu_cache_freeze;
+      end
+      // with the ways: up until the sdram side takes it, a snoop may come first (C05)
+      if (WAYS != 0) cc_clr <= #1 (cpu_cache_clear && !cpu_req) || (cc_clr && sdr_sm_state != SDR_SM_IDLE);
+      else if (!cpu_req) cc_clr <= #1 cpu_cache_clear;
     end
   end
 
@@ -404,7 +408,9 @@ module cpu_cache_new #(
           cpu_adr_blk_ptr <= #1 cpu_adr_blk;
           write_ena <= #1 !sdr_write_req && !sdr_write_ack;
           // waiting for CPU access
-          if (cpu_req) begin
+          if (WAYS != 0 && (cc_clr || !cache_init_done)) begin
+            // the tables are being cleared: a hit could end as a miss after its answer, and no snoop is looked at (C05)
+          end else if (cpu_req) begin
             if (cpu_we) begin
               // a write into the buffered line drops it, any other leaves it (updating it in place cost 257 LUTs)
               if (cpu_cacheline_match) cpu_cacheline_dirty <= #1 1'b1;
@@ -817,6 +823,7 @@ module cpu_cache_new #(
           cache_init_done <= #1 1'b1;
           sdr_sm_adr <= #1 snoop_adr[11:2];
           if (cc_clr) begin
+            if (WAYS != 0) cache_init_done <= #1 1'b0;
             sdr_sm_state <= #1 SDR_SM_INIT0;
           end
           else if (snoop_act) begin
