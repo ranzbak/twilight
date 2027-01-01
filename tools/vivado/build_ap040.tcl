@@ -166,10 +166,11 @@ if {$board ne "qmtech"} {
 }
 add_xdc $R/fpga/openaars/aars_v5.0/xc7a100t/ddr3.xdc
 # AREA_BLOCKS=1: the blocks of area_blocks.xdc synthesised for area, this run
-# only (removed with the board's constraints at the end)
-set area_blocks [expr {[info exists ::env(AREA_BLOCKS)] && $::env(AREA_BLOCKS) eq "1"}]
-if {$area_blocks} {
-    set x $R/fpga/openaars/aars_v5.0/xc7a100t/area_blocks.xdc
+# only (removed with the board's constraints at the end); 2: also those of
+# area_blocks_more.xdc (a trial list, compare with area_diff.py)
+set area_blocks [expr {[info exists ::env(AREA_BLOCKS)] && $::env(AREA_BLOCKS) in {1 2} ? $::env(AREA_BLOCKS) : 0}]
+foreach x [lrange {area_blocks.xdc area_blocks_more.xdc} 0 [expr {$area_blocks - 1}]] {
+    set x $R/fpga/openaars/aars_v5.0/xc7a100t/$x
     add_xdc $x
     set_property USED_IN synthesis [get_files -of_objects [get_filesets XC7A100T] $x]
     lappend board_xdc $x

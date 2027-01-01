@@ -128,14 +128,19 @@ generate for (ch = 0; ch < 3; ch = ch + 1) begin : g_v
     assign l_qn[k] = qn;
   end
   // H1 the taps' differences to the middle one, H2 their products, H3 the
-  // sum (+ rounding), H4 h; for the cur and the next line
+  // sum with the middle tap itself and the rounding, H4 h; for the cur and
+  // the next line.  All of H1..H3 is inside two DSPs a line: the difference
+  // is the pre-adder, {h_sc2, rounding} the C port of the first, whose sum
+  // goes to the second over the cascade
   reg  signed [18:0] h_dc0 = 0, h_dc2 = 0, h_dn0 = 0, h_dn2 = 0;
-  reg  [17:0]        h_sc  = 0, h_sn  = 0, h_sc2 = 0, h_sn2 = 0, h_sc3 = 0, h_sn3 = 0;
+  reg  [17:0]        h_sc  = 0, h_sn  = 0, h_sc2 = 0, h_sn2 = 0;
   (* use_dsp = "yes" *) reg signed [35:0] h_mc0 = 0, h_mc2 = 0, h_mn0 = 0, h_mn2 = 0;
-  reg  signed [36:0] h_tc = 0, h_tn = 0;
+  (* use_dsp = "yes" *) wire signed [36:0] h_pc = h_mc0 + $signed({4'd0, h_sc2, 15'd16384});
+  (* use_dsp = "yes" *) wire signed [36:0] h_pn = h_mn0 + $signed({4'd0, h_sn2, 15'd16384});
+  (* use_dsp = "yes" *) reg  signed [36:0] h_tc = 0, h_tn = 0;
   reg  [17:0]        l_c = 0, l_n = 0;
-  wire signed [22:0] h_yc = $signed({5'd0, h_sc3}) + (h_tc >>> 15);
-  wire signed [22:0] h_yn = $signed({5'd0, h_sn3}) + (h_tn >>> 15);
+  wire signed [21:0] h_yc = h_tc[36:15];
+  wire signed [21:0] h_yn = h_tn[36:15];
   // L2, L3: the vertical weighted sum
   (* use_dsp = "yes" *) reg [33:0] l_m0 = 0;
   (* use_dsp = "yes" *) reg [33:0] l_m1 = 0;
@@ -161,12 +166,10 @@ generate for (ch = 0; ch < 3; ch = ch + 1) begin : g_v
       h_mn2 <= h_dn2 * $signed({1'b0, h_w2});
       h_sc2 <= h_sc;
       h_sn2 <= h_sn;
-      h_tc  <= h_mc0 + h_mc2 + 37'sd16384;
-      h_tn  <= h_mn0 + h_mn2 + 37'sd16384;
-      h_sc3 <= h_sc2;
-      h_sn3 <= h_sn2;
-      l_c   <= h_yc[22] ? 18'd0 : (h_yc[21:18] != 4'd0) ? 18'h3FFFF : h_yc[17:0];
-      l_n   <= h_yn[22] ? 18'd0 : (h_yn[21:18] != 4'd0) ? 18'h3FFFF : h_yn[17:0];
+      h_tc  <= h_mc2 + h_pc;
+      h_tn  <= h_mn2 + h_pn;
+      l_c   <= h_yc[21] ? 18'd0 : (h_yc[20:18] != 3'd0) ? 18'h3FFFF : h_yc[17:0];
+      l_n   <= h_yn[21] ? 18'd0 : (h_yn[20:18] != 3'd0) ? 18'h3FFFF : h_yn[17:0];
       l_m0  <= l_c * lw0 + 34'd16384;
       l_m1  <= l_n * lw1;
       l_y   <= (l_sum[34:33] != 2'b00) ? 18'h3FFFF : l_sum[32:15];

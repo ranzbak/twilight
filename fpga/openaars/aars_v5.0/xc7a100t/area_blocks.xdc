@@ -14,11 +14,9 @@ set_property BLOCK_SYNTH.STRATEGY {AREA_OPTIMIZED} [get_cells openaars_virtual_t
 set_property BLOCK_SYNTH.STRATEGY {AREA_OPTIMIZED} [get_cells openaars_virtual_top/minimig/CIAA1]
 set_property BLOCK_SYNTH.STRATEGY {AREA_OPTIMIZED} [get_cells openaars_virtual_top/minimig/CIAB1]
 set_property BLOCK_SYNTH.STRATEGY {AREA_OPTIMIZED} [get_cells openaars_virtual_top/minimig/CPU1]
-# 28 December 2026, measured alone, LUTs: FPU -171, exec -110, the two predecoders -100 each, Denise -81, clock chip -29.
+# 28 December 2026, measured alone, LUTs: FPU -171, exec -110, Denise -81, clock chip -29.
 # Not my_pal_to_ddr: 90 LUTs smaller alone, 313 larger in the image (crt_post).
 set_property BLOCK_SYNTH.STRATEGY {AREA_OPTIMIZED} [get_cells openaars_virtual_top/tg68k/g_ap040.g_080.cpu/core/backend/g_units.units/g_fpu.fpif/fpu]
 set_property BLOCK_SYNTH.STRATEGY {AREA_OPTIMIZED} [get_cells openaars_virtual_top/tg68k/g_ap040.g_080.cpu/core/backend/exec]
-set_property BLOCK_SYNTH.STRATEGY {AREA_OPTIMIZED} [get_cells openaars_virtual_top/tg68k/g_ap040.g_080.cpu/core/fetch/u_pd0]
-set_property BLOCK_SYNTH.STRATEGY {AREA_OPTIMIZED} [get_cells openaars_virtual_top/tg68k/g_ap040.g_080.cpu/core/fetch/u_pd1]
 set_property BLOCK_SYNTH.STRATEGY {AREA_OPTIMIZED} [get_cells openaars_virtual_top/minimig/DENISE1]
 set_property BLOCK_SYNTH.STRATEGY {AREA_OPTIMIZED} [get_cells openaars_virtual_top/minimig/myrtc_spi_clock]
