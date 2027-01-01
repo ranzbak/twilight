@@ -313,7 +313,7 @@ Then the interrupts of channels 4 to 15 (vector 20, level 4) beside Paula's leve
 ## What is free in slot 1 of the SDRAM controller
 
 `slots.c` shows six kinds of screen, each with work for the blitter, the Copper, Paula and the CPU; `slots.sv` records what slot 1 does in every round; `slots_fit.c` says how much was free and which of
-Apollo's picture sizes could be fetched in it. Results: `plan/complete/in-progress/S08-chip-ram-pictures.md`. About 20 minutes a run. Needs verilator 5, ghdl and the m68k compiler of `amiga_sw/HonigFlag/Makefile`.
+Apollo's picture sizes could be fetched in it. Results: `plan/complete/done/S08-chip-ram-pictures.md`. About 20 minutes a run. Needs verilator 5, ghdl and the m68k compiler of `amiga_sw/HonigFlag/Makefile`.
 
 ```sh
 cd sim/kick

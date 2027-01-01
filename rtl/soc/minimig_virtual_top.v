@@ -103,7 +103,7 @@ module minimig_virtual_top #(
     parameter CHIPSET_LUTRAM = 0,
     // 1: the audio unit Natty (rtl/natty, doc/natty.md), compatible with Apollo's Arne.  Needs HONIG (the CPU's register port).
     parameter NATTY = 0,
-    // 1: EAGA shows a program's picture from chip RAM too (plan/complete/in-progress/S08-chip-ram-pictures.md).  Needs EAGA and
+    // 1: EAGA shows a program's picture from chip RAM too (plan/complete/done/S08-chip-ram-pictures.md).  Needs EAGA and
     // NATTY, whose way to the SDRAM's sound port it shares.
     parameter EAGA_CHIP = 0,
     parameter cpu_clk_divide = 30,
