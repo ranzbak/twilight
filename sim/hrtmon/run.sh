@@ -25,7 +25,7 @@ for mode in ${*:-new old}; do
   done
 done
 K=$ROOT/rtl/minimig/amiga_keyboard.v
-sed 's/      SCAN: if (down\[idx\]) begin/      SCAN: if (1'"'"'b0) begin/' $K > $B/kbd_norel.v
+sed 's/      SCAN: if (down) begin/      SCAN: if (1'"'"'b0) begin/' $K > $B/kbd_norel.v
 sed 's/              if (again || busy) begin/              if (1'"'"'b0) begin/' $K > $B/kbd_norescan.v
 for m in new:$K:PASS norel:$B/kbd_norel.v:FAIL norescan:$B/kbd_norescan.v:FAIL; do
   IFS=: read mode src want <<< "$m"
