@@ -634,7 +634,8 @@ always @ (posedge sysclk) begin
     if (LINEW != 0) begin
       lw_room <= #1 1'b0;
       if (lw_gap != 3'd0) lw_gap <= #1 lw_gap - 3'd1;
-      if (lw_req && lw_gap == 3'd0 && (lw_n == 2'd1 || (lw_n == 2'd0 && bstate == B_IDLE && cdc_ready && !wc_v && !writebuffer_req))) begin
+      // (writebuffer_req: a store that waits, behind the line before too: a long word would overwrite it)
+      if (lw_req && lw_gap == 3'd0 && !writebuffer_req && (lw_n == 2'd1 || (lw_n == 2'd0 && bstate == B_IDLE && cdc_ready && !wc_v))) begin
         lw_room <= #1 1'b1;
         lw_gap  <= #1 3'd4;
       end

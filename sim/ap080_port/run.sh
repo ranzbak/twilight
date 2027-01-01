@@ -226,7 +226,8 @@ if [ "${LEGS:-all}" = all ] || [ "$LEGS" = post ]; then
 		fi
 		if [[ $COMB == *7 ]]; then      # LINEW
 			plant wfence "$F" "/^assign wr_idle/s/ \&\& !lw_on;/;/"
-			plant wmix   "$F" "s/(lw_n == 2'd0 \&\& bstate == B_IDLE .*!writebuffer_req)/lw_n == 2'd0/"
+			plant wmix   "$F" "s/(lw_n == 2'd0 \&\& bstate == B_IDLE .*!wc_v)/lw_n == 2'd0/"
+			plant wover  "$F" "s/!writebuffer_req \&\& (lw_n == 2'd1 || (/(lw_n == 2'd1 || (!writebuffer_req \&\& /"
 			plant wthree "$F" "s/(lw_n == 2'd1 ||/(lw_n == 2'd1 || lw_n == 2'd2 ||/"
 			plant wgap   "$F" "s/lw_gap  <= #1 3'd4;/lw_gap  <= #1 3'd1;/"
 			plant whalf  "$F" "s/(lw_on ? lw_full :/(lw_on ? 1'b1 :/"
@@ -236,9 +237,10 @@ if [ "${LEGS:-all}" = all ] || [ "$LEGS" = post ]; then
 			g="$BOARDS -ghonig=1 -gddr_post=1 -gddr_line64=1 -gddr_linew=1"; export POST=1 LINE64=1 LINEW=1
 			synth build/wrst_TG68K.vhd build/tg68k_wrst.v "$g"; build wrst build/tg68k_wrst.v "$W"
 			SEQ=build/wfield_ap040_ram_seq.vhd synth "$T" build/tg68k_wfield.v "$g"; build wfield build/tg68k_wfield.v "$W"
-			for m in wfence wmix wthree wgap whalf wbeside; do FAST=build/${m}_ddr3_fastram.v build $m build/tg68k_p7.v "$W"; done
+			for m in wfence wmix wover wthree wgap whalf wbeside; do FAST=build/${m}_ddr3_fastram.v build $m build/tg68k_p7.v "$W"; done
 			unset POST LINE64 LINEW
 			for m in wfence wmix wgap whalf wbeside wfield; do rnd $m $m FAIL +scan +eng; done
+			P=far rnd wover wover FAIL +scan +eng +stall
 			P=far rnd wthree wthree FAIL +scan +eng +stall
 			P=far rnd wrst wrst FAIL +resets=200 +eng +stall
 		fi

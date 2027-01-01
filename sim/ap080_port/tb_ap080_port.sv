@@ -204,16 +204,17 @@ always @(posedge clk) begin held_q <= dut.g_ap040_g_080_cpu.rst_ack && wr_pend; 
 final if (resets != 0) $display("%0d of %0d resets held up", nheld, resets);
 
 // LINEW: what the parts rely on.  A long word comes only for room, into a block that is not complete, and while no store or read of the CPU is on its way
-int nlw = 0, nref = 0, minlw = 0; initial void'($value$plusargs("minlw=%d", minlw));
+int nlw = 0, nref = 0, nwt = 0, minlw = 0; initial void'($value$plusargs("minlw=%d", minlw));
 always @(posedge clk) if (reset) begin
 	if (lw_room) nlw++;
 	if (dut.lw_no) nref++;
 	if (dut.m_wv && (ddr_req || wr_pend || dut.x_req)) complain("a line write beside a request");
 	if (lw_v && !lw_on) complain("a long word of a line without room");
 	if (fr.lw_word && (fr.lw_full || (fr.wc_v && fr.wc_la != fr.writebufferAddr[27:4]))) complain("a long word of a line into a block that is not gone");
-	if (ddr_req && lw_on && fr.writebuffer_req) complain("a store beside a line write");
+	if (lw_v && fr.writebuffer_req) complain("a long word of a line over a store that waits");
+	if (lw_on && fr.writebuffer_req) nwt++;
 end
-final if (LINEW != 0) $display("%0d blocks written with their line, %0d lines refused", nlw, nref);
+final if (LINEW != 0) $display("%0d blocks written with their line, %0d lines refused, %0d clocks with a store waiting behind one", nlw, nref, nwt);
 
 int result = 0, nline = 0, nram = 0, nchip = 0, nc32 = 0, nhi = 0, errors = 0;
 function automatic void wrote(logic [21:0] a, logic [15:0] d);    // a word of chip RAM was written
