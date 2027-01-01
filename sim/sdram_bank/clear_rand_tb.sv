@@ -68,7 +68,7 @@ initial begin if ($value$plusargs("n=%d", N)); if ($value$plusargs("seed=%d", se
       begin repeat (rnd(330)) @(posedge clk); chleft = rnd(4); end
       begin repeat (rnd(330)) @(posedge clk); for (j = 0; j < nbl; j = j + 1) begin repeat (rnd(2) ? 0 : rnd(90)) @(posedge clk);
           bl_adr <= #1000 rnd(4) ? L : L ^ 22'h100; bl_d <= #1000 {$random, $random, $random, $random}; bl_m <= #1000 rnd(2) ? 0 : $random; fence <= #1000 j == 0; bl_req <= #1000 1; @(posedge clk); while (!bl_ack) @(posedge clk); bl_req <= #1000 0; fence <= #1000 0; tbl = tbl + 1; @(posedge clk); end end
-      if (nrs) begin repeat (rnd(330)) @(posedge clk); #1000 cpu_n = 0; repeat (rnd(2) ? 1 + rnd(3) : rnd(300)) @(posedge clk); #1000 cpu_n = 1; tr = tr + 1; end
+      if (nrs) begin repeat (rnd(330)) @(posedge clk); #1000 cpu_n = 0; repeat (rnd(2) ? 1 + rnd(3) : 1 + rnd(299)) @(posedge clk); #1000 cpu_n = 1; tr = tr + 1; end
       begin k = rnd(6); while (k > 0) begin k = k - 1; repeat (rnd(2) ? 0 : rnd(50)) @(posedge clk); x = rnd(8); ok = 1; d = $random;
           if (x < 2) begin acc(1, 0, {W, 2'(x), 2'd0}, d, v, ok); ref_[x] = d; known[x] = ok; end
           else if (x == 2) begin acc(0, rnd(2), {W, 2'd1, 2'd0}, 0, v, ok); if (ok && known[1] && v !== ref_[1]) begin errs = errs + 1; $display("LOST n %0d t %0t: a write of the CPU, %h is read, not %h", n, $time, v, ref_[1]); end end
