@@ -28,7 +28,7 @@ fi
 pins() { sed -E "s/^    inout .*sdata,/    input [15:0] sdata, output [15:0] dq_o, output [15:0] dq_t,/; s/assign sdata\\[sdi\\] = (.*) \? 1'bz : (.*);/assign dq_t[sdi] = \\1; assign dq_o[sdi] = \\2;/"; }
 # bank 1 for the chipset and the sound port (8 MB of chip RAM) is new: here their bit 23 is 0, as with that option off
 bank0() { sed -E 's/^(    input .*)chipAddr,/\1chipAddr_i,/; s/^(    input .*)\[2[23]:0\] audAddr,/\1[22:0] audAddr_i,/; s/^\/\/\/\/ parameters \/\/\/\//wire [23:1] chipAddr = {1'"'"'b0, chipAddr_i[22:1]};\nwire [23:0] audAddr = {1'"'"'b0, audAddr_i};\n&/'; }
-{ [ -f "$REF" ] && cat "$REF" || git show "${REF:-48b2545b}:rtl/sdram/sdram_ctrl.v"; } | pins | bank0 > build/${T}_old.v
+{ [ -f "$REF" ] && cat "$REF" || git show "${REF:-9c921044}:rtl/sdram/sdram_ctrl.v"; } | pins | bank0 > build/${T}_old.v
 pins < "${FILE:-$R/sdram_ctrl.v}" | bank0 > build/${T}_new.v
 grep -q 'chipAddr_i\[22:1\]' build/${T}_new.v
 for v in old new; do
