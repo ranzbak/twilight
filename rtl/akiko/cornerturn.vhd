@@ -17,11 +17,20 @@ end entity;
 
 architecture RTL of cornerturn is
 
-type cornerturnbuffer is array(0 to 15) of std_logic_vector(15 downto 0);
-signal buf : cornerturnbuffer;
-signal wrptr : unsigned(3 downto 0);
-signal rdptr : unsigned(3 downto 0);
-signal req_d : std_logic;
+-- The buffer as two RAMs, of the even and the odd words.  An output word is one plane's two bits of eight words,
+-- {buf(k)(plane+8), buf(k)(plane)}: four clocks, two words of the buffer each, collect the next one as soon as
+-- an access is done.  So a read that comes five clocks after the last access, or later, is acknowledged
+-- at once; that is the distance within a long access (TG68K.vhd).  A quicker one waits, three clocks at most.
+
+type half is array(0 to 7) of std_logic_vector(15 downto 0);
+signal even  : half := (others=>(others=>'0'));
+signal odd   : half := (others=>(others=>'0'));
+signal wrptr : unsigned(3 downto 0) := (others=>'0');
+signal nxt   : unsigned(3 downto 0) := (others=>'0');		-- the next word to be read: plane (3:1), words 0-7 or 8-15
+signal cnt   : unsigned(2 downto 0) := (others=>'0');		-- 4: all of it is in col
+signal col   : std_logic_vector(15 downto 0) := (others=>'0');
+signal eq, oq : std_logic_vector(15 downto 0);
+signal done  : std_logic := '0';		-- this access has been taken
 
 begin
 
@@ -45,27 +54,36 @@ begin
 -- 2,15:8 -> 0(14),0(6), 1(14),1(6), 2(14),2(6) ....
 -- 2, 7:0 -> 4(14),4(6), 5(14),5(6), 6(14),6(6) ...
 
-	turn: for i in 0 to 15 generate    
-	   q(i) <= buf(8-8*(to_integer(rdptr) mod 2) + 7 - (i/2))
-		            ((7+8*(i mod 2))-(to_integer(rdptr)/2));
-	end generate;
+	ack <= done;
+	eq  <= even(to_integer(nxt(0) & cnt(1 downto 0)));
+	oq  <= odd(to_integer(nxt(0) & cnt(1 downto 0)));
 
 	process(clk)
+		variable p : integer range 0 to 7;
 	begin
 		if rising_edge(clk) then
-			req_d<=req;
-			if req='0' then
-				ack<='0';
+			if cnt(2)='0' then
+				p   := to_integer(nxt(3 downto 1));
+				col <= col(11 downto 0) & eq(p+8) & eq(p) & oq(p+8) & oq(p);
+				cnt <= cnt+1;
 			end if;
-			if req='1' and req_d='0' then
-				ack<='1';
+			if req='0' then
+				done<='0';
+			elsif done='0' and (wr='1' or cnt(2)='1') then
+				done<='1';
+				cnt<=(others=>'0');
 				if wr='1' then
-					rdptr<=(others=>'0');
-					buf(to_integer(wrptr))<=d;
+					nxt<=(others=>'0');
+					if wrptr(0)='0' then
+						even(to_integer(wrptr(3 downto 1)))<=d;
+					else
+						odd(to_integer(wrptr(3 downto 1)))<=d;
+					end if;
 					wrptr<=wrptr+1;
 				else
 					wrptr<=(others=>'0');
-					rdptr<=rdptr-1;
+					q<=col;
+					nxt<=nxt+1;
 				end if;
 			end if;
 		end if;
