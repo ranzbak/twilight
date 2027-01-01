@@ -177,6 +177,9 @@ else
 // 2.9 to 3.3 ns ahead of the clock (the memory allows 2.2 = a quarter of a clock).
 // It rises 3.31 ns after the clock edge: the strobe (2.76) 0.55 ns before it,
 // the commands 3.3 ns before and 5.5 ns after it.  The pattern is constant.
+// Room: 1.65 ns later (strobe to clock), 1.4 ns earlier: the strobe must be
+// driven before the clock edge ahead of its first one, and ddr3.xdc lets T come
+// 1.9 ns late.  A bit (1.1 ns) either way would leave 0.3 or 0.55.
 wire ck_w;
 
 OSERDESE2
