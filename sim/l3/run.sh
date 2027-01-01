@@ -210,7 +210,7 @@ esac
 export LC_ALL=C LANG=C
 export LD_LIBRARY_PATH="$HOME/lib/tinfo5${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 GHDLFLAGS="--std=93c --ieee=synopsys -fexplicit"
-I2C_V="$ROOT/rtl/host/i2c_master_mmio.sv $ROOT/rtl/openaars/adv7511/i2c_master.v"
+I2C_V="$ROOT/rtl/host/i2c_master_mmio.sv"
 XW=${EXTRA_WS:-0}
 SL=${SLAT:-8} SJ=${SJIT:-0}
 run="$HERE/run_${RUNTAG:-wt}"

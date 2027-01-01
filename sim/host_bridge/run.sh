@@ -164,7 +164,7 @@ GHDLFLAGS="--std=93c --ieee=synopsys -fexplicit"
 CFIDE_GENERICS=""
 # the real Verilog of verilator/blackbox.vhd's i2c_master_mmio, linked when the
 # converted cfide instantiates it (havei2c = true)
-I2C_V="$ROOT/rtl/host/i2c_master_mmio.sv $ROOT/rtl/openaars/adv7511/i2c_master.v"
+I2C_V="$ROOT/rtl/host/i2c_master_mmio.sv"
 VB=host_bridge.vhd VR=rv_hostcpu.v VC=cfide.vhd   # Verilator: the current variant
 
 TESTS="t_lanes t_hwoff t_b2b t_spibusy t_irq t_irqctl t_irqapi t_sdc_regs t_rstram"
@@ -270,7 +270,7 @@ EOF
 
 	make -s -C "$HERE" B="$run/build" > make.log 2>&1 || { tail -20 make.log; die "make test ROMs (make.log)"; }
 	[ "$SIM" = verilator ] && return 0
-	X xvlog -sv "$ROOT/rtl/host/i2c_master_mmio.sv" "$ROOT/rtl/openaars/adv7511/i2c_master.v"
+	X xvlog -sv "$ROOT/rtl/host/i2c_master_mmio.sv"
 	X xvlog $XI src/VexOsd.v src/hostcache.v src/dpram_inf_generic.v src/sdcard_spi.v "$HERE/sdram_host_model.v" "$HERE/tb_host_bridge.v"
 	X xvhdl src/cfide.vhd
 }

@@ -188,11 +188,9 @@ hs_simrun() {
 # hs_norm <log>: a run log without the simulators' own lines (xsim's banner,
 # script echo, "$finish called at", exit, memory usage; Verilator's
 # "- ...: Verilog $finish") and without empty lines; run directories as run_*.
-# Also without i2c_master_mmio.sv's $monitor lines ("r_cmd_done=", havei2c =
-# true only): xsim prints the first one, Verilator repeats it at every
-# evaluation.  And without the "=== XRAND seed" line of an XRAND run.
+# Also without the "=== XRAND seed" line of an XRAND run.
 hs_norm() {
-	grep -vE '^(r_cmd_done=|=== XRAND (seed|pinned) |\*\*\*\*\*\* xsim v|  \*\*\*\* |    \*\* |source xsim\.dir/|# xsim |Time resolution is |run -all$|exit [0-9]+$|INFO: \[Common 17-206\] Exiting xsim|INFO: xsimkernel Simulation Memory Usage|\$finish called at time |- .*: Verilog \$finish$|$)' "$1" \
+	grep -vE '^(=== XRAND (seed|pinned) |\*\*\*\*\*\* xsim v|  \*\*\*\* |    \*\* |source xsim\.dir/|# xsim |Time resolution is |run -all$|exit [0-9]+$|INFO: \[Common 17-206\] Exiting xsim|INFO: xsimkernel Simulation Memory Usage|\$finish called at time |- .*: Verilog \$finish$|$)' "$1" \
 		| sed 's|/run_[^/]*/|/run_*/|g'
 }
 
