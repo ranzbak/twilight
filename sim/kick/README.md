@@ -79,6 +79,7 @@ It sets the cache mode for the whole address space, custom registers and blitter
 | `+param=<n>` | bit 0 the tests without interrupts, bit 1 with vertical blank interrupts, bit 2 the eight resets (7) |
 | `+minhi=<n>` | fail unless n long words went to the chip RAM above 2 MB in one cycle |
 | `+boards=<n>` | fail unless n memories are found |
+| `+banks_go` | the SDRAM controller opens a bank that is open: say `BANKS:` and go on, where the run stops otherwise |
 | `+seed=<n>` | when each reset comes |
 | `+noack=1` | no failure when a reset does not wait for the dirty lines, so that the test itself must find the loss |
 
@@ -96,6 +97,17 @@ It sets the cache mode for the whole address space, custom registers and blitter
 | `nt8` | `CHIP8M=1`, `natty.sh nt8`: `natty_mem.v` does not get the option, so it reads bank 1 in the slot beside the chipset's | two slots of the SDRAM get one bank |
 | `hurry` | a chip bus cycle without an answer is not ended | the reset of phase 13 gets no answer |
 | `noack` | the core never answers `rst_req` | PASS: every reset comes after the limit of 4.6 ms |
+
+`wbank.s` (memtest.s with one test of its own, `-DWBANK=1`): stores that change between slow RAM and the SDRAM's Zorro III board, also right behind a CINV, while the chipset shows a
+picture; `EXTRA=wbank.sv` counts the writes by bank and by phase. Put any earlier `sdram_ctrl.v` in `rtl/sdram` and the run must stop with `KICK FAIL: the SDRAM's slot` (C02; the case
+by itself and the controller beside its earlier self: `sim/sdram_bank/run.sh`, `mutants.sh`):
+
+```
+cd sim/kick; mkdir -p build
+/opt/vbcc/bin/vasmm68k_mot -quiet -Fbin -m68040 -no-opt -DM080=1 -DWBANK=1 -o build/wbank.rom memtest.s
+EXTRA=wbank.sv POST=1 LINE64=1 LINEW=1 B2B=1 ./run.sh AP080=1 DDR3=1 HONIG=1 COH=1 ECOH=1 CMAP=1 NATTY=1 NCOH=1 CHIP8M=1 L2=0 WC=0 \
+  ROM=build/wbank.rom TAG=wbank +own=1 +param=1 +boards=9 +fast=3 +slow=3 +turbo=0
+```
 
 `chip8m.sh` runs the Amiga program `amiga_sw/Chip8M` itself in such a ROM: it must add the memory with 8 MB of chip RAM, and refuse with 2 MB (alone, and with a Zorro II
 board at `$200000`), on ECS and with 1 MB of chip RAM although the option is on, and answer the Workbench's message. `chip8m.sh teeth`: `aga8`, `mem8`, the option without

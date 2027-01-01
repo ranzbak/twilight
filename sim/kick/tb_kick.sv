@@ -308,11 +308,12 @@ end
 final $display("CRITIC words: Honig %0d of %0d, longest %0d clocks; Natty %0d of %0d, %0d; the pointers' range %0d of %0d, %0d; %0d dropped by a reset, %0d of Honig's while a job waited", got[0], put[0], far[0], got[1], put[1], far[1], got[2], put[2], far[2], dropped, skipped);
 end endgenerate
 
-// The SDRAM controller's slot 1 opens a bank (ph1) while slot 2 still has one: never the same (sim/natty/port_tb.sv)
-always @(posedge clk_114) if (vt.sdram.sdram_state == vt.sdram.ph2 && vt.sdram.slot1_type != vt.sdram.IDLE && vt.sdram.slot1_type != vt.sdram.REFRESH &&
+// The SDRAM controller opens a bank that the other slot has: slot 1 in ph1 (sim/natty/port_tb.sv), slot 2 in ph9 (C02, sim/sdram_bank).  +banks_go: say it and go on
+always @(posedge clk_114) if ((vt.sdram.sdram_state == vt.sdram.ph2 || vt.sdram.sdram_state == vt.sdram.ph10) && vt.sdram.slot1_type != vt.sdram.IDLE && vt.sdram.slot1_type != vt.sdram.REFRESH &&
 		vt.sdram.slot2_type != vt.sdram.IDLE && vt.sdram.slot1_bank == vt.sdram.slot2_bank) begin
-	$display("KICK FAIL: the SDRAM's slot 1 (type %0d) opens bank %0d, which slot 2 (type %0d) has", vt.sdram.slot1_type, vt.sdram.slot1_bank, vt.sdram.slot2_type);
-	$fatal(1);
+	$display("%s the SDRAM's slot %0d opens bank %0d, which the other one has (types %0d and %0d)", $test$plusargs("banks_go") ? "BANKS:" : "KICK FAIL:", vt.sdram.sdram_state == vt.sdram.ph2 ? 1 : 2,
+		vt.sdram.slot1_bank, vt.sdram.slot1_type, vt.sdram.slot2_type);
+	if (!$test$plusargs("banks_go")) $fatal(1);
 end
 
 // The strobe for the CPU's data cache comes every second clock at most (doc/MEMORY.md section 4 of the core, T088): with two in clocks one behind the other
