@@ -436,6 +436,14 @@ always @(posedge clk_28) if (own) begin
 	n_cpu <= !ran || vt.tg68_rst_114 || r_hard ? 0 : n_cpu + 1;
 	if (n_cpu >= 256 && !vt.minimig.CONTROL1.smrst1) vt.minimig.CONTROL1.rst_cnt <= 3'd4;
 end
+// a write to the SDRAM that the CPU has been told is done waits for its slot, over a reset of the CPU too (C03)
+logic        wb_q = 1'b0;
+logic [25:1] wb_a;
+always @(posedge clk_114) begin
+	wb_q <= vt.sdctl_rst && vt.sdram.writebuffer_req && !vt.sdram.writebuffer_hold;
+	wb_a <= vt.sdram.writebufferAddr;
+	if (wb_q && (!vt.sdram.writebuffer_req || vt.sdram.writebufferAddr != wb_a)) begin $display("KICK FAIL: a write to the SDRAM (%h) is dropped", {wb_a, 1'b0}); $fatal(1); end
+end
 // what the reset waited for
 import "DPI-C" function void kick_flush(input int clocks, input bit acked, input bit hurry);
 int  n_fl = 0;

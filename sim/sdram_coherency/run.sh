@@ -11,14 +11,13 @@
 #                                 cannot fail then: nothing is left to snoop)
 #   MUT=nosnoop|noclr|nofence     the R8 blitter mutants (B1-B5 must fail);
 #                                 +noblit skips the blitter checks
+#   MUT=rstwrite                  a CPU reset drops the write that waits for its slot (C03; F5 must fail, WCOMB=0)
 #   MUT=keepline                  a CPU write into the buffered line does not drop it (must fail)
 #
 # PASS counts what Turbo chip RAM is known to do apart ("expected failures": P2C
 # late, and with +nobg the line buffer): no image has it, minimig.v ties
 # turbochipram to 0, and nothing else that the CPU has through this port can be
-# read by the chipset (slowcells.v).  With WCOMB=0 it counts apart, too, the
-# writes that a CPU reset right behind them drops (F5): the image has that one.
-# Anything else is an error.  The parameters of the image: WCOMB=0 WAYS=0, +noblit.
+# read by the chipset (slowcells.v).  Anything else is an error.  The parameters of the image: WCOMB=0 WAYS=0, +noblit.
 #
 # Use the FAST corner for coherency work: at the slow corner the read path is
 # one word late all by itself (findings/constraints/sdram-sim-results.md) and
@@ -44,6 +43,7 @@ case "$MUT" in
   noalias) sed 's/ \&\& !wc_alias)/)/' $CC > build/cc_$MUT.v ;;
   keepline) sed '/if (cpu_cacheline_match) cpu_cacheline_dirty/d' $CC > build/cc_$MUT.v ;;
   rstdrop) sed 's/if (wc_rst) begin/if (wc_rst || rst) begin/' $CC > build/cc_$MUT.v ;;
+  rstwrite) sed 's/if (wc_rst || sdr_write_ack) sdr_write_req/sdr_write_req/' $CC > build/cc_$MUT.v ;;
   nodrbank) sed 's/!refresh_pending \&\& !cpu_drbank/!refresh_pending/' $SC > build/sc_$MUT.v ;;
   nosnoop) sed 's/(snoop_act || snp_act)/(snoop_act)/' $SC > build/sc_$MUT.v ;;
   noclr)   sed 's/(cacheline_clr || bl_clr)/(cacheline_clr)/' $SC > build/sc_$MUT.v ;;
