@@ -217,18 +217,6 @@ function automatic logic [2:0] band_of(logic [11:0] w);
     band_of = (w > 12'd1664) ? 3'd5 : (w > 12'd1024) ? 3'd4 : (w > 12'd816) ? 3'd3 :
               (w > 12'd512)  ? 3'd2 : (w > 12'd384)  ? 3'd1 : 3'd0;
 endfunction
-// ... in input lines per HD line, Q24: 58, 44, 26, 20, 10, 7, 19 lines / 720
-function automatic logic signed [27:0] band_q(logic [2:0] c);
-  case (c)
-    3'd0:    band_q = 28'sd1351497;
-    3'd1:    band_q = 28'sd1025274;
-    3'd2:    band_q = 28'sd605843;
-    3'd3:    band_q = 28'sd466033;
-    3'd4:    band_q = 28'sd233016;
-    3'd6:    band_q = 28'sd442732;
-    default: band_q = 28'sd163111;
-  endcase
-endfunction
 
 // ---------------------------------------------------------------------------
 // Write side (clk_in)
@@ -428,7 +416,7 @@ always_ff @(posedge clk_in)
   r_vp_bias <= r_seq_on ? 8'd0 : w_hz60_in ? RATIO_VB60 : RATIO_VB50;
 // RTG and the chipset at 31 kHz add the sequencer's move in input lines
 // (their VPOS moves y instead, see the sequencer)
-logic [10:0] r_sl       = 11'd0;    // the sequencer's move
+logic [10:0] r_sl;                  // the sequencer's move
 logic [10:0] r_vp_lb    = 11'd0;
 always_ff @(posedge clk_in)
   r_vp_lb <= !r_seq_on ? 11'd0 : r_sl;
@@ -616,65 +604,32 @@ end
 //        (y_r + the picture's line after the restart)
 //   the picture's first line after this frame's restart: TOP + L of this
 //        restart (the chipset at 31 kHz: the field from the vsync's line, L)
-// It runs ~330 clk_in (six divisions) from the restart; the reader takes
-// its outputs from HD line 8 of the frame (the r_rtg_w pattern: static
+// It runs ~375 clk_in (six divisions) from the restart (scl_seq, at the end of
+// this file); the reader takes its outputs from HD line 8 of the frame (the r_rtg_w pattern: static
 // registers, wizard.xdc's clk_114 -> clk_148 bound).  Until a whole RTG
 // frame is measured and the restart sits at its move (r_sval) the RTG
-// picture is black: one or two black frames at a mode change.  One
-// sequential divider (48 steps) and one multiplier.
+// picture is black: one or two black frames at a mode change.
 // ---------------------------------------------------------------------------
-localparam logic [47:0] QHD50 = 48'd50702838051;   // 3960 clk_148 in clk_in, Q24 (nat_seq.py QHD)
-localparam logic [47:0] QHD60 = 48'd42252365043;   // 3300
 localparam logic [10:0] KM50 = 11'(1279 + 2 * XP50);
 localparam logic [10:0] KM60 = 11'(1279 + 2 * XP60);
-localparam logic signed [37:0] LAGC = 38'sd5872026;   // 0.35 line, calibrated (scaler_run.sh rtg*)
-localparam logic [25:0] DMIN = 26'd4194304, DMAX = 26'd33554432;   // 0.25, 2.0
 
 // T: clk_in per input line, the last one
 logic [13:0] r_tlen = 14'd0;
 always_ff @(posedge clk_in)
   if (r_pal_hneg_in) r_tlen <= (r_vp_cyc == 14'h3FFF) ? r_vp_cyc : r_vp_cyc + 14'd1;
 
-// outputs (static between commits)
-logic [25:0]        r_sd   = 26'd16777216;   // d
-logic signed [37:0] r_svs  = 38'sd0, r_sva = 38'sd0;   // V, Sharp / Area
-logic [19:0]        r_sgs  = 20'd131072, r_sga = 20'd65536;   // G, Sharp / Area
-logic signed [35:0] r_sy   = 36'sd0;         // y of HD line 0, lines of the picture
-logic signed [12:0] r_stop = 13'sd0;         // the picture's first line after the restart
-logic               r_sval = 1'b0;           // the RTG geometry holds for this frame
+// outputs (static between restarts)
+logic [25:0]        r_sd;           // d
+logic signed [37:0] r_svs, r_sva;   // V, Sharp / Area
+logic [19:0]        r_sgs, r_sga;   // G, Sharp / Area
+logic signed [35:0] r_sy;           // y of HD line 0, lines of the picture
+logic signed [12:0] r_stop;         // the picture's first line after the restart
+logic               r_sval;         // the RTG geometry holds for this frame
 
-logic [4:0]         r_st   = 5'd0;           // step
 logic [1:0]         r_sgo  = 2'd0;           // the restart, two clocks on (P0 taken)
 logic               r_qmrtg = 1'b0;          // the measured frame was RTG
 logic               r_qm31  = 1'b0;          // ... the chipset at 31 kHz
 logic signed [10:0] r_qlc  = 11'sd0;     // this restart's move
-// the divider: r_dvn the numerator, shifted out as the quotient shifts in
-logic [47:0]        r_dvn  = 48'd0;
-logic [26:0]        r_dvd  = 27'd1;
-logic [26:0]        r_dvr  = 27'd0;
-logic [5:0]         r_dvi  = 6'd0;
-logic               r_dvb  = 1'b0;           // a division of this step started
-logic [27:0]        w_dvt;
-logic               w_dvge;
-assign w_dvt  = {r_dvr, r_dvn[47]};
-assign w_dvge = w_dvt >= {1'b0, r_dvd};
-// the multiplier (a constant 11-bit factor)
-logic signed [27:0] r_ma   = 28'sd0;
-logic [10:0]        r_mb   = 11'd0;
-(* use_dsp = "yes" *) logic signed [39:0] r_mp = 40'sd0;
-// the working values
-logic [25:0]        r_q = 26'd0, r_dw = 26'd0, r_dh = 26'd0, r_d = 26'd0;
-logic signed [27:0] r_p = 28'sd0, r_dc = 28'sd0, r_blo = 28'sd0, r_bhi = 28'sd0;
-logic signed [39:0] r_sm1 = 40'sd0, r_sm2 = 40'sd0, r_sm3 = 40'sd0;
-logic [19:0]        r_gs = 20'd0, r_ga = 20'd0;
-logic signed [37:0] r_ypic = 38'sd0, r_yng = 38'sd0, r_lagb = 38'sd0;
-logic signed [12:0] r_tdisp = 13'sd0;
-logic [25:0]        w_qsat;   // the quotient, saturated to 26 bits
-assign w_qsat = (r_dvn[47:26] != 22'd0) ? 26'h3FFFFFF : r_dvn[25:0];
-logic [10:0]        w_sl;     // L: floor(lagb)
-assign w_sl = r_lagb[34:24];
-logic signed [7:0]  w_vprtg;
-assign w_vprtg = r_qm31 ? i_hd_voffset : i_hd_voffset_rtg;
 // floor(H / 2), the picture's centre line; the chipset at 31 kHz: its
 // field's, (N1 + N2) / 4 -- the measured H counts the lines between
 // restarts, which a move of the restart changes (and with it the move)
@@ -688,100 +643,33 @@ always_ff @(posedge clk_in) begin
     r_qm31  <= r_c31_on;
     r_qlc   <= (r_vp_fire && !r_vp_nf) ? w_vp_su : 11'sd0;   // a field-length restart is at the negedge
   end
-  r_mp <= r_ma * $signed({1'b0, r_mb});
-  if (r_dvi != 6'd0) begin
-    r_dvr <= w_dvge ? 27'(w_dvt - {1'b0, r_dvd}) : w_dvt[26:0];
-    r_dvn <= {r_dvn[46:0], w_dvge};
-    r_dvi <= r_dvi - 6'd1;
-  end
-  // a division step: start it (numerator, denominator), then wait for it
-  // and go on; the quotient is r_dvn / w_qsat in the step after
-  `define SEQ_DIV(N, D) \
-    if (!r_dvb) begin r_dvn <= (N); r_dvd <= (D); r_dvr <= 27'd0; r_dvi <= 6'd48; r_dvb <= 1'b1; end \
-    else if (r_dvi == 6'd0) begin r_dvb <= 1'b0; r_st <= r_st + 5'd1; end
-  case (r_st)
-    5'd0:  if (r_sgo[1]) r_st <= 5'd1;
-    5'd1:  begin `SEQ_DIV(w_hz60_in ? QHD60 : QHD50, 27'(r_tlen)) end
-    5'd2:  begin
-             if (!r_dvb) r_q <= w_qsat;
-             `SEQ_DIV({10'd0, r_vp_p0, 24'd0}, 27'(r_tlen))
-           end
-    5'd3:  begin
-             if (!r_dvb) r_p <= (r_dvn[47:24] != 24'd0) ? 28'sd0 : 28'sd16777216 - $signed({4'd0, r_dvn[23:0]});
-             `SEQ_DIV({12'd0, r_wm, 24'd0}, 27'd1280)
-           end
-    5'd4:  begin
-             if (!r_dvb) r_dw <= w_qsat;
-             `SEQ_DIV({12'd0, r_hm, 24'd0}, 27'd720)
-           end
-    5'd5:  begin
-             r_dh  <= w_qsat;
-             r_blo <= $signed({2'b0, r_q}) - band_q(r_ws);
-             r_bhi <= $signed({2'b0, r_q}) + band_q((r_ws == 3'd3) ? 3'd6 : r_ws);
-             r_st  <= 5'd6;
-           end
-    5'd6:  begin
-             r_dc <= $signed({2'b0, r_qm31 ? r_q : (r_dw > r_dh) ? r_dw : r_dh});
-             r_st <= 5'd7;
-           end
-    5'd7:  begin
-             r_dc <= (r_dc < r_blo) ? r_blo : (r_dc > r_bhi) ? r_bhi : r_dc;
-             r_st <= 5'd8;
-           end
-    5'd8:  begin
-             r_d  <= (r_dc < $signed({2'b0, DMIN})) ? DMIN : (r_dc > $signed({2'b0, DMAX})) ? DMAX : r_dc[25:0];
-             r_st <= 5'd9;
-           end
-    5'd9:  begin r_ma <= $signed({2'b0, r_d}); r_mb <= w_hz60_in ? KM60 : KM50; r_st <= 5'd10; end
-    5'd10: begin r_ma <= $signed({2'b0, r_d}); r_mb <= 11'd719; r_st <= 5'd11; end
-    5'd11: begin r_ma <= $signed({2'b0, r_q}) - $signed({2'b0, r_d}); r_st <= 5'd12; r_sm1 <= r_mp; end
-    5'd12: begin r_sm2 <= r_mp; r_st <= 5'd13; end
-    5'd13: begin r_sm3 <= r_mp; r_st <= 5'd14; end
-    5'd14: begin `SEQ_DIV({6'd1, 16'd0, r_d[25:1]}, {r_d[25:1], 1'b0}) end   // 2^41 + b, 2 b
-    5'd15: begin
-             if (!r_dvb) r_gs <= w_qsat[19:0];
-             `SEQ_DIV({6'd1, 15'd0, r_d}, {r_d, 1'b0})
-           end
-    5'd16: begin
-             r_ga   <= w_qsat[19:0];
-             r_ypic <= $signed({2'b0, w_hh, 24'd0}) - $signed({{6{w_vprtg[7]}}, w_vprtg, 24'd0}) -
-                       38'(r_sm2 >>> 1) - 38'sd8388608;
-             r_st   <= 5'd17;
-           end
-    5'd17: begin
-             // the picture's first line from the real vsync's line: RTG's
-             // TOP; the chipset at 31 kHz has samples on every line, its
-             // picture is the field from the vsync
-             r_yng   <= r_ypic + (r_qm31 ? 38'sd0 : $signed({r_topm, 24'd0}));
-             r_tdisp <= (r_qm31 ? 13'sd0 : 13'(r_topm)) + 13'(r_qlc);
-             r_st    <= 5'd18;
-           end
-    5'd18: begin
-             // the lag's base, in two adds (clk_in timing)
-             r_lagb <= $signed({8'd0, r_q, 4'd0}) - $signed({12'd0, r_q}) + ((r_sm3 < 0) ? 38'(r_sm3) : 38'sd0);
-             r_st   <= 5'd19;
-           end
-    5'd19: begin
-             r_lagb <= r_lagb + LAGC - 38'(r_p) - r_yng - 38'sd33554432;
-             r_st   <= 5'd20;
-           end
-    5'd20: begin
-             // commit
-             r_sd   <= r_d;
-             r_svs  <= $signed({2'b0, 11'(r_wm >> 1), 24'd0}) - 38'(r_sm1 >>> 1) - $signed({14'd0, r_d[25:2]});
-             r_sva  <= $signed({2'b0, 11'(r_wm >> 1), 24'd0}) - 38'(r_sm1 >>> 1) - $signed({13'd0, r_d[25:1]});
-             r_sgs  <= r_gs;
-             r_sga  <= r_ga;
-             r_sy   <= 36'(r_ypic - $signed({8'd0, r_d, 4'd0}) + $signed({12'd0, r_d}));
-             r_stop <= r_tdisp;
-             r_sl   <= (r_qmrtg || r_qm31) ? w_sl : 11'd0;
-             r_sval <= (r_qmrtg || r_qm31) && w_sl == r_qlc;
-             r_st   <= 5'd0;
-           end
-    default: r_st <= 5'd0;
-  endcase
-  `undef SEQ_DIV
 end
+
+scl_seq #(.KM50(KM50), .KM60(KM60)) seq (
+  .clk(clk_in),
+  .start(r_sgo[1]),
+  .hz60(w_hz60_in),
+  .m31(r_qm31),
+  .valid(r_qmrtg || r_qm31),
+  .tlen(r_tlen),
+  .p0(r_vp_p0),
+  .wm(r_wm),
+  .hm(r_hm),
+  .hh(w_hh),
+  .voff(r_qm31 ? i_hd_voffset : i_hd_voffset_rtg),
+  .topm(r_topm),
+  .lc(r_qlc),
+  .ws(r_ws),
+  .o_d(r_sd),
+  .o_vs(r_svs),
+  .o_va(r_sva),
+  .o_gs(r_sgs),
+  .o_ga(r_sga),
+  .o_y(r_sy),
+  .o_top(r_stop),
+  .o_l(r_sl),
+  .o_val(r_sval)
+);
 
 
 // ---------------------------------------------------------------------------
@@ -826,7 +714,7 @@ always_ff @(posedge clk_out) s_nb_o <= {s_nb_o[1:0], r_nb_tgl};
 
 // The frame's measurements, and the sequencer's geometry, read
 // as they are at the HD line starts: they change only at the write side's
-// restart (the sequencer ~330 clk_in later), in the first HD lines, so
+// restart (the sequencer ~375 clk_in later), in the first HD lines, so
 // wherever they are shown they have long settled (wizard.xdc bounds the
 // clk_114 -> clk_148 path).  RTG on, and the sequencer's geometry on (RTG
 // or the chipset at 31 kHz), through synchronisers.
@@ -1184,4 +1072,324 @@ always_ff @(posedge clk_out)
   s_hd_vsync <= {s_hd_vsync[0], i_hd_vsync};
 assign o_hd_vsync = s_hd_vsync[1];
 
+endmodule
+
+// ---------------------------------------------------------------------------
+// scl_seq: the sequencer's arithmetic (see "The sequencer" above), one
+// operation a clock: an adder (acc), a divider in the same adder, a multiplier
+// and a memory of 32 words of 40 bits that holds the constants too.  About
+// 375 clk_in from the start to the last output.  Numbers are Q24, whole
+// numbers stand 24 bits up; everything wraps at 40 bits, far above any value.
+// Checked against the formulas written out, with random and extreme inputs:
+// sim/scl_seq.
+// ---------------------------------------------------------------------------
+module scl_seq #(
+  parameter logic [10:0] KM50 = 11'd1675,
+  parameter logic [10:0] KM60 = 11'd1671
+)(
+  input  logic               clk,
+  input  logic               start,
+  input  logic               hz60,
+  input  logic               m31,     // the measured frame was the chipset at 31 kHz
+  input  logic               valid,   // ... that, or RTG
+  input  logic [13:0]        tlen,    // T
+  input  logic [13:0]        p0,      // P0
+  input  logic [11:0]        wm,      // W
+  input  logic [11:0]        hm,      // H
+  input  logic [10:0]        hh,      // the picture's centre line
+  input  logic signed [7:0]  voff,    // VPOS
+  input  logic signed [11:0] topm,    // TOP
+  input  logic signed [10:0] lc,      // this restart's move
+  input  logic [2:0]         ws,      // the genlock band
+  output logic [25:0]        o_d,
+  output logic signed [37:0] o_vs, o_va,
+  output logic [19:0]        o_gs, o_ga,
+  output logic signed [35:0] o_y,
+  output logic signed [12:0] o_top,
+  output logic [10:0]        o_l,
+  output logic               o_val
+);
+
+// the memory.  0 .. 6: the genlock bands in input lines per HD line: 58, 44,
+// 26, 20, 10, 7, 19 lines / 720 (6: a reader faster than the writer, band 3)
+localparam logic [4:0] Z = 7, QHD = 8, SAT = 10, ONE = 11, C1280 = 12, C720 = 13, DMIN = 14, DMAX = 15, LAGC = 16, HALF = 17,
+                       TL = 18, T = 19, Q = 20, P = 21, D = 22, B = 23, S1 = 24, S2 = 25, S3 = 26, Y = 27;
+(* ram_style = "distributed" *) logic [39:0] mem [0:31];
+integer i;
+initial begin
+  for (i = 0; i < 32; i = i + 1) mem[i] = 40'd0;
+  mem[0] = 40'd1351497; mem[1] = 40'd1025274; mem[2] = 40'd605843; mem[3] = 40'd466033;
+  mem[4] = 40'd233016;  mem[5] = 40'd163111;  mem[6] = 40'd442732;
+  mem[QHD]     = 40'd50702838051;        // 3960 clk_148 in clk_in, Q24 (nat_seq.py QHD)
+  mem[QHD + 1] = 40'd42252365043;        // 3300
+  mem[SAT]     = 40'h3FFFFFF;
+  mem[ONE]     = 40'd16777216;
+  mem[C1280]   = 40'd1280;
+  mem[C720]    = 40'd720;
+  mem[DMIN]    = 40'd4194304;            // 0.25
+  mem[DMAX]    = 40'd33554432;           // 2.0
+  mem[LAGC]    = 40'd5872026 - 40'd33554432;   // 0.35 line, calibrated (scaler_run.sh rtg*), less the 2 lines
+  mem[HALF]    = 40'd8388608;
+end
+
+// operations: on acc with the word at the address; ST*: the word is written
+typedef enum logic [3:0] {
+  LD, ADD, SUB,    // SUB also keeps the sign, for the operations with "if"
+  DBL,                  // acc = 2 acc + word
+  ST, STQ, STP, STX,    // acc, the quotient, half the product, an input (x)
+  NUM,                  // the word is the numerator (x: + 2^41); acc = 0
+  DIV,                  // 42 clocks, by the word
+  MUL,                  // word * (x), there two operations later
+  OUT,                  // to an output (x): acc; OD the word, OGS and OGA the quotient
+  TST,                  // "if" is now m31
+  FIN
+} op_t;
+typedef struct packed { op_t op; logic c; logic [4:0] a; logic [3:0] x; } ins_t;
+localparam logic [3:0] XT = 0, XP0 = 1, XW = 2, XH = 3, XW2 = 4, XHH = 5, XV = 6, XTOP = 7, XL = 8;      // STX
+localparam logic [3:0] MK = 0, M719 = 1, M1438 = 2, M1 = 3;                                              // MUL
+localparam logic [3:0] OD = 0, OVS = 1, OVA = 2, OGS = 3, OGA = 4, OY = 5, OTOP = 6, OL = 7;             // OUT
+localparam logic [3:0] WLO = 1, WHI = 2, HZ = 4;                                                         // the address: + the band, + hz60
+
+function automatic ins_t n(op_t op, logic [4:0] a, logic [3:0] x);
+  n = {op, 1'b0, a, x};
+endfunction
+function automatic ins_t f(op_t op, logic [4:0] a);    // only if
+  f = {op, 1'b1, a, 4'd0};
+endfunction
+
+logic [6:0] pc = 7'd0;
+ins_t w_i;
+always_comb
+  case (pc)
+    // q = QHD / T, at most SAT
+    7'd0: w_i = n(STX, TL, XT);
+    7'd1: w_i = n(NUM, QHD, HZ);
+    7'd2: w_i = n(DIV, TL, 4'd0);
+    7'd3: w_i = n(STX, TL, XT);
+    7'd4: w_i = n(STQ, Q, 4'd0);
+    7'd5: w_i = n(LD, SAT, 4'd0);
+    7'd6: w_i = n(SUB, Q, 4'd0);
+    7'd7: w_i = f(LD, SAT);
+    7'd8: w_i = f(ST, Q);
+    // p = 1 - P0 / T, at least 0
+    7'd9: w_i = n(STX, T, XP0);
+    7'd10: w_i = n(NUM, T, 4'd0);
+    7'd11: w_i = n(DIV, TL, 4'd0);
+    7'd12: w_i = n(STQ, T, 4'd0);
+    7'd13: w_i = n(LD, ONE, 4'd0);
+    7'd14: w_i = n(SUB, T, 4'd0);
+    7'd15: w_i = f(LD, Z);
+    7'd16: w_i = n(ST, P, 4'd0);
+    // d = max(W / 1280, H / 720 (at most SAT)), or q
+    7'd17: w_i = n(STX, T, XW);
+    7'd18: w_i = n(NUM, T, 4'd0);
+    7'd19: w_i = n(DIV, C1280, 4'd0);
+    7'd20: w_i = n(STQ, D, 4'd0);
+    7'd21: w_i = n(STX, T, XH);
+    7'd22: w_i = n(NUM, T, 4'd0);
+    7'd23: w_i = n(DIV, C720, 4'd0);
+    7'd24: w_i = n(STQ, T, 4'd0);
+    7'd25: w_i = n(LD, SAT, 4'd0);
+    7'd26: w_i = n(SUB, T, 4'd0);
+    7'd27: w_i = f(LD, SAT);
+    7'd28: w_i = f(ST, T);
+    7'd29: w_i = n(LD, D, 4'd0);
+    7'd30: w_i = n(SUB, T, 4'd0);
+    7'd31: w_i = f(LD, T);
+    7'd32: w_i = f(ST, D);
+    7'd33: w_i = n(TST, 5'd0, 4'd0);
+    7'd34: w_i = f(LD, Q);
+    7'd35: w_i = f(ST, D);
+    // ... at least q - the band, at most q + the band
+    7'd36: w_i = n(LD, Q, 4'd0);
+    7'd37: w_i = n(SUB, 5'd0, WLO);
+    7'd38: w_i = n(ST, T, 4'd0);
+    7'd39: w_i = n(LD, D, 4'd0);
+    7'd40: w_i = n(SUB, T, 4'd0);
+    7'd41: w_i = f(LD, T);
+    7'd42: w_i = f(ST, D);
+    7'd43: w_i = n(LD, Q, 4'd0);
+    7'd44: w_i = n(ADD, 5'd0, WHI);
+    7'd45: w_i = n(ST, T, 4'd0);
+    7'd46: w_i = n(SUB, D, 4'd0);
+    7'd47: w_i = f(LD, T);
+    7'd48: w_i = f(ST, D);
+    // ... 0.25 .. 2
+    7'd49: w_i = n(LD, D, 4'd0);
+    7'd50: w_i = n(SUB, DMIN, 4'd0);
+    7'd51: w_i = f(LD, DMIN);
+    7'd52: w_i = f(ST, D);
+    7'd53: w_i = n(LD, DMAX, 4'd0);
+    7'd54: w_i = n(SUB, D, 4'd0);
+    7'd55: w_i = f(LD, DMAX);
+    7'd56: w_i = f(ST, D);
+    // B = d / 2, S2 = 719 d / 2, S3 = 719 (q - d), at most 0
+    7'd57: w_i = n(MUL, D, M1);
+    7'd58: w_i = n(LD, Q, 4'd0);
+    7'd59: w_i = n(STP, B, 4'd0);
+    7'd60: w_i = n(SUB, D, 4'd0);
+    7'd61: w_i = n(ST, S3, 4'd0);
+    7'd62: w_i = n(MUL, D, M719);
+    7'd63: w_i = n(LD, Z, 4'd0);
+    7'd64: w_i = n(STP, S2, 4'd0);
+    7'd65: w_i = n(MUL, S3, M1438);
+    7'd66: w_i = n(OUT, D, OD);
+    7'd67: w_i = n(STP, S3, 4'd0);
+    7'd68: w_i = n(SUB, S3, 4'd0);
+    7'd69: w_i = f(LD, Z);
+    7'd70: w_i = f(ST, S3);
+    // G = 1 / b, b = d / 2 and d: (2^41 + b) / 2 b
+    7'd71: w_i = n(LD, B, 4'd0);
+    7'd72: w_i = n(ADD, B, 4'd0);
+    7'd73: w_i = n(ST, T, 4'd0);
+    7'd74: w_i = n(NUM, B, 4'd1);
+    7'd75: w_i = n(DIV, T, 4'd0);
+    7'd76: w_i = n(OUT, 5'd0, OGS);
+    7'd77: w_i = n(LD, D, 4'd0);
+    7'd78: w_i = n(ADD, D, 4'd0);
+    7'd79: w_i = n(ST, T, 4'd0);
+    7'd80: w_i = n(NUM, D, 4'd1);
+    7'd81: w_i = n(DIV, T, 4'd0);
+    7'd82: w_i = n(OUT, 5'd0, OGA);
+    // V = W / 2 - KM d / 2 - b / 2
+    7'd83: w_i = n(MUL, D, MK);
+    7'd84: w_i = n(STX, T, XW2);
+    7'd85: w_i = n(STP, S1, 4'd0);
+    7'd86: w_i = n(MUL, B, M1);
+    7'd87: w_i = n(LD, T, 4'd0);
+    7'd88: w_i = n(STP, T, 4'd0);
+    7'd89: w_i = n(SUB, S1, 4'd0);
+    7'd90: w_i = n(ST, S1, 4'd0);
+    7'd91: w_i = n(SUB, B, 4'd0);
+    7'd92: w_i = n(OUT, 5'd0, OVA);
+    7'd93: w_i = n(LD, S1, 4'd0);
+    7'd94: w_i = n(SUB, T, 4'd0);
+    7'd95: w_i = n(OUT, 5'd0, OVS);
+    // row 0's y = the centre line - VPOS - 719 d / 2 - 1/2; y = it - 15 d; S1 = it + TOP
+    7'd96: w_i = n(LD, D, 4'd0);
+    7'd97: w_i = n(DBL, D, 4'd0);
+    7'd98: w_i = n(DBL, D, 4'd0);
+    7'd99: w_i = n(DBL, D, 4'd0);
+    7'd100: w_i = n(ST, S1, 4'd0);
+    7'd101: w_i = n(STX, T, XHH);
+    7'd102: w_i = n(LD, T, 4'd0);
+    7'd103: w_i = n(STX, T, XV);
+    7'd104: w_i = n(SUB, T, 4'd0);
+    7'd105: w_i = n(SUB, S2, 4'd0);
+    7'd106: w_i = n(STX, T, XTOP);
+    7'd107: w_i = n(SUB, HALF, 4'd0);
+    7'd108: w_i = n(ST, Y, 4'd0);
+    7'd109: w_i = n(SUB, S1, 4'd0);
+    7'd110: w_i = n(OUT, 5'd0, OY);
+    7'd111: w_i = n(LD, Y, 4'd0);
+    7'd112: w_i = n(ADD, T, 4'd0);
+    7'd113: w_i = n(ST, S1, 4'd0);
+    // the first line: TOP + this restart's move
+    7'd114: w_i = n(LD, T, 4'd0);
+    7'd115: w_i = n(STX, T, XL);
+    7'd116: w_i = n(ADD, T, 4'd0);
+    7'd117: w_i = n(OUT, 5'd0, OTOP);
+    // the lag: 15 q + S3 - p - S1 + LAGC
+    7'd118: w_i = n(LD, Q, 4'd0);
+    7'd119: w_i = n(DBL, Q, 4'd0);
+    7'd120: w_i = n(DBL, Q, 4'd0);
+    7'd121: w_i = n(DBL, Q, 4'd0);
+    7'd122: w_i = n(ADD, S3, 4'd0);
+    7'd123: w_i = n(SUB, P, 4'd0);
+    7'd124: w_i = n(SUB, S1, 4'd0);
+    7'd125: w_i = n(ADD, LAGC, 4'd0);
+    7'd126: w_i = n(OUT, 5'd0, OL);
+    default: w_i = n(FIN, 5'd0, 4'd0);
+  endcase
+
+
+// the operation after the next clock: the address and the input are chosen here
+ins_t ir = {FIN, 1'b0, 5'd0, 4'd0};
+logic [5:0] cnt = 6'd0;
+wire w_busy = ir.op == DIV && cnt != 6'd41;
+always_ff @(posedge clk) begin
+  cnt <= w_busy ? cnt + 6'd1 : 6'd0;
+  if (ir.op == FIN && !start) pc <= 7'd0;
+  else if (!w_busy) pc <= pc + 7'd1;
+  if (ir.op == FIN ? start : !w_busy) begin
+    ir <= w_i;
+    if ((w_i.op == SUB || w_i.op == ADD) && w_i.x == WLO) ir.a <= {2'd0, ws};
+    if ((w_i.op == SUB || w_i.op == ADD) && w_i.x == WHI) ir.a <= {2'd0, (ws == 3'd3) ? 3'd6 : ws};
+    if (w_i.op == NUM && w_i.x == HZ)             ir.a <= w_i.a | {4'd0, hz60};
+  end
+end
+
+logic signed [39:0] acc = 40'sd0;
+logic               neg = 1'b0;
+logic [41:0]        quo = 42'd0;          // the numerator, shifted out as the quotient shifts in
+logic signed [27:0] ma  = 28'sd0;
+logic [10:0]        mb  = 11'd0;
+(* use_dsp = "yes" *) logic signed [39:0] mp = 40'sd0;
+
+wire [39:0] w = mem[ir.a];
+wire        w_go  = !ir.c || neg;
+// a remainder below 0 gets the divisor back in the next step: the quotient's bits are those of the restoring division
+wire        w_sub = ir.op == SUB || (ir.op == DIV && !acc[39]);
+wire [39:0] w_x   = (ir.op == LD) ? 40'd0 : (ir.op == DBL || ir.op == DIV) ? {acc[38:0], ir.op == DIV && quo[41]} : acc;
+wire [39:0] w_s   = w_x + (w ^ {40{w_sub}}) + {39'd0, w_sub};
+
+// an input 24 bits up; T as it is
+logic signed [15:0] w_hi;
+always_comb
+  case (ir.x)
+    XP0:     w_hi = {2'd0, p0};
+    XW:      w_hi = {4'd0, wm};
+    XH:      w_hi = {4'd0, hm};
+    XW2:     w_hi = {5'd0, wm[11:1]};
+    XHH:     w_hi = {5'd0, hh};
+    XV:      w_hi = {{8{voff[7]}}, voff};
+    XTOP:    w_hi = m31 ? 16'd0 : {{4{topm[11]}}, topm};     // (at 31 kHz every line has samples: the field from the vsync)
+    XL:      w_hi = {{5{lc[10]}}, lc};
+    default: w_hi = 16'd0;
+  endcase
+
+wire        w_we = w_go && (ir.op == ST || ir.op == STQ || ir.op == STP || ir.op == STX);
+logic [39:0] w_wd;
+always_comb
+  case (ir.op)
+    STQ:     w_wd = {1'b0, quo[38:0]};
+    STP:     w_wd = {mp[39], mp[39:1]};
+    STX:     w_wd = {w_hi, 10'd0, (ir.x == XT) ? tlen : 14'd0};
+    default: w_wd = acc;
+  endcase
+
+always_ff @(posedge clk) begin
+  if (w_we) mem[ir.a] <= w_wd;     // (one write: one port)
+  if (ir.op == NUM) acc <= 40'd0;
+  else if (w_go && (ir.op == LD || ir.op == ADD || ir.op == SUB || ir.op == DBL || ir.op == DIV)) acc <= w_s;
+  if (ir.op == SUB) neg <= w_s[39];
+  if (ir.op == TST) neg <= m31;
+  if (ir.op == NUM) quo <= {ir.x == 4'd1, 1'b0, w};
+  if (ir.op == DIV) quo <= {quo[40:0], !w_s[39]};
+  if (ir.op == MUL) begin
+    ma <= w[27:0];
+    mb <= (ir.x == M719) ? 11'd719 : (ir.x == M1438) ? 11'd1438 : (ir.x == M1) ? 11'd1 : hz60 ? KM60 : KM50;
+  end
+  mp <= ma * $signed({1'b0, mb});
+end
+
+initial begin
+  o_d = 26'd16777216; o_vs = 38'sd0; o_va = 38'sd0; o_gs = 20'd131072; o_ga = 20'd65536;
+  o_y = 36'sd0; o_top = 13'sd0; o_l = 11'd0; o_val = 1'b0;
+end
+always_ff @(posedge clk)
+  if (ir.op == OUT)
+    case (ir.x)
+      OD:      o_d   <= w[25:0];
+      OVS:     o_vs  <= acc[37:0];
+      OVA:     o_va  <= acc[37:0];
+      OGS:     o_gs  <= quo[19:0];
+      OGA:     o_ga  <= quo[19:0];
+      OY:      o_y   <= acc[35:0];
+      OTOP:    o_top <= acc[36:24];
+      default: begin
+        o_l   <= valid ? acc[34:24] : 11'd0;
+        o_val <= valid && acc[34:24] == lc;
+      end
+    endcase
 endmodule
