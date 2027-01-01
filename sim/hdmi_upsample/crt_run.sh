@@ -64,7 +64,8 @@
 #   beamalign  medium and soft + bloom high: the 720p picture equals the
 #              picture of the model-filtered frame with the filter off,
 #              delayed by the filter's sync delay -- bit-identical, so the
-#              filtered picture sits where the plain one does
+#              filtered picture sits where the plain one does (both with
+#              Edges Full: the reference's cfg bit 3 must be the beam legs')
 #   beammetric dither blending on the 720p picture (the study's metric,
 #              HD frame 6, the regions mapped by the chipset geometry):
 #              lowres checkerboard contrast cv 13.8 +- 0.5 % at medium,
@@ -241,7 +242,7 @@ if want beamalign; then
 		python3 crt_beamh.py prefilter build/dither.hex $I/pre_$x.hex $w $b
 		d=$(grep -m1 'beam latched .* -> 1' $I/beam_$x.log | sed 's/.*sync delay //')
 		echo "${d:-0}" > $I/align_$x.delay
-		echo "align_$x +frame=$I/pre_$x.hex +hires=build/dither_hires.hex +cfg=000 +srcdelay=${d:-0} +first=6 +out=$I/align_$x"
+		echo "align_$x +frame=$I/pre_$x.hex +hires=build/dither_hires.hex +cfg=008 +srcdelay=${d:-0} +first=6 +out=$I/align_$x"
 	done | xargs -P $P -L 1 bash -c 'l=$0; '"$V"' "$@" > '"$I"'/$l.log 2>&1 || echo "$l: simulation failed"'
 fi
 
