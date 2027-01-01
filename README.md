@@ -48,11 +48,11 @@ Honig, another brand of soups. And Honig happens to be the surname of this core'
 
 ## Status
 
-December 2026, one board (OpenAARS v5 with the older QMTech core board):
+January 2027, one board (OpenAARS v5 with the older QMTech core board):
 
 - Kickstart 3.1 and Workbench boot from hard disk images; SysInfo, AIBB, RTG, AMMX and 3D demos run.
-- The image with all switches on (below) meets timing with 0.12 ns to spare and fills 79 % of the LUTs, 96 % of the
-  slices and 94 % of the block RAM. There is hardly any room left: a change can fail to fit.
+- The image with all switches on (below) meets timing with 0.07 ns to spare and fills 80 % of the LUTs, 98 % of the
+  slices and 95 % of the block RAM. There is hardly any room left: a change can fail to fit.
 - **Put a fan on the FPGA.** Without one it reached about 68 degrees and programs became unstable.
 - Programs that need an MMU (Enforcer, MuForce, virtual memory) do not work.
 - The other three board pairs of [doc/building.md](doc/building.md#choose-the-board) have never run an image with this
@@ -126,23 +126,23 @@ tools/vivado/viv -version
 
 Never give Vivado 2023.2 the option `-stack`: its router crashes. Some `vivado` aliases do.
 
-### 6. The bitstream **(not run; new: `image_080.sh` makes the project itself since 2026-12-31)**
+### 6. The bitstream
 
-Without switches, the plain machine with the AP68080:
+Without switches, the plain machine with the AP68080 (this one has not been run from this repository yet):
 
 ```bash
 IMG=plain KEEP_BIT=1 tools/vivado/image_080.sh
 ```
 
-Everything on, with the settings of the image that is on the board (`i4a`):
+Everything on, with the settings of the image that is on the board (`i12b`, built this way):
 
 ```bash
-IMG=all KEEP_BIT=1 XENV="SDRAM_L2=0 SDRAM_WCOMB=0 HONIG=1 HONIG_COH=1 EAGA=1 EAGA_COH=1 NATTY=1 CHIP8M=1 \
-    NET_A2065=1 FPU_BANK=2 MAX_BRAM=300 CTRL_SET=8 IMPL_EFFORT=high \
-    PLACE_DIRECTIVE=ExtraNetDelay_high OPT_DIRECTIVE=ExploreArea" tools/vivado/image_080.sh
+IMG=all KEEP_BIT=1 XENV="SDRAM_L2=0 SDRAM_WCOMB=0 HONIG=1 HONIG_COH=1 EAGA=1 EAGA_COH=1 NATTY=1 NATTY_COH=1 CHIP8M=1 \
+    CORE_MAP=1 DDR3_POST=1 DDR3_LINE64=1 DDR3_LINEW=1 STORE_B2B=1 NET_A2065=1 FPU_BANK=2 MAX_BRAM=300 CTRL_SET=8 IMPL_EFFORT=high \
+    PLACE_DIRECTIVE=AltSpreadLogic_high OPT_DIRECTIVE=ExploreArea" tools/vivado/image_080.sh
 ```
 
-About 35 minutes, and one minute more the first time, when it makes `project_1`. The bitstream is
+About an hour, and one minute more the first time, when it makes `project_1`. The bitstream is
 `build/<IMG>/minimig_openaars_top.bit`; without `KEEP_BIT=1` it is deleted. The last lines show the timing: **WNS must not
 be negative**, or do not use the image. Another board: put `BOARD=...` of
 [doc/building.md](doc/building.md#choose-the-board) into `XENV`.
