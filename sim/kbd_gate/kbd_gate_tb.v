@@ -7,9 +7,12 @@ module kbd_gate_tb;
   reg clk = 0, clk7_en = 1, reset = 1, dis = 0;
   reg sa = 0, sb = 0; reg [7:0] ca = 0, cb = 0;
   wire pa, pb;
-  kbd_release_gate dut(.clk(clk), .clk7_en(clk7_en), .reset(reset), .disabled(dis),
+`ifndef CHIPSET_LUTRAM
+ `define CHIPSET_LUTRAM 0
+`endif
+  kbd_release_gate #(.CHIPSET_LUTRAM(`CHIPSET_LUTRAM)) dut(.clk(clk), .clk7_en(clk7_en), .reset(reset), .disabled(dis),
                        .strobe_a(sa), .code_a(ca), .strobe_b(sb), .code_b(cb),
-                       .pass_a(pa), .pass_b(pb), .clr(1'b0), .clr_idx(7'd0), .clr_down());
+                       .pass_a(pa), .pass_b(pb), .clr(1'b0), .clr_idx(7'd0), .down_o());
   always #5 clk = ~clk;
   integer errs = 0;
   // one event on source a; check whether it passed

@@ -28,7 +28,7 @@
 ////////////////////////////////////////////////////////////////////////////////
 
 
-module denise (
+module denise #(parameter CHIPSET_LUTRAM = 0) (   // 1: the data registers of bitplanes and sprites in LUT RAM
   input  wire           clk,            // 28MHz clock
   input  wire           clk7_en,        // 7MHz clock enable
   input  wire           c1 ,            // 35ns clock enable signals (for synchronization with clk)
@@ -345,7 +345,7 @@ always @(posedge clk)
 //--------------------------------------------------------------------------------------
 
 // instantiate bitplane module
-denise_bitplanes bplm0
+denise_bitplanes #(.CHIPSET_LUTRAM(CHIPSET_LUTRAM)) bplm0
 (
   .clk(clk),
   .clk7_en(clk7_en),
@@ -400,7 +400,7 @@ denise_playfields plfm0
 wire [1:0] spres_d;
 assign spres_d = (spres == 2'b00) ? shres ? 2'b10 : 2'b01 : spres;
 
-denise_sprites sprm0
+denise_sprites #(.CHIPSET_LUTRAM(CHIPSET_LUTRAM)) sprm0
 (
   .clk(clk),
   .clk7_en(clk7_en),

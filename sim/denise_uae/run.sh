@@ -3,6 +3,7 @@
 # run.sh uae <A500|A500+|A1200> <adf>...   the picture of each program on UAE, its DMA record, and the state that "sim" goes on from
 # run.sh sim <A500|A500+|A1200> <adf>...   our picture (seconds each) and the comparison
 # FAULT='<file> <sed command>' BIN=build/chips_fault run.sh build     the same with a fault planted in a copy of a Denise or Agnus file (faults.sh)
+# CHIPSET_LUTRAM=1 run.sh build            Denise with its registers in LUT RAM (F01)
 # (STATIC=1 MARCH=x86-64-v3 for a binary that is built on another machine)
 # Results in $OUT/<machine>/<program>.*  In the environment: UAE=<the FS-UAE with uae_pic.patch>, OUT, BIN=<binary>, SIM=<command> that starts UAE and the build (a queue).
 set -euo pipefail
@@ -12,6 +13,7 @@ export UAE=${UAE:-$HOME/.cache/g04/fsuae/fs-uae}
 what=${1:-}; [ $# = 0 ] || shift
 if [ "$what" = build ]; then
 	B=$BIN.d; rm -rf "$B"; mkdir -p "$B"; cp $M/agnus*.v $M/denise*.v "$B/"
+	[ "${CHIPSET_LUTRAM:-0}" = 0 ] || sed -i 's/CHIPSET_LUTRAM = 0/CHIPSET_LUTRAM = 1/' "$B"/denise*.v
 	"${VASM:-/opt/vbcc/bin/vasmm68k_mot}" -quiet -Fbin -m68000 -no-opt -o build/loader.bin $A/loader.s
 	# as in sim/agnus_ab/run.sh: hardware sees "<=" here
 	sed -E -i 's/^(\s+(copjmp1|copjmp2|strobe1|strobe2|strobe)) = /\1 <= /' "$B/agnus_copper.v"
@@ -25,7 +27,7 @@ if [ "$what" = build ]; then
 	cp "$B/obj/chips" "$BIN.new"; mv "$BIN.new" "$BIN"; exit
 fi
 m=${1:?machine}; shift
-case $m in A500|A500+|A1200) ;; *) sed -n '2,9s/^# //p' "$0"; exit 2;; esac
+case $m in A500|A500+|A1200) ;; *) sed -n '2,10s/^# //p' "$0"; exit 2;; esac
 D=$OUT/$m; mkdir -p "$D"
 for a; do
 	n=$(basename "$a" .adf); o=$D/$n

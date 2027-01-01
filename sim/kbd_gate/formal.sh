@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# F01: kbd_release_gate with its table in a small RAM, and freeze_release, have in every clock the outputs of commit REF's, which had
+# F01: kbd_release_gate with its table in a small RAM (CHIPSET_LUTRAM = 1; 0: sim/chipset_lutram/proof.sh), and freeze_release, have in every clock the outputs of commit REF's, which had
 # 128 flip-flops: for every input, by induction (yosys, yices), from power-up on.
 # Assumed: a reset lasts at least 130 clocks (the CPU's RESET 512, minimig_syscontrol a few fields), and the two sources are never in one clock.
 #   ./formal.sh      the proof, then planted faults, each of which must give a counterexample
@@ -14,11 +14,11 @@ ST="st:2 key_d:1 cnt:17 again:1"
 		echo "wire ${m}_pa, ${m}_pb, ${m}_clr, ${m}_inj, ${m}_fire; wire [6:0] ${m}_idx; wire [127:0] ${m}_t;"
 		for r in $ST; do echo "wire [${r#*:}-1:0] ${m}_${r%:*};"; done
 	done
-	echo 'wire [7:0] sweep; wire reset_d, n_down;'
+	echo 'wire [7:0] sweep; wire reset_d; wire [127:0] n_down;'
 	for m in o n; do
 		[ $m = o ] && u=old d="o_t" || u=new d="n_down"
 		echo "${u}_kbd_release_gate g$m (.clk(clk), .clk7_en(clk7_en), .reset(reset), .disabled(disabled), .strobe_a(strobe_a), .code_a(code_a), .strobe_b(strobe_b), .code_b(code_b), .pass_a(${m}_pa), .pass_b(${m}_pb), .clr(${m}_clr), .clr_idx(${m}_idx)"
-		if [ $m = o ]; then echo ', .down_o(o_t));'; else echo ', .clr_down(n_down), .sweep(sweep), .reset_d(reset_d)'; for ((k = 0; k < 128; k++)); do printf ', .\\down[%d] (n_t[%d])' $k $k; done; echo ');'; fi
+		if [ $m = o ]; then echo ', .down_o(o_t));'; else echo ', .down_o(n_down), .\g_ram.sweep (sweep), .\g_ram.reset_d (reset_d)'; for ((k = 0; k < 128; k++)); do printf ', .\\g_ram.mem[%d] (n_t[%d])' $k $k; done; echo ');'; fi
 		echo "${u}_freeze_release f$m (.clk(clk), .clk7_en(clk7_en), .reset(reset), .freeze_key(freeze_key), .down($d), .busy(${m}_pa || ${m}_pb), .keyack(keyack), .inject(${m}_inj), .idx(${m}_idx), .clr(${m}_clr), .fire(${m}_fire)"
 		for r in $ST; do printf ', .%s(%s_%s)' "${r%:*}" $m "${r%:*}"; done; echo ');'
 	done
@@ -42,7 +42,7 @@ V
 ex() { local r; for r in $ST; do printf '%s_freeze_release/w:%s ' $1 "${r%:*}"; done; }
 prove() { # the new file
 	unit new < "$1" > $B/new.v; rm -f $B/*.log
-	yosys -q -l $B/y.log -p "read_verilog $B/old.v $B/new.v; proc; memory_map; opt_clean; expose $(ex old) $(ex new) new_kbd_release_gate/w:down[*] new_kbd_release_gate/w:sweep new_kbd_release_gate/w:reset_d
+	yosys -q -l $B/y.log -p "read_verilog $B/old.v $B/new.v; chparam -set CHIPSET_LUTRAM 1 new_kbd_release_gate; proc; memory_map; opt_clean -purge; expose $(ex old) $(ex new) new_kbd_release_gate/w:g_ram.mem[*] new_kbd_release_gate/w:g_ram.sweep new_kbd_release_gate/w:g_ram.reset_d
 		read_verilog -sv -formal $B/top.v; hierarchy -check -top top; proc; flatten; opt_clean; async2sync; dffunmap; setundef -zero -init; write_smt2 -wires $B/o.smt2" > /dev/null || { tail -3 $B/y.log; return 2; }
 	yosys-smtbmc --noprogress -s yices -t 3 $B/o.smt2 > $B/b.log && yosys-smtbmc --noprogress -s yices -i -t 1 $B/o.smt2 > $B/i.log && echo proven
 }
@@ -53,7 +53,7 @@ while IFS='~' read -r n f; do
 	grep -q "Assert failed in top" $B/b.log $B/i.log 2> /dev/null && echo "fault found: $n" || { echo "$n: no verdict"; exit 1; }
 done <<'E2'
 the clearing writes ones~s/<= sweep\[7\] && wv;/<= !sweep[7] || wv;/
-reads during the clearing~s/code\[7\] && sweep\[7\] && /code[7] \&\& /
-a release does not clear~s/wv = \(pass_a \|\| pass_b\) && !code\[7\]/wv = (pass_a || pass_b)/
+reads during the clearing~s/q_ev  = sweep\[7\] && /q_ev  = /
+a release does not clear~s|wv = pass_a \? !code_a\[7\]|wv = pass_a ? 1'b1|
 entry 0 is not cleared~s/sweep <= 8'd0;/sweep <= 8'd1;/
 E2

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # run.sh ref [commit]        the Denise files of a commit (default a7f83091, before G06) into ref/, renamed o_*; needs git
-# run.sh build               build/ab.  FAULT='<file> <sed command>' plants a fault in the new one
+# run.sh build               build/ab.  FAULT='<file> <sed command>' plants a fault in the new one; CHIPSET_LUTRAM=1: with its registers in LUT RAM (F01)
 # run.sh run <class> <seeds> [jobs]    scenes 1..<seeds> of a class (ab.cpp).  "none", "wrong", "not L3" must not appear; "open where it was closed" is a finding
 set -euo pipefail
 cd "$(dirname "$0")"; mkdir -p build; M=../../rtl/minimig
@@ -8,6 +8,7 @@ case $1 in
 ref) rm -rf ref; mkdir ref; c=${2:-a7f83091}
 	for f in $(git ls-tree --name-only "$c" $M/ | grep '/denise'); do git show "$c:./$f" | sed 's/\bdenise/o_denise/g' > "ref/o_$(basename "$f")"; done ;;
 build) B=${BIN:-build/ab}.d; rm -rf "$B"; mkdir -p "$B"; cp $M/agnus*.v $M/denise*.v ref/o_*.v "$B/"
+	[ "${CHIPSET_LUTRAM:-0}" = 0 ] || sed -i 's/CHIPSET_LUTRAM = 0/CHIPSET_LUTRAM = 1/' "$B"/denise*.v
 	sed -E -i 's/^(\s+(copjmp1|copjmp2|strobe1|strobe2|strobe)) = /\1 <= /' "$B/agnus_copper.v"
 	if [ -n "${FAULT:-}" ]; then f=${FAULT%% *}; cp "$B/$f.v" "$B/was"; sed -E -i -e "${FAULT#* }" "$B/$f.v"; ! cmp -s "$B/$f.v" "$B/was" || { echo "FAULT changed nothing"; exit 1; }; fi
 	verilator --cc --exe --build -j 2 --top-module ab --Mdir "$B/obj" -o ab -O3 --x-assign fast --x-initial fast --no-timing -Wno-fatal -Wno-lint -Wno-style -Wno-MULTIDRIVEN -Wno-STMTDLY -Werror-IMPLICIT \

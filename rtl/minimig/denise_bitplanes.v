@@ -23,7 +23,7 @@
 // a seperate module.
 
 
-module denise_bitplanes
+module denise_bitplanes #(parameter CHIPSET_LUTRAM = 0)   // 1: in LUT RAM (denise_word)
 (
   input   clk,             // system bus clock
   input   clk7_en,
@@ -56,6 +56,14 @@ parameter FMODE   = 9'h1fc;
 //local signals
 reg   [15:0] bplcon1;    // bplcon1 register
 reg   [15:0] fmode;     // fmod reg
+reg    [63:0] bpl1dat;    // buffer register for bit plane 2
+reg    [63:0] bpl2dat;    // buffer register for bit plane 2
+reg    [63:0] bpl3dat;    // buffer register for bit plane 3
+reg    [63:0] bpl4dat;    // buffer register for bit plane 4
+reg    [63:0] bpl5dat;    // buffer register for bit plane 5
+reg    [63:0] bpl6dat;    // buffer register for bit plane 6
+reg    [63:0] bpl7dat;    // buffer register for bit plane 5
+reg    [63:0] bpl8dat;    // buffer register for bit plane 6
 reg    load;        // bpl1dat written => load shif registers
 
 reg    [7:0] extra_delay_f0;  // extra delay when not alligned ddfstart
@@ -159,23 +167,82 @@ end
 
 //--------------------------------------------------------------------------------------
 
-//bitplane buffer registers: in the shifters (denise_word)
+//bitplane buffer register for plane 1
+always @(posedge clk)
+  if (clk7_en) begin
+    if (reg_address_in[8:1] == BPL1DAT[8:1])
+      bpl1dat <= {data_in,chip48_fmode};
+  end
+
+//bitplane buffer register for plane 2
+always @(posedge clk)
+  if (clk7_en) begin
+    if (reg_address_in[8:1] == BPL2DAT[8:1])
+      bpl2dat <= {data_in,chip48_fmode};
+  end
+
+//bitplane buffer register for plane 3
+always @(posedge clk)
+  if (clk7_en) begin
+    if (reg_address_in[8:1] == BPL3DAT[8:1])
+      bpl3dat <= {data_in,chip48_fmode};
+  end
+
+//bitplane buffer register for plane 4
+always @(posedge clk)
+  if (clk7_en) begin
+    if (reg_address_in[8:1] == BPL4DAT[8:1])
+      bpl4dat <= {data_in,chip48_fmode};
+  end
+
+//bitplane buffer register for plane 5
+always @(posedge clk)
+  if (clk7_en) begin
+    if (reg_address_in[8:1] == BPL5DAT[8:1])
+      bpl5dat <= {data_in,chip48_fmode};
+  end
+
+//bitplane buffer register for plane 6
+always @(posedge clk)
+  if (clk7_en) begin
+    if (reg_address_in[8:1] == BPL6DAT[8:1])
+      bpl6dat <= {data_in,chip48_fmode};
+  end
+
+//bitplane buffer register for plane 7
+always @(posedge clk)
+  if (clk7_en) begin
+    if (reg_address_in[8:1] == BPL7DAT[8:1])
+      bpl7dat <= {data_in,chip48_fmode};
+  end
+
+//bitplane buffer register for plane 8
+always @(posedge clk)
+  if (clk7_en) begin
+    if (reg_address_in[8:1] == BPL8DAT[8:1])
+      bpl8dat <= {data_in,chip48_fmode};
+  end
+
+// CHIPSET_LUTRAM = 1: the same words for the shifters' denise_words, which take the place of bpl1dat to bpl8dat
 wire   [8:1] bpl_wr;
 wire   [1:0] part;
 wire  [15:0] part_dat;
 genvar p;
-generate for (p = 1; p <= 8; p = p + 1) begin : g_wr
-  assign bpl_wr[p] = reg_address_in[8:1] == BPL1DAT[8:1] + p - 1;
+generate if (CHIPSET_LUTRAM != 0) begin : g_ram
+  for (p = 1; p <= 8; p = p + 1) begin : g_wr
+    assign bpl_wr[p] = reg_address_in[8:1] == BPL1DAT[8:1] + p - 1;
+  end
+  denise_word_bus word_bus
+  (
+    .clk(clk),
+    .clk7_en(clk7_en),
+    .data_in({data_in,chip48_fmode}),
+    .part(part),
+    .data_out(part_dat)
+  );
+end else begin : g_noram
+  assign bpl_wr = 8'd0, part = 2'd0, part_dat = 16'd0;
 end endgenerate
-
-denise_word_bus word_bus
-(
-  .clk(clk),
-  .clk7_en(clk7_en),
-  .data_in({data_in,chip48_fmode}),
-  .part(part),
-  .data_out(part_dat)
-);
 
 //generate load signal when plane 1 is written
 always @(posedge clk)
@@ -194,7 +261,7 @@ always @(posedge clk)
   else if (bpl_shift && !bpl_cnt[6]) bpl_cnt <= bpl_cnt + 7'd1;
 
 //instantiate bitplane 1 parallel to serial converters, this plane is loaded directly from bus
-denise_bitplane_shifter bplshft1
+denise_bitplane_shifter #(.CHIPSET_LUTRAM(CHIPSET_LUTRAM)) bplshft1
 (
   .clk(clk),
   .clk7_en(clk7_en),
@@ -206,15 +273,16 @@ denise_bitplane_shifter bplshft1
   .fmode(fmode[1:0]),
   .aga(aga),
   .cnt(bpl_cnt),
+  .data_in(bpl1dat),
   .wr(bpl_wr[1]),
   .part(part),
-  .data_in(part_dat),
+  .part_dat(part_dat),
   .scroll(pf1h_del),
   .out(bpldata[1])
 );
 
 //instantiate bitplane 2 to 6 parallel to serial converters, (loaded from buffer registers)
-denise_bitplane_shifter bplshft2
+denise_bitplane_shifter #(.CHIPSET_LUTRAM(CHIPSET_LUTRAM)) bplshft2
 (
   .clk(clk),
   .clk7_en(clk7_en),
@@ -226,14 +294,15 @@ denise_bitplane_shifter bplshft2
   .fmode(fmode[1:0]),
   .aga(aga),
   .cnt(bpl_cnt),
+  .data_in(bpl2dat),
   .wr(bpl_wr[2]),
   .part(part),
-  .data_in(part_dat),
+  .part_dat(part_dat),
   .scroll(pf2h_del),
   .out(bpldata[2])
 );
 
-denise_bitplane_shifter bplshft3
+denise_bitplane_shifter #(.CHIPSET_LUTRAM(CHIPSET_LUTRAM)) bplshft3
 (
   .clk(clk),
   .clk7_en(clk7_en),
@@ -245,14 +314,15 @@ denise_bitplane_shifter bplshft3
   .fmode(fmode[1:0]),
   .aga(aga),
   .cnt(bpl_cnt),
+  .data_in(bpl3dat),
   .wr(bpl_wr[3]),
   .part(part),
-  .data_in(part_dat),
+  .part_dat(part_dat),
   .scroll(pf1h_del),
   .out(bpldata[3])
 );
 
-denise_bitplane_shifter bplshft4
+denise_bitplane_shifter #(.CHIPSET_LUTRAM(CHIPSET_LUTRAM)) bplshft4
 (
   .clk(clk),
   .clk7_en(clk7_en),
@@ -264,14 +334,15 @@ denise_bitplane_shifter bplshft4
   .fmode(fmode[1:0]),
   .aga(aga),
   .cnt(bpl_cnt),
+  .data_in(bpl4dat),
   .wr(bpl_wr[4]),
   .part(part),
-  .data_in(part_dat),
+  .part_dat(part_dat),
   .scroll(pf2h_del),
   .out(bpldata[4])
 );
 
-denise_bitplane_shifter bplshft5
+denise_bitplane_shifter #(.CHIPSET_LUTRAM(CHIPSET_LUTRAM)) bplshft5
 (
   .clk(clk),
   .clk7_en(clk7_en),
@@ -283,14 +354,15 @@ denise_bitplane_shifter bplshft5
   .fmode(fmode[1:0]),
   .aga(aga),
   .cnt(bpl_cnt),
+  .data_in(bpl5dat),
   .wr(bpl_wr[5]),
   .part(part),
-  .data_in(part_dat),
+  .part_dat(part_dat),
   .scroll(pf1h_del),
   .out(bpldata[5])
 );
 
-denise_bitplane_shifter bplshft6
+denise_bitplane_shifter #(.CHIPSET_LUTRAM(CHIPSET_LUTRAM)) bplshft6
 (
   .clk(clk),
   .clk7_en(clk7_en),
@@ -302,14 +374,15 @@ denise_bitplane_shifter bplshft6
   .fmode(fmode[1:0]),
   .aga(aga),
   .cnt(bpl_cnt),
+  .data_in(bpl6dat),
   .wr(bpl_wr[6]),
   .part(part),
-  .data_in(part_dat),
+  .part_dat(part_dat),
   .scroll(pf2h_del),
   .out(bpldata[6])
 );
 
-denise_bitplane_shifter bplshft7
+denise_bitplane_shifter #(.CHIPSET_LUTRAM(CHIPSET_LUTRAM)) bplshft7
 (
   .clk(clk),
   .clk7_en(clk7_en),
@@ -321,14 +394,15 @@ denise_bitplane_shifter bplshft7
   .fmode(fmode[1:0]),
   .aga(aga),
   .cnt(bpl_cnt),
+  .data_in(bpl7dat),
   .wr(bpl_wr[7]),
   .part(part),
-  .data_in(part_dat),
+  .part_dat(part_dat),
   .scroll(pf1h_del),
   .out(bpldata[7])
 );
 
-denise_bitplane_shifter bplshft8
+denise_bitplane_shifter #(.CHIPSET_LUTRAM(CHIPSET_LUTRAM)) bplshft8
 (
   .clk(clk),
   .clk7_en(clk7_en),
@@ -340,9 +414,10 @@ denise_bitplane_shifter bplshft8
   .fmode(fmode[1:0]),
   .aga(aga),
   .cnt(bpl_cnt),
+  .data_in(bpl8dat),
   .wr(bpl_wr[8]),
   .part(part),
-  .data_in(part_dat),
+  .part_dat(part_dat),
   .scroll(pf2h_del),
   .out(bpldata[8])
 );

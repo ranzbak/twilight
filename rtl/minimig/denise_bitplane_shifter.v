@@ -24,28 +24,30 @@
 ////////////////////////////////////////////////////////////////////////////////
 
 
-module denise_bitplane_shifter
+module denise_bitplane_shifter #(parameter CHIPSET_LUTRAM = 0)   // 1: BPLxDAT and the word being shown in LUT RAM (denise_word)
 (
   input  wire           clk,      // 35ns pixel clock
   input  wire           clk7_en,  // 7MHz clock enable
   input  wire           c1,       // clock phase signals
   input  wire           c3,       // clock phase signals
-  input  wire           wr,       // BPLxDAT is written, with clk7_en
   input  wire           load,     // load shift register signal
   input  wire           hires,    // high resolution select
   input  wire           shres,    // super high resolution select (takes priority over hires)
   input  wire [  2-1:0] fmode,    // AGA fetch mode
   input  wire           aga,      // AGA enabled
-  input  wire [  2-1:0] part,     // which part of the word written last is on data_in
-  input  wire [ 16-1:0] data_in,  // (denise_word)
+  input  wire [ 64-1:0] data_in,  // parallel load data input
   input  wire [  7-1:0] cnt,      // pixels shifted out since the load (64: empty)
   input  wire [  8-1:0] scroll,   // scrolling value
+  input  wire           wr,       // for denise_word: BPLxDAT is written, with clk7_en
+  input  wire [  2-1:0] part,     // ... which part of the word written last is on part_dat
+  input  wire [ 16-1:0] part_dat,
   output wire           out       // shift register output
 );
 
 
 // local signals
 reg  [ 6-1:0] fmode_mask;         // fetchmode mask
+reg  [64-1:0] shadow;             // the word being shifted out
 reg  [64-1:0] scroller;           // scroller shifter
 reg           shift;              // shifter enable
 reg  [ 6-1:0] select;             // shifter pixel select
@@ -83,22 +85,32 @@ always @ (*) begin
 end
 
 
+// CHIPSET_LUTRAM = 1: in place of shadow here and of BPLxDAT in denise_bitplanes, which nothing reads then (synthesis drops them)
+wire word_out;
+generate if (CHIPSET_LUTRAM != 0) begin : g_ram
+  denise_word word
+  (
+    .clk(clk),
+    .clk7_en(clk7_en),
+    .wr(wr),
+    .load(load && !c1 && !c3),
+    .part(part),
+    .data_in(part_dat),
+    .cnt(cnt[5:0]),
+    .out(word_out)
+  );
+end else begin : g_noram
+  assign word_out = 1'b0;
+end endgenerate
+
+
 // main shifter: the loaded word stays put and cnt (denise_bitplanes, one for
 // all planes) picks the pixel; a shift register needs a load multiplexer for
 // each of its bits
-wire word_out;
-wire shifter_out = !cnt[6] && word_out;
-denise_word word
-(
-  .clk(clk),
-  .clk7_en(clk7_en),
-  .wr(wr),
-  .load(load && !c1 && !c3),
-  .part(part),
-  .data_in(data_in),
-  .cnt(cnt[5:0]),
-  .out(word_out)
-);
+wire shifter_out = !cnt[6] && (CHIPSET_LUTRAM != 0 ? word_out : shadow[~cnt[5:0]]);
+always @ (posedge clk) begin
+  if (load && !c1 && !c3) shadow <= data_in;
+end
 
 
 // main scroller
