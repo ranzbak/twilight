@@ -107,6 +107,8 @@ module minimig_openaars_top #(
   parameter DDR3_POST = 0,
   // 1: ... reads its 64-byte line with one request (H02 part B); needs DDR3_L2 = 0 and a core with LONG_LINE
   parameter DDR3_LINE64 = 0,
+  // 1: ... writes a line's dirty blocks in one job (H02 part C); needs DDR3_L2 = 0 and a core with LINE_WB
+  parameter DDR3_LINEW = 0,
   parameter SDRAM_L2 = 1,
   parameter SDRAM_WCOMB = 1,
   // 1: the Honig 3D span unit (minimig_virtual_top HONIG); needs AP080 and RTG_DDR3
@@ -708,6 +710,7 @@ minimig_virtual_top
   .DDR3_L2(DDR3_L2),
   .DDR3_POST(DDR3_POST),
   .DDR3_LINE64(DDR3_LINE64),
+  .DDR3_LINEW(DDR3_LINEW),
   .SDRAM_L2(SDRAM_L2),
   .SDRAM_WCOMB(SDRAM_WCOMB),
   .HONIG(HONIG),

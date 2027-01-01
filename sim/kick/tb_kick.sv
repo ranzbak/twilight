@@ -13,6 +13,7 @@ module tb_kick #(
 	parameter int DDR3  = 0,
 	parameter int POST  = 0,                   // DDR3_POST
 	parameter int LINE64 = 0,                  // DDR3_LINE64
+	parameter int LINEW = 0,                   // DDR3_LINEW
 	parameter int L2    = 1,                   // SDRAM_L2
 	parameter int WCOMB = 1,                   // SDRAM_WCOMB
 	parameter int CHIP8M = 0,                  // the core can have 8 MB of chip RAM (+chip8m switches it on)
@@ -45,7 +46,7 @@ wire  [127:0] r_wdata, r_rdata;
 
 minimig_virtual_top #(
 	.havertg(HONIG), .HONIG(HONIG), .NATTY(NATTY), .EAGA(EAGA), .haveaudio(0), .havec2p(0), .havespirtc(0), .havei2c(0), .SD_ENGINE(0), .CHIP8M(CHIP8M),
-	.haveddr3(DDR3), .z3ram3_size_log2(DDR3 ? 27 : 24), .ddr3_extra_boards(DDR3 ? 3 : 0), .RTG_DDR3(DDR3), .DDR3_L2(0), .DDR3_POST(POST), .DDR3_LINE64(LINE64), .SDRAM_L2(L2), .SDRAM_WCOMB(WCOMB),
+	.haveddr3(DDR3), .z3ram3_size_log2(DDR3 ? 27 : 24), .ddr3_extra_boards(DDR3 ? 3 : 0), .RTG_DDR3(DDR3), .DDR3_L2(0), .DDR3_POST(POST), .DDR3_LINE64(LINE64), .DDR3_LINEW(LINEW), .SDRAM_L2(L2), .SDRAM_WCOMB(WCOMB),
 	.ap040_has_mmu(AP080 ? 0 : 1), .ap040_free_core(1), .ap040_faster(AP080 ? 0 : 1), .ap080(AP080), .cpu_clk_divide(AP080 ? 10 : 20)
 ) vt (
 	.CLK_IN(1'b0), .RESET_N(locked && !r_hard), .MENU_BUTTON(1'b1), .RESET_BUTTON_N(1'b1),
@@ -173,7 +174,7 @@ end endgenerate
 
 `ifdef STORE_RULES                             // run.sh: AP080=1 DDR3=1 (TG68K has no such address without the DDR3)
 store_rules stores (.clk(clk_114), .on(d_init && vt.sdctl_rst), .nreset(vt.cpu_rst), .wr_idle(vt.ddr3_wr_idle),
-	.s_ack(vt.tg68k.x_ack_r && vt.tg68k.x_we && vt.tg68k.x_ddr), .s_size(vt.tg68k.x_size), .s_addr(vt.tg68k.ddraddr), .s_data(vt.tg68k.x_wdata),
+	.s_ack((vt.tg68k.x_ack_r && vt.tg68k.x_we && vt.tg68k.x_ddr) || vt.tg68k.m_wv), .s_size(vt.tg68k.m_wv ? 2'd2 : vt.tg68k.x_size), .s_addr(vt.tg68k.ddraddr), .s_data(vt.tg68k.x_wdata),
 	.w_ack(d_req && d_accept && d_wr != 0), .w_be(d_wr), .w_addr(d_addr), .w_data(d_wdata));
 `endif
 
@@ -261,7 +262,9 @@ always @(posedge clk_28) if (vt.clk7_en && locked) begin
 end
 final if (n_far != 0) $display("%0d words of the Copper's above $1FF", n_far);
 
-// critic: each of the Copper's words above $1FF is taken once, whole, by the unit that has the address, and before the next one comes
+// critic: each of the Copper's words above $1FF is taken once, whole, by the unit that has the address, and before the next one comes.  Honig's may
+// wait for a job; then it has to be taken in the first clock in which the registers are free.  A unit forgets its word at its own reset only, and the
+// RESET instruction is none for Honig: a word that waits is taken behind it.  The pointers have none at all.  (FAULT=hxdrop, hxtwice)
 generate if (NATTY != 0 && HONIG != 0 && EAGA != 0) begin : g_all
 int put [0:2], got [0:2], far [0:2]; int t = 0, dropped = 0, skipped = 0; logic [10:1] fa; logic [15:0] fd; int cls = 3; logic tq = 0;
 int ct = 0;
@@ -278,12 +281,14 @@ always @(posedge clk_114) if (locked) begin
 		if ({vt.eaga_t_a, vt.eaga_t_d} != {fa[5:1], fd}) begin $display("KICK FAIL: critic: not the word"); $fatal(1); end
 		cls = 3; got[c]++; if (t > far[c]) far[c] = t;
 	end
-	if (vt.minimig.reset || !vt.tg68_rst_114 || !vt.g_natty.nt_reset_n) begin if (cls != 3) dropped++; cls = 3; end
-	else if (tq != vt.eaga_hn_tgl) begin
+	else if (cls == 0 && tq == vt.eaga_hn_tgl && !vt.g_blit2.g_honig.myhonig.u_regs.reg_we && !vt.g_blit2.g_honig.myhonig.u_regs.reg_busy) begin
+		$display("KICK FAIL: critic: Honig is free and has lost the word ($%h)", {fa, 1'b0}); $fatal(1); end
+	if (tq != vt.eaga_hn_tgl) begin
 		if (cls == 0) skipped++;                 // Honig with a job that waits: doc/honig.md, gaps between jobs
 		else if (cls != 3) begin $display("KICK FAIL: critic: a word for unit %0d is lost behind %0d clocks", cls, t); $fatal(1); end
 		cls = near ? 3 : class_of({fa, 1'b0}); t <= 1; if (cls != 3) put[cls]++;
 	end
+	if ((cls == 0 && !vt.tg68_rst_114) || (cls == 1 && !vt.g_natty.nt_reset_n)) begin dropped++; cls = 3; end
 end
 final $display("CRITIC words: Honig %0d of %0d, longest %0d clocks; Natty %0d of %0d, %0d; the pointers' range %0d of %0d, %0d; %0d dropped by a reset, %0d of Honig's while a job waited", got[0], put[0], far[0], got[1], put[1], far[1], got[2], put[2], far[2], dropped, skipped);
 end endgenerate
