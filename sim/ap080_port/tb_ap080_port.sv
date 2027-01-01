@@ -38,6 +38,8 @@ string prog;
 
 logic [15:0] chip [0:4194303];          // chip RAM: 1 MB, 8 MB with +chip8m
 bit chip8m; initial chip8m = $test$plusargs("chip8m") != 0;
+bit board; initial board = $test$plusargs("board") != 0;       // the image's memory map, ShowConfig on the board: card at $40, DDR3 boards at $48, $50, $54, $56, the SDRAM board at $57
+logic [15:0] zmem [0:16383];            // some of that SDRAM board: bits 23 and 22 of the address, and the lowest 8 KB
 function automatic int rnd(int n); return int'($urandom_range(n)); endfunction
 
 // chipset bus: a round of 16 clocks, ena7RDreg in phase 6, ena7WRreg in 14, clkena_in one clock in four
@@ -114,8 +116,8 @@ TG68K dut (
 	.clk, .clk_cpu(clk), .reset, .clkena_in(ena28), .IPL(3'b111), .dtack, .vpa(1'b1), .ein(1'b1),
 	.data_read(dr), .data_read2(dr2), .ena7RDreg(ena7RD), .ena7WRreg(ena7WR),
 	.ram_rdat, .ram_ack, .ram_hit(1'b0), .ddr_rdat, .ddr_ack, .ddr_hit(1'b0), .ddr_line_ack(l_ack), .ddr_line_rdat(l_rdat), .ddr_ready(memrdy), .ddr_wr_pend(wr_pend), .ddr_lw_req(lw_req), .ddr_lw_v(lw_v), .ddr_lw_room(lw_room), .ddr_lw_on(lw_on),
-	.ziiram_active(1'b0), .ziiiram_active(1'b0), .ziiiram2_active(1'b0), .ziiiram3_active(1'b1), .z3ram_rtg(1'b0), .chip8m,
-	.z3ram3_base(8'h50), .z3ram2_base(8'h00), .z3ram3x_base(24'h5E5C58), .ziiiram3x_active(3'd7), .snoop_stb(1'b0), .snoop_addr(32'd0),
+	.ziiram_active(1'b0), .ziiiram_active(board), .ziiiram2_active(board), .ziiiram3_active(1'b1), .z3ram_rtg(board), .chip8m,
+	.z3ram3_base(board ? 8'h48 : 8'h50), .z3ram2_base(board ? 8'h57 : 8'h00), .z3ram3x_base(board ? 24'h565450 : 24'h5E5C58), .ziiiram3x_active(3'd7), .snoop_stb(1'b0), .snoop_addr(32'd0),
 	.eth_en(1'b1), .frometh(16'd0), .ethready(1'b0), .slow_config(2'b00), .aga(aga[0]), .turbochipram(turbo[0]), .turbokick(1'b0),
 	.fastchip(1'b0), .ichip_ok(1'b1), .rtg_clut_idx(eg_idx), .rtg_blt_q(16'd0), .rtg_crtc_q(16'd0), .audio_buf(1'b0), .host_ack(1'b0), .host_q(16'd0),
 	.addr, .data_write(dw), .data_write2(dw2), .as, .uds, .lds, .uds2, .lds2, .rw, .vma(), .wrd(),
@@ -258,19 +260,24 @@ always @(posedge clk) begin
 end
 // unit ports: the answer 2 to 9 clocks after the request, a level until the request drops
 wire [21:0] ra = 22'(ram_wadr[19:0]);
+wire        zs = board && ram_wadr[23];
+wire [13:0] za = {ram_wadr[22:21], ram_wadr[11:0]};
 always @(posedge clk) begin
 	if (!ram_req) begin ram_ack <= 0; rw8 <= 1 + rnd(7); ram_rdat <= 32'hDEADDEAD; end
 	else if (rw8 != 0) rw8 <= rw8 - 1;
 	else if (!ram_ack) begin
 		ram_ack <= 1; nram++;
-		if (ram_wadr[24:20] != 0 || (ram_wadr[19] && !chip8m)) complain("SDRAM request outside chip RAM");
-		if (ram_we) begin
+		if (!zs && ram_wadr[24:20] != 0 || !zs && (ram_wadr[19] && !chip8m)) complain("SDRAM request outside chip RAM");
+		if (ram_we && zs) begin
+			zmem[za] = mix(zmem[za], ram_wdat[31:16], ram_bs[3], ram_bs[2]);
+			zmem[za + 1] = mix(zmem[za + 1], ram_wdat[15:0], ram_bs[1], ram_bs[0]);
+		end else if (ram_we) begin
 			chip[ra] = mix(chip[ra], ram_wdat[31:16], ram_bs[3], ram_bs[2]);
 			chip[ra + 1] = mix(chip[ra + 1], ram_wdat[15:0], ram_bs[1], ram_bs[0]);
 			if (ram_bs[3:2] != 0) wrote(ra, chip[ra]);
 			if (ram_bs[1:0] != 0) wrote(ra + 1, chip[ra + 1]);
 		end
-		ram_rdat <= {chip[ra], chip[ra + 1]};
+		ram_rdat <= zs ? {zmem[za], zmem[za + 1]} : {chip[ra], chip[ra + 1]};
 	end
 end
 
