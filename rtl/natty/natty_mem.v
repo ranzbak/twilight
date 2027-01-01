@@ -7,7 +7,10 @@
 //                        hands only at the end of a burst, or 32 clocks after
 //                        its owner has stopped asking (CD audio switched off:
 //                        what it asked last may still be answered).  With both
-//                        waiting they take turns.
+//                        waiting they take turns.  PIC = 1: EAGA's picture in
+//                        chip RAM too (S08).  After each of its bursts the sound
+//                        goes first, and before each: one line of it is the most
+//                        that a sound waits longer.
 //   Fast RAM in SDRAM    sdram_ctrl's rtg* port, free since the graphics card is
 //                        in the DDR3: Zorro II RAM and the SDRAM Zorro III board
 //   DDR3 = 1             the DDR3 fast RAM boards and the card, by EAGA's second
@@ -27,7 +30,8 @@ module natty_mem #(
   parameter DDR3 = 0,
   parameter integer SIZE_LOG2 = 24,         // the DDR3 fast RAM boards, as eaga_pixel
   parameter integer EXTRA     = 0,
-  parameter COH  = 0                        // 1: ask the CPU's data cache before every reading of Fast RAM (snd_*)
+  parameter COH  = 0,                       // 1: ask the CPU's data cache before every reading of Fast RAM (snd_*)
+  parameter PIC  = 0                        // 1: pic_* is connected
 ) (
   input  wire         clk,
   input  wire         reset_n,
@@ -43,6 +47,10 @@ module natty_mem #(
   input  wire         cd_req,
   input  wire [22:0]  cd_addr,
   output wire         cd_fill,
+  // EAGA's picture in chip RAM (eaga_fetch c_*): the words are aud_d
+  input  wire         pic_req,
+  input  wire [23:4]  pic_addr,
+  output wire         pic_fill,
   // sdram_ctrl aud*
   output wire         aud_req,
   output wire [23:0]  aud_addr,
@@ -126,20 +134,27 @@ module natty_mem #(
   end
 
   // ---- the sound port
-  reg         mine = 1'b0;                  // Natty has it
+  reg         mine = 1'b0;                  // Natty has it, or had it before the picture; 0: CD audio
+  reg         pic_r = 1'b0;
+  wire        pic  = PIC != 0 && pic_r;     // the picture has it
   reg  [2:0]  n    = 3'd0;                  // words of this burst
   reg  [4:0]  idle = 5'd0;
   wire        chip = go && at == CHIP;
-  wire        ask  = mine ? chip : cd_req;
+  wire        ask  = pic ? pic_req : mine ? chip : cd_req;
   wire        want = mine ? cd_req : chip;
+  wire        pic_hi = pic_addr[23] ^ (pic_addr[22] | pic_addr[21]);      // as bank
   assign aud_req  = ask;
-  assign aud_addr = mine ? {bank && chip8m, rd_addr[22:4], 4'd0} : {1'b0, cd_addr};
-  assign cd_fill  = aud_fill && !mine;
+  assign aud_addr = pic ? {pic_hi && chip8m, pic_addr[22:4], 4'd0} : mine ? {bank && chip8m, rd_addr[22:4], 4'd0} : {1'b0, cd_addr};
+  assign cd_fill  = aud_fill && !mine && !pic;
+  assign pic_fill = aud_fill && pic;
   always @(posedge clk) begin
     if (aud_fill) n <= n + 3'd1;
     else if (&idle) n <= 3'd0;              // (nothing under way: right again, whatever has been)
     idle <= ask || aud_fill ? 5'd0 : idle + {4'd0, !(&idle)};
-    if (want && (aud_fill ? n == 3'd7 : &idle && !ask)) mine <= !mine;
+    if (aud_fill ? n == 3'd7 : &idle && !ask) begin
+      if (want) mine <= !mine;
+      if (PIC != 0) pic_r <= pic ? !(cd_req || chip) : !want && pic_req;
+    end
   end
 
   // ---- the rtg port
@@ -158,7 +173,7 @@ module natty_mem #(
   end
 
   // ---- the answer
-  assign f_we   = go && (at == NONE || (at == CHIP && aud_fill && mine) || (at == SDR && sd_fill) || (at == DDR && got));
+  assign f_we   = go && (at == NONE || (at == CHIP && aud_fill && mine && !pic) || (at == SDR && sd_fill) || (at == DDR && got));
   assign f_d    = at == CHIP ? aud_d : at == SDR ? sd_d : at == DDR && DDR3 != 0 ? line[{f_idx, 4'd0} +: 16] : 16'd0;
   assign f_last = f_we && f_idx == 3'd7;
   always @(posedge clk) begin

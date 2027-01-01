@@ -86,7 +86,7 @@ The Agnus and its DMA slots are not used.
 
 | Samples in | Read through | CPU cache |
 |---|---|---|
-| Chip RAM, slow RAM, Kickstart (SDRAM, first 8 MB) | the SDRAM's sound port that CD audio uses, shared, turn by turn. With 8 MB of Chip RAM (`plan/complete/chip8m.md`) everything below `$01000000` | not kept back: right as it is |
+| Chip RAM, slow RAM, Kickstart (SDRAM, first 8 MB) | the SDRAM's sound port that CD audio uses, shared, turn by turn; with `EAGA_CHIP=1` also by a picture of the screen unit's in chip RAM, which lets a sound go first after each 16 bytes. With 8 MB of Chip RAM (`plan/complete/chip8m.md`) everything below `$01000000` | not kept back: right as it is |
 | Fast RAM in SDRAM: Zorro II (not there with 8 MB of Chip RAM), the 16 MB Zorro III board | the SDRAM controller's `rtg` port, free since the graphics card moved to the DDR3 | with `NATTY_COH` Natty asks it, see below; without: flush first |
 | Fast RAM in DDR3 | the second reader of `rtl/eaga/eaga_fetch.v` (`aux_*`). Needs `EAGA=1`; with `EAGA=0` it sounds as 0 | the same |
 | The graphics card's memory | as DDR3 | written through: right as it is |

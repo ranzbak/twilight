@@ -47,7 +47,7 @@ module eaga_prog (
   input  wire [11:0] width,        // pixels of an Apollo size
   input  wire [15:1] stride,       // the driver's bytes from line to line (eaga_regs)
   // eaga_pixel, about addr
-  input  wire        in_board, in_card,
+  input  wire        in_board, in_card,   // (in_card: or, with EAGA_CHIP, in chip RAM)
   // to the raster and the pixel path
   output reg  [31:0] addr,         // the program's address
   output wire        use_addr,     // 1: it is the picture's; 0: the driver's is

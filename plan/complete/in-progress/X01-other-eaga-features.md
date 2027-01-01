@@ -1,15 +1,16 @@
 # X01 The other EAGA screen features
 
-Step 1 (2027-01-01): measured and designed on paper. No hardware source changed, nothing simulated, no Vivado, board not touched.
+Step 1 (2027-01-01): measured and designed on paper. Accepted the same day: overlay windows wait, `$DFF3EA` keeps its number.
+Step 2 (2027-01-01): **the fence is built and simulated, section 8.** By the rule for the night the recommendation was taken; Paul can still drop it. Not in an image yet.
 
 ## In short
 
-- **Build nothing large now.** The table's 1,150-2,300 LUTs become **0 to 25**. The space goes to V01.
+- **Build nothing large now.** The table's 1,150-2,300 LUTs become **0 to 25**. The space stays for V01.
 - **The 8-bit pointer is already there** (S07; its Copper door is S09). **So are the identity registers that programs read** (`$DFF3FC`, `$DFF3EA`). Both can be struck.
 - **The other status registers have no real user.** Leave them out for good.
-- **Overlay windows are real but rarely used:** five programs or examples on this PC, and not Apollo's own shipped graphics driver. One window costs about 340 LUTs, two about 590 (estimates on top of yosys counts). Not before V01; afterwards one window, if there is room and somebody wants it.
+- **Overlay windows are real but rarely used:** five programs or examples on this PC, and not Apollo's own shipped graphics driver. One window costs about 340 LUTs, two about 590 (estimates on top of yosys counts). Not before the decision on V01; then one window, if there is room and somebody wants it.
 - **RiVA does not need an overlay window.** At best a picture in a window goes from 87 to about 68 ms, which is what full screen already takes. The aim is 50 ms.
-- **Two small things for a decision** (section 5): overlay programs run on our machine today without showing a window, and some of their writes land in the chipset.
+- **Two small things were decided** (section 5): overlay programs run on our machine without showing a window, and some of their writes landed in the chipset until the fence.
 
 How sure: **M** = measured or counted here, **R** = read in sources or our RTL, **G** = guess.
 
@@ -42,7 +43,7 @@ An address that nothing takes goes to the chipset, which looks at address bits 8
 | `$DFF3EC/3EE` screen control: OCS only, zoom, scanlines | settings | ApolloControl, ApolloOS ROM | writes do nothing | not counted | never: our scaler and the OSD's screen effects do this |
 | `$DFF384` sprite colours | not known whether its sprites have a table of their own | nobody | mirror of COLOR02 | half a BRAM and a second colour path in Denise | never |
 
-Note on the pads: a read of `$DFF220-226` writes `$FFFF` to the disk registers it mirrors. Two reads of `$DFF224` in a row would arm a disk *write* by DMA (R, not simulated). The programs in the table read `$DFF220/222` only; ApolloOS reads all four. I found no program that reads `$DFF224` twice in a row. The fence of section 5 could cover it for about 10 LUTs.
+Note on the pads: a read of `$DFF220-226` writes `$FFFF` to the disk registers it mirrors. Two reads of `$DFF224` in a row would arm a disk *write* by DMA (R, not simulated). The programs in the table read `$DFF220/222` only; ApolloOS reads all four. I found no program that reads `$DFF224` twice in a row. The fence does not cover it.
 
 ## 3. Overlay windows (Apollo's "PIP")
 
@@ -77,7 +78,7 @@ Unknown: which window lies on top, when new values are taken, what happens at th
 - Apollo's shipped `vampiregfx.card` 1.56 has no video window, according to PrismRTG's analysis of it; nor has PrismRTG.
 - MintVID and RiVA's 68k build ask P96 for a window. Our driver does not offer one, so they fall back by themselves. Nothing crashes.
 
-What the lost writes hit (R, not simulated): window 1's format word at `$DFF3DC` is a mirror of BEAMCON0. Its usual values have the PAL bit clear, so **the chipset goes to 60 Hz NTSC lines until a reset or the next BEAMCON0 write**; `$0002` also turns the vertical sync round. Window 2 hits COLOR24-31, its palette sprite 7's data; window 1's palette COLOR06/07.
+What the lost writes hit without the fence of section 8 (R; the 60 Hz and the colours since seen in simulation): window 1's format word at `$DFF3DC` is a mirror of BEAMCON0. Its usual values have the PAL bit clear, so **the chipset goes to 60 Hz NTSC lines until a reset or the next BEAMCON0 write**; `$0002` also turns the vertical sync round. Window 2 hits COLOR24-31, its palette sprite 7's data; window 1's palette COLOR06/07.
 
 ### The smallest right design
 
@@ -138,28 +139,28 @@ Board, i4a, 2026-12-31, 640x360 film, no sound, no pictures skipped:
 - RiVA's Apollo build does not use an overlay. Its 68k way goes through P96 and would need our driver to offer a video window, or a change in RiVA itself.
 - What does lead to 20: less memory time (H02, B pictures through a cached strip) and the later stores in the IDCT (up to 5.4 ms, simulated). i11a reads a 64-byte line in 474 ns instead of 1,294; **RiVA has not been measured on it yet.**
 
-## 5. Two small things to decide
+## 5. Two small things, decided 2027-01-01: A no, B built
 
 | | What | For | Against | Cost |
 |---|---|---|---|---|
 | A | Let `$DFF3EA` say 11899 instead of 12847 | Overlay programs ask for 11900 or more; DockAwesome and DOpus4Vamp's module would refuse with a clear message. Of the readers whose source I saw only the Maggie library (12857, 12901) and VCMI (12875) test a limit, and we are below those already | the number is a claim about the whole core; a program without source here may ask for something in between | 0 |
 | B | A fence: while an EAGA or P96 screen is on, `honig_port` takes the overlay registers and throws the writes away | an overlay program no longer puts the chipset in NTSC or changes its colours | only helps ApolloPiP, SAGAPiP, WBCandy and DockAwesome | `$3D0-3DE` 13, `$3B0-3E6` 16, with `$220-23E` and the palettes about 26 LUTs (yosys on 192, noise about 10) |
 
-My advice: **A no, B yes, but only together with the next change to `honig_port`.** A trades a clear message in two programs for a number that is no longer that of a real core. B touches nothing while no such screen is on. Test for B: one leg in the port bench and `sim/kick` unchanged; EagaTest writes `$DFF3DC` on an EAGA screen and measures the blank rate.
+My advice was: **A no, B yes.** (Built in another place than this table has it, for less: section 8.) A trades a clear message in two programs for a number that is no longer that of a real core. B touches nothing while no such screen is on. Test for B: one leg in the port bench and `sim/kick` unchanged; EagaTest writes `$DFF3DC` on an EAGA screen and measures the blank rate.
 
 ## 6. Order
 
 1. Strike the pointer and the identity registers. 0 LUTs.
-2. The fence (B), with the next change to `honig_port`. 15-25 LUTs.
-3. **Stop here.** V01 next.
-4. After V01, only if there is room and a wish for DockAwesome or video windows: **one** window, number 2, 565 and 8 bit with transparency, no YUV. About 310 LUTs. Ask for the cache part's count first; over 450 LUTs in all = drop it.
+2. The fence (B): built, in `minimig.v` and not in `honig_port` (section 8). 6 to 10 LUTs.
+3. **Stop here.** V01 is not simply next: it needs Paul's word before it starts. Core plan T087: as long as no released core of Apollo's has the 128-bit form and no program needs it, ask him first.
+4. After that decision (and after V01, if it is built), only if there is room and a wish for DockAwesome or video windows: **one** window, number 2, 565 and 8 bit with transparency, no YUV. About 310 LUTs. Ask for the cache part's count first; over 450 LUTs in all = drop it.
 5. Window 1, YUV and the key: only after that, about 280 more.
 
 Out for good: chip ID, SPI, `$DFE000-1BE`, collision detail, screen control, sprite colours. Wheel and pads: no, unless an Apollo program with a wheel or a USB pad on our board becomes a wish.
 
 Space at this moment (i12t): 15,632 of 15,850 slices, 128 of 135 BRAM. F01 has saved 790 LUTs in yosys so far; S08 wants 80-160 and V01 800-3,000. One window would use up nearly half of what F01 saved.
 
-## 7. Not checked
+## 7. Not checked in step 1
 
 - Nothing was simulated; no Vivado run, so no slices and no timing.
 - The chipset writes of section 3 and the disk registers of section 2: from our RTL by reading.
@@ -167,3 +168,46 @@ Space at this moment (i12t): 15,632 of 15,850 slices, 128 of 135 BRAM. F01 has s
 - Whether DockAwesome, DOpus4Vamp, ApolloPiP and WBCandy otherwise run on our machine.
 - Programs of which there is no source on this PC; binaries were not searched.
 - Apollo's behaviour comes from documents and example programs, not from a card.
+
+## 8. Built: the fence
+
+**What it does.** While a mode or a P96 screen is on, the chipset's register bus rests (`$1FE`) for the CPU's words to these addresses. They go nowhere. In `minimig.v`: one flip-flop that looks at the whole address, and an OR on Agnus' address input.
+
+| Fenced | Apollo's register | What our chipset has there |
+|---|---|---|
+| `$DFF3D0-3DA` | window 1: place, pointer | mirrors of registers that our chipset does not have (`$1D0-1DA`): fenced so that it stays that way |
+| **`$DFF3DC`** | window 1: format | **BEAMCON0: 60 Hz, sync polarity, and the bit that shows the P96 screen on the chipset's raster** |
+| `$DFF3DE-3E2` | window 1: modulo, key, row length | HSSTRT, VSSTRT, HCENTER |
+| `$DFF3B0-3BE` | window 2: place, pointer, format, modulo | COLOR24 to 31 |
+| `$DFF3C0/3C2` | window 2: key, row length | HTOTAL, HSSTOP |
+| `$DFF38C/38E` | window 1: colours | COLOR06, 07 |
+| `$DFF37C/37E` | window 2: colours | sprite 7's picture |
+
+24 words, no other. Not fenced because we answer them: `$380/382`, `$388/38A`, `$390-396`, `$3A2-3AC`, `$3EA`, `$3FC`. Everything between (`$384`, `$3AE`, `$3C4-3CE`, `$3E4` ...) and other copies of the page (`$DF13DC`) stay mirrors. Nor is BEAMCON0 itself (`$DFF1DC`).
+
+**Apollo's card** has the windows' registers there, and nothing of the chipset is described at these addresses. Window 1 is in its official register list: sure. Window 2 and the colour ports come from ApolloLib, the example and the page on colour ports: very likely. That a write there does not *also* reach the chipset: I conclude it (the examples would spoil COLOR24 to 31 on every window move); no document says it and nobody measured it.
+
+**Reads are fenced too.** On our chipset a read of a write-only register writes `$FFFF` to it. Apollo calls these registers write only. They read as 0 while a screen is on; only a program that reads COLOR24 to 31 through this mirror, with RDRAM on, would notice.
+
+| Access | Result | Test (`sim/kick/pip.c`) |
+|---|---|---|
+| No such screen | as before, in every clock | proof 2 below; steps 80 and 84 |
+| Long or odd address over an edge (`$3AE`, `$3AF`, `$3C2`, `$3CE`, `$3E2`, `$37E`) | word by word: the fenced word is gone, the other arrives; `$37E` with the high half of `$380` too | 82 |
+| Long at `$DFF38A` | Akiko has all of it, as before | reading only |
+| Copper, FMODE bit 4 on, 16 and 32 bit | never went to the mirrors (S09): nothing to do | 85 |
+| Copper, bit 4 off | bits 15 to 9 do not count, as on the A1200: the mirror, also over such a screen. Left so | 86 |
+
+**Tests.**
+
+| What | Result |
+|---|---|
+| The test before the change: window 1 opened as ApolloLib does, over a P96 screen | fails: 262 lines instead of 312 |
+| The same after it; the same on an ECS machine | both pass |
+| `tb_kick.sv` now looks at every word of the CPU's for the chipset, in every run of `sim/kick`: its own register, or none if it is one of the 24 and a screen is on | on in all legs here |
+| 8 planted faults, found by that watch; once more with the watch off, by `pip.c` alone | 8 of 8; then 7 of 8. The eighth leaves out `$3E0/3E2`, and nothing that a program can read shows that |
+| `earegs`, `copper` (S05, S07, S09) | both pass |
+| `sim/eaga/fence_same.sh`: 1 without EAGA, 2 with EAGA and no screen, `minimig.v` has the netlist of b3b5f3c3; 3 `minimig_virtual_top.v` has one pin more; 3 faults found | same |
+
+**Size** (yosys, `minimig.v`'s own logic): 51 to 57 LCs, by single LUTs 74 to 84; 1 flip-flop more, no block RAM. With Agnus and Gary in the count 1,307 to 1,286 LCs: the noise is larger than the fence.
+
+**Not done:** no Vivado, no image, no board. On the board: open ApolloPiP on a P96 Workbench and close the screen; the chipset's own screen must still be 50 Hz. A program that turns its P96 screen or mode off first and only then writes `$DFF3DC` still gets the mirror: that is the hard rule.

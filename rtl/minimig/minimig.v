@@ -166,6 +166,8 @@ module minimig #(
   parameter NET_A2065 = 1'b0,
   // 1: the OSD can switch on 8 MB of chip RAM (plan/complete/chip8m.md)
   parameter [0:0] CHIP8M = 1'b0,
+  // 1: Denise's data registers and the keyboard's table in LUT RAM: fewer LUTs and flip-flops on a device that has it (Artix-7)
+  parameter CHIPSET_LUTRAM = 0,
   // the Copper's writes to EAGA's registers (rtl/eaga/eaga_tap.v), the eaga_* ports
   parameter EAGA = 1'b0,
   // Which CPU core the SoC around this instance is built with, for the OSD to
@@ -338,6 +340,7 @@ module minimig #(
   output  [7:6] eaga_nt_a,   // ... at this address with eaga_a; a long's high word is in eaga_pal[31:16]
   input   [17:0] ddr3_cal,   // the DDR3's calibration, for the OSD's version reply (userio_osd.v)
   input   rtg_crtc_on,   // RTG on by its own raster (rtl/rtg/rtg_crtc.v, R9), not by DUAL: for the OSD status
+  input   eaga_scr,      // EAGA: a mode or a P96 screen is on (eaga_prog.v, clk_114, in step with clk)
   output reg ntsc = NTSC, //PAL/NTSC video mode selection
   input   ext_int2, // External interrupt for Akiko
   input   ext_int6, // External interrupt for AHI audio
@@ -669,6 +672,18 @@ always @(posedge clk)
 
 assign init_b = vsync_t;
 
+// EAGA: the registers of Apollo's two overlay windows, $DFF3B0-3C2, $DFF3D0-3E2, $DFF37C and $DFF38C.  We have no such windows, and
+// here they are mirrors of chipset registers, BEAMCON0 first (60 Hz).  While a mode or a P96 screen is on, the register bus rests
+// for the CPU's words there ($1FE), reads too: a read of a register that is for writing only writes it.
+// Word by word, so the other half of a long goes where it did.  (A clock early, as pl_adr below)
+reg          fence = 1'b0;
+always @(posedge clk)
+  casez (cpu_address_out[7:1])
+    7'b1011_???, 7'b1100_00?, 7'b1101_???, 7'b1110_00?, 7'b0111_11?, 7'b1000_11?:
+             fence <= EAGA != 0 && eaga_scr && sel_reg && cpu_address_out[15:8] == 8'hF3;
+    default: fence <= 1'b0;
+  endcase
+
 
 //--------------------------------------------------------------------------------------
 
@@ -694,7 +709,7 @@ agnus #(.EAGA(EAGA)) AGNUS1
   .lwr(cpu_lwr),
   .data_in(custom_data_in),
   .data_out(agnus_data_out),
-  .address_in(cpu_address_out[8:1]),
+  .address_in(cpu_address_out[8:1] | {8{fence}}),
   .chip8m(chip8m),
   .address_out(dma_address_out),
   .reg_address_out(reg_address),
@@ -939,7 +954,7 @@ assign cpu_speed = 1'b0;
  */
 
 //instantiate Denise
-denise DENISE1
+denise #(.CHIPSET_LUTRAM(CHIPSET_LUTRAM)) DENISE1
 (
   .clk(clk),
   .clk7_en(clk7_en),
@@ -994,7 +1009,7 @@ wire       key_strobe;
 wire [7:0] key_data;
 wire       keyack;
 
-amiga_keyboard kbd
+amiga_keyboard #(.CHIPSET_LUTRAM(CHIPSET_LUTRAM)) kbd
 (
   .clk       ( clk ),
   .clk7_en   ( clk7_en ),

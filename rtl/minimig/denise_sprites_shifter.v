@@ -6,7 +6,7 @@
 // aligns with the bitplane/playfield start position
 
 
-module denise_sprites_shifter
+module denise_sprites_shifter #(parameter CHIPSET_LUTRAM = 0)   // 1: data registers and shown words in LUT RAM (denise_word)
 (
   input   clk,          // 28MHz clock
   input clk7_en,
@@ -18,6 +18,8 @@ module denise_sprites_shifter
   input shift,
   input [48-1:0] chip48,
   input   [15:0] data_in,     // bus data in
+  input  [1:0] part,          // for denise_word: which part of the 64 bits written last is on part_dat
+  input  [15:0] part_dat,
   output  [1:0] sprdata,      // serialized sprite data out
   output  reg attach        // sprite is attached
 );
@@ -117,9 +119,39 @@ always @(posedge clk)
   else if (shift && !cnt[6])
     cnt <= cnt + 7'd1;
 
+// CHIPSET_LUTRAM = 1: in place of datla, datlb, shadowa and shadowb, which nothing reads then (synthesis drops them)
+wire   outa, outb;
+generate if (CHIPSET_LUTRAM != 0) begin : g_ram
+  denise_word worda
+  (
+    .clk(clk),
+    .clk7_en(clk7_en),
+    .wr(aen && address==DATA),
+    .load(clk7_en && load),
+    .part(part),
+    .data_in(part_dat),
+    .cnt(cnt[5:0]),
+    .out(outa)
+  );
+
+  denise_word wordb
+  (
+    .clk(clk),
+    .clk7_en(clk7_en),
+    .wr(aen && address==DATB),
+    .load(clk7_en && load),
+    .part(part),
+    .data_in(part_dat),
+    .cnt(cnt[5:0]),
+    .out(outb)
+  );
+end else begin : g_noram
+  assign outa = 1'b0, outb = 1'b0;
+end endgenerate
+
 // serialized output data, one lores pixel later: the sprite before this one may still be shifting
 always @(posedge clk)
-  dly <= {dly[5:0], cnt[6] ? 2'b00 : {shadowb[~cnt[5:0]], shadowa[~cnt[5:0]]}};
+  dly <= {dly[5:0], cnt[6] ? 2'b00 : CHIPSET_LUTRAM != 0 ? {outb, outa} : {shadowb[~cnt[5:0]], shadowa[~cnt[5:0]]}};
 assign sprdata[1:0] = dly[7:6];
 
 //--------------------------------------------------------------------------------------

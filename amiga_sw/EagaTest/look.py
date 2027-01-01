@@ -3,6 +3,7 @@
   look.py <host> <directory of shots> <number of shots>    shot_<name>_<i>.ppm: the picture <name> as host makes it;
       1000000 + 1000 x number + n: picture n + i of the flip; 300000x: the driver's screen of eagatest.c (2: from Fast RAM); 2000000 + 1000 x lines + n:
       the flip as RiVA does it, YUV in the driver's raster of so many lines, black beneath the picture; 400000x: 112 with the pointer;
+      6000000 + number: one that the memory is too slow for, so it must not be right; 7000000 + 1000 x rows + number: only so many rows of it;
       500000x: the Copper's part (cop.c): the rainbow, the two squares, the old and the new pointer in their boxes
   look.py <host> png <number> <file>                       one picture as a PNG, to look at (needs Pillow)"""
 import subprocess, sys, glob, re
@@ -50,7 +51,7 @@ def want(host, name):
         w, h, d = decode(subprocess.run([host, 'flip', '116', str(name % 1000)], capture_output=True, check=True).stdout, 116); lines = name // 1000 % 1000
         return w, lines, d + bytes(w * 3 * (lines - h))
     if name >= 1000000: nr = (name - 1000000) // 1000; a = ['flip', str(nr), str(name % 1000)]
-    else: nr, a = name, [str(name), 'NR ' + str(name)]
+    else: nr = name % 1000; a = [str(nr), 'NR ' + str(nr)]            # (thousands: eagatest.c's own count)
     return decode(subprocess.run([host] + a, capture_output=True, check=True).stdout, nr)
 def hue(y):
     t = y * 1536 // 312; u = (t & 255) * 3 // 4; d = 191 - u
@@ -89,6 +90,10 @@ def main():
         name, i = map(int, re.search(r'shot_(\d+)_(\d+)', f).groups())
         if 1000000 <= name < 3000000: name += i        # each picture is the next one of the flip
         d = open(f, 'rb').read(); t = d.split(b'\n', 3); w, h = map(int, t[1].split()); d = t[3]
+        if name >= 6000000:
+            ww, wh, wd = want(host, name % 1000); n = -1 if (w, h) != (ww, wh) else sum(d[k:k + 3] != wd[k:k + 3] for k in range(0, 3 * w * (h if name < 7000000 else name // 1000 % 1000), 3))
+            good = n > 1000 if name < 7000000 else n == 0
+            bad += not good; print(f'{f.split("/")[-1]}: {w}x{h}, {n} pixels wrong, ' + ('as it must be' if good else 'WRONG')); continue
         if name >= 5000000:
             n = copper(name + i, w, h, d); bad += n != 0; print(f'{f.split("/")[-1]}: {w}x{h}, ' + ('right' if n == 0 else f'WRONG, {n}')); continue
         ww, wh, wd = want(host, name)

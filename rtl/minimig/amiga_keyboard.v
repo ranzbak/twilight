@@ -1,4 +1,4 @@
-module amiga_keyboard
+module amiga_keyboard #(parameter CHIPSET_LUTRAM = 0)   // 1: the table of the keys that are down in LUT RAM
 (
   input        clk,               // clock
   input        clk7_en,
@@ -114,7 +114,7 @@ wire       fz_inject;           // freeze_release: send the release of fz_idx
 wire [6:0] fz_idx;
 wire       fz_clr;              // the Amiga read it: clear fz_idx in the table
 
-kbd_release_gate gate_ps2
+kbd_release_gate #(.CHIPSET_LUTRAM(CHIPSET_LUTRAM)) gate_ps2
 (
   .clk(clk), .clk7_en(clk7_en), .reset(reset),
   .disabled(keyboard_disabled),
@@ -266,7 +266,7 @@ endmodule
 //               the OSD (arrows, Enter, Esc) stay blocked too.
 // Two sources share one table (the PS/2 keyboard, and keys the firmware
 // injects); the caller never presents both in the same clock.
-module kbd_release_gate
+module kbd_release_gate #(parameter CHIPSET_LUTRAM = 0)
 (
   input        clk,
   input        clk7_en,
@@ -284,14 +284,20 @@ module kbd_release_gate
 );
 
 reg [127:0] down = 128'd0;
-assign down_o = down;
+
+// CHIPSET_LUTRAM = 1: the table is a small RAM in place of down, which nothing reads then (synthesis drops it).  A reset clears it, an entry
+// a clock (sweep); until that is done it reads as empty.  Every reset is longer than that (the shortest, the CPU's RESET instruction: 512 clocks).
+// Only the entry of the event and that of clr_idx are read, so each stands for the whole table.
+wire         q_ev, q_clr;
+wire [127:0] seen = CHIPSET_LUTRAM != 0 ? {128{q_ev}} : down;
+assign down_o     = CHIPSET_LUTRAM != 0 ? {128{q_clr}} : down;
 
 function allowed(input [7:0] code, input dis, input [127:0] dn);
   allowed = !dis || (code[7] && dn[code[6:0]]);
 endfunction
 
-assign pass_a = strobe_a && allowed(code_a, disabled, down);
-assign pass_b = strobe_b && allowed(code_b, disabled, down);
+assign pass_a = strobe_a && allowed(code_a, disabled, seen);
+assign pass_b = strobe_b && allowed(code_b, disabled, seen);
 
 // one indexed write (a, then b, then clr): separate writes cost a decoder each
 wire       we = pass_a || pass_b || clr;
@@ -304,6 +310,26 @@ always @(posedge clk) begin
   else if (clk7_en && we)
     down[wi] <= wv;
 end
+
+generate if (CHIPSET_LUTRAM != 0) begin : g_ram
+  (* ram_style = "distributed" *) reg mem [0:127];
+  integer i;
+  initial for (i = 0; i < 128; i = i + 1) mem[i] = 1'b0;
+  reg [7:0] sweep   = 8'h80;      // bit 7: done
+  reg       reset_d = 1'b0;
+  wire [6:0] ev = strobe_a ? code_a[6:0] : code_b[6:0];
+  assign q_ev  = sweep[7] && mem[ev];
+  assign q_clr = mem[clr_idx];     // (freeze_release reads it only outside a reset)
+  always @(posedge clk) begin
+    reset_d <= reset;
+    if (reset && !reset_d) sweep <= 8'd0;
+    else if (!sweep[7])    sweep <= sweep + 8'd1;
+    if (!sweep[7] || (!reset && clk7_en && we))
+      mem[sweep[7] ? wi : sweep[6:0]] <= sweep[7] && wv;
+  end
+end else begin : g_noram
+  assign q_ev = 1'b0, q_clr = 1'b0;
+end endgenerate
 
 endmodule
 

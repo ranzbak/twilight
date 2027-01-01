@@ -46,7 +46,7 @@ eaga_prog dut (.clk, .reset_n(rst), .prog_n(rst && prog_n), .ena_mm, .p_we(eg_we
 	.we(spr_we[2]), .a(ak_a[7:1]), .d(ak_d), .start, .clut, .f16, .fmt32, .cur, .line, .vt(12'd0), .va(12'd0), .width(12'd0), .stride, .n(), .all(), .in_board, .in_card, .addr, .use_addr, .size, .fmt, .modulo, .scr, .hold, .ptr_we, .ptr_y, .ptr_d);
 
 logic take = 1;     // the raster's: the picture's address may change
-eaga_pixel pix (.clk, .reset_n(!take), .z3_base(32'h1E1C1810), .z3_ena(4'hF), .card_ena(1'b1), .base({addr[31:24], use_addr ? addr[23:0] : {start, 1'b0}}), .in_drv(!use_addr), .in_board, .in_card,
+eaga_pixel pix (.clk, .mem_rst(1'b0), .chip8m(1'b0), .prog_hi(addr[23:21]), .c_req(), .c_addr(), .c_fill(1'b0), .c_d(16'd0), .reset_n(!take), .z3_base(32'h1E1C1810), .z3_ena(4'hF), .card_ena(1'b1), .base({addr[31:24], use_addr ? addr[23:0] : {start, 1'b0}}), .in_drv(!use_addr), .in_board, .in_card,
 	.fmt(fmt != 0 ? fmt : 3'd2), .dense(1'b0), .width(12'd64), .unit(2'd1), .step_own(1'b1), .step(16'd128), .split(12'hFFF), .sbase(24'd0), .twice(1'b0),
 	.vreq(), .vaddr(), .vaccept(1'b0), .vvalid(1'b0), .vdata(128'd0), .low(), .aux_req(1'b0), .aux_addr(24'd0), .aux_accept(), .aux_valid(), .adv(1'b0), .line_end(1'b0), .rgb(), .black());
 

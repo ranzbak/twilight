@@ -30,9 +30,11 @@ sed 's/              if (again || busy) begin/              if (1'"'"'b0) begin/
 for m in new:$K:PASS norel:$B/kbd_norel.v:FAIL norescan:$B/kbd_norescan.v:FAIL; do
   IFS=: read mode src want <<< "$m"
   if [ $mode != new ] && cmp -s $src $K; then echo "$mode kbd_freeze: the mutant did not apply"; rc=1; continue; fi
-  iverilog -g2012 -s kbd_freeze_tb -o $B/kbd_freeze_$mode.vvp $HERE/kbd_freeze_tb.v $src 2>&1 | grep -v -i warning || true
+  for s in 0 1; do     # CHIPSET_LUTRAM
+  iverilog -g2012 -DCHIPSET_LUTRAM=$s -s kbd_freeze_tb -o $B/kbd_freeze_$mode.vvp $HERE/kbd_freeze_tb.v $src 2>&1 | grep -v -i warning || true
   out=$(vvp -n $B/kbd_freeze_$mode.vvp | grep -E '^(PASS|FAIL) \(')
-  echo "$mode kbd_freeze: $out (want $want)"
+  echo "$mode kbd_freeze, CHIPSET_LUTRAM=$s: $out (want $want)"
   echo "$out" | grep -q "$want" || rc=1
+  done
 done
 exit $rc

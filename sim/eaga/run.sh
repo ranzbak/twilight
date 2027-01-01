@@ -62,6 +62,7 @@ declare -A M=(   # test file sed-expression
   [round]="pixel eaga_yuv s/ + 19'sd128//"
   [clamp]="pixel eaga_yuv s/x\[17:16\] != 2'b00 ? 8'hFF : //"
   [board]="decode eaga_pixel s/OFF\[3:0\] |/(OFF[3:0] ^ {3'd0, g == 2}) |/"
+  [progadr]="decode eaga_pixel s/prog_hi\\[/base[/g"                                      # in_card about the picture that is shown, not the program's
   [show]="pixel eaga_pixel s/(in_board || in_card || in_drv) \&\& //"                     # an address outside the DDR3 read all the same
   [dense]="pixel eaga_pixel s/ \&\& !(f32 \&\& dense)//"
   # S03, raster:leg
@@ -204,12 +205,13 @@ show_path() {   # the same with eaga_prog.v as it stands in minimig_virtual_top.
 cut_path() {   # the scan-out of minimig_virtual_top.v as module path, with what stands around it there as ports
   local T=${1:-$R/soc/minimig_virtual_top.v}
   { echo '`timescale 1ns / 1ps
-module path #(parameter EAGA = 0, havertg = 1, RTG_DDR3 = 1, z3ram3_size_log2 = 27, ddr3_extra_boards = 3) (
+module path #(parameter EAGA = 0, EAGA_CHIP = 0, havertg = 1, RTG_DDR3 = 1, z3ram3_size_log2 = 27, ddr3_extra_boards = 3) (
   input CLK_114, CLK_28, tg68_rst_114, reg_we, crtc_we, ena_mm, rtg_clut, rtg_16bit, rtg_ext, hbl, vbl,
   input [1:0] spr_we, input [7:0] tg68_host_addr, input [15:0] tg68_host_d, input [3:0] rtg_pixelwidth,
   output DDR3_VID_REQ_VALID, output [31:0] DDR3_VID_REQ_ADDR, input DDR3_VID_REQ_ACCEPT, DDR3_VID_RESP_VALID, input [127:0] DDR3_RTG_RESP_RDATA,
   output VGA_PIXEL, output [23:0] rgb, output blank);
 wire [46:0] cpu_boards = 1 << 44;   // the card
+wire chip8m = 0, ddr3_rst = 0; wire [15:0] aud_fromram = 0;
 wire _15khz = 1, cs = 0, vs = 0, hs = 0; reg cs_reg, vs_reg, hs_reg; wire [7:0] red = 0, green = 0, blue = 0; reg [7:0] red_reg, green_reg, blue_reg;'
     sed -n '/^\/\/ RTG support\.\.\./,/^\/\/ R11 write combining/p' $T |
       sed -E '/^wire (rtg_clut|rtg_16bit|rtg_ext);/d; /^wire \[3:0\] rtg_pixelwidth;/d'
@@ -219,6 +221,7 @@ wire _15khz = 1, cs = 0, vs = 0, hs = 0; reg cs_reg, vs_reg, hs_reg; wire [7:0] 
 reg [23:0] pal; always @(posedge CLK_114) pal <= {rtg_clut_idx, ~rtg_clut_idx, rtg_clut_idx[3:0], rtg_clut_idx[7:4]};   // akiko.vhd: a clock
 assign {rtg_clut_r, rtg_clut_g, rtg_clut_b} = pal;
 '; ! grep -q 'nt_x_req,' $T || echo "assign nt_x_req = 0, nt_x_addr = 0;                 // Natty, the second reader, is silent"
+    ! grep -q 'wire .*pic_fill;' $T || echo "assign pic_fill = 0;                 // (chip RAM: chip_port.sh)"
     ! grep -q 'wire .*eaga_use;' $T || echo "assign eg_spr_we = 0, eg_ptr_we = 0, eg_ptr_y = 0, eg_ptr_d = 0;   // no program (rtl/eaga/eaga_prog.v)
 assign eaga_size = 5'd0;
 assign eaga_base = 32'd0;
