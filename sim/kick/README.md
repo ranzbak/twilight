@@ -234,7 +234,7 @@ With `+ide=1` scsi.device waits for the drive after milestone 8; no firmware ans
 
 With `DDR3=1 +fast=3 +turbo=3` (256 MB of DDR3 and 8 MB of Zorro II Fast RAM, Turbo): exec at $48000810, first disk access at 1357.36 ms.
 
-Other ends of a run, each KICK FAIL: no commit, no milestone, total time, halt (double bus fault), exec's Alert (the call through ExecBase), the ROM started again.
+Other ends of a run, each KICK FAIL: no commit, no milestone, total time, halt (double bus fault), exec's Alert (the call through ExecBase), the ROM started again, a write to the SDRAM dropped while it waits (C03).
 
 ## Speed
 

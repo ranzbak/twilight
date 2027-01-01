@@ -478,6 +478,23 @@ initial begin
   end
   record("(f) reset during a request, three different points", errs);
 
+  // ---------------------------------------------------------- (f2) the CPU's reset behind its writes (C03)
+  errs = 0;
+  for (k = 0; k < 24; k = k + 1) begin
+    wa = WBASE + 16'h0600 + k * 16;
+    // the second one is acknowledged while the controller still has the first
+    cpu_write(wa, 16'hC000 + k, 2'b11, cyc);     ref_write(wa, 16'hC000 + k, 2'b11);
+    cpu_write(wa + 8, 16'hD000 + k, 2'b11, cyc); ref_write(wa + 8, 16'hD000 + k, 2'b11);
+    repeat (k) @(posedge clk);
+    cache_rst = 1'b0; cpuAddr = ~wa;
+    repeat (k % 3 == 0 ? 1 : 40) @(posedge clk);
+    cache_rst = 1'b1;
+    @(posedge clk);
+    chk_word(wa + 8, 1'b1, "f2/second");
+    chk_word(wa, 1'b1, "f2/first");
+  end
+  record("(f2) a CPU reset right behind two writes", errs);
+
   // ---------------------------------------------------------- (g) CDC stress
   errs = 0;
   for (n = 0; n < 150; n = n + 1) begin
