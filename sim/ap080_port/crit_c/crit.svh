@@ -10,11 +10,11 @@ initial begin snd = $test$plusargs("snd") != 0; blt = $test$plusargs("blt") != 0
 int lwh = 0; always @(posedge clk) lwh <= lwh != 0 ? lwh - 1 : lwlate != 0 && rnd(7) == 0 ? rnd(lwlate) : 0;
 assign lw_req_f = lw_req && lwh == 0;
 // the sound
-logic [31:0] sad; logic [7:0] was [64][$]; int st = 0, sg = 1000, sw = 0, swmax = 0, sa = 0, samax = 0, nsnd = 0, nlate = 0; logic gone = 0;
+logic [31:0] sad; logic [7:0] was [64][$]; int st = 0, sg = 1000, sw = 0, swmax = 0, sa = 0, samax = 0, nsnd = 0, nlate = 0; logic gone_ = 0;
 assign snd_push = st == 2 || st == 3;
 int lastln [$];
 always @(posedge clk) begin
-	gone <= !snd_req && !snd_ok && (gone || !wr_pend);
+	gone_ <= !snd_req && !snd_ok && (gone_ || !wr_pend);
 	if (`DC.push) for (int l = 0; l < 8; l++) if (`DC.push_e.a.be[l]) begin
 		automatic logic [31:0] a = {`DC.push_e.a.ln, l < 4 ? `DC.push_e.a.ie : `DC.push_e.a.io, 3'(l)}; automatic logic [7:0] v = `DC.push_d[8 * (3 - l % 4) +: 8];
 		if (a[31:28] == 4'h5) begin
@@ -29,7 +29,7 @@ always @(posedge clk) begin
 			sad = {26'(lastln[rnd(lastln.size() - 1)]), 6'd0}; snd_ln <= sad[31:6]; snd_req <= 1; st <= 1; sa <= 0; sw <= 0; nsnd++;
 			for (int i = 0; i < 64; i++) begin was[i].delete(); was[i].push_back(sh[phy(sad) + i]); end end end
 	1: begin sa <= sa + 1; if (snd_ok) begin snd_req <= 0; st <= 2; if (sa > samax) samax = sa; end end
-	2: begin sw <= sw + 1; if (fr.wr_took && (gone || POST == 0)) st <= 3; if (nofence) st <= 4; end
+	2: begin sw <= sw + 1; if (fr.wr_took && (gone_ || POST == 0)) st <= 3; if (nofence) st <= 4; end
 	3: begin sw <= sw + 1; if (fr.wr_sent) st <= 4; end
 	4: if (!snd_ok) begin
 		if (sw > swmax) swmax = sw; if (sw > 150) nlate++;

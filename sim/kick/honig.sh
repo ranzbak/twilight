@@ -13,6 +13,8 @@ leg() { # <tag> <PASS, or the pattern of the FAIL> <run.sh arguments>
 	got=$(grep "^KICK" "$L/mg_$t.log" || tail -n 1 "$L/mg_$t.txt")
 	if [ "$must" = PASS ]; then [[ $got == "KICK PASS"* ]] && r=ok || r=BAD
 	else [[ $got =~ KICK\ FAIL.*($must) ]] && r=ok || r="BAD (not: $must)"; fi
+	# +unsafe silences the core's own check: the steps 41 and 4b lose 128 lines each, one more is a fault
+	[ $t != cophcritm ] || grep -q "^dcache: 256 lines" "$L/mg_$t.log" || r="BAD (not 256 lines dropped)"
 	echo "$r $t: ${got%; first milestone*} $(grep -o '([0-9.]* ms of Amiga time)' "$L/mg_$t.log")" | tee "$L/mg_$t.res"
 }
 for a in "${@:-plain}"; do case $a in
@@ -69,6 +71,7 @@ cophonigteeth)
 	h hxstb 2; h hxall 31; h hxname 30; h hxend 2      # (a word in the same clock as the CPU's: sim/honig w1, by chance never here)
 	for f in "hxhit has lost the word" "hxa not the word" "hxtwice class 3"; do leg x_${f%% *} "${f#* }" HONIG=1 COH=1 ECOH=1 CMAP=1 NATTY=1 ROM=cophonig FAULT=${f%% *} & free; done      # (the count of the words in tb_kick.sv finds them)
 	leg x_hxdrop "has lost the word" HONIG=1 COH=1 ECOH=1 CMAP=1 NATTY=1 ROM=cophcrit FAULT=hxdrop +param=35 & free      # (in cophonig no word waits)
+	leg x_dropped "test 4b|simulation stopped" HONIG=1 COH=1 ECOH=1 CMAP=1 NATTY=1 ROM=cophcrit FAULT=dropped +param=35 & free      # (the core says so itself and stops)
 	leg x_hxstay "test 4a" HONIG=1 COH=1 ECOH=1 CMAP=1 NATTY=1 ROM=cophcrit FAULT=hxstay +param=35 & free ;;
 *) echo "honig.sh: $a?"; exit 2 ;;
 esac; done
