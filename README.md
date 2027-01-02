@@ -104,6 +104,10 @@ on). As on a real 68040, those need an FPU emulation library such as
 The commands are for Linux (written on Ubuntu 24.04), in bash or zsh, from the
 repository root. Details and every option: [doc/building.md](doc/building.md).
 
+> **Forced air cooling is required.** The 68080 core works the FPGA much harder
+> than the earlier cores: fit a heatsink on the FPGA and a fan that blows on it
+> before you load it.
+
 ### Which board do you have?
 
 There are two QMTech core boards and two OpenAARS IO boards, and each pair has

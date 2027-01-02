@@ -15,6 +15,12 @@ This project itself has only been programmed with the full Vivado 2023.2. The
 openFPGALoader and Lab Edition steps follow from what those programs offer and
 **have not been tried on this board yet**: please report how it went.
 
+> **Forced air cooling is required.** This core works the FPGA much harder than
+> the earlier ones: put a heatsink on the FPGA and a fan that blows on it, before
+> you load the core for the first time. A fan motor can disturb the board's
+> supply; if USB drops out or the board acts up with the fan on, put a
+> capacitor across the fan's supply wires.
+
 Prepare the SD card first: copy `sdcard/` from the package to its root and add a
 Kickstart ROM ([getting-started.md](getting-started.md#preparing-the-sd-card)). The firmware on the
 card and the bitstream belong together; replace both.

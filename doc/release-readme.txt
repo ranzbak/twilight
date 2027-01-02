@@ -8,7 +8,10 @@ Boards
   qmtech-v01           QMTech core board of schematic V01 (2021) on OpenAARS v5
   qmtech-v01-aars-v4   that board on OpenAARS v4
 Use the package of your board only: the pins differ.
-The FPGA gets warm with this processor: use a heatsink and a fan.
+
+FORCED AIR COOLING IS REQUIRED: a heatsink on the FPGA and a fan blowing on it.
+This core works the FPGA much harder than the earlier ones. Do not run it
+without the fan, also not for a short test.
 
 1. SD card (FAT32)
    Copy everything in sdcard/ to the root of the card.
