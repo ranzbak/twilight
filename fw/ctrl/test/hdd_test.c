@@ -2232,6 +2232,90 @@ static uint8_t *wpattern(int n, int seed)
 	return d;
 }
 
+/* ---- big files: a position by the index, as a read and as a write find it,
+   against the file's map.  The card holds a FAT and nothing else. ---- */
+static unsigned bf_seed;
+static unsigned rnd(unsigned n)
+{
+	bf_seed = bf_seed * 1103515245u + 12345u;
+	return (bf_seed >> 8) % n;
+}
+static unsigned *bf_map;	/* cluster of each of the file's clusters */
+static void big_file(const char *name, int f32, unsigned cs, unsigned long size, unsigned pieces)
+{
+	static hdfTYPE h;
+	unsigned long end = size / 512 + (size % 512 != 0);
+	unsigned nc = (unsigned)((end + cs - 1) / cs), per = f32 ? 128 : 256, k, j, c = f32 ? 70000 : 3, ext = 0, wrong = 0;
+	unsigned fats = (nc + 2 * pieces + c) / per + 2, *at = malloc((pieces + 1) * sizeof *at), *ord = malloc(pieces * sizeof *ord);
+	char w[200];
+	bf_map = malloc(nc * sizeof *bf_map);
+	mock_card_new((fats + 64 + 1023) / 1024 * 1024);
+	fat32 = (unsigned char)f32;
+	cluster_size = (unsigned char)cs;
+	cluster_mask = ~(unsigned long)(cs - 1);
+	fat_start = 32;
+	data_start = 8192;
+	buffered_fat_index = -1;
+	for (k = 0; k < pieces; k++) { at[k] = (unsigned)((unsigned long long)nc * k / pieces); ord[k] = k; }
+	at[pieces] = nc;
+	for (k = 1; k < pieces; k++) if (at[k] > at[k - 1] + 2) at[k] -= rnd(at[k] - at[k - 1] - 1);
+	for (k = pieces - 1; k; k--) { j = rnd(k + 1); unsigned t = ord[k]; ord[k] = ord[j]; ord[j] = t; }
+	for (k = 0; k < pieces; k++) {
+		for (j = at[ord[k]]; j < at[ord[k] + 1]; j++) bf_map[j] = c++;
+		c += rnd(2);
+	}
+	for (k = 0; k < nc; k++) {
+		unsigned nx = k + 1 < nc ? bf_map[k + 1] : f32 ? 0x0FFFFFFF : 0xFFFF;
+		uint8_t *e = mock_card_wsector(32 + bf_map[k] / per) + bf_map[k] % per * (512 / per);
+		for (j = 0; j < 512 / per; j++) e[j] = (uint8_t)(nx >> 8 * j);
+		ext += !k || bf_map[k] != bf_map[k - 1] + 1;
+	}
+	memset(&h, 0, sizeof h);
+	h.type = HDF_FILE;
+	h.file.size = size;
+	h.file.cluster = h.file.start_cluster = bf_map[0];
+	snprintf(w, sizeof w, "big file, %s (%lu bytes, %u pieces): BuildHardfileIndex", name, size, ext);
+	check(w, BuildHardfileIndex(&h), 1);
+	snprintf(w, sizeof w, "big file, %s: index_size (the 1024 entries do)", name);
+	check(w, h.index_size >= 16 && h.index_size <= 32 && ((end - 1) >> (h.index_size - 9)) < 1024, 1);
+	for (k = 0; k < 1200 && h.index_size <= 32; k++) {
+		unsigned long t = k < 40 ? end - 1 - k * (cs / 2) : k < 600 ? (unsigned long)at[1 + rnd(pieces)] * cs - rnd(3) :
+		                  (unsigned long)((rnd(1 << 20) * 4096ull + rnd(4096)) % end);
+		unsigned n = 16;
+		struct sd_op op = { 0 };
+		int r;
+		if (t >= end) continue;
+		if (k & 1) {			/* the write's way */
+			r = HardFileSeek(&h, t);
+		} else {
+			hdd_seek_begin(&h, t);
+			while (!(r = hdd_seek_step(&op))) { mock_run(500); sd_poll(); }
+		}
+		if (r != 1 || hdd_file_run(&h, &n) != data_start + (unsigned long)(bf_map[t / cs] - 2) * cs + t % cs) {
+			if (!wrong++) say("big file, %s: sector %lu %s: r %d, cluster %lu, want %u\n", name, t, k & 1 ? "(write)" : "(read)", r, h.file.cluster, bf_map[t / cs]);
+		}
+	}
+	snprintf(w, sizeof w, "big file, %s: positions at a wrong place", name);
+	check(w, wrong, 0);
+	free(at); free(ord); free(bf_map);
+}
+static void big_file_cases(void)
+{
+	bf_seed = 5;
+	big_file("FAT32, 64 MB", 1, 64, 64ul << 20, 20);
+	big_file("FAT32, 64 MB and 512 bytes", 1, 64, (64ul << 20) + 512, 20);
+	big_file("FAT32, 64 MB and 512 bytes, many pieces", 1, 8, (64ul << 20) + 512, 900);
+	big_file("FAT32, 1 GB and a 512 byte footer (VHD)", 1, 64, (1ul << 30) + 512, 128);
+	big_file("FAT32, 2 GB", 1, 64, 2ul << 30, 129);
+	big_file("FAT32, 2 GB and 1023 bytes", 1, 64, (2ul << 30) + 1023, 60);
+	big_file("FAT32, 3 GB and a sector", 1, 8, (3ul << 30) + 512, 100);
+	big_file("FAT32, 4 GB - 1", 1, 64, 0xFFFFFFFFul, 128);
+	big_file("FAT32, 4 GB - 512", 1, 128, 0xFFFFFE00ul, 1000);
+	big_file("FAT16, 2 GB - 64 MB", 0, 64, (2ul << 30) - (64ul << 20), 77);
+	big_file("FAT16, 100 MB and 1 byte", 0, 32, (100ul << 20) + 1, 128);
+	big_file("FAT16, 300000 bytes", 0, 4, 300000, 9);
+}
+
 int main(int argc, char **argv)
 {
 	char w[200];
@@ -2344,6 +2428,7 @@ int main(int argc, char **argv)
 	bounce_cases();
 	disk_passes();
 	rd_group_gate();
+	big_file_cases();	/* last: the card is another one after it */
 
 	free(d5); free(d256); free(d4); free(d3);
 	for (int k = 0; k < 3; k++) { free(files[k].data); free(files[k].card_lba); }

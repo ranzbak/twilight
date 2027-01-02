@@ -1416,20 +1416,21 @@ unsigned char BuildHardfileIndex(hdfTYPE *pHDF)
 
     pHDF->index_size = 16; // indexing size
     j = 1 << pHDF->index_size;
-    i = pHDF->file.size >> 10; // divided by index table size (1024)
+    i = (pHDF->file.size >> 10) + ((pHDF->file.size & 1023) != 0); // divided by index table size (1024), up: 64 MB and a sector do not fit in 64 KB steps
     while (j < i) // find greater or equal power of two
     {
         j <<= 1;
         pHDF->index_size++;
     }
 
-    for (i = 0; i < file->size; i += j)
+    j >>= 9; // in sectors: a byte count wraps at a file of almost 4 GB
+    for (i = 0; i < (file->size >> 9) + ((file->size & 511) != 0); i += j)
     {
         // every target lies inside the file: 0 is a failed FAT read or a
         // chain shorter than the file's size; either way this entry (and
         // HardFileSeek through it) would be wrong (findings/sdcard-engine
         // Task 10 fix rounds 1, 3)
-        if (!FileSeek(file, i >> 9, SEEK_SET)) // FileSeek seeks in 512-byte sectors
+        if (!FileSeek(file, i, SEEK_SET)) // FileSeek seeks in 512-byte sectors
             return 0;
         *index++ = file->cluster;
     }
