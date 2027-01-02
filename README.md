@@ -183,6 +183,9 @@ files on the card to boot either.)
 
 ### 5. Load the bitstream over JTAG (until the next power-off)
 
+Only programming, not building? The free Vivado Lab Edition or openFPGALoader
+is enough: [doc/programming.md](doc/programming.md).
+
 Connect a JTAG cable Vivado supports to the core board's JTAG header, power
 the board, then:
 
@@ -259,6 +262,7 @@ several symptoms have a simple cause, such as a board that needs a power cycle.
 | Document                                               | For        | What's in it                                                        |
 | ------------------------------------------------------ | ---------- | ------------------------------------------------------------------- |
 | [doc/getting-started.md](doc/getting-started.md)       | users      | SD card, first boot, OSD keys and menus                             |
+| [doc/programming.md](doc/programming.md)               | users      | programming a ready-made package, without the full Vivado           |
 | [doc/workbench-setup.md](doc/workbench-setup.md)       | users      | Workbench HDF, 68040/FPU/MMU libraries, RTG, sound, clock, fast RAM |
 | [doc/troubleshooting.md](doc/troubleshooting.md)       | users      | symptom, cause, fix                                                 |
 | [doc/hardware.md](doc/hardware.md)                     | everyone   | the emulated machine and its memory map                             |

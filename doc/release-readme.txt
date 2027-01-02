@@ -16,14 +16,15 @@ The FPGA gets warm with this processor: use a heatsink and a fan.
    still sold, for example with Amiga Forever or AmigaOS 3.2.
    RV32OSDB.BIN and the bitstream belong together: always replace both.
 
-2. Try it (gone after power-off)
-   openFPGALoader -c <your JTAG cable> twilight.bit
-   or Vivado (the free Lab Edition is enough): Hardware Manager, Program Device.
-   "openFPGALoader --list-cables" shows the cables it knows. With the Xilinx
-   Platform Cable USB II use Vivado.
+2. Try it (gone after power-off). The full Vivado is not needed:
+   Vivado Lab Edition (free): Hardware Manager, Program Device, twilight.bit
+   or openFPGALoader -c <your JTAG cable> twilight.bit
+   "openFPGALoader --list-cables" shows the cables it knows; the Xilinx
+   Platform Cable USB is not one of them in version 0.5.0.
+   More: doc/programming.md in the source.
 
 3. Write it to the flash (starts by itself at power-on), only after step 2 worked
-   Vivado: Hardware Manager, Add Configuration Memory Device, program
+   Vivado Lab Edition or Vivado: Hardware Manager, Add Configuration Memory Device, program
    twilight.mcs with Erase, Program and Verify. Flash part:
    mt25ql128-spi-x1_x2_x4 (qmtech, qmtech-aars-v4) or
    n25q64-3.3v-spi-x1_x2_x4 (qmtech-v01, qmtech-v01-aars-v4)
