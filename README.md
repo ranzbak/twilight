@@ -18,7 +18,7 @@ do not ask them about it.
 
 ## What you get
 
-- **CPU:** the AP68080 at 113.4 MHz, two instructions per clock, FPU, 64-bit AMMX, 32 KB instruction and 64 KB data
+- **CPU:** the AP68080 at 113.4 MHz, two instructions per clock, FPU, 64-bit AMMX and, with `AMMX128=1`, 128-bit AMMX, 32 KB instruction and 64 KB data
   cache. **No MMU.** What it has and what it lacks: [the core's README](https://github.com/ranzbak/AP68080).
 - **Chipset:** OCS, ECS or AGA, PAL or NTSC. 2 MB of chip RAM, or 8 MB with `CHIP8M=1`.
 - **Memory:** 1.5 MB slow RAM, 8 MB Zorro II fast RAM, and Zorro III fast RAM on the SDRAM and on the core board's
@@ -51,9 +51,14 @@ Honig, another brand of soups. And Honig happens to be the surname of this core'
 January 2027, one board (OpenAARS v5 with the older QMTech core board):
 
 - Kickstart 3.1 and Workbench boot from hard disk images; SysInfo, AIBB, RTG, AMMX and 3D demos run.
-- The image with all switches on (below) meets timing with 0.14 ns to spare and fills 79 % of the LUTs, 96 % of the
+- The image with all switches on (below) meets timing with 0.01 ns to spare and fills 81 % of the LUTs, 96 % of the
   slices and 95 % of the block RAM. There is hardly any room left: a change can fail to fit.
-- **Put a fan on the FPGA.** Without one it reached about 68 degrees and programs became unstable.
+- **Forced air cooling is required:** a heatsink on the FPGA and a fan that blows on it, before you load this core. It
+  works the FPGA much harder than the earlier ones. Without a fan it reached about 68 degrees and programs became unstable.
+- Image `i19t` passed its memory test (20 minutes without a wrong word) and the processor check, and ran two long 3D
+  demos five times or more each to the end. One program new to this hardware hung once when it closed; cause not known yet.
+- **Repaired since `i13a`:** the DDR3's data pins were released too late in some images, which gave wrong pixels and
+  stalls. Use an image built from this source or later.
 - Programs that need an MMU (Enforcer, MuForce, virtual memory) do not work.
 - The other three board pairs of [doc/building.md](doc/building.md#choose-the-board) have never run an image with this
   CPU.
@@ -134,11 +139,11 @@ Without switches, the plain machine with the AP68080 (this one has not been run 
 IMG=plain KEEP_BIT=1 tools/vivado/image_080.sh
 ```
 
-Everything on, with the settings of the image that is on the board (`i13a`, built this way):
+Everything on, with the settings of the image that is on the board (`i19t`, built this way):
 
 ```bash
 IMG=all KEEP_BIT=1 XENV="SDRAM_L2=0 SDRAM_WCOMB=0 HONIG=1 HONIG_COH=1 EAGA=1 EAGA_COH=1 EAGA_CHIP=1 NATTY=1 NATTY_COH=1 CHIP8M=1 \
-    CORE_MAP=1 CHIPSET_LUTRAM=1 DDR3_POST=1 DDR3_LINE64=1 DDR3_LINEW=1 STORE_B2B=1 NET_A2065=1 FPU_BANK=2 MAX_BRAM=300 CTRL_SET=8 IMPL_EFFORT=high \
+    CORE_MAP=1 CHIPSET_LUTRAM=1 DDR3_POST=1 DDR3_LINE64=1 DDR3_LINEW=1 STORE_B2B=1 NET_A2065=1 FPU_BANK=2 AMMX128=1 AREA_BLOCKS=2 MAX_BRAM=300 CTRL_SET=8 IMPL_EFFORT=high \
     PLACE_DIRECTIVE=AltSpreadLogic_high OPT_DIRECTIVE=ExploreArea" tools/vivado/image_080.sh
 ```
 
@@ -165,6 +170,9 @@ card as `HRTMON.ROM`. HRTmon 2.35 takes this CPU for a 68060 once `Set68080` has
 test board has a 2.39 that was changed for it, which is not published yet.
 
 ### 8. Load it over JTAG, until the next power-off **(not run)**
+
+Only programming, not building? The free Vivado Lab Edition or openFPGALoader is enough:
+[doc/programming.md](doc/programming.md).
 
 ```bash
 tools/vivado/viv -mode batch -nolog -nojournal -source tools/vivado/program.tcl \
@@ -195,6 +203,7 @@ programs find the 68080.
 | Document | For | What's in it |
 |---|---|---|
 | [doc/getting-started.md](doc/getting-started.md) | users | SD card, first boot, OSD keys and menus |
+| [doc/programming.md](doc/programming.md) | users | programming a ready-made package, without the full Vivado |
 | [doc/workbench-setup.md](doc/workbench-setup.md) | users | Workbench HDF, libraries, RTG, sound, clock, fast RAM |
 | [doc/troubleshooting.md](doc/troubleshooting.md) | users | symptom, cause, fix |
 | [doc/hardware.md](doc/hardware.md) | everyone | the emulated machine and its memory map |
