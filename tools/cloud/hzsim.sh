@@ -27,7 +27,7 @@ TOKEN_FILE=${HZ_TOKEN_FILE:-$HOME/.config/topor/hcloud-token}
 D=${HZSIM_DIR:-$HOME/.cache/minimig-hz}; mkdir -p "$D"; chmod 700 "$D"
 SHARED=$HOME/.cache/minimig-hz        # one ledger and one lock per worktree for all VMs
 STATE=$D/state.env LEDGER=$SHARED/ledger.tsv KEY=$D/id_ed25519 KH=$D/known_hosts
-BUDGET_EUR=${HZSIM_BUDGET_EUR:-115}
+BUDGET_EUR=${HZSIM_BUDGET_EUR:-135}
 IMAGE=ubuntu-26.04 LOCATION=fsn1 MAX_HOURS=8
 SLOTS=${HZSIM_SLOTS:-15}            # sims at once on the VM (ccx43 = 16 dedicated vCPUs)
 SELF=$(readlink -f "$0")
